@@ -7062,7 +7062,8 @@ test('/next in the desktop app says what is new after an update, once', { timeou
   assert.equal(await page.evaluate(() => window.p9.whatsNew()), null, 'asked once per start');
   assert.equal(await dlg.count(), 0);
 });
-test('/next: the setup wizard opens itself on the first start, says each failure and its fix, Skip leaves the Set up row in the bell', { timeout: 90000 }, async (t) => {
+
+test('/next: the setup wizard opens itself on the first start, picks and signs in an agent, says each failure and its fix, Skip leaves the Set up row in the bell', { timeout: 120000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -7075,17 +7076,28 @@ test('/next: the setup wizard opens itself on the first start, says each failure
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
     // sessionStorage keeps the daemon's answers across the reload; localStorage is the page's own.
-    const st = () => JSON.parse(sessionStorage.getItem('fake') || '{"writable":false,"down":0,"changes":0,"saved":[]}');
+    const st = () => JSON.parse(sessionStorage.getItem('fake') || '{"writable":false,"down":0,"changes":0,"saved":[],"installs":[],"cli":false,"claude":false,"login":{},"asked":[]}');
     const put = s => sessionStorage.setItem('fake', JSON.stringify(s));
     window.fake = { get: st, put };
     window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), mission: async () => new Promise(() => {}),
       getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', nextChat: true }),
       setSettings: async s => { const f = st(); f.saved.push(s.name); put(f); return s; },
       getStatus: async () => ({ mode: '', status: 'ok' }),
+      // The agent's sign-in: Claude's takes a pasted code, Codex's shows a one-time code; Cancel ends it unsigned.
+      agentLogin: async (action, agent, code) => { const f = st(); f.asked.push([action, agent, code].filter(x => x !== undefined).join(' '));
+        if (action === 'start') f.login[agent] = { running: true, url: true, code: agent === 'codex' ? 'ABCD-12345' : null, exit: null };
+        if (action === 'code') { f.login[agent] = { running: false, exit: 0 }; f.claude = true; }
+        if (action === 'stop') f.login[agent] = { running: false, exit: 1 };
+        put(f); return action === 'state' ? { status: 200, body: f.login } : action === 'open' ? { status: 200, body: { opened: true } } : { status: 200, body: {} }; },
       workspaceChange: async () => { const f = st(); f.changes++; if (f.changes === 1) { put(f); return { error: 'workspace-refused' }; } f.writable = true; put(f); return { changed: true, workspace: '/work/mine' }; },
-      chat: async (action) => {
+      chat: async function (action) {
         if (action === 'setup') { const f = st(); if (f.down > 0) { f.down--; put(f); return { status: 503, body: { error: 'daemon-unavailable' } }; }
-          return { status: 200, body: { workspace: f.writable ? '/work/mine' : '/work/app', writable: f.writable, claude: false, codex: false, agy: false, tmux: null, settingsPresent: false, found: {} } }; }
+          return { status: 200, body: { workspace: f.writable ? '/work/mine' : '/work/app', writable: f.writable, claude: f.claude, codex: false, agy: false, claudeCli: f.cli, codexCli: f.cli, agyCli: false, tmux: null, settingsPresent: false, found: {} } }; }
+        if (action === 'agents') return { status: 200, body: { agents: [
+          { id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' },
+          { id: 'codex', name: 'Codex', short: 'Codex', pick: 'Codex, by OpenAI.', account: 'A ChatGPT account.', signIn: 'device-code' },
+          { id: 'agy', name: 'Antigravity', short: 'AGY', pick: 'Antigravity (AGY), by Google.', account: 'Sign in once in a terminal.', signIn: 'external' }] } };
+        if (action === 'installAgents') { const f = st(); f.installs.push(arguments[1]); if (f.installs.length === 1) { put(f); return { status: 500, body: { error: 'agents-not-installed', detail: 'EACCES' } }; } f.cli = true; put(f); return { status: 200, body: {} }; }
         if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
         if (action === 'events') return new Promise(() => {});
         return new Promise(() => {});
@@ -7103,7 +7115,7 @@ test('/next: the setup wizard opens itself on the first start, says each failure
   // It starts on the first check that fails: the folder P9 cannot write to, with its cause and fix.
   await wiz.and(page.locator('[data-step="workspace"]')).waitFor();
   assert.equal(await wiz.locator('h2').innerText(), 'Your workspace');
-  assert.match(await wiz.innerText(), /Step 2 of 4/);
+  assert.match(await wiz.innerText(), /Step 2 of 6/);
   assert.equal(await wiz.locator('[data-slot="wiz-workspace"]').innerText(), '/work/app');
   assert.match(await wiz.innerText(), /P9 cannot write here/);
   assert.equal(await wiz.locator('[data-slot="wiz-fail"]').count(), 1);
@@ -7115,18 +7127,35 @@ test('/next: the setup wizard opens itself on the first start, says each failure
   await wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/mine' }).waitFor();
   assert.match(await wiz.innerText(), /✓ P9 can write here/);
   assert.equal(await wiz.locator('[data-slot="wiz-fail"]').count(), 0);
-  // Your name, saved as it is left; then done lists each check.
+  // Which agent: nothing picked holds Continue; an agent P9 does not ship says it is not installed.
   await wiz.getByRole('button', { name: 'Next' }).click();
-  await wiz.getByLabel('Your name').fill('  Ada​ ');
-  await wiz.getByRole('button', { name: 'Next' }).click();
-  await wiz.and(page.locator('[data-step="done"]')).waitFor();
-  await page.waitForFunction(() => window.fake.get().saved.at(-1) === 'Ada');
-  assert.equal(await wiz.locator('h2').innerText(), 'Almost there');
-  assert.match(await wiz.innerText(), /Workspace folder\s*✓ Done\s*Agent sign-in\s*Not done yet/);
-  assert.ok(!/Terminal/.test(await wiz.innerText()), 'no terminal row where tmux is not used');
-  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT wizard ' + (await page.screenshot()).toString('base64')); }
-  // Back, then Skip: the wizard does not open itself again, the bell keeps the Set up row.
-  await wiz.getByRole('button', { name: 'Back' }).click();
+  await wiz.and(page.locator('[data-step="pick"]')).waitFor();
+  assert.equal(await wiz.locator('h2').innerText(), 'Claude, Codex, AGY or several?');
+  assert.match(await wiz.innerText(), /Pick one to go on, or Skip\./);
+  assert.equal(await wiz.getByRole('button', { name: 'Continue' }).isDisabled(), true);
+  await wiz.getByRole('button', { name: 'Pick AGY' }).click();
+  assert.match(await wiz.locator('[data-slot="wiz-not-installed"]').innerText(), /^AGY is not installed\. It does not come with P9: install it, then sign in once in a terminal\.$/);
+  await wiz.getByRole('button', { name: 'Remove AGY' }).click();
+  await wiz.getByRole('button', { name: 'Pick Claude' }).click();
+  await wiz.getByRole('button', { name: 'Pick Codex' }).click();
+  assert.match(await wiz.innerText(), /Continue sets up both from the copy that comes with P9: nothing is downloaded and no admin password is needed\./);
+  assert.equal(await wiz.locator('[data-slot="wiz-not-installed"]').count(), 0);
+  // Continue sets up the two picked; a failure says its cause and fix, and Retry then Continue tries again.
+  await wiz.getByRole('button', { name: 'Continue' }).click();
+  const noCli = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: 'P9 could not put the agent where its terminals find it.' });
+  await noCli.waitFor();
+  assert.match(await noCli.innerText(), /EACCES[\s\S]*Continue without it goes on: chats still work, they use the agent P9 ships\./);
+  await wiz.getByRole('button', { name: 'Continue without it' }).waitFor();
+  await noCli.getByRole('button', { name: 'Retry' }).click();
+  await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
+  await wiz.and(page.locator('[data-step="agents"]')).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.fake.get().installs), [{ claude: true, codex: true, agy: false }, { claude: true, codex: true, agy: false }]);
+  // Sign in: the two picked, neither signed in, Next held until one is.
+  assert.equal(await wiz.locator('h2').innerText(), 'Sign in to an agent');
+  assert.deepEqual(await wiz.locator('[data-slot="wiz-agent"]').evaluateAll(n => n.map(x => x.dataset.agent)), ['claude', 'codex']);
+  assert.match(await wiz.innerText(), /Sign in to one to go on, or Skip\./);
+  assert.equal(await wiz.getByRole('button', { name: 'Next' }).isDisabled(), true);
+  // Skip here: the bell keeps the Set up row, which opens the wizard again on the sign-in.
   await wiz.getByRole('button', { name: 'Skip' }).click();
   await wiz.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-welcome-skipped')), '1');
@@ -7135,11 +7164,38 @@ test('/next: the setup wizard opens itself on the first start, says each failure
   const row = page.locator('[data-slot="center-setup"]');
   assert.equal(await row.innerText(), 'Set up · 1 of 2 done\nagent sign-in');
   await row.click();
-  await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
-  assert.equal(await wiz.locator('h2').innerText(), 'Welcome to Event Horizon');
-  assert.match(await wiz.innerText(), /a workspace folder it can write to and an agent you are signed in to\. About five minutes\./);
-  await page.keyboard.press('Escape');
+  await wiz.and(page.locator('[data-step="agents"]')).waitFor();
+  // Codex shows its one-time code and the page to enter it on; Cancel ends it, and it says so with Retry.
+  const codex = wiz.locator('[data-agent="codex"]'), claude = wiz.locator('[data-agent="claude"]');
+  await codex.getByRole('button', { name: 'Sign in to Codex' }).click();
+  await codex.locator('[data-slot="wiz-device-code"]').filter({ hasText: 'ABCD-12345' }).waitFor();
+  assert.match(await codex.innerText(), /Your one-time code, for 15 minutes/);
+  await codex.getByRole('button', { name: 'Open the sign-in page' }).click();
+  await codex.getByText('Opened the sign-in page in your browser. Sign in there, then enter the code.').waitFor();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT wizard-agents ' + (await page.screenshot()).toString('base64')); }
+  await codex.getByRole('button', { name: 'Cancel the Codex sign-in' }).click();
+  await codex.getByText('Codex sign-in ended without signing in. Retry starts it again; finish in the browser before closing it.').waitFor();
+  await codex.getByRole('button', { name: 'Retry the Codex sign-in' }).waitFor();
+  // Claude waits for the browser and takes the pasted code; then it is signed in and Next goes on.
+  await claude.getByRole('button', { name: 'Sign in to Claude' }).click();
+  await claude.getByText('Waiting for the browser…').waitFor();
+  await claude.getByLabel('Sign-in code').fill('  pasted-code ');
+  await claude.getByRole('button', { name: 'Send' }).click();
+  await claude.getByText('✓ Signed in').waitFor();
+  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a !== 'state'), ['start codex', 'open codex', 'stop codex', 'start claude', 'code claude pasted-code']);
+  await claude.getByRole('button', { name: 'Sign in again to Claude' }).waitFor();
+  // Your name, saved as it is left; then done lists each check.
+  await wiz.getByRole('button', { name: 'Next' }).click();
+  await wiz.getByLabel('Your name').fill('  Ada\u200b ');
+  await wiz.getByRole('button', { name: 'Next' }).click();
+  await wiz.and(page.locator('[data-step="done"]')).waitFor();
+  await page.waitForFunction(() => window.fake.get().saved.at(-1) === 'Ada');
+  assert.equal(await wiz.locator('h2').innerText(), 'You are set');
+  assert.match(await wiz.innerText(), /Workspace folder\s*✓ Done\s*Agent sign-in\s*✓ Done/);
+  assert.ok(!/Terminal/.test(await wiz.innerText()), 'no terminal row where tmux is not used');
+  await wiz.getByRole('button', { name: 'Close' }).click();
   await wiz.waitFor({ state: 'hidden' });
+  await page.locator('[data-slot="bell"][aria-label="Notification Center"]').waitFor();
   // A second start: no wizard by itself; Settings → Setup opens it, and a daemon not answering says so, with Retry.
   await page.evaluate(() => { const f = window.fake.get(); f.down = 2; window.fake.put(f); });
   await page.reload();
@@ -7155,5 +7211,9 @@ test('/next: the setup wizard opens itself on the first start, says each failure
   assert.match(await down.innerText(), /It restarts on its own\. Retry in a few seconds\./);
   await down.getByRole('button', { name: 'Retry' }).click();
   await wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/mine' }).waitFor();
+  // Back on welcome, with /setup read: no terminal where tmux is not used.
+  await wiz.getByRole('button', { name: 'Back' }).click();
+  assert.equal(await wiz.locator('h2').innerText(), 'Welcome to Event Horizon');
+  assert.match(await wiz.innerText(), /a workspace folder it can write to and an agent you are signed in to\. About five minutes\./);
   assert.deepEqual(errors, []);
 });

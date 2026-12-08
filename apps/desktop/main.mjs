@@ -618,7 +618,7 @@ export async function createDesktop({ state, open } = {}) {
   // output; D8: Codex's one-time code is shown, and only when it has exactly a code's shape.
   ipcMain.handle('p9:agent-login', async (event, ...args) => {
     const [action, agent, code] = args;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
+    if (!(fromApp(event) || fromPage(event))
         || !['state', 'start', 'open', 'code', 'stop'].includes(action) || args.length !== (action === 'code' ? 3 : action === 'state' ? 1 : 2)
         || (action !== 'state' && (typeof agent !== 'string' || !Object.hasOwn(SIGN_IN_ORIGINS, agent)))) throw new Error('ipc-sender-refused');
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
