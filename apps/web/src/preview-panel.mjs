@@ -2,14 +2,8 @@
 // carries none of it. The page itself is the desktop's own view laid over the panel's area (preview-ipc.mjs, p9:preview);
 // like the editor view it draws above this page, so it steps aside while a dialog is open or a menu reaches over it.
 import { esc } from './helpers.mjs';
+import { PREVIEW_WHY as WHY } from './macro-rules.mjs';
 
-const WHY = {
-  'preview-port-refused': 'The server only opens a saved macro\'s preview address. Save the macro\'s preview URL, then Reload.',
-  'server-old': 'The P9 on the remote is older than the preview. Update P9 there, then Reload.',
-  'daemon-unavailable': 'The remote P9 is not answering. Reload once it is back.',
-  'preview-url-refused': 'The preview opens only http or https pages on localhost, 127.0.0.1 or [::1].',
-  'preview-remote-os': 'The preview of a remote P9 works on Linux only for now. A macro on this computer still opens here.',
-};
 let at = null, watch = null, frame = 0, sent = ''; // at: { url, name, error } while the panel is open; sent: the last ask
 
 export function openPreview(outer, m) {

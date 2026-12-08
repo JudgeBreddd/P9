@@ -97,6 +97,7 @@ import { SettingsWindow, type Runners, type SettingsAt } from "./settings"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
+const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -477,6 +478,10 @@ export default function NextApp() {
   const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | null>(null)
   // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
   const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
+  // The Preview panel: a macro's preview address, from its row's Open preview or a run with Open preview on run.
+  // Each open is a new one (n), so a run of the same macro loads its page again.
+  const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
+  const showPreview = (at: import("./preview").PreviewAt) => { setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); setCardsPref(true) }
   // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
   const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
@@ -657,7 +662,7 @@ export default function NextApp() {
   }
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
-  const anyCard = showFiles || showArtifacts || showWorkspace
+  const anyCard = showFiles || showArtifacts || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
   const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage")
@@ -741,6 +746,7 @@ export default function NextApp() {
   const [inputsAsk, setInputsAsk] = React.useState<{ macro: { name: string; args: import("./macro-form").MacroArg[] }; done: (v: string[] | null) => void } | null>(null)
   React.useEffect(() => (store as { onAskInputs?: (fn: (m: any) => Promise<string[] | null>) => () => void }).onAskInputs?.((macro) => new Promise((done) =>
     setInputsAsk({ macro, done: (v) => { setInputsAsk(null); done(v) } }))), [store])
+  React.useEffect(() => (store as { onOpenPreview?: (fn: (m: { url: string; name: string }) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
   React.useEffect(() => (store as { onPickRemote?: (fn: () => Promise<string | undefined>) => () => void }).onPickRemote?.(() => new Promise((done) => setServerFolders({
     ask: (kind, path) => (window as any).p9.mission(kind, { path }),
@@ -1457,6 +1463,13 @@ export default function NextApp() {
 
     return (
       <div data-slot="right-panel-stack" className="flex flex-col gap-3">
+        {/* First, so a page is read whole at the top of the stack, not under the cards. */}
+        {preview && (
+          <div className={wrapClass}>
+            <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
+          </div>
+        )}
+
         {showWorkspace && (
           <ContextMenu>
             {/* select-text: the card's text (a branch name) stays selectable inside the right-click area. */}
@@ -1519,6 +1532,7 @@ export default function NextApp() {
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
                     onEdit={live ? (id) => openMacro(id) : undefined}
+                    onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ url: m.url, name: m.title }) }}
                     onNew={live ? () => openMacro(null) : () =>
                       store.addMacro({
                         title: `Check ${snap.macros.length + 1}`,

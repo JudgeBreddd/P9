@@ -165,7 +165,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
         macros: [...defs.map(m => {
           const run = newest(s, m.id), on = LIVE.includes(run?.state);
           // ponytail: no key is shown, as /next does not run macros by key yet (the shared binding is its own row).
-          return { id: m.id, title: m.name, shortcut: '', running: on, ...(on ? runRow(run) : noteOf(m, run)) };
+          return { id: m.id, title: m.name, shortcut: '', running: on, ...(m.url && { url: m.url }), ...(on ? runRow(run) : noteOf(m, run)) };
         }),
         // A run whose macro was removed keeps running on the daemon: its row stays, with its Stop, until it ends.
         ...(s.mruns || []).filter(r => LIVE.includes(r.state) && !defs.some(m => m.id === r.macro))
