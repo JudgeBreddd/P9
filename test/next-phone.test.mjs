@@ -35,7 +35,7 @@ test('the phone chat names the shared routes, with the CSRF token and operation 
   assert.equal(logins, 0);
 });
 
-test('the phone chat signs in again on a 401 or a missing token, and a lost write is unsure', async () => {
+test('the phone chat signs in again on a 401 or a missing token, and a lost write or a cut-off answer is unsure', async () => {
   let logins = 0;
   const id = '99999999-8888-4777-8666-555555555555';
   const none = fakeFetch();
@@ -48,6 +48,10 @@ test('the phone chat signs in again on a 401 or a missing token, and a lost writ
   const lost = phoneChat({ fetch: async () => { throw new TypeError('network'); }, csrf: () => 'tok', toLogin: () => logins++ });
   assert.deepEqual(await lost('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } });
   assert.deepEqual(await lost('list', {}), { status: 503, body: { error: 'daemon-unavailable' } }, 'a read is never unsure');
+  const cut = phoneChat({ fetch: async () => ({ status: 202, json: async () => { throw new TypeError('network'); } }), csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await cut('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } }, 'a body cut off mid-read is no answer');
+  const odd = phoneChat({ fetch: async () => ({ status: 200, json: async () => { throw new SyntaxError('bad'); } }), csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await odd('cancel', { op: OP, id }), { status: 200, body: {} }, 'a body that is not JSON is an empty answer');
 });
 
 async function setup(paths) {
@@ -79,7 +83,7 @@ test('a signed-in phone opens /next on the daemon and chats with the real agent'
   const served = await server.remote('/next/', { session });
   assert.equal(served.status, 200);
   assert.match(served.text, /<meta name="p9-remote" content="1">/);
-  assert.doesNotMatch(served.text, /<script>/, 'no inline script: the phone\'s CSP is script-src \'self\'');
+  assert.doesNotMatch(served.text, /<script(?![^>]*\ssrc=)[^>]*>/i, 'no inline script: the phone\'s CSP is script-src \'self\'');
 
   const { page } = device;
   const refused = [];

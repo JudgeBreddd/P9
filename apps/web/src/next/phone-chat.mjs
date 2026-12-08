@@ -19,15 +19,17 @@ export function phoneChat({ fetch = globalThis.fetch, csrf = csrfToken, toLogin 
     const token = write ? csrf() : '';
     // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
     if (write && !token) { toLogin(); return { status: 401, body: { error: 'login-required' } }; }
-    let response;
+    let response, answer;
     try {
       response = await fetch(path, { method, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body),
         headers: { ...(write && { 'x-p9-csrf': token, 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
+      // Only a body that is not JSON is an empty answer; a connection lost while reading it is no answer at all.
+      answer = await response.json().catch((error) => { if (error instanceof SyntaxError) return {}; throw error; });
     } catch {
       // A write that may have gone out is unsure: liveCall asks again under its ID, and the daemon replays it.
       return { status: 503, body: { error: 'daemon-unavailable', ...(write && { unsure: true }) } };
     }
     if (response.status === 401) toLogin();
-    return { status: response.status, body: await response.json().catch(() => ({})) };
+    return { status: response.status, body: answer };
   };
 }
