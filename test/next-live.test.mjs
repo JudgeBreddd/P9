@@ -1515,6 +1515,7 @@ test('/next: the project page lists its sprints with each one\'s state, and a sp
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'updateProject') { const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -1534,10 +1535,14 @@ test('/next: the project page lists its sprints with each one\'s state, and a sp
   assert.match(await pj.getByRole('heading', { name: /Sprints/ }).textContent(), /Sprints\s*4/);
   assert.match(await pj.textContent(), /Each opens on the old screen; P9 restarts, running chats carry on\./);
   if (!process.env.GITHUB_ACTIONS) { await row.last().scrollIntoViewIfNeeded(); console.log('P9_SHOT project-sprints ' + (await page.screenshot()).toString('base64')); }
-  // A row: the sprint is written down for the old screen first, then P9 switches to it.
+  // A row: instructions typed a moment ago are sent first, then the sprint is written down for the old screen and P9
+  // switches to it.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('one, then two');
   await row.nth(1).click();
   await page.waitForFunction(() => window.switched.length === 1);
   assert.deepEqual(await page.evaluate(() => window.switched), [[false, JSON.stringify({ project: 'p1', lead: 's-run' })]]);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, b]) => b.instructions)), ['one, then two'], 'saved before the switch, once');
   assert.deepEqual(errors, []);
 });
 

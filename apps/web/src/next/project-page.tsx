@@ -158,6 +158,11 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
     const q = pending.current
     if (q) sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) })
   }, [])
+  // P9 restarts onto the old screen, so instructions still waiting to be sent go first; a refused save stays here with its note.
+  const openSprint = async (lead: string) => {
+    if (pending.current && !(await saveText(pending.current.v))) return
+    onOpenSprint?.(lead)
+  }
   // Added files: read here and sent as base64, one at a time; the daemon never replaces a name already there.
   const takeFiles = (files?: Project["files"]) => { if (files) setGot((g) => (g?.id === id && g.project ? { ...g, project: { ...g.project, files } } : g)) }
   const fileErr = (r: Read) => FILE_ERR[r?.body?.error ?? ""] ?? r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")
@@ -342,7 +347,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
                 </>
                 return onOpenSprint ? (
                   <Button key={sp.lead} type="button" variant="ghost" data-slot="project-sprint" className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal"
-                    title={sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => onOpenSprint(sp.lead)}>{inner}</Button>
+                    title={sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => openSprint(sp.lead)}>{inner}</Button>
                 ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}</div>
               })}
             </section>
