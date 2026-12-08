@@ -3640,7 +3640,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'row100'; i.hidden = true; document.body.append(i); });
   await page.setInputFiles('#row100', path.join(dropDir, 'a.txt'));
   assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(document.getElementById('row100').files[0])), { error: 'not-folder' }, 'the real path reached main');
-  assert.equal(await page.evaluate(() => window.p9.chat('notes', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
+  assert.equal(await page.evaluate(() => window.p9.chat('sprintFile', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   for (const act of ['saveMacro', 'deleteMacro']) assert.equal(await page.evaluate(a => window.p9.chat(a, { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), act), 'answered', `the macro form's ${act} goes through`);
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
@@ -6959,3 +6959,58 @@ test('/next: the worker report shows folded to its title above the composer, sli
   assert.equal(await rep.count(), 0, 'still closed after a reload');
   assert.deepEqual(errors, []);
 });
+
+test('/next: a worker chat has Notes, its notes file read again each time it opens, with the old words for no file and a failed read', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const history = [ev(1, A, 'user', { text: 'Build it' }), chunk(2, A, 'Done.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  const list = LIST.map(c => c.id === A ? { ...c, title: 'Builder', parent: B } : c);
+  await page.addInitScript(({ list, history }) => {
+    window.__notes = { status: 200, body: { text: '## Now\n- doing: the header\n\n## Log\n- 04:10 tests green' } }; window.__asked = [];
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+        if (action === 'notes') { window.__asked.push(body.id); if (window.__notes === 'throw') throw new Error('gone'); return window.__notes; }
+        return new Promise(() => {});
+      },
+    };
+  }, { list, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
+  const btn = page.locator('[data-slot="notes-button"]'), dlg = page.locator('[data-slot="worker-notes"]'), text = dlg.locator('[data-notes-text]');
+  assert.equal(await btn.getAttribute('title'), "This worker's notes file, read-only");
+  await btn.click();
+  await dlg.getByText('Notes · Builder', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-notes-text]')?.textContent.includes('tests green'));
+  assert.equal(await text.textContent(), '## Now\n- doing: the header\n\n## Log\n- 04:10 tests green', 'the file as it is, read-only text');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-notes ' + (await page.screenshot()).toString('base64'));
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  // Read again on each open: the file changed, then is gone, then the read fails.
+  for (const [answer, want] of [[{ status: 200, body: { text: '## Now\n- doing: the dialog' } }, '## Now\n- doing: the dialog'],
+    [{ status: 200, body: { text: '' } }, '(empty)'], [{ status: 404, body: { error: 'no-notes' } }, 'This worker has no notes file yet.'],
+    [{ status: 500, body: { error: 'EACCES' } }, 'The notes could not be read.'], ['throw', 'The notes could not be read.']]) {
+    await page.evaluate((a) => { window.__notes = a; }, answer);
+    await btn.click();
+    await page.waitForFunction((w) => document.querySelector('[data-notes-text]')?.textContent === w, want);
+    await dlg.getByRole('button', { name: 'Close' }).click();
+    await dlg.waitFor({ state: 'detached' });
+  }
+  assert.deepEqual(await page.evaluate(() => window.__asked), [A, A, A, A, A, A], 'one read per open, for this chat');
+  // A chat with no parent has no Notes.
+  await page.getByText('Old chat', { exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-slot="notes-button"]'));
+  assert.deepEqual(errors, []);
+});
+
