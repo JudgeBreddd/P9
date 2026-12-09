@@ -2375,8 +2375,41 @@ function keptMission(part: 'answers' | 'idea') {
   try { if (draft.idea) localStorage.setItem('p9-mission-draft', JSON.stringify(draft)); else localStorage.removeItem('p9-mission-draft'); } catch {}
 }
 const forgetMission = () => { try { localStorage.removeItem('p9-mission'); localStorage.removeItem('p9-mission-hub'); } catch {} };
+// Bento on the phone: Mission shows the desktop's widget board (k9-board.mjs), read-only, when Settings turns it on on this
+// phone (off by default). Off, nothing of the board loads or runs. It sits beside #mission, so Mission's own handlers never see it.
+const bentoOn = () => { try { return localStorage.getItem('p9-bento') === '1'; } catch { return false; } };
+// The board's reads, on the routes the desktop maps them to; every other action (a save, a run, an answer) is refused here.
+const BOARD_READS: Record<string, (p: Record<string, string>) => string> = {
+  overview: () => '/mission', data: (p) => '/mission/data?' + new URLSearchParams({ id: p.id }), card: (p) => '/mission/card?' + new URLSearchParams({ id: p.id }),
+  folder: (p) => '/mission/folder?' + new URLSearchParams({ id: p.id }), folderFile: (p) => '/mission/folder/file?' + new URLSearchParams({ id: p.id, path: p.path }),
+  checklist: (p) => '/mission/checklist?' + new URLSearchParams({ id: p.id }),
+};
+const boardRead = (path: string) => request(path).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
+const boardBridge = {
+  mission: (action: string, p: Record<string, string> = {}) => BOARD_READS[action] ? boardRead(BOARD_READS[action](p)) : Promise.resolve({ status: 403, body: { error: 'read-only' } }),
+  usage: () => boardRead('/usage'),
+  openLink: (url: string) => { open(url, '_blank', 'noopener'); return { status: 200, body: {} }; },
+};
+let board: { stop(): void } | null = null;
+async function showBoard() {
+  const pane = document.getElementById('missionBoard');
+  if (pane) return void pane.firstElementChild?.dispatchEvent(new Event('k9:refresh')); // up already: read it again now
+  const box = Object.assign(document.createElement('div'), { id: 'missionBoard', className: 'phone-board' });
+  one<HTMLElement>('#mission').hidden = true; one('#mission').after(box);
+  const mine = board = { stop() {} };
+  try {
+    const m = await import('./k9-board.mjs');
+    if (board === mine) Object.assign(mine, m.startBoard({}, box, { bridge: boardBridge, framePage: '/frame/', readOnly: true, openChat: null, startChat: null, openFolder: null, openFile: null,
+      shown: () => awake('mission') }));
+  } catch (e) { console.error('the board did not load', e); if (board === mine) box.textContent = 'The widget board did not load. Turn Bento off in Settings for the Mission list.'; }
+}
+function boardOff() {
+  const was = board; board = null; was?.stop();
+  document.getElementById('missionBoard')?.remove(); one<HTMLElement>('#mission').hidden = false;
+}
 let lastMission: any = kept('p9-mission'), missionDrawn = false;
 async function loadMission(cached = false) {
+  if (bentoOn()) return showBoard();
   try {
     const data = cached ? lastMission : await request('/mission');
     mission = data;
@@ -3174,6 +3207,7 @@ function drawSettings(note = '') {
     + toggle('setWarn', modesKnown() ? SECURITY.warn : [SECURITY.warn[0], modesNote()], warnsLoose(), !modesKnown())
     + toggle('setFree', modesKnown() ? SECURITY.unrestricted : [SECURITY.unrestricted[0], modesNote()], unrestricted(lock, protect, START), freeLocked(lock, protect))
     + `<p class="muted" id="secNote" role="status">${escape(note)}</p>`
+    + '<h2 class="eyebrow">Bento</h2>' + toggle('setBento', ['Bento board', 'Mission shows the widget board, read-only. Kept on this phone.'], bentoOn())
     + (settings ? '<h2 class="eyebrow">Mission Control files</h2>' + missionKeys().map(([k, name]) => `<label class="mission-file"><strong>${escape(name)}</strong>`
       + (k === 'notes_roots' ? `<textarea class="mono" data-mission="${k}" rows="2" maxlength="8000" spellcheck="false">${escape(missionShown(k, settings[k]))}</textarea>`
         : `<input class="mono" data-mission="${k}" value="${escape(missionShown(k, settings[k]))}" maxlength="400" autocomplete="off" spellcheck="false">`) + '</label>').join('')
@@ -3189,6 +3223,10 @@ function drawSettings(note = '') {
   input('setProtect').onchange = (event) => void setSecurity({ protect: (event.target as HTMLInputElement).checked });
   input('setWarn').onchange = (event) => { setWarnsLoose((event.target as HTMLInputElement).checked); drawSettings(); };
   input('setFree').onchange = (event) => void setFree((event.target as HTMLInputElement).checked);
+  input('setBento').onchange = (event) => {
+    try { if ((event.target as HTMLInputElement).checked) localStorage.setItem('p9-bento', '1'); else localStorage.removeItem('p9-bento'); } catch {}
+    boardOff(); if (document.body.dataset.view === 'mission') void loadMission();
+  };
   box.querySelectorAll<HTMLInputElement>('[data-mission]').forEach((field) => { field.onchange = () => void saveMission(field); });
 }
 const said = (result: { status: number; body: Record<string, unknown> }) => String(result.body.detail ?? result.body.error ?? result.status);

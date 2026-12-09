@@ -67,6 +67,8 @@ const safeRender = (inst, data, view = 'norm') => {
   catch { return `<header class="k9-head"><h2>${esc(inst.title ?? inst.key)}</h2></header><p class="k9-text">This widget could not draw. The rest of the page is fine.</p>`; }
 };
 
+// What a read-only board still answers: another layout, a section folded, a peek, a tile's (i).
+const LOOK = new Set(['switch', 'fold', 'peek', 'peek-close', 'about']);
 const HOST = '.grid-stack-item-content, .k9-peek-box'; // where a tile's content is: on the board, or in a peek
 const STEP = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -92,6 +94,8 @@ export async function mountK9(outer, opts = {}) {
   const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
+  // readOnly: a board to look at (the phone): no layout saves, Edit layout, Omakase or tile menus; the host's bridge refuses writes.
+  const readOnly = opts.readOnly === true;
   if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Mission Control…</p>';
   const readOverview = () => Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
   let r = given ? { status: 200, body: given } : await readOverview();
@@ -287,6 +291,7 @@ export async function mountK9(outer, opts = {}) {
     if (next !== null && r?.status === 200) void sendBoard(next);
   };
   const persist = () => {
+    if (readOnly) return;
     edited = true;
     if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } return; }
     clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
@@ -596,7 +601,7 @@ export async function mountK9(outer, opts = {}) {
         + btn('delete', 'trash', 'Delete', st.layouts.length < 2 ? ' disabled title="The last layout can\'t be deleted"' : '')
         + btn('sec-add', 'rows', 'Add section', secsNow().length >= MAX_SECTIONS ? ` disabled title="Up to ${MAX_SECTIONS} sections"` : '')
         + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
-    } else tools = btn('omakase', 'sparkles', 'Omakase', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
+    } else tools = readOnly ? '' : btn('omakase', 'sparkles', 'Omakase', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top
     bar.innerHTML = `<h1 class="k9-title">Mission Control</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
 
@@ -1006,7 +1011,7 @@ export async function mountK9(outer, opts = {}) {
   bandsEl.oncontextmenu = (e) => {
     if (keyMenuAt && Date.now() - keyMenuAt < 400) { keyMenuAt = 0; return e.preventDefault(); } // the Menu key / Shift+F10 already opened it
     keyMenuAt = 0;
-    const el = menuTarget(e.target);
+    const el = readOnly ? null : menuTarget(e.target);
     if (!el || e.shiftKey) return; // Shift+right-click: the browser's own menu
     const sel = globalThis.getSelection?.();
     if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return; // selected text: the browser's menu copies it
@@ -1018,7 +1023,7 @@ export async function mountK9(outer, opts = {}) {
   let press = null, swallow = false;
   bandsEl.addEventListener('pointerdown', (e) => {
     clearTimeout(press?.t); press = null; keyMenuAt = 0; swallow = false;
-    if (e.pointerType !== 'touch' || editing) return;
+    if (e.pointerType !== 'touch' || editing || readOnly) return;
     const el = menuTarget(e.target);
     if (!el) return;
     const at = { x: e.clientX, y: e.clientY };
@@ -1045,7 +1050,7 @@ export async function mountK9(outer, opts = {}) {
     }
     // Anywhere on a Minimal line (not its own buttons) peeks, outside Edit layout (there a press is a drag).
     const b = e.target.closest?.('[data-k9]') ?? (editing ? null : e.target.closest?.('.k9-min')?.querySelector('[data-k9="peek"]'));
-    if (!b || b.disabled || !outer.contains(b)) return;
+    if (!b || b.disabled || !outer.contains(b) || (readOnly && !LOOK.has(b.dataset.k9))) return;
     const cur = current(st), secId = b.closest('[data-sec]')?.dataset.sec, sec = secsNow().find((x) => x.id === secId);
     switch (b.dataset.k9) {
       case 'switch': {
