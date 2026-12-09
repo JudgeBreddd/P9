@@ -36,7 +36,7 @@ import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
 import { loadWset, saveWset, valuesOf, keptProblem, readSetting, withSettings, TEXT_MAX } from './settings.mjs';
 import {
-  VIEWS, VIEW_NAMES, loadViews, saveViews, viewOf, secView, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
+  VIEWS, VIEW_NAMES, loadViews, saveViews, viewOf, secView, minOf, setMinSize, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
   viewSize, pack,
 } from './views.mjs';
 
@@ -313,6 +313,9 @@ export async function mountK9(outer, opts = {}) {
       // are in main), and only a tile new to this section takes where it is now.
       const items = b.grid.getGridItems(), packed = items.some((el) => el.dataset.view && el.dataset.view !== 'norm');
       for (const el of items) {
+        // A Minimal tile resized (by hand, Shift and arrows, or Bigger and Smaller) keeps that as its own Minimal size.
+        const n = el.gridstackNode, m = el.dataset.view === 'min' && minSize(n.id);
+        if (m && (n.w !== m.w || n.h !== m.h)) setViews(setMinSize(views, cur.name, n.id, { w: n.w, h: n.h }));
         const { id } = el.gridstackNode, was = cur.items[id], { w, h } = el.dataset.view && el.dataset.view !== 'norm' ? normOf(id) : el.gridstackNode;
         const base = was ? ((was.s ?? MAIN) === b.id ? was : null) : (b.id === MAIN ? first[id] : null);
         const { x, y } = packed && base ? base : el.gridstackNode;
@@ -324,6 +327,7 @@ export async function mountK9(outer, opts = {}) {
   const half = (n) => n / 2; // the board counts half units; people count whole ones (3.5 wide)
   // A tile's Normal size: as saved, else its default spot.
   const normOf = (key) => { const p = current(st).items[key] ?? first[key] ?? { w: 6, h: 4 }; return { w: p.w, h: p.h }; };
+  const minSize = (key) => viewSize('min', null, COLUMNS, undefined, minOf(views, current(st).name, key));
   const describe = (el) => {
     const n = el.gridstackNode, b = secsNow().length ? bandOf(el) : null;
     return `${titleOf(n.id)}: ${b ? `in ${b.name}, ` : ''}column ${half(n.x) + 1}, row ${half(n.y) + 1}, ${half(n.w)} wide, ${half(n.h)} tall`;
@@ -367,7 +371,7 @@ export async function mountK9(outer, opts = {}) {
       if (fitting(el, v)) fitSoon(inst.key);
     }
     stops.set(inst.key, () => { watchBox?.disconnect(); clearTimeout(fitTimers.get(inst.key)); stop(); });
-    el.gridstackNode?.grid?.resizable(el, v === 'norm'); // Minimal and Expanded have their own size
+    el.gridstackNode?.grid?.resizable(el, v !== 'exp'); // Expanded is as tall as its content; Minimal keeps its own size
     keyboard(el);
   };
   // Measures an Expanded tile's content (its box let free of the tile's height for a moment) and re-places its section.
@@ -422,7 +426,7 @@ export async function mountK9(outer, opts = {}) {
       if (v === 'norm') continue;
       viewed = true;
       const fit = fitPx.has(k) ? Math.max(2, Math.ceil((fitPx.get(k) + 10) / cell)) : undefined;
-      const z = viewSize(v, pos[k], cols, fit);
+      const z = viewSize(v, pos[k], cols, fit, minOf(views, cur.name, k));
       pos[k] = { ...pos[k], ...z, x: Math.min(pos[k].x, cols - z.w) };
     }
     if (cols === 1) return phoneOrder(pos, rankOf);
@@ -959,7 +963,7 @@ export async function mountK9(outer, opts = {}) {
         return say(`${title} moved to the ${it.id} of ${secsNow().length ? band.name : 'the board'}.`);
       }
       case 'bigger': case 'smaller': {
-        if (!wide() || el.dataset.view !== 'norm') return;
+        if (!wide() || el.dataset.view === 'exp') return;
         band.grid.update(el, stepSize(n, it.id === 'bigger' ? 1 : -1, COLUMNS));
         keep(); keyboard(el); focusTile(key);
         return say(`${title} is now ${half(n.w)} wide, ${half(n.h)} tall.`);
@@ -1346,7 +1350,7 @@ export async function mountK9(outer, opts = {}) {
     if (!editing || !step || !band || (e.altKey && !step[1])) return; // Alt+Left/Right stay the browser's Back/Forward
     e.preventDefault();
     if (e.altKey) return sendTo(el, band, step[1]);
-    if (e.shiftKey && el.dataset.view !== 'norm') return say(`${titleOf(el.gridstackNode.id)} is in ${VIEW_NAMES[el.dataset.view]} view, which has its own size. Switch it to Normal to resize it.`);
+    if (e.shiftKey && el.dataset.view === 'exp') return say(`${titleOf(el.gridstackNode.id)} is in ${VIEW_NAMES.exp} view, as tall as its content. Switch it to Normal or Minimal to resize it.`);
     const n = el.gridstackNode;
     band.grid.update(el, e.shiftKey
       ? { w: clamp(n.w + step[0], 1, COLUMNS - n.x), h: clamp(n.h + step[1], 1, 80) }

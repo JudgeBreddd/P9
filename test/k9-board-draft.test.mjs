@@ -9,13 +9,14 @@ import { chromium } from '@playwright/test';
 import { root } from './helpers.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
+const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
 async function serve(t) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x').pathname;
-    const file = url === '/gs.js' ? gs : url.startsWith('/k9/') ? path.join(k9, path.normalize(url.slice(4))) : null;
+    const file = url === '/gs.js' ? gs : url === '/gs.css' ? gsCss : url.startsWith('/k9/') ? path.join(k9, path.normalize(url.slice(4))) : null;
     if (url === '/') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><div id="o" style="width:1200px"></div><script src="/gs.js"></script>'); }
-    if (!file || !file.startsWith(k9 + path.sep) && file !== gs) { res.statusCode = 404; return res.end(); }
-    try { const body = await readFile(file); res.setHeader('content-type', 'text/javascript'); res.end(body); } catch { res.statusCode = 404; res.end(); }
+    if (!file || !file.startsWith(k9 + path.sep) && file !== gs && file !== gsCss) { res.statusCode = 404; return res.end(); }
+    try { const body = await readFile(file); res.setHeader('content-type', file.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(body); } catch { res.statusCode = 404; res.end(); }
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -252,5 +253,55 @@ test('board: once the user chose, a file whose board is gone draws the default, 
   assert.equal(await until(page, () => !document.querySelector('.k9-board-note') || document.querySelector('.k9-board-note').hidden), true, 'the note goes with the deleted space');
   await page.waitForTimeout(1500);
   assert.equal((await page.evaluate(() => window.sent)).length, 1, 'only the first, refused save was sent');
+  await page.close();
+});
+
+// A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it
+// comes back after a reload, and the board's saved Normal size does not change. Styled as P9 draws it, so the handle is real.
+test('Minimal tile resizes in Edit layout and keeps its own size; the Normal size is untouched', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'section:ops', board = layout(12), store = { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: { [KEY]: 'min' }, secs: {} } }) };
+  const styled = async (page, store) => {
+    await mount(page, url, { overviews: [overview(board)], store, answers: [{ status: 200, body: { action: 'board' } }] });
+    for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  };
+  const size = (page) => page.evaluate((key) => { const n = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key)?.gridstackNode; return n && { w: n.w, h: n.h, view: n.el.dataset.view }; }, KEY);
+  const mins = (page) => page.evaluate((key) => JSON.parse(window.mem['k9.views.v1.main'] ?? '{}').Main?.mins?.[key] ?? null, KEY);
+  const tile = (page) => page.locator('.grid-stack-item').filter({ has: page.locator('.k9-min') }).first();
+
+  let page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await styled(page, store);
+  assert.deepEqual(await size(page), { w: 8, h: 1, view: 'min' }, 'Minimal starts as one line, 8 of 24 columns');
+  // Edit layout, then the tile's right edge dragged 4 columns (the board is 1200px over 24 columns: 50px each).
+  await page.getByRole('button', { name: 'Edit layout' }).click();
+  const el = tile(page);
+  await el.hover();
+  const b = await el.locator('.ui-resizable-e').boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(b.x + b.width / 2 + 20 * i, b.y + b.height / 2);
+  await page.mouse.up();
+  assert.deepEqual(await size(page), { w: 12, h: 1, view: 'min' }, 'the drag made it 12 columns wide, still Minimal');
+  assert.deepEqual(await mins(page), { w: 12, h: 1 }, 'kept as its own Minimal size');
+  // Shift and an arrow key resize it too.
+  await el.focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13, h: 1 }]);
+  await page.getByRole('button', { name: 'Done' }).click();
+  assert.deepEqual(await size(page), { w: 13, h: 1, view: 'min' }, 'Done keeps it');
+  // The file's board holds only Normal sizes: it has nothing new to save (a save, if one went, keeps 12 by 6).
+  await page.waitForTimeout(1500);
+  const sent = await page.evaluate((key) => window.sent.map((x) => x.board.layouts[0].items[key]).map(({ w, h }) => [w, h]), KEY);
+  assert.ok(sent.every(([w, h]) => w === 12 && h === 6), 'the Normal size is not changed: ' + JSON.stringify(sent));
+  const kept = await page.evaluate(() => window.mem);
+  await page.close();
+
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await styled(page, kept);
+  assert.deepEqual(await size(page), { w: 13, h: 1, view: 'min' }, 'the Minimal size comes back after a reload');
+  await page.getByRole('button', { name: 'Edit layout' }).click();
+  await tile(page).hover();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-minimal-resized ' + (await page.locator('#o').screenshot({ type: 'png' })).toString('base64'));
   await page.close();
 });

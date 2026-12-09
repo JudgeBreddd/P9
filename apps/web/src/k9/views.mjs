@@ -1,11 +1,13 @@
 // Tile views (phase 7 design round 4, builder 2026-11-29: "each section or each box should have the option for a
 // minimal/normal/expand view? If set to minimal it would be simplified and kept small and clean"). Approved with the mockup
 // dev/mock-density.html: "i like it. our own widgets and community widgets will be made to be 100% compatible with everything here."
-//   min  = one line, 8 of 24 columns, 1 row (a phone: one 64px row): icon, title, the key number. A click peeks at Normal.
+//   min  = one line, 8 of 24 columns, 1 row by default (a phone: one 64px row): icon, title, the key number. A click peeks
+//          at Normal. Resized in Edit layout, it keeps its own Minimal size (mins below), apart from the Normal one.
 //   norm = the tile as it always was, at its saved (dragged) size.
 //   exp  = at least 12 columns wide, as tall as its content: nothing scrolls inside it.
 // A tile's view: its own (set from the tile menu), else its section's (the section header's switch), else norm.
-// Kept per layout in this browser at k9.views.v1.<space>: { [layout name]: { tiles: { key: view }, secs: { id: view } } }.
+// Kept per layout in this browser at k9.views.v1.<space>:
+//   { [layout name]: { tiles: { key: view }, secs: { id: view }, mins?: { key: { w, h } } } }.
 // Not in the layout itself: DUWOP's bento keeps only x, y, w, h, s per tile, and K9 runs that code unchanged. The saved
 // layout always holds the Normal size, so a tile comes back to its own size after Minimal or Expanded.
 import { spaceKey } from './layout.mjs';
@@ -17,6 +19,7 @@ const isView = (v) => VIEWS.includes(v);
 const okKey = (k, n) => k.length <= n && k !== '__proto__';
 const own = (o, k) => !!o && typeof o === 'object' && Object.hasOwn(o, k);
 const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+const size = (z) => Number.isInteger(z?.w) && Number.isInteger(z?.h) && z.w >= 1 && z.h >= 1 && z.w <= 200 && z.h <= 200;
 
 export const viewsKey = (space) => 'k9.views.v1.' + spaceKey(space);
 
@@ -25,6 +28,7 @@ export function cleanViews(v) {
   return Object.fromEntries(Object.entries(plain(v)).slice(0, 40).map(([name, l]) => [name, {
     tiles: Object.fromEntries(Object.entries(plain(l?.tiles)).filter(([k, x]) => okKey(k, 200) && isView(x)).slice(0, MAX_TILES)),
     secs: Object.fromEntries(Object.entries(plain(l?.secs)).filter(([k, x]) => okKey(k, 64) && isView(x) && x !== 'norm')),
+    mins: Object.fromEntries(Object.entries(plain(l?.mins)).filter(([k, z]) => okKey(k, 200) && size(z)).slice(0, MAX_TILES).map(([k, z]) => [k, { w: z.w, h: z.h }])),
   }]));
 }
 export function loadViews(storage, space) {
@@ -36,6 +40,13 @@ const layoutOf = (vs, name) => (own(vs, name) ? vs[name] : { tiles: {}, secs: {}
 export const secView = (vs, name, sec) => { const l = layoutOf(vs, name); return own(l.secs, sec) ? l.secs[sec] : 'norm'; };
 export const tileOwn = (vs, name, key) => { const l = layoutOf(vs, name); return own(l.tiles, key) ? l.tiles[key] : null; };
 export const viewOf = (vs, name, key, sec) => tileOwn(vs, name, key) ?? secView(vs, name, sec);
+// A tile's own Minimal size (it was resized in Minimal view), else null: the default one line.
+export const minOf = (vs, name, key) => { const m = layoutOf(vs, name).mins; return own(m, key) ? m[key] : null; };
+export function setMinSize(vs, name, key, z) {
+  if (!size(z) || key === '__proto__') return vs;
+  const l = layoutOf(vs, name);
+  return put(vs, name, { ...l, mins: { ...l.mins, [key]: { w: z.w, h: z.h } } });
+}
 
 const put = (vs, name, l) => ({ ...vs, [name]: l });
 // A tile set to its section's view follows the section again (that is how a hand-set tile is let go).
@@ -62,9 +73,10 @@ export function dropSection(vs, name, sec) {
   return put(vs, name, { ...vs[name], secs });
 }
 
-// A tile's size in view v: norm = its Normal size; fit = Expanded's content height in rows (when measured).
-export function viewSize(v, norm, cols, fit) {
-  if (v === 'min') return { w: Math.min(MIN_W, cols), h: 1 };
+// A tile's size in view v: norm = its Normal size; fit = Expanded's content height in rows (when measured); mine = its own
+// Minimal size (minOf), if it has one.
+export function viewSize(v, norm, cols, fit, mine) {
+  if (v === 'min') return { w: Math.min(mine?.w ?? MIN_W, cols), h: mine?.h ?? 1 };
   if (v === 'exp') return { w: Math.max(norm.w, Math.min(EXP_W, cols)), h: fit ?? norm.h };
   return { w: norm.w, h: norm.h };
 }
