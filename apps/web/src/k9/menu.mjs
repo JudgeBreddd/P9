@@ -30,7 +30,7 @@ export function tileMenu(ctx) {
   const wideOnly = (item) => (ctx.wide ? item : { ...item, disabled: true, hint: WIDE_ONLY });
   out.push(wideOnly({ id: 'top', label: ctx.sections?.length ? 'Move to top of section' : 'Move to top', icon: 'up' }));
   out.push(wideOnly({ id: 'bottom', label: ctx.sections?.length ? 'Move to bottom of section' : 'Move to bottom', icon: 'down' }));
-  // Expanded is as tall as its content; Bigger and Smaller change the Normal size, or the Minimal one in Minimal view.
+  // Expanded is as tall as its content; Bigger and Smaller change the Normal size, or the Minimal width in Minimal view.
   const sized = (item) => (view !== 'exp' ? wideOnly(item) : { ...item, disabled: true, hint: 'Not in Expanded view' });
   out.push(sized({ id: 'bigger', label: 'Bigger', icon: 'grow', hint: 'half a step' }));
   out.push(sized({ id: 'smaller', label: 'Smaller', icon: 'shrink', hint: 'half a step' }));

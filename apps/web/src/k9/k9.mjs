@@ -36,7 +36,7 @@ import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
 import { loadWset, saveWset, valuesOf, keptProblem, readSetting, withSettings, TEXT_MAX } from './settings.mjs';
 import {
-  VIEWS, VIEW_NAMES, loadViews, saveViews, viewOf, secView, minOf, setMinSize, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
+  VIEWS, VIEW_NAMES, loadViews, saveViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
   viewSize, pack,
 } from './views.mjs';
 
@@ -313,9 +313,6 @@ export async function mountK9(outer, opts = {}) {
       // are in main), and only a tile new to this section takes where it is now.
       const items = b.grid.getGridItems(), packed = items.some((el) => el.dataset.view && el.dataset.view !== 'norm');
       for (const el of items) {
-        // A Minimal tile resized (by hand, Shift and arrows, or Bigger and Smaller) keeps that as its own Minimal size.
-        const n = el.gridstackNode, m = el.dataset.view === 'min' && minSize(n.id);
-        if (m && (n.w !== m.w || n.h !== m.h)) setViews(setMinSize(views, cur.name, n.id, { w: n.w, h: n.h }));
         const { id } = el.gridstackNode, was = cur.items[id], { w, h } = el.dataset.view && el.dataset.view !== 'norm' ? normOf(id) : el.gridstackNode;
         const base = was ? ((was.s ?? MAIN) === b.id ? was : null) : (b.id === MAIN ? first[id] : null);
         const { x, y } = packed && base ? base : el.gridstackNode;
@@ -324,10 +321,18 @@ export async function mountK9(outer, opts = {}) {
     }
     persist(); marks();
   };
+  // The user resized a Minimal tile (its handle, Shift and arrows, Bigger or Smaller): its width becomes its own Minimal
+  // width, and it stays one row, so a taller drag is put back. Only these call it: a tile the board adds at its Normal
+  // size (shown again, moved to another section) keeps its Minimal width.
+  const minResized = (el) => {
+    const n = el.gridstackNode;
+    if (el.dataset.view !== 'min' || !n || !wide()) return;
+    setViews(setMinSize(views, current(st).name, n.id, { w: n.w }));
+    if (n.h !== 1) placeAll();
+  };
   const half = (n) => n / 2; // the board counts half units; people count whole ones (3.5 wide)
   // A tile's Normal size: as saved, else its default spot.
   const normOf = (key) => { const p = current(st).items[key] ?? first[key] ?? { w: 6, h: 4 }; return { w: p.w, h: p.h }; };
-  const minSize = (key) => viewSize('min', null, COLUMNS, undefined, minOf(views, current(st).name, key));
   const describe = (el) => {
     const n = el.gridstackNode, b = secsNow().length ? bandOf(el) : null;
     return `${titleOf(n.id)}: ${b ? `in ${b.name}, ` : ''}column ${half(n.x) + 1}, row ${half(n.y) + 1}, ${half(n.w)} wide, ${half(n.h)} tall`;
@@ -482,6 +487,7 @@ export async function mountK9(outer, opts = {}) {
   });
   const wire = (b) => {
     b.grid.on('change', () => { if (b.grid.getColumn() !== b.cols) sync(); else keep(); });
+    b.grid.on('resizestop', (_e, el) => minResized(el));
     // A tile dragged in from another section (gridstack moved its element here).
     b.grid.on('dropped', (_e, from, node) => {
       for (const x of grids()) x.guides.clear();
@@ -964,8 +970,9 @@ export async function mountK9(outer, opts = {}) {
       }
       case 'bigger': case 'smaller': {
         if (!wide() || el.dataset.view === 'exp') return;
-        band.grid.update(el, stepSize(n, it.id === 'bigger' ? 1 : -1, COLUMNS));
-        keep(); keyboard(el); focusTile(key);
+        const z = stepSize(n, it.id === 'bigger' ? 1 : -1, COLUMNS);
+        band.grid.update(el, el.dataset.view === 'min' ? { ...z, h: n.h } : z); // Minimal: one row, the width only
+        minResized(el); keep(); keyboard(el); focusTile(key);
         return say(`${title} is now ${half(n.w)} wide, ${half(n.h)} tall.`);
       }
       case 'refresh':
@@ -1215,6 +1222,7 @@ export async function mountK9(outer, opts = {}) {
         mode = null; modeSec = null;
         if (!gone) { drawBar(); return; }
         handDelete(storage, space, gone.key);
+        setViews(dropTile(views, gone.key));
         return remount(`Deleted the ${gone.title} widget.`);
       }
       case 'run-close': {
@@ -1352,9 +1360,11 @@ export async function mountK9(outer, opts = {}) {
     if (e.altKey) return sendTo(el, band, step[1]);
     if (e.shiftKey && el.dataset.view === 'exp') return say(`${titleOf(el.gridstackNode.id)} is in ${VIEW_NAMES.exp} view, as tall as its content. Switch it to Normal or Minimal to resize it.`);
     const n = el.gridstackNode;
+    if (e.shiftKey && !step[0] && el.dataset.view === 'min') return say(`${titleOf(n.id)} is in ${VIEW_NAMES.min} view, one line: Shift with left or right changes its width.`);
     band.grid.update(el, e.shiftKey
       ? { w: clamp(n.w + step[0], 1, COLUMNS - n.x), h: clamp(n.h + step[1], 1, 80) }
       : { x: clamp(n.x + step[0], 0, COLUMNS - n.w), y: Math.max(0, n.y + step[1]) });
+    if (e.shiftKey) minResized(el);
     keep(); keyboard(el); el.focus();
     say(describe(el));
   };

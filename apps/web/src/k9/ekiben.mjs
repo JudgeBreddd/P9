@@ -36,7 +36,7 @@ export const CHECKLIST = [
   'it follows the light and dark color scheme',
   'it reads only the data it names, and that data says nothing private',
   'it looks right at its size and one step smaller',
-  'Minimal (html data-view="min") is one line, about 40px tall unless the tile was made bigger, or the card leaves it to K9\'s title line',
+  'Minimal (html data-view="min") is one line about 40px tall, or the card leaves it to K9\'s title line',
   'Expanded (data-view="exp") shows everything and nothing scrolls inside it',
 ];
 

@@ -283,13 +283,18 @@ test('Minimal tile resizes in Edit layout and keeps its own size; the Normal siz
   for (let i = 1; i <= 10; i++) await page.mouse.move(b.x + b.width / 2 + 20 * i, b.y + b.height / 2);
   await page.mouse.up();
   assert.deepEqual(await size(page), { w: 12, h: 1, view: 'min' }, 'the drag made it 12 columns wide, still Minimal');
-  assert.deepEqual(await mins(page), { w: 12, h: 1 }, 'kept as its own Minimal size');
+  assert.deepEqual(await mins(page), { w: 12 }, 'kept as its own Minimal width');
   // Shift and an arrow key resize it too.
   await el.focus();
   await page.keyboard.press('Shift+ArrowRight');
-  assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13, h: 1 }]);
+  assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }]);
+  // A Minimal tile stays one line: Shift and down, and Bigger in the tile menu, change its width only.
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+F10'); // the tile menu, from the keyboard
+  await page.getByRole('menuitem', { name: /Bigger/ }).click();
+  assert.deepEqual([await size(page), await mins(page)], [{ w: 14, h: 1, view: 'min' }, { w: 14 }], 'one row tall after Shift+Down and Bigger');
   await page.getByRole('button', { name: 'Done' }).click();
-  assert.deepEqual(await size(page), { w: 13, h: 1, view: 'min' }, 'Done keeps it');
+  assert.deepEqual(await size(page), { w: 14, h: 1, view: 'min' }, 'Done keeps it');
   // The file's board holds only Normal sizes: it has nothing new to save (a save, if one went, keeps 12 by 6).
   await page.waitForTimeout(1500);
   const sent = await page.evaluate((key) => window.sent.map((x) => x.board.layouts[0].items[key]).map(({ w, h }) => [w, h]), KEY);
@@ -299,9 +304,26 @@ test('Minimal tile resizes in Edit layout and keeps its own size; the Normal siz
 
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await styled(page, kept);
-  assert.deepEqual(await size(page), { w: 13, h: 1, view: 'min' }, 'the Minimal size comes back after a reload');
+  assert.deepEqual(await size(page), { w: 14, h: 1, view: 'min' }, 'the Minimal width comes back after a reload');
   await page.getByRole('button', { name: 'Edit layout' }).click();
   await tile(page).hover();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-minimal-resized ' + (await page.locator('#o').screenshot({ type: 'png' })).toString('base64'));
+  await page.close();
+});
+
+// A Minimal tile put back at its Normal size by the board itself (shown again from Hidden widgets; Move to section and a
+// drag into another section add it the same way) is drawn one line again: only a resize by the user sets its width.
+test('Minimal tile shown again from Hidden widgets is one line at its default width, its width not taken from Normal', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'section:ops', page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview(layout(12))], store: { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: { [KEY]: 'min' }, secs: {} } }) }, answers: [{ status: 200, body: { action: 'board' } }] });
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  const size = () => page.evaluate((key) => { const n = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key)?.gridstackNode; return n && { w: n.w, h: n.h, view: n.el.dataset.view }; }, KEY);
+  await page.getByRole('button', { name: 'Edit layout' }).click();
+  await page.getByRole('button', { name: 'Hide Ops' }).click();
+  await page.locator('[data-k9="show"]').click();
+  assert.deepEqual(await size(), { w: 8, h: 1, view: 'min' });
+  assert.equal(await page.evaluate((key) => JSON.parse(window.mem['k9.views.v1.main']).Main.mins?.[key] ?? null, KEY), null, 'no Minimal width saved');
   await page.close();
 });

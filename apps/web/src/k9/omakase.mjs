@@ -58,7 +58,7 @@ export function omakasePrompt(ask, { spaceName = '' } = {}) {
     '     If it needs data, add a script that prints JSON; the card gets each answer as a p9data event (event.detail).',
     '     Follow the page\'s light or dark color scheme.',
     '     Mission Control shows each widget in one of three views, set on <html data-view> before your script runs:',
-    '     "min" = one line, about 40px tall by default (the key number or next thing, no title: Mission Control draws the title),',
+    '     "min" = one line about 40px tall (the key number or next thing, no title: Mission Control draws the title),',
     '     "norm" = the card at its size, "exp" = everything, nothing cut off (Mission Control grows the tile to fit).',
     '     Style them with :root[data-view="min"] and so on; a card with no Minimal line shows only its title there.',
     '   - widget.json, kept beside card.html so the widget can be shared or moved later (Mission Control shows the card',
