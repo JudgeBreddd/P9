@@ -105,6 +105,8 @@ import { SetupHost, firstStart } from "./setup-open"
 const MacroForm = React.lazy(() => import("./macro-form"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
+// Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
+const DevFocus = React.lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
 const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
@@ -559,6 +561,9 @@ export default function NextApp() {
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
+  const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
+  const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
@@ -1722,13 +1727,20 @@ export default function NextApp() {
     )
   }
 
+  const dev = snap.focus === "dev"
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      {dev && (
+        <React.Suspense fallback={null}>
+          <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} />
+        </React.Suspense>
+      )}
       <main
         ref={chatMainRef}
         data-slot="chat-main"
         onDragOver={(e) => { if (isLive && e.dataTransfer?.types?.includes("Files")) e.preventDefault() }}
         onDrop={onDropFiles}
+        hidden={dev && !devChat}
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
         {/* Breadcrumb row: clean title + Resume only when stopped */}
@@ -1867,10 +1879,10 @@ export default function NextApp() {
                 </div>
                 <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
               </div>
-            ) : snap.focus !== "chat" ? (
+            ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
                 <div className="text-[14px] font-medium text-foreground">
-                  {snap.focus === "dev" ? "Dev Focus" : "Mission / Bento"} migrates in a later phase
+                  Mission / Bento migrates in a later phase
                 </div>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
                   Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
@@ -2056,7 +2068,7 @@ export default function NextApp() {
         )}
         {/* Bottom dock: Goal bar + taller floating Composer on pure black void */}
         {/* A project's page has no message box: what is typed belongs to a chat, and the page names none. */}
-        {snap.focus === "chat" && !(projectPage && isLive && !page) && (
+        {(snap.focus === "chat" || (dev && devChat)) && !(projectPage && isLive && !page) && (
           <div
             data-slot="chat-dock"
             onPaste={onPasteFiles}

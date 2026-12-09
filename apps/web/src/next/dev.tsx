@@ -1,0 +1,244 @@
+// /next's Dev Focus (the old screen's Dev pane: placeDev, devFreeze, the files-only width and the docked terminal). The
+// editor is the desktop's own view (main.mjs p9:dev-view) laid over the pane's editor area; it draws above the page, so it
+// steps aside under a dialog, and a menu, popover, tooltip or toast reaching over it gets a still of the editor (p9:dev-still)
+// in its place while it is open. With the chat beside it and no editor tab open, the pane is only as wide as the editor's
+// icon strip and file list (files-only) and the chat takes the rest. The terminal docks under the editor, never floats: a
+// floating one would be drawn under the view. In a browser there is no view, and the pane says where Dev Focus opens.
+// Loaded on first open.
+import * as React from "react"
+import { MessageSquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+import { dragBar as drag } from "../helpers.mjs"
+import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
+import { over, reachedOver, shown, underDialog } from "./over-view"
+
+// What the editor page shows: open tabs, its file list's width (0 hidden) and the rest beside it (the icon strip).
+type Shows = { tabs: number; list: number; rest: number } | null
+type Ask = { visible: false } | { visible: true; x: number; y: number; width: number; height: number; only: boolean }
+const p9 = () => (window as any).p9
+// helpers.mjs is plain JS: its min and max take a number or a function, which its defaults do not say.
+const dragBar = drag as unknown as (el: HTMLElement, o: Record<string, unknown>) => void
+const LIST_MIN = 170, LIST_START = 300 // the editor's narrowest file list, and its first width
+
+// The preload's listeners have no off: each is added once, and hands on to the pane while it is open.
+let shows: Shows = null, onShows: (s: Shows) => void = () => {}, onFocusKey: (f: string) => void = () => {}, wired = false
+function wire() {
+  if (wired || !p9()) return
+  wired = true
+  p9().onDevFiles?.((s: Shows) => { shows = s; onShows(s) })
+  // Ctrl or Alt 1 to 4 pressed inside the editor: main hands the key to the page.
+  p9().onFocus?.((f: string) => onFocusKey(f))
+}
+
+export function DevFocus({ chat, setChat, setFocus }: { chat: boolean; setChat: (on: boolean) => void; setFocus: (f: string) => void }) {
+  const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
+  const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
+  const [files, setFiles] = React.useState<Shows>(shows)
+  const [stage, setStage] = React.useState(0)
+  const [term, setTerm] = React.useState(false)
+  const [still, setStill] = React.useState<{ src: string; r: DOMRect } | null>(null)
+  // The pane's width beside the chat: files-only's (null: what the editor shows) and the split's (null: half the stage).
+  const width = React.useRef<{ only: number | null; split: number | null; kept: number | null }>({ only: null, split: null, kept: null })
+  const [, redraw] = React.useReducer((n: number) => n + 1, 0)
+  const only = chat && !!files && files.tabs === 0 && files.rest + files.list > 0
+
+  // Hiding the file list in files-only leaves the icon strip; showing it again brings its width back. A tab opened: the next
+  // files-only starts from what the editor shows then. The editor's own edge moved while whole: the same.
+  const last = React.useRef<Shows>(shows)
+  const said = React.useCallback((s: Shows) => {
+    const had = last.current, w = width.current
+    if (JSON.stringify(had) === JSON.stringify(s)) return
+    last.current = s
+    if (s?.tabs) w.only = null
+    else if (w.only !== null && had && s) {
+      if (had.list && !s.list) { w.kept = w.only; w.only = s.rest }
+      else if (!had.list && s.list) w.only = w.kept ?? s.rest + Math.max(s.list, LIST_START)
+    }
+    if (s && had?.tabs && had.list && s.list && had.list !== s.list) w.only = null
+    setFiles(s)
+  }, [])
+  React.useEffect(() => {
+    wire()
+    onShows = said; onFocusKey = (f) => { if (["chat", "dev", "mission", "bento"].includes(f)) setFocus(f) }
+    return () => { onShows = () => {}; onFocusKey = () => {} }
+  }, [said, setFocus])
+
+  // The stage's width, for the widths beside the chat.
+  React.useLayoutEffect(() => {
+    const el = root.current?.parentElement
+    if (!el) return
+    const ro = new ResizeObserver(() => setStage(el.clientWidth))
+    ro.observe(el)
+    setStage(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+  const span = () => {
+    if (!chat || !stage) return null
+    if (only && files) {
+      const least = files.rest + (files.list ? LIST_MIN : 0), most = files.list ? Math.max(least, stage - SIDE_GAP - SIDE_MIN) : least
+      return { least, most, now: width.current.only ?? files.rest + files.list, key: "only" as const }
+    }
+    return { least: SIDE_MIN, most: Math.max(SIDE_MIN, stage - SIDE_MIN), now: width.current.split ?? stage / 2, key: "split" as const }
+  }
+  const s = span()
+  const wide = s ? Math.round(Math.max(s.least, Math.min(s.most, s.now))) : null
+  const spanRef = React.useRef(s)
+  spanRef.current = s
+  React.useEffect(() => {
+    const el = grip.current
+    if (!el) return
+    const stop = new AbortController()
+    dragBar(el, { axis: "x", get: () => root.current?.offsetWidth ?? 0, min: () => spanRef.current?.least ?? 0, max: () => spanRef.current?.most ?? 0,
+      set: (px: number) => { const k = spanRef.current?.key; if (k) { width.current[k] = px; redraw() } }, signal: stop.signal })
+    return () => stop.abort()
+  }, [chat])
+
+  // Files-only changing places the view again without taking it down first.
+  const onlyNow = React.useRef(only), kick = React.useRef(() => {})
+  onlyNow.current = only
+  React.useEffect(() => kick.current(), [only])
+  // Placing the view: on every resize, scroll and change to the page; a placement that moved nothing asks nothing.
+  React.useEffect(() => {
+    const el = area.current
+    if (!ask || !el) return
+    let sent = "", frame = 0, live = true, frozen = false, freezing = 0
+    const place = async () => {
+      let r = shown(el)
+      // The floating cards are part of this page, so the view keeps clear of their column.
+      const cards = document.querySelector('[data-slot="right-panel-column"]')?.getBoundingClientRect()
+      if (cards && cards.width && over(cards, r)) r = new DOMRect(r.x, r.y, Math.max(0, Math.min(r.right, cards.left - SIDE_GAP) - r.x), r.height)
+      const visible = r.width > 0 && r.height > 0 && !underDialog(el)
+      const reached = visible && reachedOver(el, r)
+      if (reached !== frozen) {
+        const mine = ++freezing
+        if (reached) {
+          const src = await p9().devStill?.().catch(() => null)
+          if (!live || mine !== freezing) return
+          if (src) setStill({ src, r })
+          frozen = true
+        } else {
+          frozen = false
+          // One frame's grace for the view to paint before the still goes.
+          void send({ visible: true, ...box(r), only: onlyNow.current }).then(() => requestAnimationFrame(() => { if (live && mine === freezing) setStill(null) }))
+          return
+        }
+      }
+      void send(visible && !frozen ? { visible: true, ...box(r), only: onlyNow.current } : { visible: false })
+      if (!visible) setStill(null)
+    }
+    const box = (r: DOMRect) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })
+    const send = async (a: Ask) => {
+      const key = JSON.stringify(a)
+      if (key === sent) return
+      sent = key
+      const answer = await ask(a).catch(() => undefined)
+      // What the editor page last said, for a pane opened after it spoke.
+      if (live && answer && "files" in answer) said(answer.files ?? null)
+    }
+    const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => void place()) }
+    kick.current = soon
+    const size = new ResizeObserver(soon), page = new MutationObserver(soon)
+    size.observe(el)
+    page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state"] })
+    window.addEventListener("resize", soon)
+    window.addEventListener("scroll", soon, true)
+    void place()
+    return () => {
+      live = false; cancelAnimationFrame(frame); size.disconnect(); page.disconnect()
+      window.removeEventListener("resize", soon); window.removeEventListener("scroll", soon, true)
+      void ask({ visible: false }).catch(() => {})
+    }
+  }, [ask, said])
+
+  return (
+    <div
+      ref={root}
+      data-slot="dev-focus"
+      data-files-only={only || undefined}
+      className={cn("relative flex h-full min-h-0 min-w-0 flex-col bg-background", wide === null ? "flex-1" : "flex-none")}
+      style={wide === null ? undefined : { width: wide }}
+    >
+      <div className="flex h-9 shrink-0 items-center gap-1 px-3">
+        <span data-slot="dev-tab" className="text-sm font-medium text-foreground">{only ? "Files" : "Editor"}</span>
+        <span className="flex-1" />
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Chat beside the editor" aria-pressed={chat} title="Chat beside the editor"
+          onClick={() => setChat(!chat)} className={cn("text-muted-foreground hover:text-foreground", chat && "text-foreground")}>
+          <MessageSquareIcon className="size-4" />
+        </Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Terminal" aria-pressed={term} title="Terminal (it keeps running when hidden)"
+          disabled={!p9()?.terminalOpen} onClick={() => setTerm(!term)} className={cn("text-muted-foreground hover:text-foreground", term && "text-foreground")}>
+          <SquareTerminalIcon className="size-4" />
+        </Button>
+      </div>
+      <div ref={area} data-slot="dev-area" className="flex min-h-0 flex-1 items-center justify-center">
+        {!ask && <p className="max-w-60 px-3 text-center text-xs text-muted-foreground">Dev Focus opens in the P9 desktop app.</p>}
+      </div>
+      {still && (
+        <img data-slot="dev-still" alt="" src={still.src} className="pointer-events-none fixed z-0"
+          style={{ left: still.r.x, top: still.r.y, width: still.r.width, height: still.r.height }} />
+      )}
+      {term && <TerminalDrawer onHide={() => setTerm(false)} />}
+      {wide !== null && (
+        <div ref={grip} data-slot="dev-grip" role="separator" aria-orientation="vertical" aria-label="Resize the editor (arrow keys)" tabIndex={0}
+          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize" />
+      )}
+    </div>
+  )
+}
+
+// The docked terminal: one of P9's own tmux sessions (the newest running one, or a new one), as the old screen's dock.
+function TerminalDrawer({ onHide }: { onHide: () => void }) {
+  const screen = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
+  const [state, setState] = React.useState({ text: "Loading", on: false })
+  const [note, setNote] = React.useState("")
+  const [height, setHeight] = React.useState(240)
+  const term = React.useRef<{ start: () => void; fit: () => void } | null>(null)
+  React.useEffect(() => {
+    let live = true, t: any = null, opening: Promise<void> | null = null
+    const ro = new ResizeObserver(() => t?.fit())
+    void import("../terminal.mjs").then(({ createTerminal, desktopSocket, pickShell, TMUX_MISSING_HERE, unavailableText }) => {
+      if (!live || !screen.current) return
+      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: desktopSocket(p9()), state: (text: string, on: boolean) => setState({ text, on }),
+        open: (url: string) => p9().openLink(url).catch(() => {}) })
+      ro.observe(screen.current)
+      const start = () => opening ??= (async () => {
+        setNote("")
+        const shell = await pickShell(p9().terminal)
+        if (!live) return
+        if (shell.tmux) { t.show("tmux not found"); setNote(TMUX_MISSING_HERE) }
+        else if ("unavailable" in shell) { t.show(unavailableText()); setNote(unavailableText(shell.unavailable)) }
+        else if (shell.say) t.show(shell.say)
+        else { t.attach(shell.id); t.focus() }
+      })().finally(() => { opening = null })
+      term.current = { start, fit: () => t.fit() }
+      start()
+    }, () => { if (live) setState({ text: "Terminal did not load. Open it again to retry", on: false }) })
+    return () => { live = false; ro.disconnect(); t?.close() }
+  }, [])
+  React.useEffect(() => {
+    const el = grip.current
+    if (!el) return
+    const stop = new AbortController()
+    dragBar(el, { axis: "y", dir: -1, get: () => el.parentElement?.offsetHeight ?? 0, set: (px: number) => setHeight(px), min: 120, max: () => window.innerHeight * 0.7, signal: stop.signal })
+    return () => stop.abort()
+  }, [])
+  return (
+    <section data-slot="dev-terminal" aria-label="Terminal" className="relative flex shrink-0 flex-col border-t border-border bg-panel" style={{ height }}>
+      <div ref={grip} role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)" tabIndex={0}
+        className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />
+      <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-xs">
+        <span className="font-medium text-foreground">Shell</span>
+        <span data-slot="dev-terminal-state" className={cn("truncate", state.on ? "text-muted-foreground" : "text-warning")}>{state.text}</span>
+        <span className="flex-1" />
+        {!state.on && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
+          <XIcon className="size-3.5" />
+        </Button>
+      </div>
+      {note && <p data-slot="dev-terminal-note" className="px-3 py-2 text-xs text-muted-foreground">{note}</p>}
+      <div ref={screen} data-slot="dev-terminal-screen" hidden={!!note} className="min-h-0 flex-1 px-2 pb-2" />
+    </section>
+  )
+}

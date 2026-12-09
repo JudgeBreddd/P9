@@ -816,25 +816,9 @@ window.p9?.onFocus?.(f => { if (Object.hasOwn(focusNames, f)) setFocus(f); });
 document.querySelectorAll('[data-focus-btn]').forEach(b => b.onclick = () => setFocus(b.dataset.focusBtn));
 $('#term').innerHTML = M.terminal.map(l => `<span class="${l.startsWith('user@') ? 'cmd' : l.startsWith('✔') ? 'ok' : ''}">${esc(l)}</span>`).join('\n') + '<span class="caret"></span>';
 // Live, the dock is a real shell: one of P9's own tmux sessions, the same ones the phone's
-// Terminal tab lists. terminal.mjs is the phone's code; main holds the socket and relays its frames to this stand-in.
-let relay = null;
-function relaySocket(id) {
-  const socket = relay = { readyState: 0, binaryType: 'arraybuffer', serial: null, onopen: null, onmessage: null, onclose: null,
-    send: frame => { if (socket.readyState === 1) window.p9.terminalSend(socket.serial, frame); },
-    close: () => { if (socket.readyState === 3) return; socket.readyState = 3; if (socket.serial) window.p9.terminalClose(socket.serial); } };
-  const fail = () => { if (socket.readyState === 3) return; socket.readyState = 3; socket.onclose?.({ code: 1011 }); };
-  window.p9.terminalOpen(id).then(serial => { if (!serial) return fail(); socket.serial = serial; if (socket.readyState === 3) window.p9.terminalClose(serial); }, fail);
-  return socket;
-}
-window.p9?.onTerminal?.((serial, m) => {
-  const socket = relay; if (!socket || socket.serial !== serial || socket.readyState === 3) return;
-  if (m.open) { socket.readyState = 1; socket.onopen?.(); }
-  else if (typeof m.text === 'string') socket.onmessage?.({ data: m.text });
-  else if (m.bytes) socket.onmessage?.({ data: m.bytes });
-  else if ('close' in m) { socket.readyState = 3; socket.onclose?.({ code: m.close }); }
-});
+// Terminal tab lists. terminal.mjs is the phone's code; main holds the socket and relays its frames (desktopSocket).
 // Loaded in the window only: the page is prerendered in Node, where xterm has no named exports.
-let dockTerm = null, tmuxMissing = '', unavailableText = null, noteShown = false;
+let dockTerm = null, tmuxMissing = '', unavailableText = null, pickShell = null, noteShown = false;
 // The install lines are too long for the toolbar's one-line state, so the dock body carries them; Refresh clears them.
 const noTmux = () => { dockTerm.show('tmux not found'); $('#termView').textContent = tmuxMissing; noteShown = true; };
 // No backend on this computer (issue #11): the badge says so instead of 'closed', which read as a daemon that was down.
@@ -854,18 +838,11 @@ const openDock = target => {
 const openNow = async target => {
   if (noteShown) { $('#termView').textContent = ''; noteShown = false; }
   if (target) return attachDock(target);
-  const list = await window.p9.terminal('list').catch(none);
-  if (list?.body?.error === 'tmux-not-found') return noTmux();
-  if (list?.body?.error === 'terminal-unavailable') return noTerminal(list.body.reason);
-  if (list?.status !== 200) return dockTerm.show('Terminals are unavailable');
-  let id = list.body.terminals.filter(x => x.state === 'running').at(-1)?.id;
-  if (!id) {
-    const made = await window.p9.terminal('create').catch(none);
-    if (made?.body?.error === 'terminal-unavailable') return noTerminal(made.body.reason);
-    if (made?.status !== 201) return made?.body?.error === 'tmux-not-found' ? noTmux() : dockTerm.show('Not started: ' + (made?.body?.error ?? 'daemon unavailable'));
-    id = made.body.terminal;
-  }
-  attachDock(id);
+  const shell = await pickShell(window.p9.terminal);
+  if (shell.tmux) return noTmux();
+  if ('unavailable' in shell) return noTerminal(shell.unavailable);
+  if (shell.say) return dockTerm.show(shell.say);
+  attachDock(shell.id);
 };
 // O118: the terminal chunk (xterm, about a third of the shell's JS) is not on the startup path: it loads once the window has
 // loaded and is idle, or at once when the terminal is opened before that (showTerm). At most once, unless it failed: then the
@@ -874,10 +851,10 @@ let dockLoad = null;
 function loadDock() {
   if (!window.p9?.terminalOpen || dockLoad) return dockLoad; // the load on its way, for showTerm to wait on
   $('#dState').textContent = ''; // a retry does not keep saying the last try failed
-  return dockLoad = import('./terminal.mjs').then(({ createTerminal, TMUX_MISSING_HERE, unavailableText: text }) => {
+  return dockLoad = import('./terminal.mjs').then(({ createTerminal, TMUX_MISSING_HERE, unavailableText: text, pickShell: pick, desktopSocket }) => {
   if (lifetime.signal.aborted) return;
-  tmuxMissing = TMUX_MISSING_HERE; unavailableText = text;
-  dockTerm = createTerminal({ screen: $('#termView'), connect: relaySocket, open: url => window.p9.openLink(url).catch(() => toast({ kind: 'link', txt: 'Link not opened', level: 'warn' }, true)), state: (text, on) => {
+  tmuxMissing = TMUX_MISSING_HERE; unavailableText = text; pickShell = pick;
+  dockTerm = createTerminal({ screen: $('#termView'), connect: desktopSocket(window.p9), open: url => window.p9.openLink(url).catch(() => toast({ kind: 'link', txt: 'Link not opened', level: 'warn' }, true)), state: (text, on) => {
     $('#dState').textContent = text; $('#dBadge').textContent = on ? 'running' : 'closed'; $('#dBadge').dataset.variant = on ? 'ok' : 'warn'; $('#dRefresh').hidden = on; } });
   $('#term').hidden = true; $('#termView').hidden = false;
   dockTerm.show('No terminal open');

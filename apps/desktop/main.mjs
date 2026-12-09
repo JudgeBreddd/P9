@@ -807,8 +807,8 @@ export async function createDesktop({ state, open } = {}) {
     greeting: body => !Object.keys(body).length ? ['GET', '/terminal-greeting'] : Object.keys(body).join() === 'show' && typeof body.show === 'boolean' && ['POST', '/terminal-greeting', { show: body.show }] };
   ipcMain.handle('p9:terminal', async (event, ...args) => {
     const [action, payload = {}] = args;
-    // /next's Settings asks only for the welcome message setting; terminals themselves are the old screen's.
-    if (!(fromApp(event) || (action === 'greeting' && fromPage(event))) || args.length > 2 || !Object.hasOwn(terminalRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+    // The loaded page: the old screen's dock and Settings, or /next's (Dev Focus's terminal drawer and Settings).
+    if (!fromPage(event) || args.length > 2 || !Object.hasOwn(terminalRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = terminalRoutes[action](payload);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
@@ -1023,8 +1023,9 @@ export async function createDesktop({ state, open } = {}) {
     return { remotes };
   });
   sendIpc(outer);
+  // The dock's socket: the loaded page's (the old screen's dock, or /next's Dev Focus drawer).
   ipcMain.handle('p9:terminal-open', async (event, ...args) => {
-    if (!fromApp(event) || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
     endDock();
     const serial = dockSerial;
     const credentials = state && await readFile(path.join(state, 'desktop.json'), 'utf8').then(JSON.parse).catch(() => null);
@@ -1043,10 +1044,10 @@ export async function createDesktop({ state, open } = {}) {
   // A key frame is a lease and at most 32 KiB (the page's paste pieces); the one text frame is a resize.
   ipcMain.on('p9:terminal-send', (event, ...args) => {
     const [serial, frame] = args;
-    if (!fromApp(event) || args.length !== 2 || serial !== dockSerial || dockSocket?.readyState !== WebSocket.OPEN) return;
+    if (!fromPage(event) || args.length !== 2 || serial !== dockSerial || dockSocket?.readyState !== WebSocket.OPEN) return;
     if (typeof frame === 'string' ? frame.length <= 64 : frame instanceof Uint8Array && frame.length > 8 && frame.length <= 8 + 32768) dockSocket.send(frame);
   });
-  ipcMain.on('p9:terminal-close', (event, ...args) => { if (fromApp(event) && args.length === 1 && args[0] === dockSerial) endDock(); });
+  ipcMain.on('p9:terminal-close', (event, ...args) => { if (fromPage(event) && args.length === 1 && args[0] === dockSerial) endDock(); });
   // A reload (hot reload included) leaves no tmux client behind; the new page opens its own.
   window.webContents.on('did-start-loading', endDock);
   // Dev Focus: the editor page in its own view, session and origin, laid over the shell's Dev pane. Started on first open.
@@ -1299,10 +1300,10 @@ export async function createDesktop({ state, open } = {}) {
     const { folder, workspace } = where.body, join = serverHost ? path.posix : path;
     return openFolder(folderSide, [], join.isAbsolute(folder) ? folder : join.join(workspace, folder));
   });
+  // The loaded page places the view: the old screen's Dev pane, or /next's Dev Focus.
   ipcMain.handle('p9:dev-view', async (event, ...args) => {
     const [b] = args, whole = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length !== 1 || !b || typeof b.visible !== 'boolean' || (b.visible && !['x', 'y', 'width', 'height'].every(key => whole(b[key])))
+    if (!fromPage(event) || args.length !== 1 || !b || typeof b.visible !== 'boolean' || (b.visible && !['x', 'y', 'width', 'height'].every(key => whole(b[key])))
         || (b.only !== undefined && typeof b.only !== 'boolean')) throw new Error('ipc-sender-refused');
     if (!b.visible) { devView?.setVisible(false); return { ok: true }; }
     const shown = devView?.getVisible();
@@ -1327,9 +1328,9 @@ export async function createDesktop({ state, open } = {}) {
   });
   // The view draws above the page, so a top-bar menu opened over it
   // would be under it. The shell asks for a still of the editor, shows it in the view's place, then hides the view while the menu
-  // is open. Only the shell may ask; the still goes only to it.
+  // is open. Only the loaded page may ask (the old screen or /next); the still goes only to it.
   ipcMain.handle('p9:dev-still', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL || args.length) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     if (!devView?.getVisible()) return null;
     const image = await devView.webContents.capturePage().catch(() => null);
     if (!image || image.isEmpty()) return null;
