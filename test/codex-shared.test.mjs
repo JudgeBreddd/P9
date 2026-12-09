@@ -90,3 +90,35 @@ test('Codex shares one process: two chats run in it with their own sessions and 
   for (let i = 0; i < 50 && alive(next); i += 1) await pause(100);
   assert.equal(alive(next), false, 'the shared process outlived its last chat');
 });
+
+test('Codex shared process: a close answered late keeps it; one never answered gets it replaced for the next start', { timeout: 180000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-v2-agent.mjs'), '--acp-share', 'codex'] }));
+  const replies = async (id, head) => (await events(instance, id)).filter((e) => e.type === 'update' && String(e.data?.content?.text).startsWith(head)).map((e) => e.data.content.text.slice(head.length));
+  const said = async (id, text, head) => {
+    const before = (await replies(id, head)).length;
+    assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text })).status < 300, true, text + ': refused');
+    for (let i = 0; i < 300; i += 1) { const all = await replies(id, head); if (all.length > before) return all.at(-1); await pause(100); }
+    assert.fail(text + ': no reply');
+  };
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  const flag = path.join(instance.workspace, 'close-delay');
+  const a = await make(), b = await make();
+  const pid = Number(await said(a, 'pid', 'pid:'));
+  assert.equal(Number(await said(b, 'pid', 'pid:')), pid);
+
+  // A healthy but slow close (1.5 s): past the 10 s mark the process is still the shared one, and the other chat answers.
+  await writeFile(flag, '1500');
+  assert.equal((await call(instance, `/chat/${a}/stop`, 'POST', {})).status, 200);
+  await pause(11000);
+  assert.equal(await said(b, 'slow echo', 'said:'), 'slow echo', 'a slow close stopped the other chat');
+  assert.equal(Number(await said(a, 'pid', 'pid:')), pid, 'a slow close replaced the shared process');
+
+  // A close never answered: after 10 s the next start gets a new process; the chat still in the old one keeps it.
+  await writeFile(flag, 'never');
+  assert.equal((await call(instance, `/chat/${a}/stop`, 'POST', {})).status, 200);
+  await pause(11000);
+  await unlink(flag);
+  const c = await make();
+  assert.notEqual(Number(await said(c, 'pid', 'pid:')), pid, 'a process that never answered a close was not replaced');
+  assert.equal(Number(await said(b, 'pid', 'pid:')), pid, 'the chat still in the old process was moved');
+});
