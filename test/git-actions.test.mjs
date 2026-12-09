@@ -1227,7 +1227,7 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // refused try keeps its fields beside feat's: back on feat, feat's come back.
   // A wait that runs out names the branch the card still showed and whether the menu was open, so a rare miss says why.
   const onBranch = async (b) => { await git.locator('[data-git-menu]').click(); await page.waitForFunction((b) => document.querySelector('.pc-gitrow b')?.textContent === b, b, { timeout: 15000 })
-    .catch(async e => { throw new Error(`card never showed ${b}: ${JSON.stringify(await page.evaluate(() => ({ shown: document.querySelector('.pc-gitrow b')?.textContent ?? null, menu: !!document.querySelector('.lp-menu.git-menu'), busy: document.querySelector('[data-git-go]')?.textContent ?? null })))}`, { cause: e }); }); };
+    .catch(async e => { throw new Error(`card never showed ${b} (${e.message.split('\n')[0]}): ${JSON.stringify(await page.evaluate(() => ({ shown: document.querySelector('.pc-gitrow b')?.textContent ?? null, menu: !!document.querySelector('.lp-menu.git-menu'), busy: document.querySelector('[data-git-go]')?.textContent ?? null })).catch(() => null))}`, { cause: e }); }); };
   g('switch', '-q', '-c', 'feat2'); await onBranch('feat2');
   await page.waitForFunction(() => document.querySelector('.git-menu [data-git-item="open-pr"]')?.disabled === false, null, { timeout: 15000 });
   await openItem.click();
