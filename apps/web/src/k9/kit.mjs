@@ -23,13 +23,14 @@ const PARTS = ':where(.is-good){--p9-tone:var(--p9-good)}:where(.is-warn){--p9-t
   + ':where(.p9-badge){display:inline-block;padding:.1em .55em;border-radius:999px;font-size:.8em;'
   + 'color:var(--p9-tone,var(--p9-muted));border:1px solid color-mix(in oklab,var(--p9-tone,var(--p9-muted)) 45%,transparent)}';
 
-// -> the <style> tag for a frame. read(name): the page's value of a theme variable ('' when it has none).
-export function kitStyle(read = (v) => getComputedStyle(document.documentElement).getPropertyValue(v)) {
+// -> the kit's CSS for a frame: the page's light or dark scheme (over a card's own, so system colours match P9) and its
+// theme colours. read(name): the page's value of a theme variable ('' when it has none).
+export function kitCss(dark, read = (v) => getComputedStyle(document.documentElement).getPropertyValue(v)) {
   const vars = TOKENS.map(([name, from, none]) => {
     const v = String(read(from) ?? '').trim();
     return `--p9-${name}:${v && !/[<>{};]/.test(v) ? v : none}`; // a value that could end the rule is not copied
   });
-  return `<style>:where(:root){${vars.join(';')}}${PARTS}</style>`;
+  return `:where(:root){color-scheme:${dark ? 'dark' : 'light'} !important;${vars.join(';')}}${PARTS}`;
 }
 
 // The one-page guide an agent gets with the user's ask (omakase.mjs); community/widgets/README.md says the same.

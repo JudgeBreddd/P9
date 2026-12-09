@@ -26,6 +26,8 @@
   document.addEventListener('selectionchange', () => tell({ kind: 'selection', text: String(getSelection()).slice(0, 4000) }));
   addEventListener('message', event => {
     const m = event.data;
+    // A theme switch: P9 sends its style kit again and the card's kit tag takes it (CSS text only, never markup).
+    if (event.source === parent && done && m?.p9 === 'theme' && typeof m.css === 'string') { const kit = document.querySelector('style[data-p9-kit]'); if (kit) kit.textContent = m.css; return; }
     if (event.source === parent && done && m?.p9 === 'data') { window.p9data = m.json; dispatchEvent(new CustomEvent('p9data', { detail: m.json })); size(); return; }
     if (event.source !== parent || done || !m || m.p9 !== 'render' || typeof m.html !== 'string' || !Array.isArray(m.scripts) || !m.scripts.every(s => typeof s === 'string')) return;
     done = true; // one artifact per frame: a later message is ignored
