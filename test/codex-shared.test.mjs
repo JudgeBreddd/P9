@@ -116,9 +116,15 @@ test('Codex shared process: a close answered late keeps it; one never answered g
   // A close never answered: after 10 s the next start gets a new process; the chat still in the old one keeps it.
   await writeFile(flag, 'never');
   assert.equal((await call(instance, `/chat/${a}/stop`, 'POST', {})).status, 200);
-  await pause(11000);
+  await pause(13000);
   await unlink(flag);
   const c = await make();
   assert.notEqual(Number(await said(c, 'pid', 'pid:')), pid, 'a process that never answered a close was not replaced');
   assert.equal(Number(await said(b, 'pid', 'pid:')), pid, 'the chat still in the old process was moved');
+
+  // The replaced process still ends with its last chat.
+  const alive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
+  assert.equal((await call(instance, `/chat/${b}/stop`, 'POST', {})).status, 200);
+  for (let i = 0; i < 50 && alive(pid); i += 1) await pause(100);
+  assert.equal(alive(pid), false, 'the replaced process outlived its last chat');
 });
