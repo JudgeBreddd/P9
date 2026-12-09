@@ -92,17 +92,26 @@ export async function mountK9(outer, opts = {}) {
   const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
+  // The host ends the board (k9:stop on outer) while this first load or Try again still waits on P9: it stops at its next
+  // step and draws nothing. A remount (given) never waits, so it always takes and sends a layout held for it.
+  let wasStopped = false;
+  const end = () => { wasStopped = true; };
+  outer.addEventListener('k9:stop', end, { once: true });
   if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Mission Control…</p>';
   const readOverview = () => Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
   let r = given ? { status: 200, body: given } : await readOverview();
   // A save from the mount before this one still on its way to this same file: its answer is part of what this one draws.
-  if (!given && pendingKey && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === pendingKey) { await lastSave; r = await readOverview(); }
+  if (!wasStopped && !given && pendingKey && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === pendingKey) { await lastSave; r = await readOverview(); }
   const fail = (why) => {
     outer.innerHTML = `<div class="k9-error" role="alert"><p>Mission Control could not load (${esc(why)}). Check that P9 is running, then try again.</p>`
       + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
     outer.querySelector('[data-k9="retry"]').onclick = () => mountK9(outer, { ...opts, overview: null });
     return null;
   };
+  // P9's agent list, once per page; a remount does not wait for a read that failed before (Omakase gets it next draw).
+  if (!wasStopped && !AGENTS.length && typeof bridge.chat === 'function') { const agents = loadAgents(bridge); if (!given) await agents; }
+  outer.removeEventListener('k9:stop', end); // from here the board's own teardown hears k9:stop
+  if (wasStopped) return null;
   if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return fail(Number(r?.status) || 'no answer from P9');
   const data = r.body, space = data.spaceName, seen = keyOf(data);
   const folders = loadFolders([...(Array.isArray(widgets) ? widgets : []), ...handList(storage, space)]);
@@ -148,7 +157,6 @@ export async function mountK9(outer, opts = {}) {
   let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy() && !legacyDone(); // a save of it brings the browser's layouts into the file
   let st = kept?.st ?? fromFile ?? loadLayouts(fileBoard && legacyDone() ? noStore : storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
-  if (!AGENTS.length && typeof bridge.chat === 'function') await loadAgents(bridge); // P9's agent list, once per page
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
   // Tile views (views.mjs): per layout, kept beside the layouts. A view never changes the saved (Normal) size.
   let views = loadViews(storage, space);
