@@ -10,6 +10,7 @@ import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
@@ -388,7 +389,8 @@ test('live store: a full page of live events catches up from the current state, 
   globalThis.document = doc;
   const history = [...HISTORY], list = LIST.map(c => ({ ...c })), b = bridge({ history, list, act: a => a === 'macroRuns' && { status: 200, body: { runs: [] } } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
-  t.after(() => { store.stop(); b.push(); if (!had) delete globalThis.document; });
+  // The agents' model lists are shared by every store (module state): this test's late config would hide the next test's.
+  t.after(() => { store.stop(); b.push(); if (!had) delete globalThis.document; for (const o of [lastModels, lastPickers, listsAt]) for (const k in o) delete o[k]; });
   await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
   const heads = () => b.calls.filter(([a, body]) => a === 'events' && body.only?.length === 0).length, polls = () => b.calls.filter(([a, body]) => a === 'events' && !body.only).length;
   assert.equal(heads(), 1);
@@ -423,6 +425,25 @@ test('live store: a full page of live events catches up from the current state, 
   doc.dispatchEvent(new Event('visibilitychange'));
   await waitFor(() => polls() > n, 'a new poll on the page shown');
   assert.equal(b.calls.filter(([a, body]) => a === 'events' && !body.only).at(-1)[1].after, 509);
+});
+
+// MIGRATION-PLAN phone-boot: the screen draws a loader until the first list is in, not an empty list; offline is the daemon
+// not reached, set while it fails and cleared when it answers, before the first list and after it.
+test('live store: ready waits for the first list, offline follows the daemon before and after it', async (t) => {
+  const b = bridge(); b.fail.add('list');
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.live.offline);
+  assert.equal(s.live.ready, false, 'no list yet: still loading');
+  assert.match(s.live.error, /daemon-unavailable/);
+  b.fail.delete('list');
+  s = await until(store, s => s.live.ready);
+  assert.equal(s.live.offline, false, 'the list came: online');
+  b.fail.add('poll'); b.push();
+  s = await until(store, s => s.live.offline);
+  assert.equal(s.live.ready, true, 'a failed poll after the list keeps what is drawn');
+  b.fail.delete('poll'); b.push(chunk(9, A, ' back'));
+  await until(store, s => !s.live.offline);
 });
 
 // MIGRATION-PLAN Part 2 PR 2b (review #698 r1 #7): a chat moved in from another P9 comes as its whole old history, its
