@@ -1,4 +1,4 @@
-// #879: Bento Waiting reads a card's choices from its text (choicesOf) and sends the word or the number (choiceAnswer).
+// Bento Waiting reads a card's choices from its text (choicesOf) and sends the word or the number (choiceAnswer).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { choicesOf, choiceAnswer } from '../apps/web/src/k9/waiting-items.mjs';
