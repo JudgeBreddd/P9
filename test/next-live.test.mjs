@@ -5520,6 +5520,8 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   assert.deepEqual(errors, []);
 });
 
+// A reply long enough to scroll the thread.
+const LONG = HISTORY.map(e => e.cursor === 7 ? ev(7, A, 'update', { ...e.data, content: { type: 'text', text: 'Live commit is 4b33af2a.' + '\n\nThe deploy log says so.'.repeat(60) } }) : e);
 test('/next: Dev Focus lays the editor view over its area, steps aside under a dialog, stills it under a menu, goes files-only beside the chat, docks a terminal', { timeout: 90000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -5539,6 +5541,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
       devStill: async () => { window.stills = (window.stills || 0) + 1; return still; },
       onDevFiles: (cb) => { window.sayFiles = (f) => { window.files = f; cb(f); }; },
       onFocus: (cb) => { window.focusKey = cb; },
+      onToChat: (cb) => { window.toChat = cb; },
       openLink: async () => true,
       terminal: async (action) => { window.term.push(action); return action === 'list' ? { status: 200, body: { terminals: [{ id: 'old', state: 'exited' }] } } : { status: 201, body: { terminal: 'tm1' } }; },
       terminalOpen: async (id) => { window.term.push('open ' + id); setTimeout(() => { window.relay('s1', { open: true }); window.relay('s1', { text: '{"lease":"0123456789abcdef"}' }); }, 50); return 's1'; },
@@ -5553,10 +5556,11 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
         if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
         if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
         if (action === 'gitStatus') return { status: 200, body: { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main', ahead: 0, behind: 1, stamp: 's1', files: [] } };
+        if (action === 'archiveChat') return { status: 200, body: {} };
         if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
         return new Promise(() => {});
       } };
-  }, { LIST, HISTORY });
+  }, { LIST, HISTORY: LONG });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).waitFor({ timeout: 15000 });
   const pane = page.locator('[data-slot="dev-focus"]'), area = page.locator('[data-slot="dev-area"]');
@@ -5643,6 +5647,47 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.waitForTimeout(600);
   assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => a.visible), closed), 'the late still does not take the editor down');
   assert.equal(await page.locator('[data-slot="dev-still"]').count(), 0);
+  // A chat's row note (Archived, with its Undo) reaching over the editor takes the still, as a notice does. The cards are
+  // closed here, so the editor reaches the stage's right edge, where the note is.
+  await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await column.waitFor({ state: 'detached' });
+  const oldRow = page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' });
+  await oldRow.hover();
+  await page.getByRole('button', { name: 'More for Old chat' }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  const note = page.locator('[data-slot="row-note"]');
+  await note.waitFor();
+  await menu.waitFor({ state: 'detached' });
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.ok(await page.evaluate(() => { const a = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), p = document.querySelector('[data-slot="row-note"]').getBoundingClientRect(); return p.right > a.left && p.left < a.right && p.bottom > a.top && p.top < a.bottom; }), 'the note reaches over the editor');
+  await page.locator('[data-slot="dev-still"]').waitFor({ timeout: 3000 });
+  assert.equal((await last()).visible, false, 'the editor steps aside for the note');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-row-note ' + (await page.screenshot()).toString('base64'));
+  await note.getByRole('button', { name: 'Undo' }).click();
+  await note.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true && !document.querySelector('[data-slot="dev-still"]'));
+  // With the chat off, whatever goes to the chat column turns Chat beside on, so it is seen: the editor's Send to chat
+  // (a file chip in the box; the thread at its newest line, as it was left in Chat), a footer page, a chat picked.
+  const chatMain = page.locator('[data-slot="chat-main"]'), chatOff = async () => { await pane.getByRole('button', { name: 'Chat beside the editor' }).click(); await chatMain.waitFor({ state: 'hidden' }); };
+  await page.evaluate(() => window.toChat({ path: '/w/src/a.ts', lines: '2-3', text: 'const a = 1\nconst b = 2' }));
+  await chatMain.waitFor();
+  const chip = page.locator('[data-slot="quote-chip"]');
+  await chip.waitFor();
+  assert.match(await chip.innerText(), /a\.ts:2-3/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-to-chat ' + (await page.screenshot()).toString('base64'));
+  assert.ok(await page.evaluate(() => { const s = document.querySelector('[data-slot="thread-scroll"]'); return s.scrollHeight > s.clientHeight + 200; }), 'the thread is long enough to scroll');
+  await page.waitForFunction(() => { const s = document.querySelector('[data-slot="thread-scroll"]'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4; }, null, { timeout: 3000 });
+  await chip.getByRole('button', { name: 'Remove quote' }).click();
+  await chatOff();
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.locator('[data-page="usage"]').waitFor({ timeout: 3000 });
+  assert.ok(await chatMain.isVisible(), 'Usage beside the editor');
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  await chatOff();
+  await oldRow.click();
+  await chatMain.waitFor({ timeout: 3000 });
+  await thread.click();
+  await chatOff();
   // Chat beside, no tab open: files-only, as wide as the icon strip and the file list; the chat takes the rest.
   await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
   await page.locator('[data-slot="chat-main"]').waitFor();

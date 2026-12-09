@@ -82,7 +82,9 @@ export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; se
       const least = files.rest + (files.list ? LIST_MIN : 0), most = files.list ? Math.max(least, stage - SIDE_GAP - SIDE_MIN) : least
       return { least, most, now: width.current.only ?? files.rest + files.list, key: "only" as const }
     }
-    return { least: SIDE_MIN, most: Math.max(SIDE_MIN, stage - SIDE_MIN), now: width.current.split ?? stage / 2, key: "split" as const }
+    // A stage too narrow for both sides' least splits in half, so the chat is never squeezed under the editor's least.
+    const least = Math.min(SIDE_MIN, stage / 2)
+    return { least, most: Math.max(stage - least, least), now: width.current.split ?? stage / 2, key: "split" as const }
   }
   const s = span()
   const wide = s ? Math.round(Math.max(s.least, Math.min(s.most, s.now))) : null

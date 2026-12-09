@@ -3,8 +3,8 @@
 export const MODAL = '[data-slot="dialog-content"], [role="dialog"], [role="alertdialog"]'
 // A menu is matched by its role too: one that names its own slot (a chat row's menu) is still a menu. A popover and a
 // notice carry the dialog role too, but they are not modal: a popup placed beside its trigger has a side (data-side), and
-// a notice is a toast.
-export const REACHING = ["context-menu-content", "context-menu-sub-content", "dropdown-menu-content", "dropdown-menu-sub-content", "popover-content", "tooltip-content", "toast-content", "toast"]
+// a notice is a toast (or a chat row's note: Archived, with its Undo).
+export const REACHING = ["context-menu-content", "context-menu-sub-content", "dropdown-menu-content", "dropdown-menu-sub-content", "popover-content", "tooltip-content", "toast-content", "toast", "row-note"]
   .map((s) => `[data-slot="${s}"]`).join(", ") + ", [data-sonner-toast], [role=menu], [role=dialog][data-side]"
 // The part of the area on screen: cut to the window and to each ancestor that clips (a stack that scrolls), so the view
 // never draws over what lies past them.

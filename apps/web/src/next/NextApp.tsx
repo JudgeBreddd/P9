@@ -93,6 +93,9 @@ import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
 
 // Remote mode's connecting layer and asks: loaded the first time getStatus says mode: 'server'.
+// Send to chat from the editor: main's listener is added once for the page's life, and always calls the newest handler.
+type ToChat = { path: string; lines?: string; text?: string }
+let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
 const GitActions = React.lazy(() => import("./git-actions"))
@@ -564,6 +567,14 @@ export default function NextApp() {
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
+  // In Dev with the chat off, whatever goes to the chat column (a footer page, a project's page, a chat picked or made)
+  // turns Chat beside on, so it is seen.
+  const seenChat = React.useRef(snap.activeChatId)
+  React.useEffect(() => {
+    const picked = !!seenChat.current && seenChat.current !== snap.activeChatId
+    seenChat.current = snap.activeChatId
+    if (snap.focus === "dev" && !devChat && (picked || page || projectPage)) setDevChat(true)
+  }, [snap.activeChatId, page, projectPage]) // eslint-disable-line react-hooks/exhaustive-deps
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
@@ -855,6 +866,22 @@ export default function NextApp() {
     window.getSelection()?.removeAllRanges()
     return true
   }
+  // The editor's Send to chat: the file, or the lines picked with their text, goes in the box as a file chip (nothing is
+  // sent), Chat beside turned on so it is seen. Main sends it to the window's page; the old screen took it the same way.
+  toChatNow = (x) => {
+    if (!activeChat) return setRowNote({ text: "No chat yet. Start one first." })
+    if (snap.focus === "dev") setDevChat(true)
+    const file = x.lines ? `${x.path}:${x.lines}` : x.path, text = x.lines ? `${file}\n${x.text ?? ""}` : file
+    if (quotes.some((q) => q.file === file && q.text === text)) return
+    if (overCap([...quotes, { text }], draft.trim())) return setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg: "", text, comment: "", file }] }))
+    setAttachSay(null)
+  }
+  React.useEffect(() => {
+    if (toChatWired) return
+    toChatWired = true
+    ;(window as { p9?: { onToChat?: (cb: (x: ToChat) => void) => void } }).p9?.onToChat?.((x) => toChatNow(x))
+  }, [])
   const editQuote = (key: number, comment: string) => {
     const next = quotes.map((q) => (q.key === key ? { ...q, comment } : q))
     if (overCap(next, draft.trim())) {
@@ -1090,7 +1117,7 @@ export default function NextApp() {
   React.useLayoutEffect(() => {
     followRef.current = true
     earlierRef.current = null // a page still loading for the chat left behind does not move this one
-  }, [activeChat?.id, snap.focus])
+  }, [activeChat?.id, snap.focus, devChat]) // the chat beside the editor shown again: at its newest line, as a focus change
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
     // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
@@ -1098,7 +1125,7 @@ export default function NextApp() {
     const pressed = earlierRef.current
     if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
     else if (el && followRef.current && !page && !projectPage) el.scrollTop = el.scrollHeight // a page drawn in this scroller keeps its own place
-  }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
+  }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus, devChat])
   // A footer page (Usage, Terminal, Split view) draws in the thread's own scroller, so its short body clamps the scroll to
   // the top; closing it puts the reader back where they were, or at the bottom when they were following (row 187).
   const readTopRef = React.useRef(0)
