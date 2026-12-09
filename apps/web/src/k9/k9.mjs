@@ -69,18 +69,24 @@ const safeRender = (inst, data, view = 'norm') => {
 
 // What a read-only board still answers: another layout, a section folded, a peek, a tile's (i), Try again after a failed load.
 const LOOK = new Set(['switch', 'fold', 'peek', 'peek-close', 'about', 'retry']);
-// A read-only board's own write controls (a script button, a quick note, a checklist mark, an archive, a launch): drawn, disabled.
-const WRITES = '[data-k9="run"], [data-k9s="form"] :is(input, textarea, button), [data-k9s^="todo"], [data-k9s="file-archive"], [data-k9a="go"]';
-// Read-only: every K9 control outside LOOK is not drawn, the widgets' writes are disabled, and Allow says where to allow it.
+// The widgets' controls that only look: Waiting's cards and panel moves, a folder's files, a file, an app's link.
+const LOOK_SEL = [...[...LOOK].map((k) => `[data-k9="${k}"]`), ...['open', 'all', 'record', 'close', 'prev', 'next'].map((k) => `[data-k9w="${k}"]`),
+  ...['folder', 'file-open', 'back'].map((k) => `[data-k9s="${k}"]`), '[data-k9a="repo"]'].join(', ');
+// Read-only is an allowlist: every control outside LOOK_SEL is locked, so a widget's new control is locked too. K9's own
+// buttons and the draft note are not drawn, everything else (a script button, a note box, a mark) is drawn disabled, and
+// Allow says where to allow it.
 const locked = new WeakSet();
 function lockReadOnly(root) {
   const lock = () => {
-    for (const b of root.querySelectorAll('button[data-k9], [data-k9-draft]')) if (!LOOK.has(b.dataset.k9) && b.dataset.k9 !== 'run') b.style.display = 'none';
-    for (const c of root.querySelectorAll(WRITES)) c.disabled = true;
     for (const b of root.querySelectorAll('button[data-k9="allow"]')) b.replaceWith(Object.assign(document.createElement('p'), { className: 'k9-note', textContent: 'Allow it on the desktop.' }));
+    for (const c of root.querySelectorAll('button, input, select, textarea')) {
+      if (c.matches(LOOK_SEL)) continue;
+      if (c.matches('[data-k9]:not([data-k9="run"]), [data-k9-draft]')) { if (c.style.display !== 'none') c.style.display = 'none'; } else if (!c.disabled) c.disabled = true;
+    }
   };
   lock();
-  if (!locked.has(root)) { locked.add(root); new MutationObserver(lock).observe(root, { childList: true, subtree: true }); }
+  // a widget that turns a control back on (its busy state ends) is locked again
+  if (!locked.has(root)) { locked.add(root); new MutationObserver(lock).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] }); }
 }
 const HOST = '.grid-stack-item-content, .k9-peek-box'; // where a tile's content is: on the board, or in a peek
 const STEP = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
