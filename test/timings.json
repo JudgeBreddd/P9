@@ -89,6 +89,7 @@
   "inventory.test.mjs": 1,
   "k9-board-draft.test.mjs": 22,
   "k9-omakase-agents.test.mjs": 1,
+  "k9-stop-mid-mount.test.mjs": 4,
   "k9-widget-kit.test.mjs": 1,
   "launch-diag.test.mjs": 1,
   "launcher.test.mjs": 2,
