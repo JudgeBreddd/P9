@@ -796,6 +796,10 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
   const bad = { ...board, layouts: [{ ...board.layouts[0], views: { tiles: { 'p9:usage': 'big' } } }] };
   assert.match(JSON.stringify(await tool('validate_space', { text: JSON.stringify({ ...(await space()), board: bad }) })), /views\.tiles maps a tile key to min, norm or exp/);
   assert.equal((await save({ space: null, board: bad })).status, 400, 'Bento cannot save a bad one either');
+  // An empty views is the file's sign that every view was cleared: place_tile keeps it.
+  assert.equal((await save({ space: null, board: { ...board, layouts: [{ ...board.layouts[0], views: {} }] } })).status, 200);
+  await tool('place_tile', { tile: 'p9:usage', view: null, min_w: null });
+  assert.deepEqual((await space()).board.layouts[0].views, {}, 'an empty views stays');
   const schema = (await tool('describe_mission', {})).schema.properties.board;
   assert.deepEqual(Object.keys(schema.properties.layouts.items.properties.views.properties), ['tiles', 'secs', 'mins']);
   assert.ok(schema.example.layouts[0].views, 'the example shows one');
