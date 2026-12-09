@@ -103,10 +103,11 @@ export function FileEditor({ files, name, onClose }: { files: Files; name: strin
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const [error, setError] = React.useState<string | null>(null)
   const [image, setImage] = React.useState<{ src: string } | Failed | null>(null)
-  const [conflict, setConflict] = React.useState<{ diskContent?: string; diskHash?: string } | null>(null)
+  // Kept with its file's name: a save's answer that lands after another file opened is not shown on that one.
+  const [answer, setConflict] = React.useState<{ name: string; diskContent?: string; diskHash?: string } | null>(null)
   const [reads, setReads] = React.useState(0)
   const [copied, setCopied] = React.useState("")
-  const gutter = React.useRef<HTMLDivElement>(null)
+  const gutter = React.useRef<HTMLPreElement>(null)
   const project = name ? PROJECT.exec(name) : null
   const shownName = project ? project[2] ?? "" : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
@@ -115,31 +116,37 @@ export function FileEditor({ files, name, onClose }: { files: Files; name: strin
     if (!name) return
     let live = true
     if (isImage) void files.image(name).then((r) => live && setImage(r))
-    else if (!docs.has(name)) void files.read(name).then((r) => {
-      if (!live) return
-      if ("error" in r) return setError(r.error)
-      if (!docs.has(name)) docs.set(name, { text: r.content, saved: r.content, hash: r.hash })
-      redraw()
-    })
+    // Read again on every open, so a file changed elsewhere shows as it is now; only a draft is kept.
+    else {
+      const old = docs.get(name)
+      if (old && old.text === old.saved) { docs.delete(name); redraw() }
+      void files.read(name).then((r) => {
+        if (!live) return
+        if ("error" in r) setError(r.error)
+        else if (!docs.has(name)) docs.set(name, { text: r.content, saved: r.content, hash: r.hash })
+        redraw()
+      })
+    }
     return () => { live = false }
   }, [files, name, isImage, reads])
   const d = name ? docs.get(name) : undefined
+  const conflict = answer?.name === name ? answer : null
   const dirty = !!d && d.text !== d.saved
   const busy = !!name && saving.has(name)
   const save = async (over?: string) => {
     if (!name || !d || saving.has(name) || (!over && d.text === d.saved)) return
     saving.add(name); redraw()
-    const text = d.text, r = await files.save(name, over ?? d.hash, text)
+    const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
     saving.delete(name)
-    if ("hash" in r) { d.saved = text; d.hash = r.hash; setConflict(null); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
-    else if ("conflict" in r) { setConflict(r.conflict); say({ kind: "not saved", txt: name + " changed on disk since you opened it. Your text is still here.", level: "warn" }, true) }
+    if ("hash" in r) { d.saved = text; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
+    else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + " changed on disk since you opened it. Your text is still here.", level: "warn" }, true) }
     else say({ kind: "not saved", txt: "Could not save " + name + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
     redraw()
   }
   const lines = d ? d.text.split("\n").length : 0
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent data-slot="file-editor" className="flex h-[min(85vh,48rem)] flex-col gap-3 sm:max-w-4xl">
+      <DialogContent data-slot="file-editor" className="z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-4 max-sm:h-[70dvh] max-sm:translate-y-0 sm:max-w-4xl">
         <DialogTitle className="truncate pr-8 font-mono text-sm">{shownName}</DialogTitle>
         <DialogDescription className="sr-only">{project || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
         {conflict && (
@@ -171,9 +178,9 @@ export function FileEditor({ files, name, onClose }: { files: Files; name: strin
             <p className="m-auto text-xs text-muted-foreground">{error ? "Not readable: " + error : "Loading…"}</p>
           ) : (
             <>
-              <div ref={gutter} aria-hidden className="overflow-hidden border-r border-border bg-muted/30 px-2 py-2 text-right font-mono text-xs leading-5 text-muted-foreground select-none">
-                {Array.from({ length: lines }, (_, i) => <div key={i}>{i + 1}</div>)}
-              </div>
+              <pre ref={gutter} aria-hidden className="m-0 overflow-hidden border-r border-border bg-muted/30 px-2 py-2 text-right font-mono text-xs leading-5 text-muted-foreground select-none">
+                {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
+              </pre>
               <Textarea
                 data-slot="file-text"
                 aria-label={shownName}

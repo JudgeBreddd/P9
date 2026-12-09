@@ -7225,6 +7225,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
   await page.addInitScript(({ list, history, P3 }) => {
     window.__saves = []; window.__answers = [];
+    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'top.md': { content: 'top', hash: 't1' } };
     const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }],
       'list:proj/src': [{ name: 'a.txt', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
     window.p9 = {
@@ -7237,10 +7238,10 @@ test('/next: the live Files panel browses the project, opens a file in the edito
       },
       mission: async (action, body) => {
         if (action === 'list' || action === 'projectList') { const e = L[action + ':' + body.path]; return e ? { status: 200, body: { entries: e } } : { status: 404, body: { error: 'ENOENT' } }; }
-        if (action === 'read') return body.path === 'proj/README.md' ? { status: 200, body: { content: '# Hi\nline two\n', hash: 'h1' } } : { status: 404, body: { error: 'not-found' } };
+        if (action === 'read') return window.__disk[body.path] ? { status: 200, body: window.__disk[body.path] } : { status: 404, body: { error: 'not-found' } };
         if (action === 'projectRead') return body.project === P3 && body.path === 'plan.md' ? { status: 200, body: { content: 'the plan', hash: 'p1' } } : { status: 404, body: { error: 'not-found' } };
         if (action === 'image') return { status: 200, body: { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' } };
-        if (action === 'save') { window.__saves.push(body); return window.__answers.shift(); }
+        if (action === 'save') { window.__saves.push(body); const a = window.__answers.shift(); return a === 'hold' ? new Promise(r => { window.__release = r; }) : a; }
         return { status: 400, body: { error: 'request-refused' } };
       },
     };
@@ -7301,6 +7302,26 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
+  // A clean file changed on disk meanwhile opens as it is now, not as it was first read.
+  await page.evaluate(() => { window.__disk['proj/README.md'] = { content: 'an agent wrote this', hash: 'h6' }; });
+  await panel.locator('[data-file="proj/README.md"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'an agent wrote this');
+  // A save's answer that lands after another file opened stays off that file: no bar, and its draft is kept.
+  await page.evaluate(() => window.__answers.push('hold'));
+  await text.fill('late');
+  await text.press('Control+s');
+  await page.waitForFunction(() => window.__release);
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  await panel.locator('[data-file="proj/src/a.txt"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'aaa');
+  await text.fill('b draft');
+  await page.evaluate(() => window.__release({ status: 409, body: { diskContent: 'README on disk', diskHash: 'h7' } }));
+  await toast('proj/README.md changed on disk since you opened it. Your text is still here.');
+  assert.equal(await ed.locator('[data-slot="file-conflict"]').count(), 0, 'the other file shows no conflict bar');
+  assert.equal(await text.inputValue(), 'b draft');
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
   // An image shows read-only.
   await panel.locator('[data-file="proj/logo.png"]').click();
   await ed.locator('img[src^="data:image/png;base64,"]').waitFor();
@@ -7330,6 +7351,19 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the plan'
     && document.querySelector('[data-slot="file-editor"]').getAnimations().every(a => a.playState === 'finished'));
   assert.ok(await text.isVisible(), 'the editor shows over the drawer');
+  // A refused save's notice leaves the editor's Save and Discard in reach.
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  if (!(await panel.isVisible())) await page.getByRole('button', { name: 'Open workspace panels' }).click();
+  await panel.getByRole('button', { name: 'Workspace' }).click();
+  await panel.locator('[data-file="top.md"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'top');
+  await page.evaluate(() => window.__answers.push({ status: 500, body: { error: 'EACCES' } }));
+  await text.fill('top, edited');
+  await text.press('Control+s');
+  await toast('Could not save top.md: no permission to write it (EACCES). Your text is still here.');
+  await foot.getByRole('button', { name: 'Save' }).click({ trial: true, timeout: 3000 });
+  await foot.getByRole('button', { name: 'Discard' }).click({ trial: true, timeout: 3000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-editor-phone ' + (await page.screenshot()).toString('base64'));
   assert.deepEqual(errors, []);
 });
