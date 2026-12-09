@@ -1560,8 +1560,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // session/new answers) waits for it; a question for none is cancelled.
   function poolOf(provider, env) {
     const had = pools.get(provider);
-    if (had?.hung) retirePool(had).catch(() => {}); // its chats stop as after a crash; this one starts in a new process
-    else if (had) return had;
+    if (had) return had;
     const pool = { provider, proc: launchTree(command(provider), workspace, { instance, scope: true, env, shared: true }), users: new Set(), sessions: new Map(), early: new Map(), stderr: '' };
     pool.proc.child.setMaxListeners(0); // each chat in it waits for its exit
     pool.proc.child.stderr.on('data', (chunk) => { pool.stderr = (pool.stderr + chunk).slice(-4096); });
@@ -1866,12 +1865,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     for (const pending of session.pending.values()) pending.resolve(null);
     // In a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
     if (session.shared && session.sessionId && session.proc.child.exitCode === null) await Promise.race([session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}), wait(200)]);
-    let heard = true; // cancel is a notification, so only close's answer says the agent still reads
     if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null)
-      heard = await Promise.race([session.agent.closeSession({ sessionId: session.sessionId }).then(() => true, () => true), session.exited.then(() => true), wait(800).then(() => false)]);
-    // A shared process that did not answer the close is hung: the next chat to start ends it and gets a new one (poolOf).
-    // ponytail: a close slower than 800 ms is read as hung too; the other chats in it then stop as after a crash.
-    if (session.shared && !heard) session.shared.hung = true;
+      await Promise.race([session.agent.closeSession({ sessionId: session.sessionId }).catch(() => {}), session.exited, wait(800)]);
     if (session.shared) return leavePool(session.shared, session);
     session.proc.child.stdin.end();
     await Promise.race([session.exited, wait(1000)]);

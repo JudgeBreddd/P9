@@ -7,7 +7,7 @@ import { writeFile, unlink } from 'node:fs/promises';
 import { call, pause, events, rows } from './delegate-helpers.mjs';
 import { daemon, root } from './helpers.mjs';
 
-test('Codex shares one process: two chats run in it with their own sessions and tokens; a Stop ends one, a crash stops both, the next send starts a new one; a hung one is replaced', { timeout: 180000 }, async (t) => {
+test('Codex shares one process: two chats run in it with their own sessions and tokens; a Stop ends one, a crash stops both, the next send starts a new one', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-v2-agent.mjs'), '--acp-share', 'codex'] }));
   const replies = async (id, head) => (await events(instance, id)).filter((e) => e.type === 'update' && String(e.data?.content?.text).startsWith(head)).map((e) => e.data.content.text.slice(head.length));
   const said = async (id, text, head) => {
@@ -85,18 +85,8 @@ test('Codex shares one process: two chats run in it with their own sessions and 
   assert.equal(await said(b, 'slowids', 'slow:'), '[true,true]', 'a session resumed after its chat was stopped stayed open in the shared process');
   assert.equal(await resumes(), before, 'a chat stopped while resuming was resumed anyway: ' + (await events(instance, a)).slice(-12).map((e) => e.type + (e.type === 'update' ? ':' + (e.data?.content?.text ?? e.data?.sessionUpdate) : '')).join(' '));
 
-  // A shared process that never answers a Stop's close is hung: the next chat to start ends it and gets a new process.
-  assert.equal(Number(await said(a, 'pid', 'pid:')), next);
-  await writeFile(path.join(instance.workspace, 'hang-close'), '');
-  assert.equal((await call(instance, `/chat/${a}/stop`, 'POST', {})).status, 200);
-  await unlink(path.join(instance.workspace, 'hang-close'));
-  const d = await make();
-  const fresh = Number(await said(d, 'pid', 'pid:'));
-  assert.notEqual(fresh, next, 'a chat started in the hung process');
-  assert.equal(await state(b), 'stopped', 'a chat in the hung process was left running');
-
   // The last chat out ends the process.
-  for (const id of [a, b, d]) assert.equal((await call(instance, `/chat/${id}/stop`, 'POST', {})).status, 200);
-  for (let i = 0; i < 50 && alive(fresh); i += 1) await pause(100);
-  assert.equal(alive(fresh), false, 'the shared process outlived its last chat');
+  for (const id of [a, b]) assert.equal((await call(instance, `/chat/${id}/stop`, 'POST', {})).status, 200);
+  for (let i = 0; i < 50 && alive(next); i += 1) await pause(100);
+  assert.equal(alive(next), false, 'the shared process outlived its last chat');
 });

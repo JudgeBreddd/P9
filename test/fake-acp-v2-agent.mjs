@@ -17,8 +17,7 @@ let v2 = false, next = 0, made = 0;
 const sessions = new Map(), of = (sessionId) => sessions.get(sessionId) ?? sessions.set(sessionId, { mode: 'agent', model: 'default', mcp: [] }).get(sessionId);
 const asked = new Map(), cancels = new Map();
 // "slow-new" / "slow-resume" in the folder: that call answers late; "slowids" says which of those sessions were cancelled
-// or closed. "late-update": a cancelled or closed session still sends one update a second later. "hang-close": session/close
-// is never answered.
+// or closed. "late-update": a cancelled or closed session still sends one update a second later.
 const slow = [], ended = new Set();
 const late = (sessionId) => { if (existsSync('late-update')) setTimeout(() => update(sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'late', content: { type: 'text', text: 'late:' + sessionId } }), 1000); };
 const ask = (method, params) => new Promise((resolve) => { asked.set('a' + (next += 1), resolve); send({ id: 'a' + next, method, params }); });
@@ -135,7 +134,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       return update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions(params.sessionId) });
     case 'session/prompt': return void turn(id, params);
     case 'session/cancel': ended.add(params.sessionId); late(params.sessionId); return cancels.get(params.sessionId)?.();
-    case 'session/close': ended.add(params.sessionId); late(params.sessionId); return existsSync('hang-close') ? undefined : send({ id, result: {} });
+    case 'session/close': ended.add(params.sessionId); late(params.sessionId); return send({ id, result: {} });
     default: if (id !== undefined) fail(-32601, 'Method not found: ' + method);
   }
 });
