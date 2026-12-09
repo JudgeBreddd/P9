@@ -79,10 +79,10 @@ const askOf = (it, id) => {
   return (q ? `<p class="k9-q-ask" id="${id}-q">${esc(q.replace(/^(\*\*)?Q\.(\*\*)?\s*/, ''))}</p>` : '')
     + (rest ? `<details class="k9-q-body"><summary>The whole question</summary><pre>${esc(rest)}</pre></details>` : '');
 };
-// ctx: { bridge, data, host (where the side panel goes: K9's root, for its tokens), openChat?, view }
+// ctx: { bridge, data, host (where the side panel goes: K9's root, for its tokens), readOnly?, openChat?, view }
 function mountWaiting(box, inst, ctx) {
   const d = ctx.data, bridge = ctx.bridge, host = ctx.host ?? box.ownerDocument.body;
-  const ro = bridge?.readOnly === true; // a host whose bridge only reads (the phone's board): questions shown, never answered here
+  const ro = ctx.readOnly === true; // a read-only board (the phone's board): questions shown, never answered here
   if (!d) return () => {};
   const pid = 'k9-side-' + (++panels);
   const state = new Map(); // by file name: { kind: 'saved'|'conflict'|'error', why? }
@@ -246,7 +246,7 @@ function mountWaiting(box, inst, ctx) {
     const r = a && recordOf(a), limit = limitOf(d);
     let body;
     if (!a) body = '<p class="k9-note">Loading…</p>';
-    else if (a.allow) body = `<p class="k9-note">P9 runs ${esc(a.allow)} for these numbers once you allow it.</p><button type="button" class="k9-action" data-k9w="rallow">Allow</button>`;
+    else if (a.allow) body = `<p class="k9-note">P9 runs ${esc(a.allow)} for these numbers once you allow it.</p><button type="button" class="k9-action" data-k9w="rallow" data-k9-allow>Allow</button>`;
     else if (!r) body = `<p class="k9-note">Could not read the record${a.error || a.why ? `: ${esc(a.error || a.why)}` : ''}.</p>`;
     else {
       const s = recordSummary(r, limit);

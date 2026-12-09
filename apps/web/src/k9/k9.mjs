@@ -71,14 +71,14 @@ const safeRender = (inst, data, view = 'norm') => {
 const LOOK = new Set(['switch', 'fold', 'peek', 'peek-close', 'about', 'retry']);
 // The widgets' controls that only look: Waiting's cards and panel moves, a folder's files, a file, an app's link.
 const LOOK_SEL = [...[...LOOK].map((k) => `[data-k9="${k}"]`), ...['open', 'all', 'record', 'close', 'prev', 'next'].map((k) => `[data-k9w="${k}"]`),
-  ...['folder', 'file-open', 'back'].map((k) => `[data-k9s="${k}"]`), '[data-k9a="repo"]'].join(', ');
+  ...['folder', 'file-open', 'back'].map((k) => `[data-k9s="${k}"]`), '[data-k9w="sort"]', '[data-k9a="repo"]', '[data-k9-link]'].join(', ');
 // Read-only is an allowlist: every control outside LOOK_SEL is locked, so a widget's new control is locked too. K9's own
 // buttons and the draft note are not drawn, everything else (a script button, a note box, a mark) is drawn disabled, and
 // Allow says where to allow it.
 const locked = new WeakSet();
 function lockReadOnly(root) {
   const lock = () => {
-    for (const b of root.querySelectorAll('button[data-k9="allow"]')) b.replaceWith(Object.assign(document.createElement('p'), { className: 'k9-note', textContent: 'Allow it on the desktop.' }));
+    for (const b of root.querySelectorAll('button[data-k9-allow]')) b.replaceWith(Object.assign(document.createElement('p'), { className: 'k9-note', textContent: 'Allow it on the desktop.' }));
     for (const c of root.querySelectorAll('button, input, select, textarea')) {
       if (c.matches(LOOK_SEL)) continue;
       if (c.matches('[data-k9]:not([data-k9="run"]), [data-k9-draft]')) { if (c.style.display !== 'none') c.style.display = 'none'; } else if (!c.disabled) c.disabled = true;
@@ -403,7 +403,7 @@ export async function mountK9(outer, opts = {}) {
       const f = box.querySelector('.k9-frame'); if (f) f.style.height = px + 'px';
       fitSoon(inst.key);
     };
-    const stop = mountInstance(box, inst, { bridge, framePage, view: v, onHeight, onLevel: (l) => onLevel(inst.key, l), data, host: outer, openChat, openFolder, openFile, mem, keepSort });
+    const stop = mountInstance(box, inst, { bridge, framePage, view: v, onHeight, onLevel: (l) => onLevel(inst.key, l), data, host: outer, readOnly, openChat, openFolder, openFile, mem, keepSort });
     let watchBox = null;
     if (v !== 'min' && typeof MutationObserver === 'function') {
       watchBox = new MutationObserver(() => { if (fitting(el, v)) fitSoon(inst.key); });
@@ -890,7 +890,7 @@ export async function mountK9(outer, opts = {}) {
     fit();
     outer.append(veil, el); document.documentElement.classList.add('k9-modal-open');
     const done = (words) => { closePeek(true); toast(words); };
-    const stop = mountInstance(el.querySelector('.k9-peek-box'), inst, { bridge, framePage, view: 'norm', data, host: outer, openChat, openFolder, openFile, done, mem, keepSort });
+    const stop = mountInstance(el.querySelector('.k9-peek-box'), inst, { bridge, framePage, view: 'norm', data, host: outer, openChat, openFolder, openFile, done, readOnly, mem, keepSort });
     const typed = () => [...el.querySelectorAll('textarea, input:not([type="file"])')].some((x) => x.value.trim());
     const side = () => outer.querySelector('.k9-side:not([hidden])'); // the Waiting panel opened from inside the pop-up
     const out = (e) => {
@@ -1092,7 +1092,7 @@ export async function mountK9(outer, opts = {}) {
     }
     // Anywhere on a Minimal line (not its own buttons) peeks, outside Edit layout (there a press is a drag).
     const b = e.target.closest?.('[data-k9]') ?? (editing ? null : e.target.closest?.('.k9-min')?.querySelector('[data-k9="peek"]'));
-    if (!b || b.disabled || !outer.contains(b) || (readOnly && !LOOK.has(b.dataset.k9))) return;
+    if (!b || b.disabled || !outer.contains(b) || (readOnly && !b.matches(LOOK_SEL))) return;
     const cur = current(st), secId = b.closest('[data-sec]')?.dataset.sec, sec = secsNow().find((x) => x.id === secId);
     switch (b.dataset.k9) {
       case 'switch': {

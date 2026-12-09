@@ -37,7 +37,7 @@ const titleHtml = (x) => web(x.link)
 export function shapeHtml(a, what = 'tile') {
   if (!a) return '<p class="k9-note">Loading…</p>';
   if (a.allow) return `<p class="k9-note">Runs ${esc(a.allow)} every ${esc(a.every ?? 30)} s while Mission Control shows this ${what}.</p>`
-    + '<button type="button" class="k9-action" data-k9="allow">Allow</button>';
+    + '<button type="button" class="k9-action" data-k9="allow" data-k9-allow>Allow</button>';
   if (a.error) return `<p class="k9-note">Could not run it: ${esc(a.error)}</p>`;
   if (a.why) return `<p class="k9-note">This ${what}'s script ${esc(a.why)}${a.printed ? ':' : '.'}</p>${a.printed ? `<pre class="k9-printed">${esc(a.printed)}</pre>` : ''}`;
   const s = a.shape;

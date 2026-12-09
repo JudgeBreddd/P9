@@ -19,7 +19,7 @@ async function setup(paths) {
   ], apps: [], pages: [] }));
   await writeFile(path.join(ws, 'projects/AGENTS.md'), '# Projects\n');
   await writeFile(path.join(ws, '_waiting/pick-a-color.md'), '# Pick a color\n\nUse the blue one unless it clashes.\n\nQ. Which one?\n\nA.\n');
-  // a second project, so the Waiting tile draws its sort buttons: a control no list names, which read-only still locks
+  // a second project, so the Waiting tile draws its sort buttons: they only reorder the screen, so read-only keeps them
   await writeFile(path.join(ws, '_waiting/plan-the-trip.md'), '# Plan the trip\n\nQ. Train or car?\n\nA.\n');
   await writeFile(path.join(ws, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'home', title: 'Home', text: 'Tiles and buttons.',
     data: [{ id: 'tile-count', title: 'Count', script: 'count' }, { id: 'tile-new', title: 'New', script: 'fresh' }] },
@@ -74,10 +74,11 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   const run = page.locator('#missionBoard [data-k9="run"]').first();
   assert.equal(await run.isDisabled(), true, 'a section button is shown disabled');
   // Every K9 control left to tap only looks; Allow says where to allow; the bar says where to change things.
-  const look = { k9: ['switch', 'fold', 'peek', 'peek-close', 'about', 'retry'], k9w: ['open', 'all', 'record', 'close', 'prev', 'next'], k9s: ['folder', 'file-open', 'back'], k9a: ['repo'] };
+  const look = { k9: ['switch', 'fold', 'peek', 'peek-close', 'about', 'retry'], k9w: ['open', 'all', 'record', 'close', 'prev', 'next', 'sort'], k9s: ['folder', 'file-open', 'back'], k9a: ['repo'] };
   const live = await page.locator('#missionBoard :is(button, input, select, textarea):visible:not(:disabled)').evaluateAll((cs) => cs.map((c) => ({ ...c.dataset, tag: c.tagName })));
   assert.deepEqual(live.filter((d) => !Object.entries(look).some(([k, v]) => v.includes(d[k]))), [], 'every control left to use only looks');
   assert.ok(live.length > 0, 'the look controls are still there');
+  assert.equal(await page.locator('#missionBoard [data-k9w="sort"]').first().isEnabled(), true, 'Waiting\'s sort only reorders, so it stays');
   assert.match(text, /Allow it on the desktop\./, 'a tile waiting for its OK says where to give it');
   assert.match(text, /Read-only here/, 'the bar says the board is read-only');
   await run.click({ force: true });

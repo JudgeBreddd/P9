@@ -2384,25 +2384,23 @@ const BOARD_READS: Record<string, (p: Record<string, string>) => string> = {
   folder: (p) => '/mission/folder?' + new URLSearchParams({ id: p.id }), folderFile: (p) => '/mission/folder/file?' + new URLSearchParams({ id: p.id, path: p.path }),
   checklist: (p) => '/mission/checklist?' + new URLSearchParams({ id: p.id }),
 };
-const boardRead = (path: string) => request(path).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
+const boardRead = (path: string) => request(path, deadline(20000)).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
 const boardBridge = {
-  readOnly: true,
   mission: (action: string, p: Record<string, string> = {}) => BOARD_READS[action] ? boardRead(BOARD_READS[action](p)) : Promise.resolve({ status: 403, body: { error: 'read-only' } }),
   usage: () => boardRead('/usage'),
-  openLink: (url: string) => { open(url, '_blank', 'noopener'); return { status: 200, body: {} }; },
+  openLink: (url: string) => /^https?:\/\//i.test(url) && open(url, '_blank', 'noopener') ? { status: 200, body: {} } : { status: 400, body: { error: 'only web links open' } },
 };
 let board: { stop(): void } | null = null;
 async function showBoard() {
-  const pane = document.getElementById('missionBoard');
-  if (pane) return void pane.firstElementChild?.dispatchEvent(new Event('k9:refresh')); // up already: read it again now
-  const box = Object.assign(document.createElement('div'), { id: 'missionBoard', className: 'phone-board' });
-  one<HTMLElement>('#mission').hidden = true; one('#mission').after(box);
+  let box = document.getElementById('missionBoard');
+  if (box?.firstElementChild) return void box.firstElementChild.dispatchEvent(new Event('k9:refresh')); // up already: read it again now
+  if (!box) { box = Object.assign(document.createElement('div'), { id: 'missionBoard', className: 'phone-board' }); one<HTMLElement>('#mission').hidden = true; one('#mission').after(box); }
   const mine = board = { stop() {} };
   try {
     const m = await import('./k9-board.mjs');
     if (board === mine) Object.assign(mine, m.startBoard({}, box, { bridge: boardBridge, framePage: '/frame/', readOnly: true, openChat: null, startChat: null, openFolder: null, openFile: null,
       shown: () => awake('mission') }));
-  } catch (e) { console.error('the board did not load', e); if (board === mine) box.textContent = 'The widget board did not load. Turn Bento off in Settings for the Mission list.'; }
+  } catch (e) { console.error('the board did not load', e); if (board === mine) box.textContent = 'The widget board did not load. Open Mission again to try again, or turn Bento off in Settings for the Mission list.'; }
 }
 function boardOff() {
   const was = board; board = null; was?.stop();
