@@ -57,3 +57,32 @@ test('Bento switched off mid-load: the late answer draws nothing and leaves no t
   assert.equal(out.timers, 0, 'no timer of the board is left');
   assert.equal(out.reads, 1, 'P9 is read once, by the load that was cut short');
 });
+
+// A redraw (here a space switch) is drawn at once, even with P9's agent read still out, so Bento switched off right after it
+// finds a whole board to end (its held layout sent by that board's teardown), never a load cut short that drops it.
+test('Bento switched off right after a redraw: the redraw never waits on the agent read', { timeout: 30000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url);
+  const out = await page.evaluate(async (overview) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const other = { ...structuredClone(overview), spaceName: 'Two', space: [{ ...overview.space[0], title: 'Second ops' }] };
+    let reads = 0, chats = 0;
+    const bridge = {
+      mission: async (action) => (action === 'overview' ? { status: 200, body: structuredClone(reads++ ? other : overview) } : { status: 404, body: {} }),
+      // The first agent read fails (no agent list yet); every later one stays out.
+      chat: (action) => (chats++ < 2 ? Promise.resolve({ status: 500, body: {} }) : new Promise(() => {})),
+    };
+    const outer = document.getElementById('o');
+    await mountK9(outer, { GridStack: window.GridStack, bridge, storage: { getItem: () => null, setItem: () => {} } });
+    outer.dispatchEvent(new Event('k9:refresh')); // the host says P9 shows another space
+    for (let n = 0; n < 50 && !outer.textContent.includes('Second ops'); n++) await new Promise((r) => setTimeout(r, 100));
+    const redrawn = outer.textContent.includes('Second ops');
+    outer.dispatchEvent(new Event('k9:stop'));
+    outer.remove();
+    return { redrawn, chats };
+  }, overview);
+  assert.equal(out.redrawn, true, 'the other space is drawn while the agent read is still out');
+  assert.equal(out.chats, 4, 'the redraw asked for the agent list once more (agents and setup), without waiting');
+});
