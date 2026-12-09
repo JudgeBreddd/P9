@@ -254,7 +254,7 @@ test('a phone\'s Settings shows only General, with what a phone can use, and ask
   assert.deepEqual(errors, []);
 });
 
-test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits, saves, previews and changes folder', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits, saves, previews, changes folder and keeps drafts', { timeout: 120000 }, async (t) => {
   let outside;
   const server = await remoteDaemon(t, { setup: async (paths) => {
     await mkdir(path.join(paths.workspace, 'notes'), { recursive: true });
@@ -262,7 +262,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
     await writeFile(path.join(paths.workspace, 'readme.md'), '# Hello\n\nSome **bold** text\n');
     await writeFile(path.join(paths.workspace, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
     outside = path.join(paths.directory, 'outside');
-    await mkdir(outside); await writeFile(path.join(outside, 'away.txt'), 'away\n');
+    await mkdir(path.join(outside, 'sub'), { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
     return setup(paths);
   } });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
@@ -287,6 +287,17 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   const tab = (name) => nav.getByRole('button', { name, exact: true });
   assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
+  // Mission or Dev on screen: no tab is the one shown.
+  await page.locator('[data-slot="focus-switcher"]').getByRole('button', { name: 'Mission', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-slot="phone-nav"] [aria-current]'));
+  await shot(page, 'phone-next-nav-mission');
+  await tab('Chat').click();
+  assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
+  // A keyboard up (the visible height under 75% of the tallest): the nav hides, and comes back when it goes down.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await nav.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await nav.waitFor();
   const dock = page.locator('[data-slot="chat-dock"] textarea');
   // Usage: its page, no message box under it.
   await tab('Usage').click();
@@ -353,7 +364,35 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), 'edited away\n');
+  // P9 restarted (the daemon forgot the folder): a save says so, and the editor keeps the text; opening the folder again
+  // and the file brings the draft back, and Save writes it.
+  await page.route((u) => u.pathname === '/files', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 409, json: { error: 'dev-root-unset' } }) : r.fallback(), { times: 1 });
+  await text.fill('after restart\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText(/outside folder closed.*Your text is still here/).waitFor();
+  assert.equal(await text.inputValue(), 'after restart\n', 'the editor stays open with the text');
+  await shot(page, 'phone-next-files-restart-save');
   await page.keyboard.press('Escape');
+  await view.getByRole('button', { name: 'Change folder' }).click();
+  await where.fill(outside);
+  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await view.locator('[data-file="away.txt"]').click();
+  assert.equal(await text.inputValue(), 'after restart\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), 'after restart\n');
+  await page.keyboard.press('Escape');
+  // A listing that finds the folder gone goes back to the workspace and says so.
+  await page.route((u) => u.pathname === '/files/list', (r) => r.fulfill({ status: 409, json: { error: 'dev-root-unset' } }), { times: 1 });
+  await view.locator('[data-dir="sub"]').click();
+  await page.getByText('Outside folder closed: back in the workspace.').first().waitFor();
+  await view.locator('[data-file="readme.md"]').waitFor();
+  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'Workspace');
+  // The outside folder again, then Back to workspace.
+  await view.getByRole('button', { name: 'Change folder' }).click();
+  await where.fill(outside);
+  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await view.locator('[data-file="away.txt"]').waitFor();
   await view.getByRole('button', { name: 'Change folder' }).click();
   await ask.getByRole('button', { name: 'Back to workspace', exact: true }).click();
   await view.locator('[data-file="readme.md"]').waitFor();
@@ -362,6 +401,26 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await tab('Chat').click();
   await dock.first().waitFor();
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
-  assert.deepEqual(refused, ['409 /files', '404 /files/root'], 'only the conflict and the missing folder are refused');
+  // The workspace card's folder button opens the Files tab (a phone has no side panel for it).
+  await page.getByRole('button', { name: 'Open workspace panels' }).click();
+  await page.locator('[data-slot="workspace-folder-btn"]').click();
+  await view.locator('[data-file="readme.md"]').waitFor();
+  assert.equal(await tab('Files').getAttribute('aria-current'), 'page');
+  // The session ends with an edit unsaved: the 401 goes to the login, and after it the Files tab opens with the draft
+  // over the version it was read as, so Save writes it.
+  await view.locator('[data-dir="notes"]').click();
+  await view.locator('[data-file="notes/plan.txt"]').click();
+  await text.fill('kept through sign-in\n');
+  await page.route((u) => u.pathname === '/files', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 401, json: { error: 'login-required' } }) : r.fallback(), { times: 1 });
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForURL(/\/login$/);
+  await page.goto(server.origin + '/next/');
+  await editor.getByText('draft', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await text.inputValue(), 'kept through sign-in\n');
+  await shot(page, 'phone-next-files-kept');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'kept through sign-in\n');
+  assert.deepEqual(refused, ['409 /files', '404 /files/root', '409 /files', '409 /files/list', '401 /files'], 'only the conflict, the missing folder and the faked answers are refused');
   assert.deepEqual(errors, []);
 });

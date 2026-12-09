@@ -12,7 +12,7 @@ import { Panel, PanelRow } from "@/components/ui/panel"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords } from "../helpers.mjs"
-import { csrfToken } from "../csrf.mjs"
+import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 
 export type Entry = { name: string; dir: boolean }
@@ -100,6 +100,22 @@ export function FileTree({ files, root, query, current, onOpen }: { files: Files
 type Doc = { text: string; saved: string; hash: string }
 const docs = new Map<string, Doc>()
 const saving = new Set<string>()
+// The phone leaving for the login page keeps every draft and the open file's key (the old phone page's p9-file-draft);
+// PhoneFiles puts them back over the version they were read as, so Save still refuses a file changed on disk meanwhile.
+const KEPT = "p9-next-file-drafts" // NextApp reads it too (the Files tab opens on it)
+let shown: string | null = null
+beforeLogin.add(() => {
+  const drafts = [...docs].filter(([, d]) => d.text !== d.saved)
+  if (drafts.length) localStorage.setItem(KEPT, JSON.stringify({ drafts, shown }))
+})
+function takeKept(): string | null {
+  let kept: { drafts?: unknown; shown?: unknown } | null = null
+  try { kept = JSON.parse(localStorage.getItem(KEPT) ?? "null") } catch {}
+  localStorage.removeItem(KEPT)
+  if (!kept || !Array.isArray(kept.drafts)) return null
+  for (const [key, d] of kept.drafts as [unknown, Doc][]) if (typeof key === "string" && typeof d?.text === "string" && typeof d.saved === "string" && typeof d.hash === "string") docs.set(key, { text: d.text, saved: d.saved, hash: d.hash })
+  return typeof kept.shown === "string" ? kept.shown : null
+}
 
 // The modal editor for name: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
 // read-only, and so is a project's own file. readMd: a Markdown file opens rendered, with Edit and Preview to switch (the phone's).
@@ -118,6 +134,7 @@ export function FileEditor({ files, name, onClose, readMd }: { files: Files; nam
   const isMd = !!readMd && !!name && /\.md$/i.test(name)
   const [reading, setReading] = React.useState(isMd)
   const key = name && (files.place ?? "") + "\0" + name
+  React.useEffect(() => { shown = key || null }, [key])
   React.useEffect(() => setReading(isMd), [name, isMd])
   React.useEffect(() => {
     setError(null); setImage(null); setConflict(null); setCopied("")
@@ -256,32 +273,15 @@ export function LiveFiles({ at, host, onClose, className }: { at: { root: string
   )
 }
 
-// The phone's Files: this origin's /files routes, behind the phone's cookie and CSRF token (the daemon checks every one, as for
-// the old phone page). place: the outside folder the daemon checked (POST /files/root), else the workspace. A 401 signs in
-// again; onLost: the daemon no longer has the outside folder (it restarted), so the view goes back to the workspace.
-type Net = { fetch?: typeof fetch; csrf?: () => string | null; toLogin?: () => void }
-function phoneNet({ fetch: get = globalThis.fetch.bind(globalThis), csrf = csrfToken, toLogin = () => location.replace("/login") }: Net = {}) {
-  const call = async (url: string, init?: RequestInit): Promise<Answer> => {
-    try {
-      const r = await get(url, { cache: "no-store", ...init })
-      if (r.status === 401) toLogin()
-      return { status: r.status, body: await r.json().catch(() => ({})) }
-    } catch { return { status: 503, body: { error: "daemon-unavailable" } } }
-  }
-  // A write carries the token and an operation ID; with no token left, sign in again for a fresh one.
-  const send = async (url: string, method: string, body: unknown): Promise<Answer> => {
-    const token = csrf()
-    if (!token) { toLogin(); return { status: 401, body: { error: "login-required" } } }
-    return call(url, { method, body: JSON.stringify(body), headers: { "content-type": "application/json", "x-p9-csrf": token, "x-p9-op": crypto.randomUUID() } })
-  }
-  return { call, send }
-}
+// The phone's Files: this origin's /files routes, behind the phone's cookie and CSRF token (phoneRequest; the daemon checks
+// every one, as for the old phone page). place: the outside folder the daemon checked (POST /files/root), else the workspace.
+// onLost: the daemon no longer has the outside folder (it restarted), so the view goes back to the workspace.
+type Net = Parameters<typeof phoneRequest>[3]
 const LOST = /^dev-root-(unset|changed)$/
 
 export function phoneFiles(place: string | null, onLost: () => void, net?: Net): Files {
-  const w = phoneNet(net)
   const q = (p: string) => "path=" + encodeURIComponent(p) + (place ? "&root=" + encodeURIComponent(place) : "")
-  const get = async (route: string, p: string) => { const r = await w.call(route + "?" + q(p)); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
+  const get = async (route: string, p: string) => { const r = await phoneRequest("GET", route + "?" + q(p), undefined, net); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
   return {
     place: place ?? "",
     list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
@@ -291,10 +291,11 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
     },
     save: async (path, hash, content) => {
-      const r = await w.send("/files", "PUT", { path, hash, content, ...(place && { root: place }) })
+      const r = await phoneRequest("PUT", "/files", { path, hash, content, ...(place && { root: place }) }, net)
       // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
       if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
-      if (place && LOST.test(r.body?.error ?? "")) onLost()
+      // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
+      if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed when P9 restarted; open it again with Change folder, then save" }
       return r.status === 200 ? { hash: r.body?.hash as string } : { error: saveWords(r) }
     },
   }
@@ -304,20 +305,26 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
 const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "root-refused": "Not that folder: it holds P9's own files or your home folder.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
 
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
-// daemon keeps the phone's folder until it restarts, so it is read first.
+// daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
+// and the file that was open opens again if it is in this folder.
 export function PhoneFiles({ net }: { net?: Net }) {
-  const n = React.useMemo(() => phoneNet(net), [net])
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
   const [query, setQuery] = React.useState("")
   const [openName, setOpenName] = React.useState<string | null>(null)
   const [asking, setAsking] = React.useState(false)
   const [typed, setTyped] = React.useState("")
   const [note, setNote] = React.useState("")
-  React.useEffect(() => { void n.call("/files/root").then((r) => setPlace(r.status === 200 && typeof r.body?.root === "string" ? r.body.root : null)) }, [n])
+  React.useEffect(() => {
+    void phoneRequest("GET", "/files/root", undefined, net).then((r) => {
+      const at = r.status === 200 && typeof r.body?.root === "string" ? r.body.root : null, open = takeKept()
+      setPlace(at)
+      if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
+    })
+  }, [net])
   const lost = React.useCallback(() => { setPlace(null); setOpenName(null); say({ kind: "files", txt: "Outside folder closed: back in the workspace.", level: "warn" }, true) }, [])
   const files = React.useMemo(() => place === undefined ? null : phoneFiles(place, lost, net), [place, lost, net])
   const change = async (path: string | null) => {
-    const r = await n.send("/files/root", "POST", { path })
+    const r = await phoneRequest("POST", "/files/root", { path }, net)
     if (r.status !== 200) { setNote(FOLDER_REFUSED[r.body?.error ?? ""] ?? "Not opened: " + why(r)); return }
     setPlace(typeof r.body?.root === "string" ? r.body.root : null); setOpenName(null); setAsking(false)
   }

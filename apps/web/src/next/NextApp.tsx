@@ -561,7 +561,8 @@ export default function NextApp() {
   const [fileQuery, setFileQuery] = React.useState("")
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
-  const [page, setPage] = React.useState<FooterPage | null>(null)
+  // A phone back from a sign-in with drafts kept opens on Files, where they come back (files.tsx KEPT; not imported, files.tsx loads on first use).
+  const [page, setPage] = React.useState<FooterPage | null>(() => (isPhone && localStorage.getItem("p9-next-file-drafts") ? "files" : null))
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
@@ -2566,7 +2567,7 @@ export default function NextApp() {
       {isPhone && (
         <nav data-slot="phone-nav" aria-label="Phone workspace" className="next-phone-nav">
           {PHONE_TABS.map(({ id, label, Icon }) => (
-            <Button key={id} type="button" variant="ghost" aria-current={(page ?? "chat") === id ? "page" : undefined}
+            <Button key={id} type="button" variant="ghost" aria-current={(id === "chat" ? !page && snap.focus === "chat" : page === id) ? "page" : undefined}
               onClick={() => { if (id === "chat") { setPage(null); setProjectPage(null); store.setFocus("chat") } else setPage(id) }}>
               <Icon />{label}
             </Button>
