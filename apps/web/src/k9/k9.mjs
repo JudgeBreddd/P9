@@ -16,6 +16,7 @@ import {
   addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection,
 } from './layout.mjs';
 import { esc } from './html.mjs';
+import { fitArea } from './fit.mjs';
 import { icon } from './icons.mjs';
 import { attachGuides } from './guides.mjs';
 import { runPanelHtml, runScript } from './run.mjs';
@@ -32,7 +33,7 @@ import { GROUPS, groupOf, onBoard, shareDraft, draftText } from './ekiben.mjs';
 import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
-import { WAIT_LIMIT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, limitProblem } from './waiting-items.mjs';
+import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
 import { loadWset, saveWset, valuesOf, keptProblem, readSetting, withSettings, TEXT_MAX } from './settings.mjs';
 import {
   VIEWS, VIEW_NAMES, loadViews, saveViews, viewOf, secView, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
@@ -107,6 +108,8 @@ export async function mountK9(outer, opts = {}) {
   const folders = loadFolders([...(Array.isArray(widgets) ? widgets : []), ...handList(storage, space)]);
   data[FOLDERS] = folders.ok;
   data[WAIT_LIMIT] = loadLimit(storage, space); // Waiting on you: decide after N days (round 5a), per space
+  data[WAIT_SORT] = loadSort(storage, space); // and its order, oldest or newest first (phase 11), kept beside the limit
+  const keepSort = (sort) => saveSort(storage, space, sort);
   let insts;
   try { insts = instancesOf(data); } catch { return fail('its answer had an unexpected shape'); }
 
@@ -187,6 +190,10 @@ export async function mountK9(outer, opts = {}) {
   const toast = (t) => {
     say(t);
     if (!toastEl?.isConnected) { toastEl = document.createElement('p'); toastEl.className = 'k9-toast'; toastEl.setAttribute('aria-hidden', 'true'); outer.append(toastEl); }
+    // Above P9's status line and centred in Bento's pane, not under it; on K9's own page the stylesheet's place.
+    const a = fitArea(outer), whole = !a.left && a.right === document.documentElement.clientWidth;
+    toastEl.style.bottom = (24 + innerHeight - a.bottom) + 'px';
+    toastEl.style.left = whole ? '' : (a.left + a.right) / 2 + 'px'; toastEl.style.maxWidth = whole ? '' : (a.right - a.left - 32) + 'px';
     toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { if (toastEl) toastEl.hidden = true; }, 4000);
   };
@@ -352,7 +359,7 @@ export async function mountK9(outer, opts = {}) {
       const f = box.querySelector('.k9-frame'); if (f) f.style.height = px + 'px';
       fitSoon(inst.key);
     };
-    const stop = mountInstance(box, inst, { bridge, framePage, view: v, onHeight, onLevel: (l) => onLevel(inst.key, l), data, host: outer, openChat, openFolder, openFile, mem });
+    const stop = mountInstance(box, inst, { bridge, framePage, view: v, onHeight, onLevel: (l) => onLevel(inst.key, l), data, host: outer, openChat, openFolder, openFile, mem, keepSort });
     let watchBox = null;
     if (v !== 'min' && typeof MutationObserver === 'function') {
       watchBox = new MutationObserver(() => { if (fitting(el, v)) fitSoon(inst.key); });
@@ -803,7 +810,7 @@ export async function mountK9(outer, opts = {}) {
     if (!peek) return;
     const p = peek; peek = null;
     p.stop(); p.el.remove(); p.veil.remove(); document.documentElement.classList.remove('k9-modal-open');
-    removeEventListener('pointerdown', p.out, true); removeEventListener('keydown', p.onEsc);
+    removeEventListener('pointerdown', p.out, true); removeEventListener('keydown', p.onEsc); removeEventListener('resize', p.fit);
     p.btn?.setAttribute('aria-expanded', 'false');
     if (restore) repaint(p.key);
     if (back) (p.btn?.isConnected ? p.btn : tileEl(p.key)?.querySelector('[data-k9="peek"]'))?.focus();
@@ -821,15 +828,24 @@ export async function mountK9(outer, opts = {}) {
     el.setAttribute('aria-label', titleOf(key)); el.setAttribute('aria-modal', 'true');
     el.innerHTML = `<div class="k9-peek-box">${safeRender(inst, data, 'norm')}</div>`
       + `<button type="button" class="k9-peek-close" data-k9="peek-close" aria-label="Close ${esc(titleOf(key))}" title="Close (Esc)">${icon('x')}</button>`;
-    // The tile's Normal size, inside the window (a form sizes itself); centred by the stylesheet.
-    const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+    // The tile's Normal size, inside the box that clips the board (P9's Bento pane, else the window; a form sizes itself),
+    // centred in that box by the stylesheet (--k9-ft its top, --k9-fh its height, --k9-fl its left, --k9-fw its width,
+    // --k9-fx its middle); the veil covers that box only.
     const colW = b.gridEl.clientWidth / b.grid.getColumn(), cell = b.grid.getCellHeight() || sq();
-    const w = Math.min(Math.max(n.w * colW, 320), vw - 32), h = Math.min(Math.max(n.h * cell, 200), vh - 32);
-    if (!form) { el.style.setProperty('--k9-pw', Math.round(w) + 'px'); el.style.setProperty('--k9-ph', Math.round(h) + 'px'); }
     const veil = document.createElement('div'); veil.className = 'k9-veil'; // takes every press outside the pop-up
+    const fit = () => {
+      const a = fitArea(outer), ah = a.bottom - a.top, aw = a.right - a.left;
+      const whole = !a.top && a.bottom === innerHeight && !a.left && a.right === document.documentElement.clientWidth; // K9's own page: CSS as before
+      for (const [k, v] of [['--k9-ft', a.top], ['--k9-fh', ah], ['--k9-fl', a.left], ['--k9-fw', aw], ['--k9-fx', a.left + aw / 2]]) whole ? el.style.removeProperty(k) : el.style.setProperty(k, v + 'px');
+      for (const [k, v] of [['top', a.top], ['bottom', innerHeight - a.bottom], ['left', a.left], ['right', document.documentElement.clientWidth - a.right]]) veil.style[k] = whole ? '' : v + 'px';
+      if (form) return;
+      const w = Math.min(Math.max(n.w * colW, 320), aw - 32), h = Math.min(Math.max(n.h * cell, 200), ah - 32);
+      el.style.setProperty('--k9-pw', Math.round(w) + 'px'); el.style.setProperty('--k9-ph', Math.round(h) + 'px');
+    };
+    fit();
     outer.append(veil, el); document.documentElement.classList.add('k9-modal-open');
     const done = (words) => { closePeek(true); toast(words); };
-    const stop = mountInstance(el.querySelector('.k9-peek-box'), inst, { bridge, framePage, view: 'norm', data, host: outer, openChat, openFolder, openFile, done, mem });
+    const stop = mountInstance(el.querySelector('.k9-peek-box'), inst, { bridge, framePage, view: 'norm', data, host: outer, openChat, openFolder, openFile, done, mem, keepSort });
     const typed = () => [...el.querySelectorAll('textarea, input:not([type="file"])')].some((x) => x.value.trim());
     const side = () => outer.querySelector('.k9-side:not([hidden])'); // the Waiting panel opened from inside the pop-up
     const out = (e) => {
@@ -848,7 +864,8 @@ export async function mountK9(outer, opts = {}) {
       }
     };
     addEventListener('pointerdown', out, true); addEventListener('keydown', onEsc);
-    peek = { key, el, stop, btn, out, onEsc, veil };
+    peek = { key, el, stop, btn, out, onEsc, veil, fit };
+    addEventListener('resize', fit); // a resized or turned window (or a phone keyboard) fits it again; closePeek removes it
     btn?.setAttribute('aria-expanded', 'true');
     // A mouse goes straight to the first box; a touch screen focuses the pop-up itself (no keyboard until a tap).
     const firstBox = form && globalThis.matchMedia?.('(pointer: fine)').matches ? el.querySelector('input:not([type="file"]), textarea') : null;
