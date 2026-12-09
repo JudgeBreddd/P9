@@ -579,9 +579,9 @@ export async function createDesktop({ state, open } = {}) {
     try { return await daemonRequest(state, 'GET', '/usage'); }
     catch { return { status: 503, body: { state: 'unavailable' } }; }
   });
-  // A3 (2): the Usage window's Tokens and Cost tabs, one range of the route's (usage-turns.mjs RANGES) a call.
+  // A3 (2): the Usage window's Tokens and Cost tabs (the old screen's, or /next's Usage page: the page that is loaded), one range of the route's (usage-turns.mjs RANGES) a call.
   ipcMain.handle('p9:usage-turns', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
       || args.length !== 1 || ![1, 7, 30, 90].includes(args[0])) throw new Error('ipc-sender-refused');
     if (!state) return { status: 503, body: { state: 'unavailable' } };
     try { return await daemonRequest(state, 'GET', '/usage/turns?days=' + args[0]); }
