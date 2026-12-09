@@ -46,7 +46,7 @@ import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS } from './chat-routes.
 export const APP_URL = 'p9://app/';
 // The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
 export const NEXT_URL = 'p9://app/next/index.html';
-const NEXT_MISSION = ['folders', 'list', 'overview', 'answer'];
+const NEXT_MISSION = ['folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save'];
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
 export const WEBVIEW_URL = 'p9://webview/';
@@ -720,7 +720,8 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:mission', async (event, ...args) => {
     const [action, payload = {}] = args;
     // /next asks only these: the server folder picker's walks (next/remote-folders.tsx: folders, or list with a switch on),
-    // and the waiting folder's queue and answers (next/waiting.tsx); the rest stays the old screen's.
+    // the waiting folder's queue and answers (next/waiting.tsx), and the Files panel's browse, read, image and save
+    // (next/files.tsx, the daemon's own checks unchanged); the rest stays the old screen's.
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== (NEXT_MISSION.includes(action) ? PAGE_URL : APP_URL)
         || args.length > 2 || !Object.hasOwn(missionRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = missionRoutes[action](payload);

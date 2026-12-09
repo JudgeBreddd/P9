@@ -3786,7 +3786,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await page.evaluate(() => window.p9.chat('gitPr', { id: '11111111-1111-4111-8111-111111111111' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the branch PR read goes through');
   assert.deepEqual(await page.evaluate(() => window.p9.openLink('https://github.com/o/r/pull/7').catch(e => e.message)), { opened: true }, 'View PR opens its link from /next');
   // Remote mode's asks answer /next (here with nothing waiting), and so does Settings → Remote Connect's keep pick.
-  const said = (f) => page.evaluate(f).then(r => r, e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message);
+  const said = (f, arg) => page.evaluate(f, arg).then(r => r, e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message);
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
   assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
   assert.deepEqual(await said(() => window.p9.remoteKeepSetting('box', null)), { keep: {} }, 'the keep pick reaches main from /next');
@@ -3798,6 +3798,11 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(typeof (await said(() => window.p9.mission('list', { path: '' }).then(r => r.status))), 'number', 'so does its workspace walk, with a switch on (review #878 r2)');
   assert.equal(typeof (await said(() => window.p9.mission('overview').then(r => r.status))), 'number', 'the waiting folder\'s queue reaches main');
   assert.equal(typeof (await said(() => window.p9.mission('answer', { name: 'x.md', hash: 'h', answer: 'a' }).then(r => r.status))), 'number', 'so does an answer');
+  // The Files panel's browse, read, image and save reach main from /next too; the daemon's own checks answer them.
+  for (const [act, body] of [['projectList', { project: '44444444-4444-4444-8444-444444444444', path: '' }], ['read', { path: 'x.md' }],
+    ['projectRead', { project: '44444444-4444-4444-8444-444444444444', path: 'x.md' }], ['image', { path: 'x.png' }],
+    ['projectImage', { project: '44444444-4444-4444-8444-444444444444', path: 'x.png' }], ['save', { path: 'x.md', hash: 'h', content: 'a' }]])
+    assert.equal(typeof (await said(([a, b]) => window.p9.mission(a, b).then(r => r.status), [act, body])), 'number', `the Files panel's ${act} reaches main`);
   assert.equal(await said(() => window.p9.mission('run', { id: 'doctor' })), 'refused');
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
   // Settings on /next: the saved settings (read, and saved back whole), the terminal welcome message and the Usage tabs
@@ -7203,6 +7208,167 @@ test('/next: a worker chat has Notes, its notes file read again each time it ope
   assert.deepEqual(errors, []);
 });
 
+
+// The live Files panel: the Current project's tree (a linked project by its folder, a P9 project by its id), search, the
+// Workspace scope kept, and a file in the modal editor: save, the changed-on-disk choices, a refused save's words, Discard,
+// an image and a project's own file read-only. The page reads only through window.p9.mission.
+test('/next: the live Files panel browses the project, opens a file in the editor, saves, handles a disk change, shows an image and a read-only project file', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const P3 = '44444444-4444-4444-8444-444444444444';
+  const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
+  await page.addInitScript(({ list, history, P3 }) => {
+    window.__saves = []; window.__answers = [];
+    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'top.md': { content: 'top', hash: 't1' } };
+    const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }],
+      'list:proj/src': [{ name: 'a.txt', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', work: { kind: 'linked', folder: 'proj' } }, { id: P3, name: 'Plans', work: { kind: 'p9', folder: null } }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      },
+      mission: async (action, body) => {
+        if (action === 'list' || action === 'projectList') { const e = L[action + ':' + body.path]; return e ? { status: 200, body: { entries: e } } : { status: 404, body: { error: 'ENOENT' } }; }
+        if (action === 'read') return window.__disk[body.path] ? { status: 200, body: window.__disk[body.path] } : { status: 404, body: { error: 'not-found' } };
+        if (action === 'projectRead') return body.project === P3 && body.path === 'plan.md' ? { status: 200, body: { content: 'the plan', hash: 'p1' } } : { status: 404, body: { error: 'not-found' } };
+        if (action === 'image') return { status: 200, body: { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' } };
+        if (action === 'save') { window.__saves.push(body); const a = window.__answers.shift(); return a === 'hold' ? new Promise(r => { window.__release = r; }) : a; }
+        return { status: 400, body: { error: 'request-refused' } };
+      },
+    };
+  }, { list, history: HISTORY, P3 });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
+  const panel = page.locator('[data-slot="files-panel"]'), where = panel.locator('[data-slot="files-where"]');
+  const ed = page.locator('[data-slot="file-editor"]'), text = ed.locator('[data-slot="file-text"]'), foot = ed.locator('[data-slot="file-foot"]');
+  const toast = (w) => page.locator('[data-slot="toast-title"]', { hasText: w }).first().waitFor();
+  // The folder button opens the panel on the chat's project folder; a folder is read when opened; search keeps matching files.
+  await page.click('[data-slot="workspace-folder-btn"]');
+  await where.getByText('proj', { exact: true }).waitFor();
+  await panel.locator('[data-dir="proj/src"]').click();
+  await panel.locator('[data-file="proj/src/a.txt"]').waitFor();
+  await panel.getByLabel('Search files').fill('read');
+  await panel.locator('[data-file="proj/src/a.txt"]').waitFor({ state: 'detached' });
+  assert.ok(await panel.locator('[data-file="proj/README.md"]').isVisible(), 'a matching file stays');
+  await panel.getByLabel('Search files').fill('');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-panel ' + (await page.screenshot()).toString('base64'));
+  // A file opens in the editor with its text; an edit is a draft, Ctrl S saves it with the hash it was read with.
+  await panel.locator('[data-file="proj/README.md"]').click();
+  await ed.waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
+  assert.equal(await panel.locator('[data-file="proj/README.md"]').getAttribute('aria-current'), 'true', 'the open file is marked in the tree');
+  await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
+    { status: 409, body: { diskContent: 'disk again', diskHash: 'h4' } }, { status: 200, body: { hash: 'h5' } }, { status: 500, body: { error: 'EACCES' } }));
+  await text.fill('# Hi\nmine\n');
+  await foot.getByText('draft', { exact: true }).waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-editor ' + (await page.screenshot()).toString('base64'));
+  await text.press('Control+s');
+  await toast('Saved proj/README.md');
+  await foot.getByText('saved', { exact: true }).waitFor();
+  // Changed on disk: the bar says so; Load disk version takes the disk's text and hash.
+  await text.fill('second');
+  await text.press('Control+s');
+  await toast('proj/README.md changed on disk since you opened it. Your text is still here.');
+  const bar = ed.locator('[data-slot="file-conflict"]');
+  await bar.getByText('Changed on disk since you opened it. Your text is still here.').waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-conflict ' + (await page.screenshot()).toString('base64'));
+  await bar.getByRole('button', { name: 'Load disk version' }).click();
+  await bar.waitFor({ state: 'detached' });
+  assert.equal(await text.inputValue(), 'disk text');
+  // Again, then Save mine over it saves with the disk's hash.
+  await text.fill('third');
+  await text.press('Control+s');
+  await bar.getByRole('button', { name: 'Save mine over it' }).click();
+  await bar.waitFor({ state: 'detached' });
+  // A refused save says why, in words, and keeps the text; Discard reads the file again.
+  await text.fill('fourth');
+  await text.press('Control+s');
+  await toast('Could not save proj/README.md: no permission to write it (EACCES). Your text is still here.');
+  assert.equal(await text.inputValue(), 'fourth');
+  assert.deepEqual(await page.evaluate(() => window.__saves), [
+    { path: 'proj/README.md', hash: 'h1', content: '# Hi\nmine\n' }, { path: 'proj/README.md', hash: 'h2', content: 'second' },
+    { path: 'proj/README.md', hash: 'h3', content: 'third' }, { path: 'proj/README.md', hash: 'h4', content: 'third' },
+    { path: 'proj/README.md', hash: 'h5', content: 'fourth' }]);
+  await foot.getByRole('button', { name: 'Discard' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  // A clean file changed on disk meanwhile opens as it is now, not as it was first read.
+  await page.evaluate(() => { window.__disk['proj/README.md'] = { content: 'an agent wrote this', hash: 'h6' }; });
+  await panel.locator('[data-file="proj/README.md"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'an agent wrote this');
+  // A save's answer that lands after another file opened stays off that file: no bar, and its draft is kept.
+  await page.evaluate(() => window.__answers.push('hold'));
+  await text.fill('late');
+  await text.press('Control+s');
+  await page.waitForFunction(() => window.__release);
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  await panel.locator('[data-file="proj/src/a.txt"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'aaa');
+  await text.fill('b draft');
+  await page.evaluate(() => window.__release({ status: 409, body: { diskContent: 'README on disk', diskHash: 'h7' } }));
+  await toast('proj/README.md changed on disk since you opened it. Your text is still here.');
+  assert.equal(await ed.locator('[data-slot="file-conflict"]').count(), 0, 'the other file shows no conflict bar');
+  assert.equal(await text.inputValue(), 'b draft');
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  // An image shows read-only.
+  await panel.locator('[data-file="proj/logo.png"]').click();
+  await ed.locator('img[src^="data:image/png;base64,"]').waitFor();
+  assert.ok(await foot.getByText('Read-only', { exact: true }).isVisible());
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  // The Workspace scope lists the workspace and is kept.
+  await panel.getByRole('button', { name: 'Workspace' }).click();
+  await where.getByText('Workspace', { exact: true }).waitFor();
+  await panel.locator('[data-file="top.md"]').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('eh-file-scope')), 'workspace');
+  await panel.getByRole('button', { name: 'Current project' }).click();
+  // A chat in a P9 project: its own files, by id, read-only.
+  await page.getByText('Old chat', { exact: true }).click();
+  await where.getByText('Plans / files', { exact: true }).waitFor();
+  await panel.locator(`[data-file=":project-files/${P3}/plan.md"]`).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the plan');
+  assert.equal(await text.getAttribute('readonly'), '', 'a project file is read-only');
+  assert.ok(await foot.getByText('Read-only', { exact: true }).isVisible());
+  await ed.getByText('plan.md', { exact: true }).first().waitFor();
+  // At phone width the panel is in the cards' drawer, and the editor opens over it.
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open workspace panels' }).click();
+  await panel.locator(`[data-file=":project-files/${P3}/plan.md"]`).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the plan'
+    && document.querySelector('[data-slot="file-editor"]').getAnimations().every(a => a.playState === 'finished'));
+  assert.ok(await text.isVisible(), 'the editor shows over the drawer');
+  // A refused save's notice leaves the editor's Save and Discard in reach.
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  if (!(await panel.isVisible())) await page.getByRole('button', { name: 'Open workspace panels' }).click();
+  await panel.getByRole('button', { name: 'Workspace' }).click();
+  await panel.locator('[data-file="top.md"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'top');
+  await page.evaluate(() => window.__answers.push({ status: 500, body: { error: 'EACCES' } }));
+  await text.fill('top, edited');
+  await text.press('Control+s');
+  await toast('Could not save top.md: no permission to write it (EACCES). Your text is still here.');
+  await foot.getByRole('button', { name: 'Save' }).click({ trial: true, timeout: 3000 });
+  await foot.getByRole('button', { name: 'Discard' }).click({ trial: true, timeout: 3000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-editor-phone ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
 
 // The first start after an update says so on /next too, as the old screen does: the version, one line per change and the
 // full list's link. Close closes it and a reload does not bring it back (main answers once per start).

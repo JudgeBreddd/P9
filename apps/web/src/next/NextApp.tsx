@@ -105,6 +105,7 @@ import { SetupHost, firstStart } from "./setup-open"
 const MacroForm = React.lazy(() => import("./macro-form"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
+const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -1574,8 +1575,7 @@ export default function NextApp() {
                 serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
                 workspace={workspaceInfo}
                 hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
-                // ponytail: the Files panel draws the fake store's tree, so a live chat's real folder opens nothing until it reads that folder.
-                onOpenFolder={isLive ? undefined : () => setShowFiles((v) => !v)}
+                onOpenFolder={() => setShowFiles((v) => !v)}
                 // A live chat's git actions; the preview's fake rows have none.
                 git={isLive && liveGit?.st && snap.activeChatId && (
                   <React.Suspense fallback={null}>
@@ -1656,7 +1656,15 @@ export default function NextApp() {
           </ContextMenu>
         )}
 
-        {showFiles && (
+        {showFiles && isLive && (
+          <div className={wrapClass}>
+            <React.Suspense fallback={null}>
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} onClose={() => setShowFiles(false)} className={panelClass} />
+            </React.Suspense>
+          </div>
+        )}
+
+        {showFiles && !isLive && (
           <div className={wrapClass}>
             <Panel
               data-slot="files-panel"
