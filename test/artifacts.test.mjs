@@ -537,7 +537,7 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   await shot('f10-open-in-dev');
   const focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
   // kept.md is on disk: the shell goes to Dev.
-  // Round 2: plain clicks (they check what is under the pointer) with a notification card showing; the cards sit left of the panel (#608).
+  // Round 2: plain clicks (they check what is under the pointer) with a notification card showing; the cards sit left of the panel.
   assert.ok(await page.locator('#cards .card').first().isVisible(), 'a card is showing');
   await dev('kept.md').click();
   await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });

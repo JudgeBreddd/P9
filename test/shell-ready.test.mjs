@@ -28,7 +28,7 @@ test('shellReady: the bell counts toward ready only for loaded chats and waiting
   assert.equal(after.items, before.items, 'a kept alert does not count as loaded data');
   // The early-alert screen: no card drawn yet, the bell lit by that alert only, no data loaded (items 0).
   // Set and checked in one evaluate, so no render between them puts the real count back.
-  const at = (items) => page.evaluate(`(() => { document.querySelector('#cards').style.display = 'none'; document.querySelector('#rBell').dataset.items = '${items}'; return { lit: Number(document.querySelector('#rBell b').textContent) > 0, ready: (${shellReadyCheck})() }; })()`); // lit is #259's first bell check, which counted alerts
+  const at = (items) => page.evaluate(`(() => { document.querySelector('#cards').style.display = 'none'; document.querySelector('#rBell').dataset.items = '${items}'; return { lit: Number(document.querySelector('#rBell b').textContent) > 0, ready: (${shellReadyCheck})() }; })()`); // lit is the first bell check, which counted alerts
   assert.deepEqual(await at(0), { lit: true, ready: false }, 'the old check (lit) passed on the alert alone; the new one does not');
   // Data arrives: one bell item from it, and the shell is ready.
   assert.deepEqual(await at(1), { lit: true, ready: true }, 'a bell item from data is ready');

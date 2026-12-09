@@ -197,7 +197,7 @@ test('side panel: the drag bar, slots, narrow mode, the editor view beside it, s
     assert.ok(await page.locator('#cards').evaluate(c => getComputedStyle(c).visibility === 'hidden'), 'the page keeps its own stack hidden, so nothing is drawn twice');
     await shot('cards-over-dev', true);
     // F10 B1: in Dev the cards keep their place at the stage's right (over the panel) whatever the panel's width, so the overlay
-    // never covers the editor's activity bar or title actions. No editor tab and the file list hidden (O294 files-only, as the
+    // never covers the editor's activity bar or title actions. No editor tab and the file list hidden (files-only, as the
     // editor page says it) leaves the editor its icon strip and the chat the rest; then the panel is dragged narrower.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:dev-files', { tabs: 0, list: 0, rest: 48 }));
     await page.waitForFunction(() => document.querySelector('#side').getBoundingClientRect().width > document.querySelector('.stage').clientWidth - 120);
