@@ -372,3 +372,19 @@ export const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ?
   : r?.status === 404 ? `There is no folder at ${to} on the server.`
   : r?.status === 403 ? `P9 cannot open ${to}: it is a file, or the server does not let P9 read it.`
   : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';
+// Why a save failed, in words, desktop and /next; the daemon's code word stays at the end for a bug report. host: the remote P9's, if any.
+export function saveWords(r, host) {
+  const code = r.body?.error || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
+  const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
+    'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
+    'daemon-unavailable': 'P9' + on + ' did not answer; check the connection and try again',
+    'daemon-outdated': 'P9' + on + ' is older than this app; update it, then try again',
+    EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
+    EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
+  return (words || 'P9 could not write it') + ' (' + code + ')';
+}
+// The Files pane's Current project folder, desktop and /next: a P9 project, or one whose work folder is absolute (Unrestricted;
+// /files/list refuses it as a workspace path), is read by its id; a linked one by its work folder; null: no project folder,
+// so the caller falls back to the chat's own.
+const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
+export const filesRoot = p => p?.work.kind === 'p9' || ABSOLUTE.test(p?.work.folder) ? ':project-files/' + p.id : p?.work.folder ?? null;

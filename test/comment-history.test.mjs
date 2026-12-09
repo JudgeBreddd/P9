@@ -68,7 +68,7 @@ const ALLOW = {
   'apps/web/src/controller.mjs': 48,
   'apps/web/src/devices-view.mjs': 1,
   'apps/web/src/drafts.mjs': 1,
-  'apps/web/src/files-view.mjs': 3,
+  'apps/web/src/files-view.mjs': 2,
   'apps/web/src/helpers.mjs': 15,
   'apps/web/src/k9/bento/layout.mjs': 1,
   'apps/web/src/k9/k9.mjs': 11,
