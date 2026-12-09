@@ -737,7 +737,7 @@ function setFocus(f) {
   placeDev();
 }
 // In the desktop, Dev Focus is the real editor: a separate view (p9://dev) laid over this pane. In a browser the sample editor stays.
-// The view draws above this page, so it steps aside: hidden while a dialog is open, .
+// The view draws above this page, so it steps aside: hidden while a dialog is open.
 function placeDev() {
   if (!window.p9?.devView) return;
   const r = $('#fDev').getBoundingClientRect(), now = side.current();

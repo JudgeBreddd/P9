@@ -353,9 +353,7 @@ test('Setup wizard: polls every 10 s while a check fails and stops once setup is
     ipcMain._invokeHandlers.set('p9:chat', (event, action, ...rest) => { if (action === 'setup') globalThis.setupChecks++; return handler(event, action, ...rest); });
   });
   const checks = () => app.evaluate(() => globalThis.setupChecks);
-  const items = () => page.locator('#rBell').evaluate((b) => Number(b.dataset.items));
   await welcomeFromBell(page, { timeout: 10000 });
-  const withRow = await items();
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   const before = await checks();
   await page.waitForTimeout(25000);
@@ -364,11 +362,16 @@ test('Setup wizard: polls every 10 s while a check fails and stops once setup is
   await mkdir(path.join(instance.directory, '.claude'), { recursive: true });
   await writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}');
   await page.waitForTimeout(12000); // the next check sees it done
-  assert.equal(await items(), withRow - 1, 'setup done: the Set up row left the bell');
   const done = await checks();
   await page.waitForTimeout(22000);
   assert.equal((await checks()) - done, 0, 'no checks once setup is done');
   assert.equal(await page.locator('#welDlg[open]').count(), 1, 'the wizard is still open');
+  // The row itself, not the bell's count (another item may come or go meanwhile).
+  await page.keyboard.press('Escape');
+  await page.locator('#welDlg[open]').waitFor({ state: 'detached', timeout: 5000 });
+  await page.click('#rBell');
+  await page.locator('#mdlT:text-is("Notification Center")').waitFor({ timeout: 5000 });
+  assert.equal(await welcomeRow(page).count(), 0, 'setup done: the Set up row left the bell');
   console.log('PASS wizard poll: ' + failing + ' checks in 25 s while a check fails, none once done');
 });
 
