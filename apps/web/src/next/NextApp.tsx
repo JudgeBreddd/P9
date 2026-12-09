@@ -16,6 +16,7 @@ import {
   QuoteIcon,
   PlusIcon,
   RefreshCwIcon,
+  Loader2Icon,
   SearchIcon,
   SlidersHorizontalIcon,
   SquareIcon,
@@ -614,6 +615,10 @@ export default function NextApp() {
   const chats = snap.chats as ChatThread[]
   // The live store's word on the daemon (live-store.mjs): set while it cannot be reached.
   const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
+  // Live: false until the daemon's first chat list is in, so an empty list is not drawn as "no chats".
+  const liveReady = (snap as { live?: { ready?: boolean } }).live?.ready ?? true
+  // Live: the daemon itself not reached (a refused New chat also fills liveError, and is not offline).
+  const liveOffline = !!(snap as { live?: { offline?: boolean } }).live?.offline
   // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
   const readProject = React.useCallback((id: string) => (store as unknown as { readProject: (id: string) => Promise<{ status?: number; body?: { project?: never } }> }).readProject(id), [store])
@@ -1426,6 +1431,13 @@ export default function NextApp() {
         }
       />
 
+      {/* Live: P9 not reached says so here too, where a phone with the list open looks; before the first list, a loader. */}
+      {liveError && <div data-slot="sidebar-live-status" role="alert" className="px-1 text-xs text-muted-foreground">{liveError}</div>}
+      {!liveReady ? !liveError && (
+        <div data-slot="sidebar-loading" role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+          <Loader2Icon className="size-4 animate-spin" aria-hidden="true" />Loading chats…
+        </div>
+      ) : (
       <SidebarNav
         activeId={activeChat?.id ?? ""}
         workingThreads={workingThreads}
@@ -1434,6 +1446,7 @@ export default function NextApp() {
         onSelect={handleSelectThread}
         menu={isLive ? (t) => rowMenu(t as ChatThread) : undefined}
       />
+      )}
 
       <SidebarFooter
         active={settingsOpen ? "settings" : page}
@@ -2049,9 +2062,9 @@ export default function NextApp() {
             >
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
-              {(liveError || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
+              {(liveError || !liveReady || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : "Sending…")}
+                  {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : "Sending…")}
                 </div>
               )}
               {/* Its own line, so a refusal's reason above never hides that more wait. */}
@@ -2497,7 +2510,7 @@ export default function NextApp() {
       </div>
       {/* The status bar: what feeds the chats, how many run, and the daemon or remote's state. */}
       <footer data-slot="status-bar" className="next-status">
-        <span>{isLive ? "Chat live" : "Sample data"}</span>
+        <span data-slot="chat-feed">{!isLive ? "Sample data" : liveOffline ? "Chat offline" : liveReady ? "Chat live" : "Connecting…"}</span>
         <span data-slot="run-count">{chats.filter((c) => c.state === "running").length} running</span>
         <span className="flex-1" />
         {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
