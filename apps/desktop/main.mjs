@@ -1304,7 +1304,7 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:dev-view', async (event, ...args) => {
     const [b] = args, whole = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000;
     if (!fromPage(event) || args.length !== 1 || !b || typeof b.visible !== 'boolean' || (b.visible && !['x', 'y', 'width', 'height'].every(key => whole(b[key])))
-        || (b.only !== undefined && typeof b.only !== 'boolean')) throw new Error('ipc-sender-refused');
+        || (b.only !== undefined && typeof b.only !== 'boolean') || (b.focus !== undefined && b.focus !== false)) throw new Error('ipc-sender-refused');
     if (!b.visible) { devView?.setVisible(false); return { ok: true }; }
     const shown = devView?.getVisible();
     // D11 (the editor side flashed white while sliding, only when not connected): a failed start
@@ -1323,7 +1323,8 @@ export async function createDesktop({ state, open } = {}) {
     if (only !== outer.devOnly) { outer.devOnly = only; devView.webContents.send('p9dev:only', only); }
     devView.setBounds({ x: px(b.x), y: px(b.y), width: px(b.width), height: px(b.height) });
     devView.setVisible(true);
-    if (!shown) devView.webContents.focus();
+    // focus false: shown again after a menu, popover or dialog of the page, the keys stay with the page.
+    if (!shown && b.focus !== false) devView.webContents.focus();
     return { ok: true, files: outer.devFiles }; // files: what the editor page last said, for a shell that loaded after it
   });
   // The view draws above the page, so a top-bar menu opened over it

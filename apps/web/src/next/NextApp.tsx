@@ -1119,8 +1119,9 @@ export default function NextApp() {
     )
     const rect = el.getBoundingClientRect()
     const vw = window.innerWidth
-    // 300px reading minimum + 2x32 padding + 320px card column
-    setStackFits(rect.width >= 684)
+    // 300px reading minimum + 2x32 padding + 320px card column, measured on the whole stage: in Dev Focus the chat is off
+    // or beside the editor, and the cards still float over the stage's right edge.
+    setStackFits((el.parentElement ?? el).getBoundingClientRect().width >= 684)
     if (vw < 768) {
       for (const c of cols) {
         c.style.width = ""
@@ -1161,6 +1162,7 @@ export default function NextApp() {
     if (!el || typeof ResizeObserver === "undefined") return
     const ro = new ResizeObserver(() => computeSteadyColumn())
     ro.observe(el)
+    if (el.parentElement) ro.observe(el.parentElement)
     window.addEventListener("resize", computeSteadyColumn)
     return () => {
       ro.disconnect()
@@ -1732,7 +1734,7 @@ export default function NextApp() {
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       {dev && (
         <React.Suspense fallback={null}>
-          <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} />
+          <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0} />
         </React.Suspense>
       )}
       <main

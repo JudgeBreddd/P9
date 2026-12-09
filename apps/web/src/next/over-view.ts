@@ -1,9 +1,11 @@
 // A desktop view laid over part of /next (the Preview panel's page, Dev Focus's editor) draws above the page, so it steps
 // aside for what this page opens over it: a dialog anywhere, or a menu, popover, tooltip or toast reaching over its place.
 export const MODAL = '[data-slot="dialog-content"], [role="dialog"], [role="alertdialog"]'
-// A menu is matched by its role too: one that names its own slot (a chat row's menu) is still a menu.
-export const REACHING = ["context-menu-content", "context-menu-sub-content", "dropdown-menu-content", "dropdown-menu-sub-content", "popover-content", "tooltip-content", "toast-content"]
-  .map((s) => `[data-slot="${s}"]`).join(", ") + ", [data-sonner-toast], [role=menu]"
+// A menu is matched by its role too: one that names its own slot (a chat row's menu) is still a menu. A popover and a
+// notice carry the dialog role too, but they are not modal: a popup placed beside its trigger has a side (data-side), and
+// a notice is a toast.
+export const REACHING = ["context-menu-content", "context-menu-sub-content", "dropdown-menu-content", "dropdown-menu-sub-content", "popover-content", "tooltip-content", "toast-content", "toast"]
+  .map((s) => `[data-slot="${s}"]`).join(", ") + ", [data-sonner-toast], [role=menu], [role=dialog][data-side]"
 // The part of the area on screen: cut to the window and to each ancestor that clips (a stack that scrolls), so the view
 // never draws over what lies past them.
 export function shown(el: HTMLElement): DOMRect {
@@ -17,6 +19,6 @@ export function shown(el: HTMLElement): DOMRect {
   return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top))
 }
 export const over = (a: DOMRect, b: DOMRect) => a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom
-// A dialog open outside el (one el is drawn in does not cover it), and a menu or toast reaching over r.
-export const underDialog = (el: HTMLElement) => [...document.querySelectorAll(MODAL)].some((d) => !d.contains(el))
+// A modal dialog open outside el (one el is drawn in does not cover it), and a menu, popover or toast reaching over r.
+export const underDialog = (el: HTMLElement) => [...document.querySelectorAll(MODAL)].some((d) => !d.contains(el) && !d.matches(REACHING))
 export const reachedOver = (el: HTMLElement, r: DOMRect) => [...document.querySelectorAll(REACHING)].some((p) => !el.contains(p) && over(p.getBoundingClientRect(), r))

@@ -12,11 +12,11 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { dragBar as drag } from "../helpers.mjs"
 import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
-import { over, reachedOver, shown, underDialog } from "./over-view"
+import { reachedOver, shown, underDialog } from "./over-view"
 
 // What the editor page shows: open tabs, its file list's width (0 hidden) and the rest beside it (the icon strip).
 type Shows = { tabs: number; list: number; rest: number } | null
-type Ask = { visible: false } | { visible: true; x: number; y: number; width: number; height: number; only: boolean }
+type Ask = { visible: false } | { visible: true; x: number; y: number; width: number; height: number; only: boolean; focus?: false }
 const p9 = () => (window as any).p9
 // helpers.mjs is plain JS: its min and max take a number or a function, which its defaults do not say.
 const dragBar = drag as unknown as (el: HTMLElement, o: Record<string, unknown>) => void
@@ -32,7 +32,9 @@ function wire() {
   p9().onFocus?.((f: string) => onFocusKey(f))
 }
 
-export function DevFocus({ chat, setChat, setFocus }: { chat: boolean; setChat: (on: boolean) => void; setFocus: (f: string) => void }) {
+// clear: how far the floating cards reach in from the stage's right edge. With the chat off the pane (its header, the view
+// and the terminal) keeps that clear, as the chat's own header does; beside the chat, the split leaves the chat that much more.
+export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; setChat: (on: boolean) => void; setFocus: (f: string) => void; clear: number }) {
   const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
   const [files, setFiles] = React.useState<Shows>(shows)
@@ -77,10 +79,10 @@ export function DevFocus({ chat, setChat, setFocus }: { chat: boolean; setChat: 
   const span = () => {
     if (!chat || !stage) return null
     if (only && files) {
-      const least = files.rest + (files.list ? LIST_MIN : 0), most = files.list ? Math.max(least, stage - SIDE_GAP - SIDE_MIN) : least
+      const least = files.rest + (files.list ? LIST_MIN : 0), most = files.list ? Math.max(least, stage - clear - SIDE_GAP - SIDE_MIN) : least
       return { least, most, now: width.current.only ?? files.rest + files.list, key: "only" as const }
     }
-    return { least: SIDE_MIN, most: Math.max(SIDE_MIN, stage - SIDE_MIN), now: width.current.split ?? stage / 2, key: "split" as const }
+    return { least: SIDE_MIN, most: Math.max(SIDE_MIN, stage - clear - SIDE_MIN), now: width.current.split ?? (stage - clear) / 2, key: "split" as const }
   }
   const s = span()
   const wide = s ? Math.round(Math.max(s.least, Math.min(s.most, s.now))) : null
@@ -103,29 +105,31 @@ export function DevFocus({ chat, setChat, setFocus }: { chat: boolean; setChat: 
   React.useEffect(() => {
     const el = area.current
     if (!ask || !el) return
-    let sent = "", frame = 0, live = true, frozen = false, freezing = 0
+    // turn counts each change of reached, so a still that answers after its menu closed is dropped. showed: the view was
+    // up once here; shown again (after a menu, popover or dialog), it leaves the keys where the page has them.
+    let sent = "", frame = 0, live = true, frozen = false, aim = false, turn = 0, waiting = -1, showed = false
     const place = async () => {
-      let r = shown(el)
-      // The floating cards are part of this page, so the view keeps clear of their column.
-      const cards = document.querySelector('[data-slot="right-panel-column"]')?.getBoundingClientRect()
-      if (cards && cards.width && over(cards, r)) r = new DOMRect(r.x, r.y, Math.max(0, Math.min(r.right, cards.left - SIDE_GAP) - r.x), r.height)
+      const r = shown(el)
       const visible = r.width > 0 && r.height > 0 && !underDialog(el)
       const reached = visible && reachedOver(el, r)
-      if (reached !== frozen) {
-        const mine = ++freezing
-        if (reached) {
-          const src = await p9().devStill?.().catch(() => null)
-          if (!live || mine !== freezing) return
-          if (src) setStill({ src, r })
-          frozen = true
-        } else {
-          frozen = false
-          // One frame's grace for the view to paint before the still goes.
-          void send({ visible: true, ...box(r), only: onlyNow.current }).then(() => requestAnimationFrame(() => { if (live && mine === freezing) setStill(null) }))
-          return
-        }
+      if (reached !== aim) { aim = reached; turn++ }
+      if (reached && !frozen) {
+        if (waiting === turn) return
+        const mine = waiting = turn
+        const src = await p9().devStill?.().catch(() => null)
+        if (waiting === mine) waiting = -1
+        if (!live || mine !== turn) return
+        if (src) setStill({ src, r })
+        frozen = true
       }
-      void send(visible && !frozen ? { visible: true, ...box(r), only: onlyNow.current } : { visible: false })
+      const thawed = frozen && !reached
+      if (thawed) frozen = false
+      // One request, after the freeze step: shown only when nothing covers it, whichever way it got here.
+      const up = visible && !frozen
+      void send(up ? { visible: true, ...box(r), only: onlyNow.current, ...(showed && { focus: false as const }) } : { visible: false })
+        // One frame's grace for the view to paint before the still goes.
+        .then(() => { if (up && thawed) requestAnimationFrame(() => { if (live && !frozen) setStill(null) }) })
+      if (up) showed = true
       if (!visible) setStill(null)
     }
     const box = (r: DOMRect) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })
@@ -144,10 +148,14 @@ export function DevFocus({ chat, setChat, setFocus }: { chat: boolean; setChat: 
     page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state"] })
     window.addEventListener("resize", soon)
     window.addEventListener("scroll", soon, true)
+    // A popup or notice reaches its place as its entry animation ends, after the last change to the page.
+    window.addEventListener("transitionend", soon, true)
+    window.addEventListener("animationend", soon, true)
     void place()
     return () => {
       live = false; cancelAnimationFrame(frame); size.disconnect(); page.disconnect()
       window.removeEventListener("resize", soon); window.removeEventListener("scroll", soon, true)
+      window.removeEventListener("transitionend", soon, true); window.removeEventListener("animationend", soon, true)
       void ask({ visible: false }).catch(() => {})
     }
   }, [ask, said])
@@ -158,7 +166,7 @@ export function DevFocus({ chat, setChat, setFocus }: { chat: boolean; setChat: 
       data-slot="dev-focus"
       data-files-only={only || undefined}
       className={cn("relative flex h-full min-h-0 min-w-0 flex-col bg-background", wide === null ? "flex-1" : "flex-none")}
-      style={wide === null ? undefined : { width: wide }}
+      style={{ width: wide ?? undefined, paddingRight: clear && !chat ? clear + SIDE_GAP : undefined }}
     >
       <div className="flex h-9 shrink-0 items-center gap-1 px-3">
         <span data-slot="dev-tab" className="text-sm font-medium text-foreground">{only ? "Files" : "Editor"}</span>

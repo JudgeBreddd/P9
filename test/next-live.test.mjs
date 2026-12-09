@@ -5552,7 +5552,8 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
         if (action === 'macros') return { status: 200, body: { macros: [] } };
         if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
         if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
-        if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+        if (action === 'gitStatus') return { status: 200, body: { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main', ahead: 0, behind: 1, stamp: 's1', files: [] } };
+        if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
         return new Promise(() => {});
       } };
   }, { LIST, HISTORY });
@@ -5560,21 +5561,40 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).waitFor({ timeout: 15000 });
   const pane = page.locator('[data-slot="dev-focus"]'), area = page.locator('[data-slot="dev-area"]');
   const last = () => page.evaluate(() => window.asks.at(-1));
-  // Where the view should be: over the area, kept clear of the floating cards' column.
+  // Where the view should be: over the area.
   const want = () => page.evaluate(() => {
-    const r = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), cards = document.querySelector('[data-slot="right-panel-column"]')?.getBoundingClientRect();
-    const right = cards?.width && cards.left < r.right ? Math.min(r.right, cards.left - 8) : r.right;
-    return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(right - r.x), height: Math.round(r.height) };
+    const r = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
   });
   await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
   await pane.waitFor();
   await page.waitForFunction(() => window.asks.some(a => a.visible));
+  // The side cards float beside the editor, as in Chat, and the view keeps clear of their column.
+  const column = page.locator('[data-slot="right-panel-column"]');
+  if (!(await column.count())) await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await column.waitFor();
   assert.equal(await page.locator('[data-slot="chat-main"]').isVisible(), false, 'the chat is off beside the editor until turned on');
   assert.equal(await page.locator('[data-slot="chat-dock"]').count(), 0);
   const placed = await want();
   assert.ok(placed.width > 600 && placed.height > 600, 'the editor gets the stage: ' + JSON.stringify(placed));
   await page.waitForFunction((w) => { const a = window.asks.at(-1); return a.visible && a.x === w.x && a.y === w.y && a.width === w.width && a.height === w.height; }, placed);
   assert.equal((await last()).only, false, 'a tab is open: the whole editor');
+  // The cards float over the stage's right edge; the pane (its buttons, the view) keeps clear of them.
+  const card = await column.locator('[data-slot="panel-header"]').first().boundingBox();
+  assert.ok(placed.x + placed.width <= card.x - 8, 'the view ends left of the cards: ' + JSON.stringify([placed, card]));
+  const buttons = await pane.getByRole('button', { name: 'Terminal' }).boundingBox();
+  assert.ok(buttons.x + buttons.width <= card.x, 'the pane\'s buttons are not under the cards');
+  // A notice is not a dialog: the editor stays, or a still takes its place where the notice reaches over it; never a blank.
+  const asked = await page.evaluate(() => window.asks.length);
+  await column.locator('[data-slot="git-go"]').filter({ hasText: 'Pull' }).click();
+  await page.locator('[data-slot="toast"]').waitFor();
+  await page.waitForTimeout(700); // its entry animation
+  const reachesIt = await page.evaluate(() => { const a = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), p = document.querySelector('[data-slot="toast"]').getBoundingClientRect(); return p.right > a.left && p.left < a.right && p.bottom > a.top && p.top < a.bottom; });
+  if (reachesIt) await page.locator('[data-slot="dev-still"]').waitFor();
+  else assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => a.visible), asked), 'a notice beside the editor leaves it up');
+  await page.locator('[data-slot="toast-close"]').click();
+  await page.locator('[data-slot="toast"]').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true && !document.querySelector('[data-slot="dev-still"]'));
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-focus ' + (await page.screenshot()).toString('base64'));
   // A dialog over the page: the view steps aside, and comes back once it closes.
   await page.keyboard.press('Control+k');
@@ -5597,7 +5617,32 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
     await page.locator('[data-slot="dev-still"]').waitFor({ state: 'detached' });
+    assert.equal((await last()).focus, false, 'shown again, the view leaves the keys with the page');
+    assert.equal((await page.evaluate(() => window.asks.find(a => a.visible))).focus, undefined, 'shown first, the editor takes the keys');
   } else assert.fail('the row menu should reach over the editor: ' + JSON.stringify(menuBox));
+  // A dialog opened from that menu: the menu goes as the dialog comes, and the view stays aside under it.
+  await thread.hover();
+  await page.getByRole('button', { name: 'More for Deploy check' }).click();
+  await page.locator('[data-slot="dev-still"]').waitFor();
+  const renaming = await page.evaluate(() => window.asks.length);
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await page.getByRole('dialog', { name: 'Rename chat' }).waitFor();
+  await page.waitForTimeout(300);
+  assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => !a.visible), renaming), 'the editor never comes up over the dialog');
+  assert.equal((await last()).visible, false);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  // A still that comes back after its menu closed is dropped: the editor is shown, not a stale picture.
+  await page.evaluate(() => { const was = window.p9.devStill; window.p9.devStill = () => new Promise(r => setTimeout(() => r(was()), 300)); });
+  await thread.hover();
+  await page.getByRole('button', { name: 'More for Deploy check' }).click();
+  await menu.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  const closed = await page.evaluate(() => window.asks.length);
+  await page.waitForTimeout(600);
+  assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => a.visible), closed), 'the late still does not take the editor down');
+  assert.equal(await page.locator('[data-slot="dev-still"]').count(), 0);
   // Chat beside, no tab open: files-only, as wide as the icon strip and the file list; the chat takes the rest.
   await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
   await page.locator('[data-slot="chat-main"]').waitFor();
@@ -5626,6 +5671,18 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.waitForFunction(() => window.asks.at(-1)?.only === false);
   assert.equal(await hides(), hid, 'leaving files-only moves the view without taking it down');
   await pane.locator('[data-slot="dev-tab"]', { hasText: 'Editor' }).waitFor();
+  // The chat's Model menu is a popover, not a dialog: the editor stays, or a still where it reaches over it; never a blank.
+  const shownNow = await page.evaluate(() => window.asks.length);
+  await page.locator('[data-slot="model-menu-trigger"]').click();
+  const pop = page.locator('[data-slot="model-menu-popover"]');
+  await pop.waitFor();
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const reaches = await page.evaluate(() => { const a = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), p = document.querySelector('[data-slot="model-menu-popover"]').getBoundingClientRect(); return p.right > a.left && p.left < a.right && p.bottom > a.top && p.top < a.bottom; });
+  if (reaches) await page.locator('[data-slot="dev-still"]').waitFor();
+  else assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => a.visible), shownNow), 'a popover beside the editor leaves it up');
+  await page.keyboard.press('Escape');
+  await pop.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true && !document.querySelector('[data-slot="dev-still"]'));
   // The terminal docks under the editor: the newest running shell, or a new one; the view moves up for it.
   const before = (await last()).height;
   await pane.getByRole('button', { name: 'Terminal' }).click();
