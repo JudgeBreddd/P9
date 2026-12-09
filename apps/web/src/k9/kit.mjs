@@ -1,0 +1,44 @@
+// The widget style kit: the page's theme colours and a few ready parts as plain CSS classes, put into every card frame,
+// so a widget an agent writes (or one from community/widgets) matches the board in every theme, light and dark.
+// The frame is its own document and cannot see the page's CSS variables, so K9 copies their values in when it draws.
+
+// A card's name for each colour, the page's theme variable it copies, and what it uses when the page has none.
+const TOKENS = [
+  ['bg', '--background', 'Canvas'], ['card', '--card', 'Canvas'], ['text', '--foreground', 'CanvasText'],
+  ['muted', '--muted-foreground', 'GrayText'], ['line', '--border', 'color-mix(in oklab, CanvasText 15%, transparent)'],
+  ['accent', '--primary', 'LinkText'], ['good', '--success', 'green'], ['warn', '--warning', 'orange'],
+  ['bad', '--destructive', 'red'], ['radius', '--radius', '0.5rem'],
+];
+
+// Every rule is :where(), so it weighs nothing: a card's own CSS always wins over the kit.
+const PARTS = ':where(.is-good){--p9-tone:var(--p9-good)}:where(.is-warn){--p9-tone:var(--p9-warn)}:where(.is-bad){--p9-tone:var(--p9-bad)}'
+  + ':where(.p9-row){display:flex;align-items:center;justify-content:space-between;gap:.5em;padding:.35em 0}'
+  + ':where(.p9-row+.p9-row,.p9-list>li+li){border-top:1px solid var(--p9-line)}'
+  + ':where(.p9-stat){font-size:2em;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums}'
+  + ':where(.p9-muted){color:var(--p9-muted);font-size:.85em}'
+  + ':where(.p9-bar){height:.5em;border-radius:999px;background:var(--p9-line);overflow:hidden}'
+  + ':where(.p9-bar>*){display:block;height:100%;border-radius:inherit;background:var(--p9-tone,var(--p9-accent))}'
+  + ':where(.p9-dot){display:inline-block;width:.6em;height:.6em;border-radius:50%;background:var(--p9-tone,var(--p9-muted))}'
+  + ':where(.p9-list){list-style:none;margin:0;padding:0}:where(.p9-list>li){padding:.35em 0}'
+  + ':where(.p9-badge){display:inline-block;padding:.1em .55em;border-radius:999px;font-size:.8em;'
+  + 'color:var(--p9-tone,var(--p9-muted));border:1px solid color-mix(in oklab,var(--p9-tone,var(--p9-muted)) 45%,transparent)}';
+
+// -> the <style> tag for a frame. read(name): the page's value of a theme variable ('' when it has none).
+export function kitStyle(read = (v) => getComputedStyle(document.documentElement).getPropertyValue(v)) {
+  const vars = TOKENS.map(([name, from, none]) => {
+    const v = String(read(from) ?? '').trim();
+    return `--p9-${name}:${v && !/[<>{};]/.test(v) ? v : none}`; // a value that could end the rule is not copied
+  });
+  return `<style>:where(:root){${vars.join(';')}}${PARTS}</style>`;
+}
+
+// The one-page guide an agent gets with the user's ask (omakase.mjs); community/widgets/README.md says the same.
+export const KIT_GUIDE = [
+  'P9 puts a style kit into the card frame; use it so the widget matches P9 in every theme, light and dark:',
+  '- Colours: var(--p9-text), --p9-muted, --p9-accent, --p9-line, --p9-card, --p9-bg, and for state --p9-good,',
+  '  --p9-warn, --p9-bad; corners var(--p9-radius). Write no colour of your own (no #hex, rgb() or hsl()).',
+  '- Ready parts: .p9-row (label left, value right; rows get a line between), .p9-stat (the big number),',
+  '  .p9-muted (small grey text), .p9-bar with one child whose width is the share, .p9-dot (status dot),',
+  '  .p9-list (a ul with lines between items), .p9-badge (a small pill). Add is-good, is-warn or is-bad to a',
+  '  dot, badge or bar for its state colour.',
+];

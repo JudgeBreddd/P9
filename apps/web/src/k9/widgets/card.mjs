@@ -6,6 +6,7 @@
 import { esc } from '../html.mjs';
 import { head, heldBy, minLine, poll, textOf } from './data.mjs';
 import { withView } from '../views.mjs';
+import { kitStyle } from '../kit.mjs';
 
 const dark = () => globalThis.document?.documentElement.classList.contains('dark');
 
@@ -27,7 +28,7 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
     // Only this frame's window, at the opaque origin its sandbox gives it (no allow-same-origin: 'null'), is heard.
     if (left || e.source !== frame.contentWindow || e.origin !== 'null' || !m || m.p9 !== 'frame' || typeof m.kind !== 'string') return;
     if (m.kind === 'ready') { // once per frame: a second ready is not drawn again
-      if (!sent) sent = true, post({ p9: 'render', html: withView(html, view) + `<style>:where(:root){color-scheme:${dark() ? 'dark' : 'light'}}</style>`, scripts: [] });
+      if (!sent) sent = true, post({ p9: 'render', html: withView(html, view) + `<style>:where(:root){color-scheme:${dark() ? 'dark' : 'light'} !important}</style>` + kitStyle(), scripts: [] });
     }
     else if (m.kind === 'rendered') { ready = true; onState?.('rendered'); if (pending !== undefined) post({ p9: 'data', json: pending }); }
     else if (m.kind === 'error') onState?.('error', String(m.text ?? '').slice(0, 500));
