@@ -7576,7 +7576,7 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
     const body = { state: 'ok', telemetryTab: true, totals: { inputTokens: 12345, outputTokens: 678, costUsd: 1.5 },
       limits: { signedOut: ['grok'], claude: { fiveHour: { usedPercent: 90, resetsAt: now + 2 * H }, sevenDay: { usedPercent: 20, resetsAt: now + 100 * H }, asOf: now },
         codex: { fiveHour: { usedPercent: 10, resetsAt: now - H }, sevenDay: { usedPercent: 5, resetsAt: now + 160 * H }, asOf: now - 2 * H },
-        gemini: { notReported: true, asOf: now }, grok: { fiveHour: { usedPercent: 50, resetsAt: now + H }, asOf: now } } };
+        gemini: { notReported: true, asOf: now }, grok: null } };
     window.calls = []; window.fail = false;
     window.p9 = {
       usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body }; },
