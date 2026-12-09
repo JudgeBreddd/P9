@@ -1,0 +1,74 @@
+# A contributor's PR: checks its description and changes against .github/pr-rules.sh (main's copy) before review, and
+# keeps one comment on the PR listing what is missing. Posts the commit status `pr-ready`; the owner's tooling asks for
+# review only on a green one. The owner's own PRs and Renovate's skip this (the owner's tooling checks those at push).
+# pull_request_target, so a fork PR can be commented on: it checks out main only and never runs the PR's code; the PR's
+# text and diff are read through the API into files, never pasted into a shell line.
+name: PR ready
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  statuses: write
+
+concurrency:
+  group: pr-ready-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event.pull_request.user.login != github.repository_owner && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github
+      - name: Check the PR against the rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          . .github/pr-rules.sh
+          MISS=()
+          miss() { MISS+=("$1"); }
+          gh api "repos/$REPO/pulls/$PR" --jq '.body // ""' > body.raw
+          # The form's <!-- hints --> are not answers.
+          perl -0pe 's/<!--.*?-->//gs' body.raw > body.md
+          gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | [.filename, (.patch // "")] | @json' > files.jsonl
+          ADD=$(jq -r '.[0] as $f | .[1] | split("\n")[] | select(startswith("+") and (startswith("+++") | not)) | "\($f): \(.[1:])"' files.jsonl)
+
+          grep -qE "$ROW_RX" body.md || miss "**Row:** name the issue this PR answers (\`#123\`) or the plan row you were given (\`O123\`)."
+          for a in "${BODY_ASKS[@]}"; do
+            grep -qiE "$(printf '%s' "$a" | sed 's/[]\/$*.^[]/\\&/g'):?[[:space:]]*[^[:space:]].{7,}" body.md \
+              || { l=${a%:}; miss "**${l^}:** answer it in the description, on the line that starts with it."; }
+          done
+          if ! jq -r '.[0]' files.jsonl | grep "^$TEST_DIR" >/dev/null && ! grep -qE '^No test: .{8,}' body.md; then
+            miss "**Test:** add a test under \`$TEST_DIR\`, or a line \`No test: <why>\` in the description."
+          fi
+          DENY=$(grep -nE -- "$BODY_DENY" body.md | cut -c1-120 || true)
+          [ -z "$DENY" ] || miss "**Local paths:** the description names a path on your machine or a run id: \`$DENY\`"
+          check_extra
+
+          MARK='<!-- pr-ready -->'
+          if [ ${#MISS[@]} = 0 ]; then
+            state=success; desc="ready for review"
+            printf '%s\n**PR ready:** everything is in place for `%s`. Next is review: see CONTRIBUTING.md section 3.\n' "$MARK" "${SHA:0:7}" > comment.md
+          else
+            state=failure; desc="${#MISS[@]} thing(s) missing: see the PR ready comment"
+            { printf '%s\n**PR ready:** %s thing(s) to fix before review (checked `%s`; this comment updates on each push or edit):\n\n' "$MARK" "${#MISS[@]}" "${SHA:0:7}"
+              for m in "${MISS[@]}"; do printf -- '- %s\n' "${m//$'\n'/$'\n'      }"; done  # a finding's code lines indent into a code block
+              printf '\nThe rules: `.github/pr-rules.sh`. The steps: CONTRIBUTING.md.\n'; } > comment.md
+          fi
+          gh api "repos/$REPO/statuses/$SHA" -f state="$state" -f context=pr-ready -f description="$desc" > /dev/null
+          ID=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$MARK\"))) | .id" | head -1)
+          if [ -n "$ID" ]; then gh api -X PATCH "repos/$REPO/issues/comments/$ID" -F body=@comment.md > /dev/null
+          else gh api "repos/$REPO/issues/$PR/comments" -F body=@comment.md > /dev/null; fi
+          cat comment.md
