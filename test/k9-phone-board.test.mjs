@@ -15,11 +15,12 @@ async function setup(paths) {
   await writeFile(path.join(ws, 'hub/registry.json'), JSON.stringify({ scripts: [
     { id: 'count', title: 'Count', cmd: print({ type: 'stat', value: 12, label: 'Inbox', unit: 'notes' }) },
     { id: 'hello', title: 'Say hello', section: 'home', cmd: print('hello') },
+    { id: 'fresh', title: 'Fresh', cmd: print('fresh') },
   ], apps: [], pages: [] }));
   await writeFile(path.join(ws, 'projects/AGENTS.md'), '# Projects\n');
   await writeFile(path.join(ws, '_waiting/pick-a-color.md'), '# Pick a color\n\nUse the blue one unless it clashes.\n\nQ. Which one?\n\nA.\n');
   await writeFile(path.join(ws, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'home', title: 'Home', text: 'Tiles and buttons.',
-    data: [{ id: 'tile-count', title: 'Count', script: 'count' }] },
+    data: [{ id: 'tile-count', title: 'Count', script: 'count' }, { id: 'tile-new', title: 'New', script: 'fresh' }] },
     { id: 'waits', title: 'Waiting', widget: 'waiting' }] }));
   await writeFile(path.join(paths.directory, 'settings.json'),
     JSON.stringify({ registry: 'hub/registry.json', primary: 'projects/AGENTS.md', waiting: '_waiting', space: 'hub/space.json' }));
@@ -45,10 +46,16 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   await page.waitForSelector('#mission .tile[data-open="queue"]', { timeout: 15000 });
   assert.equal(await page.locator('#missionBoard, .k9-root').count(), 0, 'Bento off: no board on the page');
 
-  // On: the board, with the space's tiles, drawn from the same overview the desktop reads.
+  // On, with P9 not answering at first: the board says so and offers Try again, which draws it once P9 answers.
+  let down = true;
+  await page.route((u) => u.pathname === '/mission', (r) => (down ? r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' }) : r.continue()));
   await setBento(page, true);
+  await page.locator('#missionBoard [data-k9="retry"]').waitFor({ timeout: 20000 });
+  down = false;
+  await page.locator('#missionBoard [data-k9="retry"]').click();
   await page.locator('#missionBoard .k9-root .grid-stack-item').first().waitFor({ timeout: 20000 });
   await page.waitForFunction(() => /12/.test(document.querySelector('#missionBoard')?.innerText ?? ''), null, { timeout: 20000 });
+  await page.locator('#missionBoard').getByText('Allow it on the desktop.').waitFor({ timeout: 20000 });
   assert.equal(await page.locator('#mission').isHidden(), true, 'the phone list steps aside for the board');
   const text = await page.locator('#missionBoard').innerText();
   assert.match(text, /1 waiting/, 'Waiting on you is on the board');
@@ -63,8 +70,26 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   // The tile menu and Allow are not drawn here; a section's script button is shown but does not run it.
   assert.equal(await page.locator('#missionBoard [data-k9="menu"]:visible, #missionBoard [data-k9="allow"]:visible').count(), 0, 'no tile menu or Allow button shown');
   const run = page.locator('#missionBoard [data-k9="run"]').first();
-  assert.equal(await run.evaluate((b) => getComputedStyle(b).pointerEvents), 'none', 'a section button is shown dimmed and does not take a tap');
+  assert.equal(await run.isDisabled(), true, 'a section button is shown disabled');
+  // Every K9 control left to tap only looks; Allow says where to allow; the bar says where to change things.
+  const shown = await page.locator('#missionBoard button[data-k9]:visible:not(:disabled)').evaluateAll((bs) => bs.map((b) => b.dataset.k9));
+  assert.deepEqual(shown.filter((k) => !['switch', 'fold', 'peek', 'peek-close', 'about', 'retry'].includes(k)), [], 'no write control shown');
+  assert.match(text, /Allow it on the desktop\./, 'a tile waiting for its OK says where to give it');
+  assert.match(text, /Read-only here/, 'the bar says the board is read-only');
   await run.click({ force: true });
+  // Waiting's panel shows the question and says where to answer it: no answer box, choice or Save to be refused.
+  await page.locator('#missionBoard [data-k9w="open"]').first().click();
+  await page.locator('#missionBoard .k9-side').getByText('Answer it on the desktop.').waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('#missionBoard .k9-side :is(textarea, [data-k9w="opt"], [data-k9w="dec"], [data-k9w="save"])').count(), 0, 'Waiting panel offers no answer');
+  await page.locator('#missionBoard .k9-side').evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-phone-waiting ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  assert.notEqual(await page.locator('#missionBoard .k9-side').evaluate((e) => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)', 'the panel has the phone\'s card colour behind it');
+  await page.locator('#missionBoard .k9-side [data-k9w="close"]').click();
+  await page.locator('#missionBoard .k9-side').waitFor({ state: 'detached', timeout: 10000 });
+  // Leave Mission and come back: the tiles are still there.
+  await page.click('[data-nav="chat"]'); await page.click('[data-nav="mission"]');
+  await page.locator('#missionBoard .grid-stack-item').first().waitFor({ timeout: 10000 });
+  assert.match(await page.locator('#missionBoard').innerText(), /Say hello/, 'the board is drawn again after coming back');
   await page.waitForTimeout(1500);
   assert.deepEqual(writes, [], 'the read-only board wrote nothing');
 

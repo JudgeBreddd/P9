@@ -82,6 +82,7 @@ const askOf = (it, id) => {
 // ctx: { bridge, data, host (where the side panel goes: K9's root, for its tokens), openChat?, view }
 function mountWaiting(box, inst, ctx) {
   const d = ctx.data, bridge = ctx.bridge, host = ctx.host ?? box.ownerDocument.body;
+  const ro = bridge?.readOnly === true; // a host whose bridge only reads (the phone's board): questions shown, never answered here
   if (!d) return () => {};
   const pid = 'k9-side-' + (++panels);
   const state = new Map(); // by file name: { kind: 'saved'|'conflict'|'error', why? }
@@ -116,7 +117,7 @@ function mountWaiting(box, inst, ctx) {
     if (s?.kind === 'saved') return `<div class="k9-q is-saved" data-q="${esc(it.name)}">${top}<p class="k9-q-st">${icon('check')}Saved${s.why ? ': ' + esc(s.why) : ''}</p></div>`;
     const note = s?.kind === 'conflict' ? '<p class="k9-q-st is-bad" role="alert">Changed on disk since it was shown. Close this panel: the board reads it again within half a minute. Then answer again.</p>'
       : s?.kind === 'error' ? `<p class="k9-q-st is-bad" role="alert">${esc(s.why)}</p>` : '';
-    if (it.answerable === false) return `<div class="k9-q" data-q="${esc(it.name)}">${top}${askOf(it, id)}<p class="k9-note">This file has no empty A. line, so it can't be answered here. Open it in P9.</p></div>`;
+    if (it.answerable === false || ro) return `<div class="k9-q" data-q="${esc(it.name)}">${top}${askOf(it, id)}<p class="k9-note">${ro ? 'Answer it on the desktop.' : 'This file has no empty A. line, so it can\'t be answered here. Open it in P9.'}</p></div>`;
     // Its choices: Yes / No, or the numbered options, the agent's pick marked but never
     // pressed for you. A pressed choice is the answer; typed words in "Something else" go instead of it.
     const c = choicesOf(it.content), got = dec ? undefined : chosen.get(it.name), n = esc(it.name); // a decision wins at save, so its card shows no choice
@@ -180,14 +181,14 @@ function mountWaiting(box, inst, ctx) {
       body = (due.length ? `<h3 class="k9-side-h is-old">Older than ${limit} days: decide each one</h3>${due.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '')
         + (fresh.length ? `<h3 class="k9-side-h">Newer</h3>${fresh.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '');
     }
-    side.innerHTML = top + body
+    side.innerHTML = top + body + (ro ? '' : ''
       + `<fieldset class="k9-side-via"><legend>When I save</legend><label><input type="${sweep ? `radio" name="${pid}-via` : 'checkbox'}" data-k9w="send"${send ? ' checked' : ''}><span>Send to Claude now`
       + `<small>${all ? 'one Claude chat' : `one Claude chat for ${esc(cur)}`} with every answer and decision saved</small></span></label>`
       + (sweep ? `<label><input type="radio" name="${pid}-via" data-k9w="sweep"${send ? '' : ' checked'}><span>Leave them for the sweep`
         + '<small>every 2 hours a Claude run carries out plain answers; anything big (delete, publish, pay...) stays for you</small></span></label>' : '')
       + '</fieldset>'
       + `<div class="k9-side-save"><button type="button" class="k9-action is-primary" data-k9w="save"${busy ? ' disabled' : ''}>${busy ? 'Saving…' : 'Save'}</button><span class="k9-side-left" role="status" aria-live="polite"></span></div>`
-      + '<p class="k9-err k9-side-err" role="alert"></p>';
+      + '<p class="k9-err k9-side-err" role="alert"></p>');
     left();
     // A phone opens the keyboard (and may zoom in on a box with small text) when a box gets focus: there the panel itself takes it, the boxes wait for a tap.
     const touch = globalThis.matchMedia?.('(pointer: coarse)').matches;

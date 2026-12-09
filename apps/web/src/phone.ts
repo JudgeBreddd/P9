@@ -218,7 +218,7 @@ function show(view: string) {
   linkWaits = ''; // #619 r2: any screen change (the nav, Mission's Open tmux, a file) drops a link still waiting for its chat
   document.body.dataset.view = view;
   document.body.classList.toggle('inchat', view === 'chat' && !!openId);
-  document.querySelectorAll<HTMLElement>('[data-view]').forEach((section) => { section.hidden = section.dataset.view !== view; });
+  document.querySelectorAll<HTMLElement>('section[data-view]').forEach((section) => { section.hidden = section.dataset.view !== view; });
   document.querySelectorAll<HTMLButtonElement>('[data-nav]').forEach((button) => button.setAttribute('aria-current', button.dataset.nav === view ? 'page' : 'false'));
   if (view === 'mission') { if (!missionDrawn && lastMission) void loadMission(true); void loadMission(); }
   if (view === 'usage') { UH.tab = 'limits'; if (UH.limits) drawUsage(); void loadUsage(); } // opens on Limits, as the desktop's window does
@@ -2386,6 +2386,7 @@ const BOARD_READS: Record<string, (p: Record<string, string>) => string> = {
 };
 const boardRead = (path: string) => request(path).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
 const boardBridge = {
+  readOnly: true,
   mission: (action: string, p: Record<string, string> = {}) => BOARD_READS[action] ? boardRead(BOARD_READS[action](p)) : Promise.resolve({ status: 403, body: { error: 'read-only' } }),
   usage: () => boardRead('/usage'),
   openLink: (url: string) => { open(url, '_blank', 'noopener'); return { status: 200, body: {} }; },

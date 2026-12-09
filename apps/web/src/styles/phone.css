@@ -438,6 +438,5 @@ section[data-view=files]:has(#fileView[data-image]:not([hidden])) :is(#save,#mor
 .chip-quote{display:flex;align-items:center;height:32px;max-width:240px;border:1px solid var(--line);border-radius:16px;font-size:13px}.chip-quote button{position:relative;flex:none;min-height:0;height:30px;padding:0 6px;border:0;background:none;color:var(--text);font-weight:400}
 .chip-quote .quote-go{flex:1 1 auto;min-width:0;padding-left:12px}.chip-quote .quote-go span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chip-quote .quote-edit,.chip-quote [data-unquote]{width:30px;color:var(--dim)}
 #events .msg.quote-src{animation:quote-src 1.6s ease-out}@keyframes quote-src{0%,40%{box-shadow:0 0 0 2px var(--cyan)}100%{box-shadow:0 0 0 2px transparent}}
-/* The read-only board on the phone: only the controls that look (another layout, fold, peek, a tile's (i)) are shown; the ones it refuses are not drawn. */
-.phone-board button[data-k9]:not([data-k9=switch],[data-k9=fold],[data-k9=peek],[data-k9=peek-close],[data-k9=about],[data-k9=run]){display:none}
-.phone-board button[data-k9=run]{opacity:.42;pointer-events:none} /* a section's buttons stay in sight, dimmed: run them on the desktop */
+/* K9's panels, peeks and dialogs read the app shell's token names; on the phone they are the phone's own tokens. */
+.phone-board{--background:var(--bg);--foreground:var(--text);--card:var(--panel);--card-foreground:var(--text);--popover:var(--panel);--popover-foreground:var(--text);--border:var(--line);--input:var(--line);--muted-foreground:var(--dim);--primary:var(--cyan);--primary-foreground:var(--on-cyan);--accent:var(--raised);--accent-foreground:var(--text);--ring:var(--cyan);--destructive:var(--red);--warning:var(--amber)}

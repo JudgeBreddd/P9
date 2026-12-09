@@ -67,8 +67,21 @@ const safeRender = (inst, data, view = 'norm') => {
   catch { return `<header class="k9-head"><h2>${esc(inst.title ?? inst.key)}</h2></header><p class="k9-text">This widget could not draw. The rest of the page is fine.</p>`; }
 };
 
-// What a read-only board still answers: another layout, a section folded, a peek, a tile's (i).
-const LOOK = new Set(['switch', 'fold', 'peek', 'peek-close', 'about']);
+// What a read-only board still answers: another layout, a section folded, a peek, a tile's (i), Try again after a failed load.
+const LOOK = new Set(['switch', 'fold', 'peek', 'peek-close', 'about', 'retry']);
+// A read-only board's own write controls (a script button, a quick note, a checklist mark, an archive, a launch): drawn, disabled.
+const WRITES = '[data-k9="run"], [data-k9s="form"] :is(input, textarea, button), [data-k9s^="todo"], [data-k9s="file-archive"], [data-k9a="go"]';
+// Read-only: every K9 control outside LOOK is not drawn, the widgets' writes are disabled, and Allow says where to allow it.
+const locked = new WeakSet();
+function lockReadOnly(root) {
+  const lock = () => {
+    for (const b of root.querySelectorAll('button[data-k9], [data-k9-draft]')) if (!LOOK.has(b.dataset.k9) && b.dataset.k9 !== 'run') b.style.display = 'none';
+    for (const c of root.querySelectorAll(WRITES)) c.disabled = true;
+    for (const b of root.querySelectorAll('button[data-k9="allow"]')) b.replaceWith(Object.assign(document.createElement('p'), { className: 'k9-note', textContent: 'Allow it on the desktop.' }));
+  };
+  lock();
+  if (!locked.has(root)) { locked.add(root); new MutationObserver(lock).observe(root, { childList: true, subtree: true }); }
+}
 const HOST = '.grid-stack-item-content, .k9-peek-box'; // where a tile's content is: on the board, or in a peek
 const STEP = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -96,6 +109,7 @@ export async function mountK9(outer, opts = {}) {
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
   // readOnly: a board to look at (the phone): no layout saves, Edit layout, Omakase or tile menus; the host's bridge refuses writes.
   const readOnly = opts.readOnly === true;
+  if (readOnly) lockReadOnly(outer);
   if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Mission Control…</p>';
   const readOverview = () => Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
   let r = given ? { status: 200, body: given } : await readOverview();
@@ -601,7 +615,7 @@ export async function mountK9(outer, opts = {}) {
         + btn('delete', 'trash', 'Delete', st.layouts.length < 2 ? ' disabled title="The last layout can\'t be deleted"' : '')
         + btn('sec-add', 'rows', 'Add section', secsNow().length >= MAX_SECTIONS ? ` disabled title="Up to ${MAX_SECTIONS} sections"` : '')
         + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
-    } else tools = readOnly ? '' : btn('omakase', 'sparkles', 'Omakase', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
+    } else tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Omakase', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top
     bar.innerHTML = `<h1 class="k9-title">Mission Control</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
 
@@ -899,6 +913,7 @@ export async function mountK9(outer, opts = {}) {
     }
   };
   const openTileMenu = (el, at, back) => {
+    if (readOnly) return;
     const key = el?.gridstackNode?.id, inst = byKey.get(key), band = el && bandOf(el);
     if (!inst || !band) return;
     menu?.close('outside');
