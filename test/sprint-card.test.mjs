@@ -130,7 +130,7 @@ test('Sprint card: a chat with workers shows one row per worker with its item, s
   await shot('sprint-card-split');
   await page.locator('#chats .pcard [data-sprint-fold]').last().click();
   g = await geometry(page);
-  assert.deepEqual(g.sprints.map(x => x => x.inside), [true, true], 'Split, opened in the narrow pane: still inside it');
+  assert.deepEqual(g.sprints.map(x => x.inside), [true, true], 'Split, opened in the narrow pane: still inside it');
   await shot('sprint-card-split-open');
   // The narrowest Split (721 px: two panes of about 335 px): folded or opened, both cards stay inside their pane.
   await sizeTo(app, 721, 800); await settle(page, 721);

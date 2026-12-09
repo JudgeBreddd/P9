@@ -545,7 +545,8 @@ test('Cards: no rebuild per event, old _tyler/ items wait in the bell, a chat-ma
   const page = await app.firstWindow(), started = Date.now();
   const shot = async (name) => { if (process.env.P9_EVIDENCE) { await page.waitForTimeout(400); await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, name) }); } };
   const center = async () => { await page.click('#rBell'); const text = await page.locator('#mdlBody').innerText(); await page.keyboard.press('Escape'); return text; };
-  await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 });
+  // Two in the bell: the item and the Set up row (setup is not done in this profile).
+  await page.locator('#rBell b', { hasText: '2' }).waitFor({ timeout: 15000 });
   // An item already waiting at start goes to the bell.
   assert.match(await center(), /1 item in _tyler\/\nwaiting/);
   // A turn's end is read from the panel's strip: it is drawn in every focus, the list only while the panel is open.
@@ -874,7 +875,8 @@ test('Chat file browser: each scope lists its real folder, a file opens in the e
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 }); // Mission answered: the browser is live
+  // Two in the bell: the item and the Set up row (setup is not done in this profile).
+  await page.locator('#rBell b', { hasText: '2' }).waitFor({ timeout: 15000 }); // Mission answered: the browser is live
   const listed = async (where) => { await page.locator('#tree .where', { hasText: where }).waitFor({ timeout: 5000 });
     await page.waitForFunction(() => !document.querySelector('#tree').textContent.includes('Loading'), null, { timeout: 5000 });
     return page.locator('#tree button').allInnerTexts(); };

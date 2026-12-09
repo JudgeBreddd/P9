@@ -40,7 +40,8 @@ test('733 top-right cards go to the bell: a finish, a new waiting item and a que
   const notice = (txt) => page.locator('#toasts .toast', { hasText: txt });
   const bellRows = async () => { await page.click('#rBell'); const rows = await page.locator('#mdlBody .mlist li').allInnerTexts(); await page.keyboard.press('Escape'); return rows.map((r) => r.replace(/\s+/g, ' ').trim()); };
   // The old item is in the bell at start, quietly: no notice, no card.
-  await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 });
+  // Two in the bell: the item and the Set up row (setup is not done in this profile).
+  await page.locator('#rBell b', { hasText: '2' }).waitFor({ timeout: 15000 });
   await page.evaluate(() => document.documentElement.style.setProperty('--toast-life', '600s'));
   assert.equal(await page.locator('#toasts .toast').count(), 0, 'no notice for an item already waiting');
   // Finished: a turn nobody watches (window in the background, as a finish needs).

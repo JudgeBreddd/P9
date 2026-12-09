@@ -52,9 +52,10 @@ test('Chat Focus file modal: edit and Save through the guarded PUT /files, a cha
     catch (e) { state.probe = { error: String(e?.message ?? e) }; }
     return state;
   }).catch((e) => 'dump failed: ' + (e?.message ?? e));
-  await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 }).catch(async (error) => {
+  // Two in the bell: the item and the Set up row (setup is not done in this profile).
+  await page.locator('#rBell b', { hasText: '2' }).waitFor({ timeout: 15000 }).catch(async (error) => {
     const state = await Promise.race([bellDump(), new Promise((resolve) => setTimeout(() => resolve('dump timed out: the page never answered'), 12000))]);
-    throw new Error('rBell 1 stall: ' + JSON.stringify(state) + (pageErrors.length ? ' errors: ' + pageErrors.slice(-5).join(' | ') : ''), { cause: error });
+    throw new Error('rBell 2 stall: ' + JSON.stringify(state) + (pageErrors.length ? ' errors: ' + pageErrors.slice(-5).join(' | ') : ''), { cause: error });
   });
   const disk = (name) => readFile(path.join(instance.workspace, name), 'utf8');
   const shot = async (name) => {
