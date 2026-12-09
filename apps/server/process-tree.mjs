@@ -86,7 +86,7 @@ export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', 
 }
 
 // Windows owns the process tree through a Job Object. Linux chat uses a systemd scope; other launches use a process group.
-export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', scope = false, stdio = 'pipe', detach = false, env, verbatim = false } = {}) {
+export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', scope = false, stdio = 'pipe', detach = false, env, verbatim = false, shared = false } = {}) {
   let full = argv, unit = null, job = false, detached = true;
   // env (O48): names added for this one child after the allow list. Never a secret: on Windows it rides the command line.
   if (process.platform === 'win32') {
@@ -96,7 +96,10 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
   } else if (scope && hasUserManager()) {
     unit = `${prefix}-${instance}-${randomUUID()}`;
     // ponytail: each chat is capped at 4 GiB; raise MemoryMax if a real session ever needs more.
-    full = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=' + SLICE, '--unit', unit, '-p', 'MemoryMax=4G',
+    // shared: one process holds many chats (chat.mjs pools), so its cap is a share of the machine's memory, and an OOM kill
+    // of one chat's command leaves the scope (and every other chat in it) running instead of stopping it.
+    const limits = shared ? ['-p', 'MemoryMax=60%', '-p', 'OOMPolicy=continue'] : ['-p', 'MemoryMax=4G'];
+    full = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=' + SLICE, '--unit', unit, ...limits,
       '-p', 'TimeoutStopSec=2', '--', ...argv];
   }
   const child = spawn(full[0], full.slice(1), { cwd, env: { ...childEnv(), ...env }, shell: false, detached, stdio });
