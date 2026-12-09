@@ -26,8 +26,9 @@ listing anything missing, and turns green once the list is empty. The rules it u
 
 Once **PR ready** is green, the PR needs one review:
 
-- **You have write access:** run a review on your own plan (Codex `/review`, Claude Code `/code-review`, or a similar
-  tool) against the PR's head commit, fix what blocks, then post this comment on the PR:
+- **You have write access, or the owner has added you as a trusted reviewer:** run a review on your own plan (Codex
+  `/review`, Claude Code `/code-review`, or a similar tool) against the PR's head commit, fix what blocks, then post
+  this as a comment on the PR or at the end of its description:
 
   ```
   Review receipt: <the tool you used>
@@ -37,8 +38,9 @@ Once **PR ready** is green, the PR needs one review:
 
   Post a new receipt after a push that changes more than 30 lines of code or adds a code file. No receipt within a
   day of the check going green, and the owner's tooling asks a bot reviewer instead.
-- **No write access:** the owner's tooling asks a bot reviewer for you. Answer its findings with a fix, or with a
-  reply starting `No change: <why>` on a finding you think is wrong.
+- **Anyone else:** the owner's tooling asks a bot reviewer for you (a receipt from you is welcome but does not replace
+  that review). Answer its findings with a fix, or with a reply starting `No change: <why>` on a finding you think
+  is wrong.
 
 ## 4. Merge
 
