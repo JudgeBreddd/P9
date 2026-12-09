@@ -10,8 +10,36 @@ const refused = { status: 400, body: { error: 'request-refused' } };
 // ponytail: kept by hand beside the daemon's routes; a read the daemon later opens to phones must leave this list.
 const DESKTOP_READS = { profiles: { status: 404, body: { error: 'not-found' } }, gitStatus: { status: 403, body: { error: 'desktop-only' } }, gitPr: { status: 403, body: { error: 'desktop-only' } } };
 
+// Leaving for the login page throws the page away, so what is unsaved is kept first: each function in beforeLogin runs
+// (files.tsx keeps the editor's drafts), as the old phone page's toLogin() does.
+export const beforeLogin = new Set();
+export function toLogin() {
+  for (const keep of beforeLogin) try { keep(); } catch {}
+  location.replace('/login');
+}
+
+// One request from a phone's /next to this origin: a write carries the CSRF token and an operation ID (op, else a new one),
+// a 401 signs in again. Answers { status, body }; no answer at all is a 503 (unsure for a write).
+export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf = csrfToken, toLogin: leave = toLogin, op } = {}) {
+  const write = method !== 'GET', token = write ? csrf() : '';
+  // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
+  if (write && !token) { leave(); return { status: 401, body: { error: 'login-required' } }; }
+  let response, answer;
+  try {
+    response = await fetch(path, { method, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { ...(write && { 'x-p9-csrf': token, 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
+    // Only a body that is not JSON is an empty answer; a connection lost while reading it is no answer at all.
+    answer = await response.json().catch((error) => { if (error instanceof SyntaxError) return {}; throw error; });
+  } catch {
+    // A write that may have gone out is unsure: liveCall asks again under its ID, and the daemon replays it.
+    return { status: 503, body: { error: 'daemon-unavailable', ...(write && { unsure: true }) } };
+  }
+  if (response.status === 401) leave();
+  return { status: response.status, body: answer };
+}
+
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
-export function phoneChat({ fetch = globalThis.fetch, csrf = csrfToken, toLogin = () => location.replace('/login') } = {}) {
+export function phoneChat(net = {}) {
   const routes = chatRoutes([]);
   return async (action, payload = {}) => {
     if (!NEXT_ACTIONS.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return refused;
@@ -20,21 +48,7 @@ export function phoneChat({ fetch = globalThis.fetch, csrf = csrfToken, toLogin 
     const route = (op === undefined || uuid(op)) && routes[action](rest);
     if (!route) return refused;
     if (DESKTOP_READS[action]) return DESKTOP_READS[action];
-    const [method, path, body] = route, write = method !== 'GET';
-    const token = write ? csrf() : '';
-    // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
-    if (write && !token) { toLogin(); return { status: 401, body: { error: 'login-required' } }; }
-    let response, answer;
-    try {
-      response = await fetch(path, { method, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body),
-        headers: { ...(write && { 'x-p9-csrf': token, 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
-      // Only a body that is not JSON is an empty answer; a connection lost while reading it is no answer at all.
-      answer = await response.json().catch((error) => { if (error instanceof SyntaxError) return {}; throw error; });
-    } catch {
-      // A write that may have gone out is unsure: liveCall asks again under its ID, and the daemon replays it.
-      return { status: 503, body: { error: 'daemon-unavailable', ...(write && { unsure: true }) } };
-    }
-    if (response.status === 401) toLogin();
-    return { status: response.status, body: answer };
+    const [method, path, body] = route;
+    return phoneRequest(method, path, body, { ...net, op });
   };
 }
