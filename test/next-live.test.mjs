@@ -3920,10 +3920,13 @@ test('/next live: a stored chat replayed through the desktop app draws every tur
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 300)); });
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.waitFor({ timeout: 30000 });
+  // The box shows before the stored chat is open; Enter typed then is dropped. Wait for its first turn to be drawn.
+  await page.getByText(chat.turns[0].user, { exact: true }).first().waitFor({ timeout: 30000 });
   let slowest = 0;
   for (const turn of chat.turns.slice(1)) {
     await box.fill(turn.user);
     await box.press('Enter');
+    await page.getByText(turn.user, { exact: true }).first().waitFor({ timeout: 10000 }).catch(() => assert.fail(`Enter not taken: the typed turn was never drawn; events: ${seen.slice(-10).join(' | ')}`));
     let done = false;
     const end = ended(id).finally(() => { done = true; });
     while (!done) {
