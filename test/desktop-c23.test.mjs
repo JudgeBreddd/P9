@@ -221,6 +221,23 @@ test('Attempt 2 item 4: Dev Focus opens with no chat pane; the toggle still open
   console.log('PASS A2 dev');
 });
 
+test('K11: the Mission page makes room for the cards; no card covers a Mission panel', { timeout: 90000 }, async (t) => {
+  const { page, shot } = await launch(t);
+  // 733: asks and items that need you are bell rows now; the welcome card is the one card left on the stack, so it is the card placed here.
+  await page.evaluate(() => window.__setup({ writable: false }));
+  for (const theme of ['event-horizon-prime', 'daylight']) {
+    await page.click('#themeBtn'); await page.click('[data-theme-pick="' + theme + '"]'); await page.keyboard.press('Escape');
+    await page.click('#rMission'); await page.locator('#fMission [data-panel]').first().waitFor({ timeout: 10000 });
+    await page.locator('#cards .card').first().waitFor({ timeout: 10000 }); await page.waitForTimeout(300);
+    const cards = await page.locator('#cards .card').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+    const panels = await page.locator('#fMission [data-panel]').evaluateAll((els) => els.map((e) => ({ name: e.dataset.panel, ...e.getBoundingClientRect().toJSON() })));
+    assert.ok(cards.length > 0 && panels.length > 0);
+    for (const p of panels) for (const c of cards) assert.ok(!overlap(p, c), theme + ': a card covers the ' + p.name + ' panel');
+    await shot('c23-k11-mission-' + theme);
+  }
+  console.log('PASS K11');
+});
+
 test('Machine menu: the Local/Remote badge lists This computer and the saved remotes; pick, Remove, Add a machine', { timeout: 120000 }, async (t) => {
   const { page, shot } = await launch(t, { 'p9-server.json': JSON.stringify({ host: null, last: null, remotes: ['build-box', 'gpu-rig'] }) });
   const badge = page.locator('#serverBadge'), pop = page.locator('#serverPop');

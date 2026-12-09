@@ -26,7 +26,7 @@ test('U11 PR3: the add/edit form, macro keys and macros in Ctrl K', { timeout: 1
   const errors = []; page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR ' + e.message); });
   await shellReady(page, { timeout: 15000 });
   await page.evaluate(() => window.__setup({ writable: false }));
-  await page.addStyleTag({ content: '#toasts{display:none!important}' });
+  await page.addStyleTag({ content: '#toasts,#cards{display:none!important}' });
   await sizeTo(app, 2000, 900);
   const shot = name => shotAt(page, app, name);
   const pane = page.locator('#chats .pane[data-id="s-claude-1"]'), card = pane.locator('> .pcard'), menu = page.locator('.lp-menu.pc-menu');

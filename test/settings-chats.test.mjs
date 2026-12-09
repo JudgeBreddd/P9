@@ -545,9 +545,9 @@ test('Cards: no rebuild per event, old _tyler/ items wait in the bell, a chat-ma
   const page = await app.firstWindow(), started = Date.now();
   const shot = async (name) => { if (process.env.P9_EVIDENCE) { await page.waitForTimeout(400); await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, name) }); } };
   const center = async () => { await page.click('#rBell'); const text = await page.locator('#mdlBody').innerText(); await page.keyboard.press('Escape'); return text; };
-  // Two in the bell: the item and the Set up row (setup is not done in this profile).
-  await page.locator('#rBell b', { hasText: '2' }).waitFor({ timeout: 15000 });
-  // An item already waiting at start goes to the bell.
+  await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 });
+  // An item already waiting at start goes to the bell, not the stack.
+  assert.equal(await page.locator('#cards [data-key^="reviews:"]').count(), 0);
   assert.match(await center(), /1 item in _tyler\/\nwaiting/);
   // A turn's end is read from the panel's strip: it is drawn in every focus, the list only while the panel is open.
   const turn = async (id, text) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); await page.locator(`#rBots .bot[data-chat="${id}"]:not([data-busy])`).waitFor({ state: 'attached', timeout: 15000 }); };
@@ -560,6 +560,8 @@ test('Cards: no rebuild per event, old _tyler/ items wait in the bell, a chat-ma
   const notice = page.locator('#toasts .toast', { hasText: '1 item needs you' });
   await notice.waitFor({ timeout: 10000 });
   assert.equal(await page.locator(`#navList .rowwrap[data-live] .row[data-chat="${id}"] .dot`).getAttribute('data-agent'), 'claude', 'the running chat is a live row in the panel');
+  // Replied: nothing stays on the stack for the chat or the item.
+  assert.equal(await page.locator('#cards .card:not([data-key="welcome"])').count(), 0, 'a new item made a staying card');
   await shot('cards-new-item.png');
   assert.match(await center(), /1 item needs you\n_tyler\/\n/, 'the new item is a bell row, its sub the folder alone (no project line in the file, so no " · " and no slug)');
   // Another turn redraws everything; the item is not new again, so no second notice.
@@ -875,8 +877,7 @@ test('Chat file browser: each scope lists its real folder, a file opens in the e
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  // Two in the bell: the item and the Set up row (setup is not done in this profile).
-  await page.locator('#rBell b', { hasText: '2' }).waitFor({ timeout: 15000 }); // Mission answered: the browser is live
+  await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 }); // Mission answered: the browser is live
   const listed = async (where) => { await page.locator('#tree .where', { hasText: where }).waitFor({ timeout: 5000 });
     await page.waitForFunction(() => !document.querySelector('#tree').textContent.includes('Loading'), null, { timeout: 5000 });
     return page.locator('#tree button').allInnerTexts(); };
@@ -942,6 +943,7 @@ test('Turn finished: a live turn-end nobody watches makes one notice (P9 words o
   await notice.waitFor({ timeout: 15000 });
   assert.deepEqual(await page.evaluate(() => window.__notes), [['Claude finished', 'Claude']], 'one notice, agent and tab title only');
   assert.match(await notice.innerText(), /Claude finished\s*Claude/);
+  assert.equal(await page.locator('#cards [data-key^="done:"]').count(), 0, 'a finish made a staying card');
   assert.match(await bell(), /Claude finished\nClaude/, 'the finish is a bell row');
   // Back at the window: opening the chat from the notice clears it.
   await page.evaluate(() => { document.hasFocus = () => true; });

@@ -8,7 +8,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile 
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, root, welcomeFromBell } from './helpers.mjs';
+import { daemon, root } from './helpers.mjs';
 
 const skip = process.platform === 'win32' ? 'Unix sockets and sh' : false;
 const PASSWORD = "c0rrect horse 'battery'";
@@ -121,7 +121,7 @@ test('Setup wizard: the remote box starts empty with each ssh config Host offere
   await writeFile(path.join(s.home, '.ssh', 'config'), 'Host p9-alpha\n  User root\nHost p9-beta\n  User p9\n');
   const page = await launch(t, s, local, { HOME: s.home });
   await page.locator('#rChat').waitFor({ timeout: 20000 });
-  await welcomeFromBell(page);
+  await page.locator('#cards [data-key="welcome"] .open').click();
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   for (let back = 0; back < 4 && (await page.locator('#welT').textContent()) !== 'Welcome to Event Horizon'; back++) await page.locator('#welFoot [data-act="back"]').click();
   await page.locator('#welBody [data-act="remote"]').click();
@@ -145,7 +145,7 @@ test('Setup wizard card 1: says what connecting offers, and connects to a new re
   const local = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] })), remote = await daemon(t), s = await stage(remote);
   const page = await launch(t, s, local);
   await page.locator('#rChat').waitFor({ timeout: 20000 });
-  await welcomeFromBell(page);
+  await page.locator('#cards [data-key="welcome"] .open').click();
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   for (let back = 0; back < 4 && (await page.locator('#welT').textContent()) !== 'Welcome to Event Horizon'; back++) await page.locator('#welFoot [data-act="back"]').click();
   const card = await page.locator('#welBody').innerText();

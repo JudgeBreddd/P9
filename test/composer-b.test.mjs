@@ -672,7 +672,9 @@ test('O266 review 3: Show earlier keeps the first run\'s diff for a file the rep
   assert.equal(await diffRows.count(), 1, 'one row for the call repeated with its diff');
   assert.match(await diffRows.first().textContent(), /diff tool output/, 'a repeat that carries only its diff keeps the first run\'s output');
   await page.locator('.pane [data-chat-files]').first().click();
-  // F10 B1: a plain click (Playwright checks what is under the pointer) reaches the side panel's tabs and the rows' buttons.
+  // F10 B1: a card in this window's corner sat over the side panel's tabs and the rows' buttons; now the cards sit left of the
+  // panel, so a plain click (Playwright checks what is under the pointer) reaches both.
+  assert.ok(await page.locator('#cards .card').count() > 0, 'a card is showing');
   await page.locator('#side .cf-tabs [role=tab]').nth(1).click({ timeout: 5000 });
   const item = page.locator('#side .cf-item[data-cf-file]', { hasText: 'kept.md' });
   await item.waitFor({ timeout: 8000 });

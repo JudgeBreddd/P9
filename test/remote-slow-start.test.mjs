@@ -72,7 +72,8 @@ test('O259: a window that opened before the remote answered is not reloaded when
   await page.click('#rMission');
   const item = await page.locator('#fMission .needs [data-list] li', { hasText: 'Remote question' }).waitFor({ timeout: 15000 }).then(() => true, () => false);
   await sample();
-  const after = await page.evaluate(() => ({ mission: document.querySelector('#fMission')?.innerText.replace(/\s+/g, ' ').slice(0, 160), note: document.querySelector('#dataNote')?.textContent,
+  const after = await page.evaluate(() => ({ cards: [...document.querySelectorAll('#cards .card')].map((c) => c.dataset.key),
+    mission: document.querySelector('#fMission')?.innerText.replace(/\s+/g, ' ').slice(0, 160), note: document.querySelector('#dataNote')?.textContent,
     label: document.querySelector('#daemonStatus')?.textContent, toasts: [...document.querySelectorAll('.toast')].map((x) => x.textContent) })).catch((error) => ({ error: error.message }));
   console.log('P9_O259 ' + JSON.stringify({ usable, loads: [...origins.values()], seen, item, after }));
   assert.ok(usable, 'the chat was not usable within 60 s: ' + JSON.stringify(seen));

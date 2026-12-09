@@ -15,11 +15,11 @@ const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
 const application = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 15000 });
 try {
   const page = await application.firstWindow({ timeout: 15000 });
-  await page.locator('#rBell[data-items]').waitFor(); // the first render has run
+  await page.locator('#cards .card').first().waitFor();
   await page.evaluate(() => { window.hotMark = 1; });
   await writeFile(probe, token);
   await page.waitForFunction(() => window.hotMark === undefined, [], { timeout: 10000 });
-  await page.locator('#rBell[data-items]').waitFor(); // the first render has run
+  await page.locator('#cards .card').first().waitFor();
   assert.equal(await page.evaluate(async () => (await fetch('/hot-reload-probe.txt')).text()), token);
   console.log('PASS: window reloaded and serves the new build');
 } finally {

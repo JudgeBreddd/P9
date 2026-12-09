@@ -36,6 +36,8 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); // placement runs a frame after a resize
   // The default, with no fold chosen, at normal window widths: the card is folded or clear of the 760 px text column (.col).
   // It must never sit open over the chat's text, and it is never unfolded by hand here.
+  // #cards hidden: the top-right card stack is retired (owner's call pending on removing it and its placement), so the shots show the card alone.
+  await page.addStyleTag({ content: '#cards{visibility:hidden!important}' });
   const cover = () => card.evaluate(c => { const b = c.getBoundingClientRect(), col = c.closest('.pane').querySelector('.col')?.getBoundingClientRect(), p = c.closest('.pane').getBoundingClientRect();
     return { col: !!col, folded: c.dataset.folded, auto: c.dataset.auto, top: Math.round(b.top - p.top), inside: b.left >= p.left && b.right <= p.right && b.bottom <= p.bottom, over: !!col && b.left < col.right && b.right > col.left && b.top < col.bottom && b.bottom > col.top }; });
   await sizeTo(app, 1200, 900); await settle(page, 1200);
@@ -644,7 +646,7 @@ test('U11 PR6a desktop: an approval keeps two spaces inside a quoted argument (d
   const page = await app.firstWindow({ timeout: 15000 });
   await shellReady(page, { timeout: 15000 });
   await page.evaluate(() => window.__setup({ writable: false }));
-  await page.addStyleTag({ content: '#toasts{display:none!important}' });
+  await page.addStyleTag({ content: '#toasts,#cards{display:none!important}' });
   const command = 'cp "two  spaces.txt" "/tmp/out  dir/"';
   const title = 'Run a command in this chat\'s folder.\nCommand: ' + JSON.stringify(command) + '\nFolder: "/tmp"';
   await page.evaluate(title => window.__sprint.set('s-claude-1', { pending: 'approval', events: [{ t: 'approval', title, diff: [], options: [['allow', 'Allow once', 'allow_once'], ['reject', 'Reject', 'reject_once']] }] }), title);

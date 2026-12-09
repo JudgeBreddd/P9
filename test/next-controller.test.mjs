@@ -120,7 +120,7 @@ test('shared controller contract passes against both controller.mjs and fake-con
         fileProtection: () => Promise.resolve({ enabled: false }),
         listPets: () => Promise.resolve([]), loadPet: () => Promise.resolve(null),
         server: () => Promise.resolve({ host: null, remotes: [] }), remotes: () => Promise.resolve({}),
-        onDevFiles: noop, onToChat: noop, onTerminal: noop, onChatEvent: noop, onFocus: noop,
+        onDevFiles: noop, onToChat: noop, onCardAct: noop, onTerminal: noop, onChatEvent: noop, onFocus: noop,
       };
     });
     const page = await context.newPage();

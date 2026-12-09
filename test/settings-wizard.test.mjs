@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen, openFiles, welcomeFromBell, welcomeRow } from './helpers.mjs';
+import { daemon, http, authenticated, root, versionSeen, openFiles } from './helpers.mjs';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { AZURE, FIXTURE, OTHERS } from './azure-fixture.mjs';
 const look = (on, roles = {}) => ({ on, size: 48, claude: null, codex: null, system: null, top: null, pane: null, ...roles });
@@ -61,7 +61,7 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   const total = s.tmux === null ? 7 : 8, first = s.claudeCli || s.codexCli || s.agyCli ? [4, 'Sign in to an agent'] : [3, 'Claude, Codex, AGY or several?'], rows = s.tmux === null ? 2 : 3, settingsFile = s.settingsFile;
 
   let { app, page } = await launch();
-  const card = () => welcomeRow(page), body = () => page.locator('#welBody').innerText();
+  const card = () => page.locator('#cards [data-key="welcome"]'), body = () => page.locator('#welBody').innerText();
   const at = (n, title) => page.waitForFunction(([n, title, total]) => document.querySelector('#welDlg').open
     && document.querySelector('#welStep').textContent === 'Step ' + n + ' of ' + total && document.querySelector('#welT').textContent === title, [n, title, total]);
   const next = () => page.click('#welFoot [data-act="next"]');
@@ -74,12 +74,11 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
     }
     await page.click('#welFoot [data-act="install"]'); await at(4, 'Sign in to an agent');
   };
-  // The Set up row waits in the Notification Center; it opens the wizard at the first step not done; Back walks to the start.
-  await page.locator('#rBell').click();
   await card().waitFor({ timeout: 10000 });
   assert.match(await card().innerText(), new RegExp('Set up · ' + (rows - 1 - (s.tmux === false ? 1 : 0)) + ' of ' + rows + ' done[\\s\\S]*agent sign-in$'));
   await shot('setup-card.png');
-  await card().click();
+  // The card opens at the first step not done; Back walks to the start.
+  await card().locator('.open').click();
   await at(...first);
   if (first[0] === 4) { assert.ok(await page.locator('#welFoot [data-act="next"]').isDisabled(), 'no agent signed in: Next waits'); await page.click('[data-act="back"]'); }
   await at(3, 'Claude, Codex, AGY or several?');
@@ -219,7 +218,7 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   await page.locator('#welBody [data-act="starter"]').waitFor({ state: 'detached', timeout: 10000 });
   for (const name of ['AGENTS.md', 'mission', 'needs-you', '_ideas']) await assert.rejects(stat(path.join(instance.workspace, name)), name);
   await page.click('[data-act="back"]'); await at(total - 1, s.tmux === false ? 'Almost there' : 'You are set');
-  if (s.tmux !== false) await page.waitForFunction(() => document.querySelector('#rBell').dataset.items === '0', null, { timeout: 5000 }); // every check passes: no Set up row
+  if (s.tmux !== false) await card().waitFor({ state: 'detached', timeout: 5000 }); // every check passes: no card anywhere
   await page.click('[data-act="tour"]');
   await page.locator('#walk').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('#welDlg').evaluate((d) => d.open), false);
@@ -240,18 +239,15 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT mission-after-next ' + mission.toString('base64'));
   await page.click('#rChat').catch(() => {});
 
-  // Signed out again. Skip in the wizard: the Set up row stays in the Notification Center, also after a restart.
+  // Signed out again. The x skips: the card leaves the stack for the Notification Center, and stays there after a restart.
   await rm(credentials);
   await app.close();
   ({ app, page } = await launch());
-  await page.locator('#rBell').click();
   await card().waitFor({ timeout: 10000 });
   assert.match(await card().innerText(), new RegExp('Set up · ' + (rows - 1 - (s.tmux === false ? 1 : 0)) + ' of ' + rows + ' done'));
-  await card().click();
-  await at(4, 'Sign in to an agent');
-  await page.click('#welFoot [data-act="skip"]');
-  await page.locator('#welDlg').waitFor({ state: 'hidden' });
-  const centerRow = card;
+  await card().locator('.x').click();
+  assert.equal(await card().count(), 0);
+  const centerRow = () => page.locator('#mdlBody [data-i]', { hasText: 'Set up ·' });
   await page.keyboard.press('Control+Shift+N');
   await centerRow().waitFor();
   await shot('setup-in-center.png');
@@ -262,6 +258,7 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   ({ app, page } = await launch());
   await page.keyboard.press('Control+Shift+N');
   await centerRow().waitFor({ timeout: 10000 });
+  assert.equal(await card().count(), 0, 'skipped: not on the stack after a restart');
   await page.click('#mdlX');
   // Settings → Setup opens it at the same step; signed in meanwhile, the notification goes.
   await page.click('#setBtn');
@@ -325,7 +322,9 @@ test('Setup wizard UI: starter settings on a folder with its own layout show the
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   await page.locator('#rChat').waitFor();
-  await welcomeFromBell(page, { timeout: 10000 });
+  const card = page.locator('#cards [data-key="welcome"]');
+  await card.waitFor({ timeout: 10000 });
+  await card.locator('.open').click();
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   await page.locator('#welBody [data-conflict]').waitFor({ timeout: 10000 });
   assert.deepEqual(await page.locator('#welBody [data-path]').evaluateAll((inputs) => inputs.map((input) => input.value)),
@@ -353,7 +352,9 @@ test('Setup wizard: polls every 10 s while a check fails and stops once setup is
     ipcMain._invokeHandlers.set('p9:chat', (event, action, ...rest) => { if (action === 'setup') globalThis.setupChecks++; return handler(event, action, ...rest); });
   });
   const checks = () => app.evaluate(() => globalThis.setupChecks);
-  await welcomeFromBell(page, { timeout: 10000 });
+  const card = page.locator('#cards [data-key="welcome"]');
+  await card.waitFor({ timeout: 10000 });
+  await card.locator('.open').click();
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   const before = await checks();
   await page.waitForTimeout(25000);
@@ -362,16 +363,11 @@ test('Setup wizard: polls every 10 s while a check fails and stops once setup is
   await mkdir(path.join(instance.directory, '.claude'), { recursive: true });
   await writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}');
   await page.waitForTimeout(12000); // the next check sees it done
+  assert.equal(await card.count(), 0, 'setup done: the card is gone');
   const done = await checks();
   await page.waitForTimeout(22000);
   assert.equal((await checks()) - done, 0, 'no checks once setup is done');
   assert.equal(await page.locator('#welDlg[open]').count(), 1, 'the wizard is still open');
-  // The row itself, not the bell's count (another item may come or go meanwhile).
-  await page.keyboard.press('Escape');
-  await page.locator('#welDlg[open]').waitFor({ state: 'detached', timeout: 5000 });
-  await page.click('#rBell');
-  await page.locator('#mdlT:text-is("Notification Center")').waitFor({ timeout: 5000 });
-  assert.equal(await welcomeRow(page).count(), 0, 'setup done: the Set up row left the bell');
   console.log('PASS wizard poll: ' + failing + ' checks in 25 s while a check fails, none once done');
 });
 
@@ -391,7 +387,9 @@ test('Setup wizard: the agents read again on refresh after a failed first read, 
   });
   await page.reload(); // the first-run tour may have read them already: start the page again behind the stand-in
   await page.locator('#rChat').waitFor();
-  await welcomeFromBell(page, { timeout: 10000 });
+  const card = page.locator('#cards [data-key="welcome"]');
+  await card.waitFor({ timeout: 10000 });
+  await card.locator('.open').click();
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   const body = page.locator('#welBody');
   // The pick step, or sign-in when a CLI is on PATH already: either shows Claude's row once the agents are read, named

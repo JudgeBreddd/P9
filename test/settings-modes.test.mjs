@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen, openFiles, welcomeFromBell } from './helpers.mjs';
+import { daemon, http, authenticated, root, versionSeen, openFiles } from './helpers.mjs';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { AZURE, FIXTURE, OTHERS } from './azure-fixture.mjs';
 // Phase 18 row 2: the Settings page. Threat model row 15 case 4 (the settings IPC refuses any other shape and leaves the
@@ -440,7 +440,9 @@ test('Pick: the workspace folder itself and a folder outside get their own refus
   }
   assert.equal(await page.locator('#setMission [data-mission="waiting"]').inputValue(), 'needs-you');
   await page.click('#setClose');
-  await welcomeFromBell(page, { timeout: 10000 });
+  const card = page.locator('#cards [data-key="welcome"]');
+  await card.waitFor({ timeout: 10000 });
+  await card.locator('.open').click();
   await page.locator('#welBody [data-path]').first().waitFor({ timeout: 10000 });
   for (const [pick, text] of [[instance.workspace, 'That is the workspace folder itself.'], [instance.directory, 'That is outside the workspace.']]) {
     await pickNext(app, [pick]);

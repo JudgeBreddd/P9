@@ -434,8 +434,7 @@ test('O148 Continue reopens the review by its file after the queue moved, and ne
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
-  // Two in the bell: the item and the Set up row (setup is not done in this profile).
-  await page.locator('#rBell b', { hasText: '2' }).waitFor({ timeout: 15000 });
+  await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 });
   const item = (f) => path.join(instance.workspace, '_waiting', f);
   const bellRows = async () => { await page.click('#rBell'); const rows = await page.locator('#mdlBody .mlist li').allInnerTexts(); await page.keyboard.press('Escape'); return rows.map((r) => r.replace(/\s+/g, ' ').trim()); };
   // The waiting list reloads when a turn ends (queueSoon), so each change is followed by a turn.

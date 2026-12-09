@@ -12,7 +12,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, 
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, welcomeFromBell } from './helpers.mjs';
+import { daemon, http, authenticated, root } from './helpers.mjs';
 
 const linux = process.platform === 'linux';
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -252,7 +252,7 @@ test('Item 15: wizard asks Claude, Codex or both with its why line, installs the
   }
 
   // Nothing installed or signed in: the setup card opens the wizard at the first step not done, the pick.
-  await welcomeFromBell(page, { timeout: left() });
+  await page.locator('#cards [data-key="welcome"] .open').click({ timeout: left() });
   await page.waitForFunction(() => document.querySelector('#welDlg').open, null, { timeout: left() });
   for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
   assert.equal(await title(), 'Claude, Codex, AGY or several?');
@@ -358,7 +358,7 @@ test('Row 61 on a remote: tmux or ssh missing there opens the admin password win
     ipcMain.handle('p9:remote-deps', (e, ...a) => { calls.push(['install', a.length, a[0] === 'right p@ss']); return a[0] === 'right p@ss' ? { ok: true } : { error: 'wrong-password' }; });
   }, COMMAND);
   await page.reload();
-  await welcomeFromBell(page, { timeout: left() });
+  await page.locator('#cards [data-key="welcome"] .open').click({ timeout: left() });
   await page.waitForFunction(() => document.querySelector('#welDlg').open, null, { timeout: left() });
   const title = () => page.locator('#welT').innerText(), body = page.locator('#welBody'), foot = page.locator('#welFoot');
   for (let i = 0; i < 6 && await title() !== 'Admin password required'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
@@ -485,7 +485,7 @@ test('D16: the pick step says Continue; a failed setup names why and still goes 
   const shot = async (name, what = page) => { await page.waitForTimeout(400); const png = await what.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
   const title = () => page.locator('#welT').innerText();
   const body = page.locator('#welBody'), foot = page.locator('#welFoot');
-  await welcomeFromBell(page, { timeout: left() });
+  await page.locator('#cards [data-key="welcome"] .open').click({ timeout: left() });
   await page.waitForFunction(() => document.querySelector('#welDlg')?.open, null, { timeout: left() });
   for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
   assert.equal(await title(), 'Claude, Codex, AGY or several?');
@@ -528,7 +528,7 @@ test('D8: Codex sign-in shows its one-time code, opens the page on request only,
   const shot = async (name, what = page) => { await page.waitForTimeout(400); const png = await what.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
   const title = () => page.locator('#welT').innerText();
   const body = page.locator('#welBody'), foot = page.locator('#welFoot');
-  await welcomeFromBell(page, { timeout: left() });
+  await page.locator('#cards [data-key="welcome"] .open').click({ timeout: left() });
   await page.waitForFunction(() => document.querySelector('#welDlg')?.open, null, { timeout: left() });
   for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
   await body.locator('[data-act="choose:codex"]').click();
