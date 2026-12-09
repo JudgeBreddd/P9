@@ -7578,7 +7578,7 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
     window.p9 = {
       usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body }; },
       usageTurns: async days => { window.calls.push('turns ' + days); return { status: 200, body: { state: 'ok', days, since: now - days * 86400000, from: day(1 - days), to: day(0), chats: { claude: 1 },
-        rows: [{ day: day(0), provider: 'claude', model: 'opus', profile: false, turns: 3, measured: 3, known: { input: 3, output: 3, cacheRead: 3, cacheWrite: 3, total: 3 },
+        rows: [{ day: day(0), provider: 'claude', model: 'm', profile: false, turns: 3, measured: 3, known: { input: 3, output: 3, cacheRead: 3, cacheWrite: 3, total: 3 },
           priced: 0, estimated: 0, input: 4000, output: 600, cacheRead: 9000, cacheWrite: 100, total: 13700, cost: null, usd: null }] } }; },
       getSettings: async () => ({}),
       mission: async () => new Promise(() => {}),
