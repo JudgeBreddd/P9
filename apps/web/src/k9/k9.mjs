@@ -322,13 +322,15 @@ export async function mountK9(outer, opts = {}) {
     persist(); marks();
   };
   // The user resized a Minimal tile (its handle, Shift and arrows, Bigger or Smaller): its width becomes its own Minimal
-  // width, and it stays one row, so a taller drag is put back. Only these call it: a tile the board adds at its Normal
-  // size (shown again, moved to another section) keeps its Minimal width.
+  // width (only when it changed, so an unchanged tile keeps following the default), and it stays one row: the board is
+  // placed again after gridstack finishes its own resize, so a taller drag is put back and the section is packed as it
+  // will be drawn after Done. Only these call it: a tile the board adds at its Normal size (shown again, moved to another
+  // section) keeps its Minimal width.
   const minResized = (el) => {
-    const n = el.gridstackNode;
+    const n = el.gridstackNode, name = current(st).name;
     if (el.dataset.view !== 'min' || !n || !wide()) return;
-    setViews(setMinSize(views, current(st).name, n.id, { w: n.w }));
-    if (n.h !== 1) placeAll();
+    if (n.w !== viewSize('min', null, COLUMNS, null, minOf(views, name, n.id)).w) setViews(setMinSize(views, name, n.id, { w: n.w }));
+    setTimeout(placeAll, 0);
   };
   const half = (n) => n / 2; // the board counts half units; people count whole ones (3.5 wide)
   // A tile's Normal size: as saved, else its default spot.
@@ -973,7 +975,7 @@ export async function mountK9(outer, opts = {}) {
         const z = stepSize(n, it.id === 'bigger' ? 1 : -1, COLUMNS);
         band.grid.update(el, el.dataset.view === 'min' ? { ...z, h: n.h } : z); // Minimal: one row, the width only
         minResized(el); keep(); keyboard(el); focusTile(key);
-        return say(`${title} is now ${half(n.w)} wide, ${half(n.h)} tall.`);
+        return say(`${title} is now ${half(n.w)} wide, ${el.dataset.view === 'min' ? 'one line' : `${half(n.h)} tall`}.`);
       }
       case 'refresh':
         paint(el, inst); focusTile(key);

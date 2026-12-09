@@ -288,6 +288,16 @@ test('Minimal tile resizes in Edit layout and keeps its own size; the Normal siz
   await el.focus();
   await page.keyboard.press('Shift+ArrowRight');
   assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }]);
+  // Its bottom edge dragged 2 rows down: it goes back to one line, its width kept.
+  await el.hover();
+  const s = await el.locator('.ui-resizable-s').boundingBox();
+  await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2 + 10 * i);
+  await page.mouse.up();
+  await page.waitForFunction((key) => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key)?.gridstackNode.h === 1, KEY);
+  assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }], 'a taller drag is put back to one line');
+  await el.focus();
   // A Minimal tile stays one line: Shift and down, and Bigger in the tile menu, change its width only.
   await page.keyboard.press('Shift+ArrowDown');
   await page.keyboard.press('Shift+F10'); // the tile menu, from the keyboard
