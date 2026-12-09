@@ -24,7 +24,7 @@ export function parseSettings(list) {
     if (!str(s.label, 60)) return { error: `Setting ${s.id} needs a "label" of 1 to 60 characters.` };
     if (!TYPES.includes(s.type)) return { error: `Setting ${s.id} needs a "type": ${TYPES.join(', ')}.` };
     const extra = Object.keys(s).filter((k) => !['id', 'label', 'type', ...FIELDS[s.type]].includes(k));
-    if (extra.length) return { error: `Setting ${s.id} has a field K9 does not know: ${extra.join(', ')}.` };
+    if (extra.length) return { error: `Setting ${s.id} has a field Bento does not know: ${extra.join(', ')}.` };
     const d = { id: s.id, label: s.label.trim(), type: s.type };
     if (s.type === 'choice') {
       if (!Array.isArray(s.options) || s.options.length < 2 || s.options.length > OPTIONS_MAX || !s.options.every((o) => str(o, 60)))

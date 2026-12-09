@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { root } from './helpers.mjs';
@@ -271,6 +271,20 @@ const widgets = [
 ];
 
 test('Bento names: the Add panel says Built in, Yours and Community; Share to Community; Build with an agent', { timeout: 60000 }, async (t) => {
+  // Every quoted string under the board's source, so states the screen check never draws are covered too.
+  // Comments and ids stay as they are; the one literal allowed is the stored author the Add panel maps to "an agent".
+  const OLD = /Mission Control|Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b/;
+  const dir = path.join(root, 'apps/web/src/k9');
+  const found = [];
+  for (const name of (await readdir(dir, { recursive: true })).filter((n) => n.endsWith('.mjs'))) {
+    const code = (await readFile(path.join(dir, name), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+    for (const lit of code.match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g) ?? []) {
+      if (OLD.test(lit) && lit !== "'Omakase'") found.push(name + ': ' + lit.slice(0, 80));
+    }
+  }
+  assert.deepEqual(found, []);
+  const readme = await readFile(path.join(root, 'community/widgets/README.md'), 'utf8');
+  assert.doesNotMatch(readme, OLD);
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage();

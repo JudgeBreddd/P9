@@ -48,7 +48,7 @@ export const chatTitle = (ask) => { const t = 'Build with an agent: ' + clean(as
 export function omakasePrompt(ask, { spaceName = '' } = {}) {
   const want = clean(ask);
   return [
-    `Make a new widget for P9 Mission Control${spaceName ? ` (space "${spaceName}")` : ''}. What it should show, in the user's words:`,
+    `Make a new widget for P9's Bento board${spaceName ? ` (space "${spaceName}")` : ''}. What it should show, in the user's words:`,
     `"${want}"`,
     '',
     'Build it as a Mission card, using the P9 MCP tools:',
@@ -57,16 +57,16 @@ export function omakasePrompt(ask, { spaceName = '' } = {}) {
     '   - card.html: a small page with inline CSS and JS only. It runs in P9\'s card frame: no network, no cookies, no window.p9.',
     '     If it needs data, add a script that prints JSON; the card gets each answer as a p9data event (event.detail).',
     '     Follow the page\'s light or dark color scheme.',
-    '     Mission Control shows each widget in one of three views, set on <html data-view> before your script runs:',
-    '     "min" = one line about 40px tall (the key number or next thing, no title: Mission Control draws the title),',
-    '     "norm" = the card at its size, "exp" = everything, nothing cut off (Mission Control grows the tile to fit).',
+    '     Bento shows each widget in one of three views, set on <html data-view> before your script runs:',
+    '     "min" = one line about 40px tall (the key number or next thing, no title: Bento draws the title),',
+    '     "norm" = the card at its size, "exp" = everything, nothing cut off (Bento grows the tile to fit).',
     '     Style them with :root[data-view="min"] and so on; a card with no Minimal line shows only its title there.',
-    '   - widget.json, kept beside card.html so the widget can be shared or moved later (Mission Control shows the card',
+    '   - widget.json, kept beside card.html so the widget can be shared or moved later (Bento shows the card',
     '     from the space, not from this file): { "name": up to 40 characters, "about": one line saying what it shows,',
     '     "author": "an agent", "size": { "w": 1 to 12, "h": 1 to 12 }, "data": the card\'s id if it has a script }.',
     '3. Add the card to a section of the space (id, title, html = the path of card.html, script if any).',
     '   Dry-run the space with validate_space before you write it.',
-    '4. Tell the user it is done and that it shows in Mission Control after a reload.',
+    '4. Tell the user it is done and that it shows in Bento after a reload.',
     'Read only what the widget needs. Do not change any other section, card or script.',
   ].join('\n');
 }

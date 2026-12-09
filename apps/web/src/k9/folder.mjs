@@ -32,7 +32,7 @@ export function parseWidget(json, html) {
   }
   if (!w || typeof w !== 'object' || Array.isArray(w)) return { error: 'widget.json must be one object: { "name": ..., "about": ... }.' };
   const extra = Object.keys(w).filter((k) => !FIELDS.includes(k));
-  if (extra.length) return { error: `widget.json has a field K9 does not know: ${extra.join(', ')}. Allowed: ${FIELDS.join(', ')}.` };
+  if (extra.length) return { error: `widget.json has a field Bento does not know: ${extra.join(', ')}. Allowed: ${FIELDS.join(', ')}.` };
   if (!str(w.name, 1, 40)) return { error: 'widget.json needs a "name" of 1 to 40 characters.' };
   if (!str(w.about, 1, 200)) return { error: 'widget.json needs an "about" line saying what the widget shows (up to 200 characters).' };
   if (w.author !== undefined && !str(w.author, 1, 60)) return { error: '"author" in widget.json must be 1 to 60 characters.' };

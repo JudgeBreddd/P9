@@ -19,7 +19,7 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
   frame.addEventListener('load', () => {
     if (++loads < 2 || left) return;
     left = true; frame.src = page;
-    onState?.('error', 'The card tried to open another page in its frame. K9 stopped it.');
+    onState?.('error', 'The card tried to open another page in its frame. Bento stopped it.');
   });
   const hear = (e) => {
     if (!frame.isConnected) return removeEventListener('message', hear);
@@ -77,7 +77,7 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
   // p9keep is stored at most once a second per card, the latest value winning, so a card calling it in a loop can't
   // stall the board with storage writes; a waiting value is stored when the card goes or the page is left.
   let keptAt = 0, keepTimer = null, keepWant;
-  const keepNow = () => { clearTimeout(keepTimer); keepTimer = null; keptAt = Date.now(); const no = onKeep(keepWant); if (no) tell('K9 could not keep what this widget asked to: ' + no); };
+  const keepNow = () => { clearTimeout(keepTimer); keepTimer = null; keptAt = Date.now(); const no = onKeep(keepWant); if (no) tell('Bento could not keep what this widget asked to: ' + no); };
   const keepSoon = (v) => { keepWant = v; if (keepTimer) return; const wait = keptAt + 1000 - Date.now(); if (wait <= 0) keepNow(); else keepTimer = setTimeout(keepNow, wait); };
   const flushKeep = () => { if (keepTimer) keepNow(); };
   if (onKeep) addEventListener('pagehide', flushKeep);

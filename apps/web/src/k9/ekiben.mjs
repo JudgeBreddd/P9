@@ -30,13 +30,13 @@ export const cardNotes = (html) => BLOCKED.filter(([re]) => re.test(String(html)
 
 // The review checklist, the same lines as community/widgets/README.md in P9's repo.
 export const CHECKLIST = [
-  'widget.json has only name, about, author, size, data and settings, and K9 loads it (no "not loaded" note)',
+  'widget.json has only name, about, author, size, data and settings, and Bento loads it (no "not loaded" note)',
   'any memory it keeps with p9keep is small (under 4 KB) and works when p9settings and p9kept are missing',
   'card.html is inline CSS and JS only: no network, no storage, no files from other sites',
   'it follows the light and dark color scheme',
   'it reads only the data it names, and that data says nothing private',
   'it looks right at its size and one step smaller',
-  'Minimal (html data-view="min") is one line about 40px tall, or the card leaves it to K9\'s title line',
+  'Minimal (html data-view="min") is one line about 40px tall, or the card leaves it to Bento\'s title line',
   'Expanded (data-view="exp") shows everything and nothing scrolls inside it',
 ];
 

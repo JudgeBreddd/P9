@@ -655,7 +655,7 @@ export async function mountK9(outer, opts = {}) {
         + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${n}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
         + `<div class="k9-omk-row">${act}${share}</div></li>`;
     };
-    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Make one with Build with an agent (outside Edit layout).', ekiben: 'No community widgets came with this P9.' };
+    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets came with this P9.' };
     const lists = GROUPS.map((g) => {
       const mine = insts.filter((i) => groupOf(i) === g.id && (g.id !== 'makunouchi' || !there(i)));
       return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>`
@@ -1248,7 +1248,7 @@ export async function mountK9(outer, opts = {}) {
     if (e.target.dataset?.k9 !== 'agent') return;
     if (!saveAgent(storage, e.target.value)) return say('The agent choice could not be kept in this browser.');
     agent = e.target.value;
-    say(`Build with an agent will ask ${agentName(agent)}.`);
+    say(`${agentName(agent)} will build new widgets.`);
   };
   outer.onsubmit = (e) => {
     const run = e.target.closest?.('[data-k9-run]');
