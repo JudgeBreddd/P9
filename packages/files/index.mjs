@@ -389,8 +389,9 @@ export async function moveFile(root, relative, to) {
           back = movedBackName(name);
           return renameNoReplace(parent, dest, safe.parent, back);
         });
-      } catch { back = undefined; }
-      throw Object.assign(new Error('path-changed'), back ? { movedBack: back } : {});
+      } catch { back = false; }
+      // back === false: the undo itself failed, so the file may still be at the destination.
+      throw Object.assign(new Error('path-changed'), back ? { movedBack: back } : back === false ? { undoFailed: true } : {});
     }
     await parent.sync();
     await safe.parent.sync();

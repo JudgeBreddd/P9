@@ -20,6 +20,7 @@ export function archiveWords(r, name, box, back = false) {
   if (!r) return { ok: false, text: 'P9 did not answer, so nothing moved. This P9 may not have Archive yet.' };
   if (r.status === 409) return { ok: false, text: back ? `The list already has a file named ${name}, so it stayed in ${box}.` : `${box} already has a file named ${name}, so nothing moved.` };
   if (r.status === 404 && typeof r.body?.movedBack === 'string') return { ok: false, text: `${name} changed on disk while it moved, so nothing moved. The file is back in the list as ${r.body.movedBack}.` };
+  if (r.status === 404 && r.body?.undoFailed === true) return { ok: false, text: `${name} changed on disk while it moved and could not be put back, so it may be ${back ? 'back in the list' : `in ${box}`}. The list is read again.` };
   if (r.status === 404) return { ok: false, text: `${name} is not where it was any more, so nothing moved. The list is read again.` };
   if (r.status === 403 && r.body?.error === 'no-archive') return { ok: false, text: 'This list has no archive folder in the space, so nothing moved.' };
   return { ok: false, text: `P9 refused it (${why(r)}), so nothing moved.` };

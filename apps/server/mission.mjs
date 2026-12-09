@@ -586,8 +586,9 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       await moveFile(target.root, source, moved);
     } catch (error) {
       if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
-      // movedBack: the file that was at the old name came back beside it under this name (the move raced another program)
-      if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code) || ['unsafe-file', 'path-changed'].includes(error.message)) return { status: 404, error: 'not-found', ...(error.movedBack ? { movedBack: error.movedBack } : {}) };
+      // movedBack: the file that was at the old name came back beside it under this name (the move raced another program);
+      // undoFailed: putting it back failed too, so it may still be at the destination
+      if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code) || ['unsafe-file', 'path-changed'].includes(error.message)) return { status: 404, error: 'not-found', ...(error.movedBack ? { movedBack: error.movedBack } : {}), ...(error.undoFailed ? { undoFailed: true } : {}) };
       throw error;
     }
     return { status: 200, path: moved };

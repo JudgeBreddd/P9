@@ -411,7 +411,8 @@ test('archive move: an error inside the undo still ends in path-changed, never s
   moveRace.beforeMove = async () => { await rename(at('x.md'), path.join(outside, 'kept.md')); await writeFile(at('x.md'), 'stranger'); };
   // the folder the file came from is gone before the undo: the undo's rename fails with ENOENT
   moveRace.beforeUndo = async () => { await rm(at(), { recursive: true }); };
-  await assert.rejects(moveFile(root, 'notes/x.md', 'out/x.md'), (e) => e.message === 'path-changed' && !e.movedBack);
+  await assert.rejects(moveFile(root, 'notes/x.md', 'out/x.md'), (e) => e.message === 'path-changed' && !e.movedBack && e.undoFailed === true);
+  assert.match(archiveWords({ status: 404, body: { error: 'not-found', undoFailed: true } }, 'x.md', '_archive').text, /could not be put back, so it may be in _archive\./);
   assert.equal(await diskRead(path.join(root, 'out', 'x.md'), 'utf8'), 'stranger', 'the swapped-in file stays where the move put it');
 });
 
