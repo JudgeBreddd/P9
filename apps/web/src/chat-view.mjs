@@ -896,9 +896,10 @@ const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leav
 // A queued request would join the user's next queued message (one sender), and Stop or Take back would put it in the box.
 // A second click while it is being sent (s.sending) is told under the box.
 async function createPr(s, files) {
-  const list = files.map(f => ({ path: f.path, ...(f.from && { from: f.from }), ...(f.deleted && { deleted: true }) }));
+  const list = files.map(f => ({ path: f.path, from: f.from || undefined, deleted: f.deleted || undefined }));
   const t = 'Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file\'s old path) and deleted. '
-    + 'Commit only these files, on a new branch; push it and open the pull request, one for each repository if they are in more than one. Reply with the links.\n'
+    + 'First check each repository for staged files not in the list and unpushed commits: if there are any, name them, ask me whether to include them and wait. '
+    + 'Then commit only these files on a new branch, push it and open the pull request, one per repository. Reply with the links.\n'
     + '```json\n' + JSON.stringify(list, null, 1) + '\n```';
   if (!takes(s)) s.boxSay = 'Not sent: this chat takes no messages.';
   else if (s.sending) s.boxSay = 'Not sent: a message to this chat is still being sent.';

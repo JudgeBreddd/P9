@@ -757,6 +757,8 @@ test('O12 Create PR sends the Changes list as its own message and leaves the box
   assert.equal(got.length, 1, 'the agent got the request once: ' + JSON.stringify(got.map(g => g.slice(0, 90))));
   const block = /```json\n([\s\S]*?)\n```/.exec(got[0]);
   assert.ok(block, 'the files are in a json block: ' + got[0].slice(0, 300));
+  // #638 r1 #6 (owner: ask each time): staged files outside the list and unpushed commits are named and asked about, never decided.
+  assert.match(got[0], /staged files not in the list and unpushed commits: if there are any, name them, ask me whether to include them and wait/, 'the agent is told to ask first');
   const list = JSON.parse(block[1]);
   assert.equal(list.length, shown, 'one entry a Changes row');
   assert.ok(list.every(f => path.isAbsolute(f.path)), 'paths as the Changes tab has them');
