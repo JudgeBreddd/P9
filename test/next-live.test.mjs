@@ -3684,6 +3684,9 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   const drawer = page.getByRole('dialog');
+  // The panel runs about the screen's height (844) with a short list, not only as tall as its rows (about 300).
+  // Read once the drawer's open animation has settled (it scales in from 95%).
+  await page.waitForFunction(() => document.querySelector('[role="dialog"] [data-slot="next-sidebar-surface"]')?.getBoundingClientRect().height >= 780, null, { timeout: 3000 });
   await drawer.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).hover();
   await drawer.getByRole('button', { name: 'More for Deploy check' }).click();
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
