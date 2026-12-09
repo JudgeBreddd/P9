@@ -2,11 +2,12 @@
 // so a widget an agent writes (or one from community/widgets) matches the board in every theme, light and dark.
 // The frame is its own document and cannot see the page's CSS variables, so K9 copies their values in when it draws.
 
-// A card's name for each colour, the page's theme variable it copies, and what it uses when the page has none.
+// A card's name for each colour, the page's theme variables it copies (the first one set), and what it uses when the
+// page has none. The themes name their status colours --ok and --warn (a few also --success); the fallbacks are K9's own.
 const TOKENS = [
   ['bg', '--background', 'Canvas'], ['card', '--card', 'Canvas'], ['text', '--foreground', 'CanvasText'],
   ['muted', '--muted-foreground', 'GrayText'], ['line', '--border', 'color-mix(in oklab, CanvasText 15%, transparent)'],
-  ['accent', '--primary', 'LinkText'], ['good', '--success', 'green'], ['warn', '--warning', 'orange'],
+  ['accent', '--primary', 'LinkText'], ['good', ['--ok', '--success'], 'oklch(0.75 0.14 165)'], ['warn', ['--warn', '--warning'], 'oklch(0.8 0.15 80)'],
   ['bad', '--destructive', 'red'], ['radius', '--radius', '0.5rem'],
 ];
 
@@ -27,10 +28,25 @@ const PARTS = ':where(.is-good){--p9-tone:var(--p9-good)}:where(.is-warn){--p9-t
 // theme colours. read(name): the page's value of a theme variable ('' when it has none).
 export function kitCss(dark, read = (v) => getComputedStyle(document.documentElement).getPropertyValue(v)) {
   const vars = TOKENS.map(([name, from, none]) => {
-    const v = String(read(from) ?? '').trim();
-    return `--p9-${name}:${v && !/[<>{};]/.test(v) ? v : none}`; // a value that could end the rule is not copied
+    const v = [from].flat().map((f) => String(read(f) ?? '').trim()).find(Boolean) ?? '';
+    return `--p9-${name}:${v && !/[<>{};\\]|\/\*/.test(v) ? v : none}`; // a value that could end the rule or open a comment is not copied
   });
   return `:where(:root){color-scheme:${dark ? 'dark' : 'light'} !important;${vars.join(';')}}${PARTS}`;
+}
+
+// Every card frame (Bento's frameCard, Mission's mountCard) adds kitTag() after the card's HTML, then kitFollow(frame):
+// on a theme switch (html's class, data-theme) the drawn frame gets the new kit in place; the frame page puts it in
+// the last style[data-p9-kit]. kitFollow returns stop(); it also stops on the first switch after the frame is gone.
+const isDark = () => !!globalThis.document?.documentElement.classList.contains('dark');
+export const kitTag = () => `<style data-p9-kit>${kitCss(isDark())}</style>`;
+export function kitFollow(frame) {
+  if (typeof MutationObserver !== 'function') return () => {};
+  const look = new MutationObserver(() => {
+    if (!frame.isConnected) return look.disconnect();
+    frame.contentWindow?.postMessage({ p9: 'theme', css: kitCss(isDark()) }, '*');
+  });
+  look.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-amoled'] });
+  return () => look.disconnect();
 }
 
 // The one-page guide an agent gets with the user's ask (omakase.mjs); community/widgets/README.md says the same.

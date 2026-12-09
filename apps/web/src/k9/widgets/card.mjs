@@ -6,9 +6,8 @@
 import { esc } from '../html.mjs';
 import { head, heldBy, minLine, poll, textOf } from './data.mjs';
 import { withView } from '../views.mjs';
-import { kitCss } from '../kit.mjs';
+import { kitFollow, kitTag } from '../kit.mjs';
 
-const dark = () => globalThis.document?.documentElement.classList.contains('dark');
 
 export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
   const frame = document.createElement('iframe');
@@ -28,7 +27,7 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
     // Only this frame's window, at the opaque origin its sandbox gives it (no allow-same-origin: 'null'), is heard.
     if (left || e.source !== frame.contentWindow || e.origin !== 'null' || !m || m.p9 !== 'frame' || typeof m.kind !== 'string') return;
     if (m.kind === 'ready') { // once per frame: a second ready is not drawn again
-      if (!sent) sent = true, post({ p9: 'render', html: withView(html, view) + `<style data-p9-kit>${kitCss(dark())}</style>`, scripts: [] });
+      if (!sent) sent = true, post({ p9: 'render', html: withView(html, view) + kitTag(), scripts: [] });
     }
     else if (m.kind === 'rendered') { ready = true; onState?.('rendered'); if (pending !== undefined) post({ p9: 'data', json: pending }); }
     else if (m.kind === 'error') onState?.('error', String(m.text ?? '').slice(0, 500));
@@ -37,13 +36,11 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
     else if (m.kind === 'keep' && sent) onState?.('keep', m.value); // a widget folder's p9keep(value) (settings.mjs), also while its scripts first run
   };
   addEventListener('message', hear);
-  // A theme switch sets html's class and data-theme: the drawn frame gets the new kit in place, without a redraw.
-  const look = typeof MutationObserver === 'function' ? new MutationObserver(() => { if (sent && !left) post({ p9: 'theme', css: kitCss(dark()) }); }) : null;
-  look?.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-amoled'] });
+  const unfollow = kitFollow(frame); // a theme switch re-themes the drawn frame in place
   box.replaceChildren(frame);
   // A card that never says "rendered" would leave an empty tile: say so after 10 s.
   const slow = setTimeout(() => { if (!ready && !left) onState?.('slow'); }, 10000);
-  return { frame, dispose: () => { clearTimeout(slow); look?.disconnect(); removeEventListener('message', hear); }, data: (json) => { if (left) return; pending = json; if (ready) post({ p9: 'data', json }); } };
+  return { frame, dispose: () => { clearTimeout(slow); unfollow(); removeEventListener('message', hear); }, data: (json) => { if (left) return; pending = json; if (ready) post({ p9: 'data', json }); } };
 }
 
 // Draws html in the card frame inside box and, with a dataId, hands it p9.mission('data', { id: dataId })'s answer every 30 s

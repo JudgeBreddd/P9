@@ -26,7 +26,7 @@ const BLOCKED = [
   [/<(script|link|img|iframe)\b[^>]*\b(src|href)\s*=\s*["']?(https?:)?\/\//i, 'loads a file from another site: the frame blocks it; put the CSS and JS inline.'],
   [/<form\b/i, 'has a form: the frame does not allow forms to send.'],
   // Not blocked, but it will not fit every theme: a colour of its own instead of the style kit's (kit.mjs).
-  [/[:(,]\s*#[0-9a-f]{3,8}\b(?!\s*\{)|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i, 'writes its own colours (#hex, rgb(), hsl()): use the style kit\'s var(--p9-text) and the rest, so it fits every theme.'],
+  [/:[^;{}]*#[0-9a-f]{3,8}\b(?![^;{}]*\{)|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i, 'writes its own colours (#hex, rgb(), hsl()): use the style kit\'s var(--p9-text) and the rest, so it fits every theme.'],
 ];
 export const cardNotes = (html) => BLOCKED.filter(([re]) => re.test(String(html))).map(([, say]) => 'card.html ' + say);
 

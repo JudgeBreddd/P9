@@ -1,4 +1,5 @@
 import { esc, md } from './helpers.mjs';
+import { kitFollow, kitTag } from './k9/kit.mjs';
 // Artifacts (item 19, threat model row 65). An agent marks one with a fenced block whose info string reads
 //   ```<type> artifact [panel|pinned|full] [title words]
 // type: html, svg, mermaid, jsx/tsx/react, md/markdown; any other language is a code artifact. No mode word = panel.
@@ -101,14 +102,14 @@ export function mountFrame(box, a, { page: src, base, onSelection, onState, onHe
   box.append(frame);
   return frame;
 }
-// A Mission card (threat model row M5): a space file's HTML in this same frame. The appended rule gives it P9's light or
-// dark theme (html.dark; the host's CSS sets the same color-scheme on the frame, so it stays see-through); :where keeps
-// any color-scheme of the card's own ahead. A theme change shows on the card's next draw.
+// A Mission card (threat model row M5): a space file's HTML in this same frame, with the style kit (k9/kit.mjs) after it:
+// P9's light or dark scheme (the host's CSS sets the same color-scheme on the frame, so it stays see-through), the theme
+// colours and the ready parts, as in Bento. A theme switch re-themes the drawn card in place.
 // Wall 3: the frame's box takes the card's content height, between 60 and 720 px (ponytail: a card sized to 100vh grows to
 // the cap, since its height follows the box).
 export const mountCard = (box, title, html, opts) => { const frame = mountFrame(box, { kind: 'html', title,
-  src: html + `<style>:where(:root){color-scheme:${document.documentElement.classList.contains('dark') ? 'dark' : 'light'}}</style>` },
-  { ...opts, what: 'card', onHeight: h => { frame.style.height = Math.min(720, Math.max(60, h)) + 'px'; } }); return frame; };
+  src: html + kitTag() }, { ...opts, what: 'card', onHeight: h => { frame.style.height = Math.min(720, Math.max(60, h)) + 'px'; } });
+  kitFollow(frame); return frame; };
 
 // modes (desktop): [{ label, on, go }], the panel's Pin and Full screen toggles.
 // Highlight and comment: select text in the frame, write a comment, Add; collect several; Send comments sends them as

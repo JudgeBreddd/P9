@@ -46,7 +46,8 @@ A small page with inline CSS and JS only. It runs in P9's card frame (`sandbox="
 - no network: `fetch`, XHR, WebSocket and files from other sites are blocked
 - no storage or cookies, and no access to the page around it (`parent`, `window.p9`)
 - with `data`, it gets each answer as a `p9data` event (`event.detail`), every 30 seconds
-- it follows P9's light or dark theme: the frame sets `color-scheme` for it, so `light-dark()` and system colours match the page
+- it follows P9's light or dark theme: the frame sets `color-scheme` for it, so `light-dark()` and system colours match the page.
+  A `color-scheme` of its own is overridden, so don't pin one (`dark`, `only light`) with fixed text colours
 
 Keep it under 200 KB.
 
