@@ -7556,3 +7556,71 @@ test('/next: the setup wizard\'s welcome screen connects to a remote over ssh wi
   assert.deepEqual(await page.evaluate(() => window.asked), ['add me@devbox', 'server me@devbox']);
   assert.deepEqual(errors, []);
 });
+
+test('/next: the Usage page shows each plan\'s windows with their pace, the totals, Tokens with a range, and says so when a read fails', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    const H = 3600000, now = Date.now(), day = n => new Date(now + n * 86400000).toLocaleDateString('sv');
+    // Claude's session is 3 h of 5 in (60% elapsed) at 90% used: ahead of pace. Codex's week is fresh.
+    const body = { state: 'ok', telemetryTab: true, totals: { inputTokens: 12345, outputTokens: 678, costUsd: 1.5 },
+      limits: { claude: { fiveHour: { usedPercent: 90, resetsAt: now + 2 * H }, sevenDay: { usedPercent: 20, resetsAt: now + 100 * H } },
+        codex: { fiveHour: { usedPercent: 10, resetsAt: now - H }, sevenDay: { usedPercent: 5, resetsAt: now + 160 * H } } } };
+    window.calls = []; window.fail = false;
+    window.p9 = {
+      usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body }; },
+      usageTurns: async days => { window.calls.push('turns ' + days); return { status: 200, body: { state: 'ok', days, since: now - days * 86400000, from: day(1 - days), to: day(0), chats: { claude: 1 },
+        rows: [{ day: day(0), provider: 'claude', model: 'opus', profile: false, turns: 3, measured: 3, known: { input: 3, output: 3, cacheRead: 3, cacheWrite: 3, total: 3 },
+          priced: 0, estimated: 0, input: 4000, output: 600, cacheRead: 9000, cacheWrite: 100, total: 13700, cost: null, usd: null }] } }; },
+      getSettings: async () => ({}),
+      mission: async () => new Promise(() => {}),
+      chat: async (action, b) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && b.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  const usage = page.locator('[data-page="usage"]');
+  const claude = usage.locator('article[data-agent="claude"]');
+  await claude.waitFor({ timeout: 15000 });
+  assert.equal(await usage.locator('article').count(), 2, 'one card per agent');
+  const session = claude.locator('[data-slot="pace-row"]').first();
+  assert.match(await session.innerText(), /Session[\s\S]*10% left/);
+  assert.equal(await session.getAttribute('data-pace'), 'ahead', '90% used 60% in is ahead of pace');
+  assert.match(await usage.locator('article[data-agent="codex"] [data-slot="pace-row"]').first().innerText(), /new window/, 'a passed reset reads as a new window');
+  assert.match(await usage.locator('[data-slot="usage-totals"]').innerText(), /12,345 in · 678 out · \$1\.50/);
+
+  // Tokens: the history loads, its range buttons read again for the picked days; arrow keys move along the tabs.
+  await usage.getByRole('tab', { name: 'Limits' }).focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await usage.getByRole('tab', { name: 'Tokens' }).getAttribute('aria-selected'), 'true');
+  await usage.locator('.next-usage .uh-chart').waitFor();
+  assert.ok(await page.evaluate(() => window.calls.includes('turns 7')));
+  await usage.locator('[data-uh-days="30"]').click();
+  await page.waitForFunction(() => window.calls.includes('turns 30'));
+  assert.equal(await usage.locator('[data-uh-days="30"]').getAttribute('aria-pressed'), 'true');
+
+  // A failed read says so instead of drawing the last numbers as if current.
+  await usage.getByRole('tab', { name: 'Limits' }).click();
+  await page.evaluate(() => { window.fail = true; });
+  await usage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await usage.getByText(/Usage unavailable/).waitFor();
+  await page.evaluate(() => { window.fail = false; });
+  await usage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await claude.waitFor();
+  await usage.getByRole('button', { name: 'Done', exact: true }).click();
+  await usage.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});

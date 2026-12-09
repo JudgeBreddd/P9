@@ -292,3 +292,34 @@ body {
 .next-topbar :is(button, a, input, [role="tab"], [role="tablist"]) {
   -webkit-app-region: no-drag;
 }
+
+/* The Usage page's Tokens and Cost tabs (usage-history.mjs HTML), copied from shell.css and d1.css's .dot, which /next does not load. */
+.next-usage .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted-foreground)}
+.next-usage .dot[data-agent="claude"]{background:#d97757}
+.next-usage .dot[data-agent="codex"]{background:#3b82f6}
+.next-usage .uh-range,.next-usage .uh-by [role=group]{display:flex;gap:4px;margin:8px 0}
+.next-usage .uh-range [aria-pressed=true],.next-usage .uh-by [aria-pressed=true]{background:var(--accent);box-shadow:inset 0 -2px 0 var(--primary)}
+.next-usage .uh-head{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;margin:4px 0 10px}
+.next-usage .uh-total b{display:block;font-size:26px;line-height:1.1}.next-usage .uh-total span{font-size:12px;color:var(--muted-foreground)}
+.next-usage .uh-provs{list-style:none;margin:0;padding:0;font-size:12.5px}
+.next-usage .uh-provs li{display:grid;grid-template-columns:auto 1fr auto auto auto;gap:10px;align-items:center;padding:2px 0}
+.next-usage .uh-provs li span:not(.dot){color:var(--muted-foreground);font-variant-numeric:tabular-nums;text-align:right}
+.next-usage .uh-chart{display:flex;align-items:flex-end;gap:min(2px,.3%);height:96px;padding:4px 0;border-bottom:1px solid var(--border);margin-bottom:2px}
+.next-usage .uh-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted-foreground);margin-bottom:10px}
+.next-usage .uh-col{flex:1;display:flex;flex-direction:column-reverse;height:100%;min-width:0}
+.next-usage .uh-col i,.next-usage .uh-provs .dot{--agent:var(--muted-foreground)}
+.next-usage .uh-col i{display:block;background:var(--agent);border-radius:2px 2px 0 0;opacity:.85}
+.next-usage .uh-col [data-agent="claude"]{--agent:#d97757}.next-usage .uh-col [data-agent="codex"]{--agent:#3b82f6}
+.next-usage .uh-part{color:var(--muted-foreground);font-size:.85em;font-weight:400}
+.next-usage .uh-h{margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--muted-foreground)}
+.next-usage .uh-day{white-space:nowrap}
+.next-usage .uh-type{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--border)}
+.next-usage .uh-type i,.next-usage .uh-legend i{display:block;background:var(--c)}
+.next-usage .uh-legend{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;margin:6px 0 0;padding:0;font-size:12px;color:var(--muted-foreground)}
+.next-usage .uh-legend li{display:flex;align-items:center;gap:5px}.next-usage .uh-legend i{width:8px;height:8px;border-radius:2px}.next-usage .uh-legend b{color:var(--foreground);font-weight:500}
+.next-usage [data-type=input]{--c:var(--chart-1,#60a5fa)}.next-usage [data-type=cacheRead]{--c:var(--chart-2,#34d399)}.next-usage [data-type=cacheWrite]{--c:var(--chart-4,#fbbf24)}.next-usage [data-type=output]{--c:var(--chart-5,#f472b6)}
+.next-usage .uh-by{display:flex;align-items:center;justify-content:space-between}.next-usage .uh-by [role=group]{margin:6px 0}
+.next-usage .uh-table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.next-usage .uh-table th{text-align:left;font-weight:500;color:var(--muted-foreground);padding:4px 6px;border-bottom:1px solid var(--border)}
+.next-usage .uh-table td{padding:4px 6px;border-bottom:1px solid var(--border)}.next-usage .uh-table td:nth-child(n+3),.next-usage .uh-table th:nth-child(n+3){text-align:right}
+.next-usage .uh-table .dot{display:inline-block;margin-right:6px;vertical-align:middle}

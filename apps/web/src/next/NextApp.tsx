@@ -51,6 +51,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
+import { UsagePage } from "./usage-page"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
@@ -470,8 +471,7 @@ function OldScreen() {
 }
 
 type FooterPage = Exclude<SidebarFooterAction, "settings"> // Settings is its own window (settings.tsx)
-const PAGE_COPY: Record<FooterPage, { title: string; body: string }> = {
-  usage: { title: "Usage", body: "The full usage page (each plan, its pace and history) moves over from P9 in Phase 3 Part 2." },
+const PAGE_COPY: Record<Exclude<FooterPage, "usage">, { title: string; body: string }> = { // usage: usage-page.tsx
   terminal: { title: "Terminal", body: "The terminal opens here once real sessions wire in Phase 3 Part 2." },
   split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
 }
@@ -552,6 +552,7 @@ export default function NextApp() {
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
   const [page, setPage] = React.useState<FooterPage | null>(null)
+  const usageNames = React.useMemo(() => Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])), [snap.agents])
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
@@ -1846,6 +1847,8 @@ export default function NextApp() {
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
                 onClose={() => setProjectPage(null)}
               />
+            ) : page === "usage" ? (
+              <UsagePage names={usageNames} onClose={() => setPage(null)} />
             ) : page ? (
               <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
                 <div className="flex items-center justify-between">
