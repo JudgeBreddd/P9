@@ -108,7 +108,7 @@ export function choicesOf(content) {
   for (const m of text.matchAll(FIELD)) fields[m[1]] = m[2].split(/\s+/).filter(Boolean).join(' ');
   const raw = fields.Options ?? '', marks = [...raw.matchAll(OPTION)];
   let options = marks.map((m, i) => ({ n: Number(m[1]),
-    text: raw.slice(m.index + m[0].length, i + 1 < marks.length ? marks[i + 1].index : raw.length).trim().replace(/\s*\bnone of these\.?$/, '') }));
+    text: raw.slice(m.index + m[0].length, i + 1 < marks.length ? marks[i + 1].index : raw.length).trim().replace(/[\s,;—-]*\bor none of these\.?$/i, '') })); // a trailing 'or none of these' goes; an option that IS 'none of these' stays (#879)
   const pickText = text.match(PICK_LINE)?.[1].trim() ?? '';
   let pick = null;
   if (options.length) {
