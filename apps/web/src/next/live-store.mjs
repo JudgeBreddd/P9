@@ -131,6 +131,8 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, events: [], loaded: false });
+// The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
+const PAGE = 500;
 // The old screen's words for a read P9 refused or never answered.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
@@ -188,6 +190,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const card = liveCard({ call, usage, chat: id => chats.get(id), emit: () => { if (!stopped) emit(); } });
   // The window came back: every chat's folder is due again (a checkout removed or restored outside P9 has no event until
   // the daemon's next probe), so the open chat's draw reads it; a read already out stays ordered by its cursor (folderTakes).
+  // The live poll's waker (run): the page shown again or back online asks again at once, not after a read a sleep cut.
+  let wake = null, era = 0;
+  const WOKE = {}, onWake = () => { if (!globalThis.document?.hidden) wake?.(WOKE); };
+  globalThis.document?.addEventListener?.('visibilitychange', onWake); globalThis.addEventListener?.('online', onWake);
   const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); emit(); };
   globalThis.addEventListener?.('focus', onFocus);
   const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));
@@ -549,28 +555,48 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // the old screen does once its lists' read ends.
     asking = false; if (!stopped) { emit(); loadAgents(); }
   };
-  const run = async () => {
-    // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
-    for (;;) {
-      const head = await call('events', { after: 0, only: [], tail: TAIL }), l = await call('list', {});
-      if (stopped) return;
-      if (head?.status === 200 && l?.status === 200) {
-        cursor = head.body.cursor;
-        for (const c of l.body.conversations ?? []) chats.set(c.id, stubOf(c));
-        readLists(l.body.lists);
-        break;
-      }
-      error = why(head?.status === 200 ? l : head); emit();
-      await pause(2000);
+  // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
+  // Every chat goes back to a stub; the shown one reads its newest events again (show). False (and why) when a read failed.
+  const readNow = async () => {
+    const head = await call('events', { after: 0, only: [], tail: TAIL }), l = await call('list', {});
+    if (stopped) return true;
+    if (head?.status !== 200 || l?.status !== 200) { error = why(head?.status === 200 ? l : head); emit(); return false; }
+    era++; cursor = head.body.cursor;
+    // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
+    const was = new Map(chats); chats.clear();
+    for (const c of l.body.conversations ?? []) {
+      const o = was.get(c.id), s = stubOf(c);
+      if (o) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k];
+      chats.set(c.id, s);
     }
+    readLists(l.body.lists);
+    return true;
+  };
+  // Catch-up (as the old phone page's jump does): a live read that comes back a full page means this window fell behind (a
+  // phone asleep, a dropped link), so it reads the current state instead of every page of the gap; the user's Reload too.
+  // The gap's events are not played: the list's states say which chats moved. A failed read keeps what is drawn.
+  // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
+  let catching = null;
+  const catchUp = () => catching ||= (async () => {
+    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); show(chats.has(active) ? active : pick()); }
+  })().finally(() => { catching = null; });
+  const run = async () => {
+    while (!(await readNow())) await pause(2000);
+    if (stopped) return;
     error = null; ready = true;
     loadProjects(); loadAgents(); loadProfiles();
     show(pick()); flushNew();
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
-      const r = await call('events', { after: cursor, wait: 8000 });
+      // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
+      // the page shown again or back online asks again at once. One that answers after a catch-up (era) is from the old cursor.
+      const was0 = era;
+      let late; const r = await Promise.race([call('events', { after: cursor, wait: 8000 }), new Promise(res => { wake = res; late = setTimeout(res, 20000, {}); })]);
+      wake = null; clearTimeout(late);
       if (stopped) return;
+      if (r === WOKE || was0 !== era || catching) { await catching; continue; }
       if (r?.status !== 200 || !Array.isArray(r.body?.events)) { if (error !== why(r)) { error = why(r); emit(); } await pause(2000); continue; }
+      if (r.body.events.length >= PAGE) { await catchUp(); if (error) await pause(2000); continue; }
       const was = error; error = null;
       for (const ev of r.body.events) take(ev);
       // A project saved or deleted (a rename has no chat event): the daemon's count moved, so read the projects again. The
@@ -901,13 +927,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     runners: () => ({ agents: agentList ?? [], profiles }),
     // Settings > Provider profiles: after a save or a remove, so the New chat menu has the change.
     reloadProfiles: () => loadProfiles(),
+    // Reload chats: the list and the shown chat read again (catch-up), for a window that looks out of date.
+    reload: () => ready ? catchUp() : Promise.resolve(),
     toggleFavoriteModel(id) {
       const at = id.indexOf('\n'), k = at < 0 ? chats.get(active)?.agent + ':' + id : id.slice(0, at) + ':' + id.slice(at + 1); if (!favs.delete(k)) favs.add(k);
       try { localStorage.setItem('p9-next-favorite-models', JSON.stringify([...favs])); } catch {}
       emit();
     },
     start() { run(); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('focus', onFocus); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

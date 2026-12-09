@@ -197,9 +197,10 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       let on = true;
       return () => { if (on && (on = false, --watching === 0) && planTimer) { clearTimeout(planTimer); timers.delete(planTimer); planTimer = null; } };
     },
-    // The window came back: the branch, the files and the macros may have changed outside P9 (the store marks the
-    // folders due itself).
+    // The window came back, or the store rebuilt its chats: the branch, the files and the macros may have changed outside
+    // P9 (the store marks the folders due itself), and a rebuilt chat holds no macro runs until they are read again.
     refresh() {
+      runsRead.clear();
       for (const id of gitSeen) gitStale.add(id);
       for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
     },
