@@ -15,7 +15,7 @@ import { _electron } from '@playwright/test';
 import { daemon, root } from './helpers.mjs';
 
 const dist = path.join(root, 'apps/web/dist');
-// ponytail: one fixed budget, raw bytes of JS parsed before the shell is usable (O124). It only goes down; a raise comes
+// ponytail: one fixed budget, raw bytes of JS parsed before the shell is usable. It only goes down; a raise comes
 // after two measured trims (the PR flow's budget rule) and changes only the number. Why each raise happened is in the
 // commit messages (`git log -p -S 'const BUDGET' -- test/shell-bundle.test.mjs`), not here, so two PRs that both raise
 // conflict only on the number.
