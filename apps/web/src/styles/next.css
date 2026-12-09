@@ -323,3 +323,9 @@ body {
 .next-usage .uh-table th{text-align:left;font-weight:500;color:var(--muted-foreground);padding:4px 6px;border-bottom:1px solid var(--border)}
 .next-usage .uh-table td{padding:4px 6px;border-bottom:1px solid var(--border)}.next-usage .uh-table td:nth-child(n+3),.next-usage .uh-table th:nth-child(n+3){text-align:right}
 .next-usage .uh-table .dot{display:inline-block;margin-right:6px;vertical-align:middle}
+.next-usage .stats div{display:flex;justify-content:space-between;padding:5px 4px;font-size:12.5px;border-bottom:1px solid var(--border)}
+.next-usage .sm{font-size:12px}.next-usage .muted{color:var(--muted-foreground)}
+.next-usage .empty{margin:24px auto;color:var(--muted-foreground);font-size:13px}
+.next-usage button{font-size:12px;padding:3px 8px;border-radius:6px;color:var(--muted-foreground)}
+.next-usage button:hover,.next-usage button[aria-pressed=true]{color:var(--foreground)}.next-usage button:hover{background:var(--accent)}
+.next-usage .uh-provs li span{white-space:nowrap}

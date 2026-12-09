@@ -552,7 +552,7 @@ export default function NextApp() {
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
   const [page, setPage] = React.useState<FooterPage | null>(null)
-  const usageNames = React.useMemo(() => Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])), [snap.agents])
+  const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
