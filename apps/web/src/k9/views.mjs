@@ -42,12 +42,18 @@ export const boardViews = (board) => cleanViews(Object.fromEntries((Array.isArra
 // Does the file's board say anything about views? (Then it is the only source, even when every view is gone.)
 export const hasBoardViews = (board) => (Array.isArray(board?.layouts) ? board.layouts : []).some((l) => l && typeof l === 'object' && Object.hasOwn(l, 'views'));
 // The board to save: each layout with its views, and none where it has none, so a board with no views is saved as it was.
-export const withViews = (board, vs) => ({ ...board, layouts: board.layouts.map((l) => {
+// keep: the file has had views, so an empty views stays on the first layout once every view is cleared; a browser that
+// never moved its old views then cannot read the file as never having had any.
+export const withViews = (board, vs, keep = false) => {
+  const out = { ...board, layouts: board.layouts.map((l) => {
   const rest = { ...l }, v = own(vs, l.name) ? vs[l.name] : {};
   delete rest.views;
   const parts = Object.fromEntries(['tiles', 'secs', 'mins'].filter((k) => Object.keys(plain(v[k])).length).map((k) => [k, v[k]]));
   return Object.keys(parts).length ? { ...rest, views: parts } : rest;
-}) });
+  }) };
+  if (keep && out.layouts.length && !hasBoardViews(out)) out.layouts[0] = { ...out.layouts[0], views: {} };
+  return out;
+};
 
 const layoutOf = (vs, name) => (own(vs, name) ? vs[name] : { tiles: {}, secs: {} });
 export const secView = (vs, name, sec) => { const l = layoutOf(vs, name); return own(l.secs, sec) ? l.secs[sec] : 'norm'; };

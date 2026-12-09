@@ -295,6 +295,8 @@ const isObject = (value) => !!value && typeof value === 'object' && !Array.isArr
 // What is wrong with a layout's views, in words, or undefined. Each part is optional.
 function viewsProblem(v) {
   if (!isObject(v)) return 'views is an object { tiles, secs, mins }';
+  const extra = Object.keys(v).find((part) => !['tiles', 'secs', 'mins'].includes(part));
+  if (extra !== undefined) return 'views holds only tiles, secs and mins, not ' + extra;
   for (const part of ['tiles', 'secs', 'mins']) {
     if (v[part] !== undefined && (!isObject(v[part]) || Object.keys(v[part]).length > BOARD.tiles)) return 'views.' + part + ' is an object of at most ' + BOARD.tiles + ' entries';
   }

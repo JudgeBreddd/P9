@@ -165,7 +165,8 @@ export async function mountK9(outer, opts = {}) {
   const viewsMoved = () => { try { return Boolean(storage.getItem(viewsMovedKey)); } catch { return true; } };
   let views = kept ? kept.views : fileBoard && (hasBoardViews(data.board) || viewsMoved()) ? boardViews(data.board) : loadViews(storage, space);
   const setViews = (v) => { views = v; if (fileBoard) persist(); else saveViews(storage, space, views); };
-  const fileForm = () => withViews(st, views); // the board as the file should hold it
+  let viewsInFile = hasBoardViews(data.board); // the file has had views: it keeps an empty one once all are cleared
+  const fileForm = () => withViews(st, views, viewsInFile); // the board as the file should hold it
   // Widget settings and memory (settings.mjs), per space and widget key; folder widgets read them through ctx.mem.
   let wset = loadWset(storage, space);
   const putWset = (key, part) => { const e = { ...wset[key], ...part }; for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
@@ -280,13 +281,13 @@ export async function mountK9(outer, opts = {}) {
     sending -= 1;
     const error = r?.body?.error, next = again; again = null;
     if (r?.status === 200) {
-      boardSeen = text;
+      boardSeen = text; viewsInFile ||= hasBoardViews(board);
       if (r.body && Object.hasOwn(r.body, 'spaceId')) fileNow = r.body.spaceId; // a first save makes Main's file: the next one names it
       if (fromLegacy) { setLegacyDone(); fromLegacy = false; }
       if (!viewsMoved()) { try { storage.setItem(viewsMovedKey, '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
     }
     const h = stopped ? held.get(mine) : null; // redrawn meanwhile: the next mount reads what this save left
-    if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(withViews(h.st, h.views)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
+    if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(withViews(h.st, h.views, viewsInFile)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
     else if (h && error === 'board-changed') { h.why = 'changed'; h.theirs = r.body.board ?? null; }
     else if (h && r?.status === 403) h.why = 'protected';
     pendingKey = null; landed();

@@ -44,6 +44,7 @@ test('board views: a layout\'s optional views field is checked, Bento reads it b
   assert.equal(boardProblem(one({}, { views: {} })), undefined, 'every part is optional');
   for (const [bad, words] of [
     [[], /views is an object/],
+    [{ tiles: {}, foo: {} }, /views holds only tiles, secs and mins, not foo/],
     [{ tiles: { 'p9:usage': 'big' } }, /views\.tiles maps a tile key to min, norm or exp/],
     [{ tiles: [] }, /views\.tiles is an object/],
     [{ secs: { x1: 'min' } }, /views\.secs maps a section id/],
@@ -61,6 +62,8 @@ test('board views: a layout\'s optional views field is checked, Bento reads it b
   assert.deepEqual(views.withViews(drawn, { Main: { tiles: {}, secs: {}, mins: {} } }), drawn, 'empty views are no field');
   assert.deepEqual(views.withViews(drawn, { Main: { tiles: { 'p9:usage': 'exp' }, secs: {}, mins: {} } }).layouts[0].views, { tiles: { 'p9:usage': 'exp' } });
   assert.deepEqual(views.withViews({ ...drawn, layouts: [{ ...drawn.layouts[0], views: v }] }, {}), drawn, 'views dropped in Bento are dropped from the file');
+  assert.deepEqual(views.withViews(drawn, {}, true).layouts[0].views, {}, 'a file that had views keeps an empty one when every view is cleared');
+  assert.deepEqual(views.withViews(drawn, { Main: { tiles: { 'p9:usage': 'min' } } }, true).layouts[0].views, { tiles: { 'p9:usage': 'min' } }, 'no marker beside real views');
   assert.equal(boardProblem(views.withViews(drawn, views.boardViews(BOARD_EXAMPLE))), undefined, 'what Bento writes, the server takes');
 });
 
