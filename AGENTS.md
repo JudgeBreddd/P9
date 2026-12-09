@@ -149,9 +149,11 @@ The one place for these rules. Workflow and script comments say only what their 
      automatic shards skip it and the `quarantine` job runs it and reports, never blocking; a Tests dispatch that names
      the file runs it in full. `test/quarantine.test.mjs` checks each entry's test exists, its row id is well formed and
      it is at most 14 days old; that the row is still open is checked by hand, and whoever closes the row removes the
-     entry. A test leaves quarantine only after its fix merged and two Tests dispatches naming its file
-     (`gh workflow run test.yaml --ref main -f files=<file>`) passed on `main`: the quarantine job runs it alone and a
-     dev-space run is not a CI runner, so passes there alone do not count.
+     entry. A test leaves quarantine as fixed only after its fix merged and two Tests dispatches naming its file
+     (`gh workflow run test.yaml --ref main -f files=<file>`) passed it on `main` on the first attempt (no `P9_FLAKE`
+     line for it in the run's summary): the quarantine job runs it alone and a dev-space run is not a CI runner, so
+     passes there alone do not count. A row closed without a fix (the test deleted or replaced) drops its entry in the
+     same PR.
   3. The same on a Windows job: Windows has no quarantine, so the red keeps `tests` red. Open the row and fix the test,
      in the PR or first on `main`; the PR waits for it.
   4. No test failed (a download, install or runner error): rerun the failed jobs once, then stop and report it.
