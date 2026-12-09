@@ -316,6 +316,7 @@ export function PhoneFiles({ net }: { net?: Net }) {
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
     void phoneRequest("GET", "/files/root", undefined, net).then((r) => {
+      if (r.status === 401) return // on the way to /login: leave the kept drafts for after it
       const at = r.status === 200 && typeof r.body?.root === "string" ? r.body.root : null, open = takeKept()
       setPlace(at)
       if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
