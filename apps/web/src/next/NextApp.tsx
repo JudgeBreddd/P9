@@ -15,6 +15,7 @@ import {
   PinIcon,
   QuoteIcon,
   PlusIcon,
+  RefreshCwIcon,
   SearchIcon,
   SlidersHorizontalIcon,
   SquareIcon,
@@ -1377,6 +1378,8 @@ export default function NextApp() {
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
+      <div className="flex items-center gap-1.5">
+      <div className="min-w-0 flex-1">
       <Button
         type="button"
         variant="default"
@@ -1399,6 +1402,15 @@ export default function NextApp() {
         {/* It says where the chat starts, so a picked project is one obvious tap away (the phone's drawer most of all). */}
         <span className="min-w-0 truncate">{newChatIn ? `New chat in ${newChatIn.name}` : "New chat"}</span>
       </Button>
+      </div>
+      {/* Live: the list and the open chat read again, for a window (a phone back from sleep) that looks out of date. */}
+      {isLive && (
+        <Button type="button" variant="ghost" size="icon" aria-label="Reload chats" title="Reload chats"
+          className="size-9 shrink-0 rounded-xl" onClick={() => (store as { reload?: () => unknown }).reload?.()}>
+          <RefreshCwIcon className="size-4" />
+        </Button>
+      )}
+      </div>
 
       <ProjectSwitcher
         value={snap.selectedProjectId}

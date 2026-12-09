@@ -380,6 +380,40 @@ test('live store: live events apply to the open chat, new chats come in, a delet
   assert.equal(store.getState().chats.find(c => c.id === 'new-chat').loading, false, 'a chat made here has no history to load');
 });
 
+// MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
+// the current state (head, list, the open chat's tail) instead of every page of the gap, as the old phone page's jump does.
+// Reload chats reads it again on demand; the page shown again asks a new poll at once instead of waiting on one a sleep cut.
+test('live store: a full page of live events catches up from the current state, Reload reads it again, the page shown again polls again at once', async (t) => {
+  const doc = Object.assign(new EventTarget(), { hidden: false }), had = Object.hasOwn(globalThis, 'document');
+  globalThis.document = doc;
+  const history = [...HISTORY], list = LIST.map(c => ({ ...c })), b = bridge({ history, list }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); if (!had) delete globalThis.document; });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  const heads = () => b.calls.filter(([a, body]) => a === 'events' && body.only?.length === 0).length, polls = () => b.calls.filter(([a, body]) => a === 'events' && !body.only).length;
+  assert.equal(heads(), 1);
+  // While away: 500 events in A (its reply going on), and B renamed; the list says so.
+  const away = Array.from({ length: 500 }, (_, i) => chunk(9 + i, A, i === 499 ? ' Last piece.' : ' x'));
+  history.push(...away); list[1].title = 'Renamed while away';
+  b.push(...away);
+  let s = await until(store, s => s.chats.find(c => c.id === B)?.title === 'Renamed while away');
+  assert.equal(heads(), 2, 'the full page read the head again');
+  s = await until(store, s => s.chats.find(c => c.id === A)?.messages.at(-1)?.text?.endsWith(' Last piece.'));
+  assert.equal(s.activeChatId, A, 'the open chat stays open');
+  await b.polled(508);
+  assert.ok(!b.calls.some(([a, body]) => a === 'events' && !body.only && body.after > 8 && body.after < 508), 'no page of the gap was asked for');
+  // Reload chats: the list and the open chat are read again.
+  list[0].title = 'Renamed by reload';
+  await store.reload();
+  assert.equal(heads(), 3);
+  assert.equal(store.getState().chats.find(c => c.id === A).title, 'Renamed by reload');
+  // A poll out with no answer (a sleep cut it): the page shown again asks again at once, from the same cursor.
+  await b.polled(508);
+  const n = polls();
+  doc.dispatchEvent(new Event('visibilitychange'));
+  await waitFor(() => polls() > n, 'a new poll on the page shown');
+  assert.equal(b.calls.filter(([a, body]) => a === 'events' && !body.only).at(-1)[1].after, 508);
+});
+
 // MIGRATION-PLAN Part 2 PR 2b (review #698 r1 #7): a chat moved in from another P9 comes as its whole old history, its
 // 'created' naming the other computer's project, then 'moved-in'. It shows as the destination's row: stopped, in no project.
 // Review #714 r1: the move arrives after startup; the imported history's project and archive end at moved-in.
