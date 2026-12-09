@@ -9,7 +9,8 @@
 // prompt (not paused), and none has an unsettled delegation. So a worker never loses its place while its lead is in use.
 // An archived chat is done with: it counts as unused whatever the setting (Never too), so it stops as soon as it is idle,
 // when archived or at its turn's end (chat.archived), else at the next check; a busy one is never stopped mid-work.
-// ponytail: an archived chat under a lead still in use keeps running with its family, as any worker does.
+// An archived worker is done with too, so it heads its own family here: it stops once it is quiet, with its lead still in
+// use. Its lead counts on without it, and a message to it resumes it as any stopped chat's does.
 // Only agents with taskMarks in agents.mjs: Claude marks each background task, Codex lists its background terminals with
 // each state (acp-v2.mjs). An agent that says neither would look idle with a command still running.
 import { unsettled } from './delegate.mjs';
@@ -28,7 +29,7 @@ export function idleStop({ chat, db, now = Date.now(), only }) {
   const before = minutes ? now - minutes * 60_000 : -Infinity, all = chat.list(), idle = new Set(ids);
   const old = (c) => c.archived || c.used <= before;
   const byId = new Map(all.map((c) => [c.id, c]));
-  const root = (c) => { for (let n = 0; c.parent && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
+  const root = (c) => { for (let n = 0; c.parent && !c.archived && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
   const families = new Map();
   for (const c of all) { const r = root(c); if (!families.has(r)) families.set(r, []); families.get(r).push(c); }
   let scheduled = new Set();

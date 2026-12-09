@@ -142,3 +142,20 @@ test('archives in one turn share one idle-stop pass, and that pass stops only th
   assert.deepEqual(idleStop({ chat, db, only: ['gone'] }), [], 'an id no longer listed stops nothing');
   assert.deepEqual(stopped.sort(), ['a', 'b', 'd']);
 });
+
+test('an archived worker stops once quiet while its lead is in use, and its lead keeps running', async () => {
+  const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
+  const now = Date.now();
+  const chats = [
+    { id: 'lead', used: now }, { id: 'done', parent: 'lead', archived: true, used: now }, { id: 'open', parent: 'lead', used: 0 },
+  ].map((c) => ({ ...c, provider: 'claude', state: 'idle' }));
+  const stopped = [];
+  const chat = {
+    stopAfter: () => 61, idleLive: () => chats.map((c) => c.id), list: () => chats,
+    isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; },
+  };
+  const db = { prepare: () => { throw new Error('no schedules table'); } };
+  assert.deepEqual(idleStop({ chat, db, now }), ['done'], 'the archived worker stops; the open worker keeps its place by its lead in use');
+  assert.deepEqual(idleStop({ chat, db, now, only: 'done' }), ['done'], 'its own archive stops it');
+  assert.deepEqual(stopped, ['done', 'done']);
+});
