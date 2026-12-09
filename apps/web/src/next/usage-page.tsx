@@ -1,4 +1,4 @@
-// The Usage page on /next (MIGRATION-PLAN.md row 293a): the desktop footer's Usage and the phone's, one page. Limits are
+// The Usage page on /next: the desktop footer's Usage and the phone's, one page. Limits are
 // each agent's plan windows with the pace mark (helpers.mjs planWindows, the old screens' rows); Tokens and Cost are the old
 // Usage window's history (usage-history.mjs, loaded the first time one opens). Reads: the desktop's bridge (p9.usage,
 // p9.usageTurns), else on a phone this origin's /usage routes, which the daemon serves the phone page.
@@ -6,7 +6,7 @@ import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { countdown, esc, limitLines, paceOf, planWindows, windowState, PACE } from "../helpers.mjs"
+import { esc, limitLines, paceRow, planWindows } from "../helpers.mjs"
 
 type Answer = { status: number; body: any }
 type Api = { usage: () => Promise<Answer>; turns: ((days: number) => Promise<Answer>) | null }
@@ -19,33 +19,11 @@ function usageApi(): Api | null {
   if (!document.querySelector('meta[name="p9-remote"]')) return null
   // A body that is not JSON (cut short) reads as {}, which the page treats as a failed read.
   const get = (path: string) => fetch(path, { cache: "no-store" })
-    .then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }), () => ({ status: 503, body: {} }))
+    .then(async (r) => {
+      if (r.status === 401) location.replace("/login")
+      return { status: r.status, body: await r.json().catch(() => ({})) }
+    }, () => ({ status: 503, body: {} }))
   return { usage: () => get("/usage"), turns: (days) => get("/usage/turns?days=" + days) }
-}
-
-// One window: label, % left, the pace word (with the daemon's forecast), the bar (fill = used, tick = even pace), the reset.
-function PaceRow({ label, w, mins, now }: { label: string; w: any; mins: number; now: number }) {
-  const st = windowState(w, now), used = st ? Math.round(st.used) : 0, pace = st?.fresh ? null : paceOf(w, mins, now)
-  const word = !w ? "not recorded" : st?.fresh ? "new window" : pace ? PACE[pace.state as keyof typeof PACE][0] : ""
-  const proj = pace && Number.isFinite(w.projected) ? w.projected : null
-  return (
-    <div data-slot="pace-row" data-pace={pace?.state} className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
-        <span className="text-muted-foreground">{label}</span>
-        <b className="font-medium tabular-nums">{w ? `${100 - used}% left` : "—"}</b>
-        <span className={cn(pace?.state === "ahead" ? "text-status-interrupted" : "text-muted-foreground")}
-          title={pace ? PACE[pace.state as keyof typeof PACE][1] : undefined}>
-          {word}{proj !== null && ` · ${proj}% at reset`}
-        </span>
-        {w?.resetsAt && !st?.fresh && <span className="ml-auto text-muted-foreground">resets in {countdown(w.resetsAt - now)}</span>}
-      </div>
-      <div role="img" aria-label={`${label}: ${w ? used + "% used" : "not recorded"}`} className="relative h-1.5 w-full rounded-full bg-secondary">
-        <div className={cn("h-full rounded-full", pace?.state === "ahead" ? "bg-status-interrupted" : "bg-success")} style={{ width: `${used}%` }} />
-        {pace && <span aria-hidden="true" className="absolute -top-0.5 h-2.5 w-0.5 -translate-x-1/2 rounded-full bg-primary"
-          style={{ left: `${Math.max(2, Math.min(98, Math.round(pace.elapsed * 100)))}%` }} />}
-      </div>
-    </div>
-  )
 }
 
 function Limits({ data, names }: { data: any; names: Record<string, string> }) {
@@ -53,16 +31,20 @@ function Limits({ data, names }: { data: any; names: Record<string, string> }) {
   const lines = data.limits ? limitLines(data.limits, names, now) : []
   return (
     <div className="flex flex-col gap-3">
-      {lines.map((l: any) => {
-        const rows = planWindows(data.limits[l.id])
+      {lines.filter((l: any) => data.limits[l.id]).map((l: any) => {
+        // As the phone's plan cards (phone.ts): a tool signed out or not reporting shows its line; else when it was
+        // last read and the shared plan beside the name, then helpers.paceRow's rows (escaped HTML).
+        const off = data.limits[l.id].notReported || data.limits.signedOut?.includes(l.id), note = (off ? l.text
+          : "Last read " + l.text.split(" · ").at(-1).replace(/ old$/, " ago") + (l.shared ? " · shared plan with " + l.shared : "")) + l.spent
+        const rows = off ? "" : planWindows(data.limits[l.id]).map(([label, w, mins]: [string, any, number]) => paceRow(label, w, mins, now)).join("")
         return (
-          <article key={l.id} data-agent={l.id} className={cn("flex flex-col gap-2.5 rounded-xl border border-border p-3", l.stale && "opacity-70")}>
-            <div className="flex items-baseline justify-between gap-2">
+          <article key={l.id} data-agent={l.id} data-stale={l.stale ? "" : undefined}
+            className={cn("flex flex-col gap-2.5 rounded-xl border border-border p-3", l.stale && "opacity-70")}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
               <h3 className="text-sm font-medium">{l.name} plan</h3>
-              {l.spent && <span className="text-xs text-muted-foreground">{l.spent.replace(/^ · /, "")}</span>}
+              <span className="text-xs text-muted-foreground">{note}</span>
             </div>
-            {rows.length ? rows.map(([label, w, mins]: [string, any, number]) => <PaceRow key={label} label={label} w={w} mins={mins} now={now} />)
-              : <p className="text-xs text-muted-foreground">{l.text}</p>}
+            {rows && <div dangerouslySetInnerHTML={{ __html: rows }} />}
           </article>
         )
       })}
@@ -114,7 +96,8 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
     setHist((h) => ({ ...h, page }))
   }, [api])
   // Tokens and Cost: read when opened and when the range changes, each minute while open, 5 s after a "rebuilding" answer.
-  const onHistory = tab !== "limits"
+  const tabsShown = !!api?.turns && data?.telemetryTab !== false
+  const onHistory = tab !== "limits" && tabsShown
   React.useEffect(() => {
     if (!onHistory) return
     if (!draw.html && !draw.failed) import("../usage-history.mjs").then((m) => setDraw({ html: m.historyHtml }), () => setDraw({ failed: true }))
@@ -124,7 +107,6 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onHistory, hist.days, hist.page?.state === "rebuilding", readTurns])
 
-  const tabsShown = !!api?.turns && data?.telemetryTab !== false
   const pick = (to: Tab) => { setTab(to); requestAnimationFrame(() => document.getElementById("utab-" + to)?.focus()) }
   const onTabKey = (e: React.KeyboardEvent) => {
     const at = TABS.findIndex(([id]) => id === tab)

@@ -3746,6 +3746,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.deepEqual(await page.locator('[data-slot="live-status"]').allInnerTexts(), []);
   // Row 181: the status bar asks main for the daemon's state, and main answers /next as it does the old screen.
   await page.locator('[data-slot="daemon-status"]', { hasText: /^Daemon connected$/ }).waitFor({ timeout: 15000 });
+  // The Usage page's Tokens and Cost read the history through main, which answers /next as it does the old screen.
+  assert.equal(await page.evaluate(() => window.p9.usageTurns(7).then(() => 'answered', e => e.message)), 'answered', 'usageTurns is not refused on /next');
   // A message typed in /next's box goes to the real agent and its answer is drawn (PR 3); starting chats is not wired yet.
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('second from next');
@@ -7572,8 +7574,9 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
     const H = 3600000, now = Date.now(), day = n => new Date(now + n * 86400000).toLocaleDateString('sv');
     // Claude's session is 3 h of 5 in (60% elapsed) at 90% used: ahead of pace. Codex's week is fresh.
     const body = { state: 'ok', telemetryTab: true, totals: { inputTokens: 12345, outputTokens: 678, costUsd: 1.5 },
-      limits: { claude: { fiveHour: { usedPercent: 90, resetsAt: now + 2 * H }, sevenDay: { usedPercent: 20, resetsAt: now + 100 * H } },
-        codex: { fiveHour: { usedPercent: 10, resetsAt: now - H }, sevenDay: { usedPercent: 5, resetsAt: now + 160 * H } } } };
+      limits: { signedOut: ['grok'], claude: { fiveHour: { usedPercent: 90, resetsAt: now + 2 * H }, sevenDay: { usedPercent: 20, resetsAt: now + 100 * H }, asOf: now },
+        codex: { fiveHour: { usedPercent: 10, resetsAt: now - H }, sevenDay: { usedPercent: 5, resetsAt: now + 160 * H }, asOf: now - 2 * H },
+        gemini: { notReported: true, asOf: now }, grok: { fiveHour: { usedPercent: 50, resetsAt: now + H }, asOf: now } } };
     window.calls = []; window.fail = false;
     window.p9 = {
       usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body }; },
@@ -7595,11 +7598,20 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   const usage = page.locator('[data-page="usage"]');
   const claude = usage.locator('article[data-agent="claude"]');
   await claude.waitFor({ timeout: 15000 });
-  assert.equal(await usage.locator('article').count(), 2, 'one card per agent');
-  const session = claude.locator('[data-slot="pace-row"]').first();
+  assert.equal(await usage.locator('article').count(), 4, 'one card per agent');
+  const session = claude.locator('.prow').first();
   assert.match(await session.innerText(), /Session[\s\S]*10% left/);
   assert.equal(await session.getAttribute('data-pace'), 'ahead', '90% used 60% in is ahead of pace');
-  assert.match(await usage.locator('article[data-agent="codex"] [data-slot="pace-row"]').first().innerText(), /new window/, 'a passed reset reads as a new window');
+  const codex = usage.locator('article[data-agent="codex"]');
+  assert.match(await codex.locator('.prow').first().innerText(), /new window/, 'a passed reset reads as a new window');
+  assert.match(await codex.innerText(), /Last read 2 h ago/, 'an old reading says its age');
+  assert.equal(await codex.getAttribute('data-stale'), '', 'and is dimmed');
+  const gemini = usage.locator('article[data-agent="gemini"]');
+  assert.match(await gemini.innerText(), /not reported/, 'a tool that has not reported says so');
+  assert.equal(await gemini.locator('.prow').count(), 0, 'with no empty rows');
+  const grok = usage.locator('article[data-agent="grok"]');
+  assert.match(await grok.innerText(), /grok not logged in/, 'a signed-out tool says so, not its old windows');
+  assert.equal(await grok.locator('.prow').count(), 0);
   assert.match(await usage.locator('[data-slot="usage-totals"]').innerText(), /12,345 in · 678 out · \$1\.50/);
 
   // Tokens: the history loads, its range buttons read again for the picked days; arrow keys move along the tabs.

@@ -295,8 +295,9 @@ body {
 
 /* The Usage page's Tokens and Cost tabs (usage-history.mjs HTML), copied from shell.css and d1.css's .dot, which /next does not load. */
 .next-usage .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted-foreground)}
-.next-usage .dot[data-agent="claude"]{background:#d97757}
-.next-usage .dot[data-agent="codex"]{background:#3b82f6}
+.next-usage{--agent-claude:#d97757;--agent-codex:#3b82f6}  /* the agents' own colours, as the old screen's */
+.next-usage .dot[data-agent="claude"]{background:var(--agent-claude)}
+.next-usage .dot[data-agent="codex"]{background:var(--agent-codex)}
 .next-usage .uh-range,.next-usage .uh-by [role=group]{display:flex;gap:4px;margin:8px 0}
 .next-usage .uh-range [aria-pressed=true],.next-usage .uh-by [aria-pressed=true]{background:var(--accent);box-shadow:inset 0 -2px 0 var(--primary)}
 .next-usage .uh-head{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;margin:4px 0 10px}
@@ -309,7 +310,7 @@ body {
 .next-usage .uh-col{flex:1;display:flex;flex-direction:column-reverse;height:100%;min-width:0}
 .next-usage .uh-col i,.next-usage .uh-provs .dot{--agent:var(--muted-foreground)}
 .next-usage .uh-col i{display:block;background:var(--agent);border-radius:2px 2px 0 0;opacity:.85}
-.next-usage .uh-col [data-agent="claude"]{--agent:#d97757}.next-usage .uh-col [data-agent="codex"]{--agent:#3b82f6}
+.next-usage .uh-col [data-agent="claude"]{--agent:var(--agent-claude)}.next-usage .uh-col [data-agent="codex"]{--agent:var(--agent-codex)}
 .next-usage .uh-part{color:var(--muted-foreground);font-size:.85em;font-weight:400}
 .next-usage .uh-h{margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--muted-foreground)}
 .next-usage .uh-day{white-space:nowrap}
@@ -329,3 +330,12 @@ body {
 .next-usage button{font-size:12px;padding:3px 8px;border-radius:6px;color:var(--muted-foreground)}
 .next-usage button:hover,.next-usage button[aria-pressed=true]{color:var(--foreground)}.next-usage button:hover{background:var(--accent)}
 .next-usage .uh-provs li span{white-space:nowrap}
+/* The Limits tab's rows (helpers.mjs paceRow HTML), shell.css's .prow on /next's tokens. */
+[data-page="usage"] .prow{--pc:var(--primary);margin:0 0 10px}[data-page="usage"] .prow[data-hot="1"]{--pc:var(--status-interrupted)}[data-page="usage"] .prow[data-hot="2"]{--pc:var(--destructive)}
+[data-page="usage"] .prow-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;margin-bottom:5px;font-size:12px;color:var(--muted-foreground)}
+[data-page="usage"] .prow-l{min-width:64px}[data-page="usage"] .prow-h b{font-size:15px;font-weight:600;color:var(--foreground);font-variant-numeric:tabular-nums}
+[data-page="usage"] .prow-p{font-size:11.5px}[data-page="usage"] .prow-p span{white-space:nowrap}[data-page="usage"] .prow[data-pace="ahead"] .prow-p{color:var(--status-interrupted)}[data-page="usage"] .prow[data-pace="headroom"] .prow-p{color:var(--success)}
+[data-page="usage"] .prow-r{margin-left:auto;font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+[data-page="usage"] .pbar{position:relative;height:8px;border-radius:999px;background:repeating-linear-gradient(135deg,color-mix(in oklch,var(--border) 80%,transparent) 0 3px,color-mix(in oklch,var(--border) 35%,transparent) 3px 6px)}
+[data-page="usage"] .pbar i{display:block;height:100%;border-radius:inherit;background:var(--pc);transition:width .4s ease}
+[data-page="usage"] .pbar u{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--foreground);box-shadow:0 0 0 1px var(--background)}
