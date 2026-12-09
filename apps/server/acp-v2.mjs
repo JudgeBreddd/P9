@@ -167,6 +167,13 @@ export function v1Stream(stream) {
       // v2 names each MCP server's transport; v1 leaves it off a stdio one. Without it codex-acp 2.6.0 refuses the session.
       if (Array.isArray(params.mcpServers)) return { ...message, params: { ...params, mcpServers: params.mcpServers.map((server) => (server.type ? server : { ...server, type: 'stdio' })) } };
     }
+    else if (message.method === 'session/close') {
+      // A closed session's tool calls and held output are forgotten: one process may hold many sessions for days.
+      const own = (key) => key.startsWith(params.sessionId + '\n');
+      for (const key of [...tools].filter(own)) tools.delete(key);
+      for (const [key, o] of [...outputs].filter(([k]) => own(k))) forget(key, o);
+      for (const key of [...early.keys()].filter(own)) early.delete(key);
+    }
     else if (message.method === 'session/set_config_option') {
       sent.set(message.id, { config: true });
       if (params.type === undefined) return { ...message, params: { ...params, type: typeof params.value === 'boolean' ? 'boolean' : 'id' } };

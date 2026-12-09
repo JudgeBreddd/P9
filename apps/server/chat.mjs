@@ -468,7 +468,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       else if (/^\.gone-[0-9a-f]{12}-[0-9a-f]{8}$/.test(name)) rm(path.join(tmpRoot, name), { recursive: true, force: true }).catch(() => {}); // left by a crash mid-remove
     }
   };
-  const tmpText = (dir) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.`;
+  // shared: the chat runs in a process other chats share, so no one chat's folder is in its environment and the agent sets it.
+  const tmpText = (dir, shared = false) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. ${shared
+    ? `TMPDIR is not set for this chat: start each command that writes temporary files with TMPDIR=${dir} (and TMP, TEMP the same), so mktemp uses it.`
+    : 'TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it.'} P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
   // through), 0600; a taken name gets a short random tag before its extension.
   // FIX3 (Reviewer): the tagged name keeps fileName's own limit, so a queued or held message that names it again passes
@@ -1557,8 +1560,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // session/new answers) waits for it; a question for none is cancelled.
   function poolOf(provider, env) {
     const had = pools.get(provider);
-    if (had) return had;
-    const pool = { provider, proc: launchTree(command(provider), workspace, { instance, scope: true, env }), users: new Set(), sessions: new Map(), early: new Map(), stderr: '' };
+    if (had?.hung) retirePool(had).catch(() => {}); // its chats stop as after a crash; this one starts in a new process
+    else if (had) return had;
+    const pool = { provider, proc: launchTree(command(provider), workspace, { instance, scope: true, env, shared: true }), users: new Set(), sessions: new Map(), early: new Map(), stderr: '' };
     pool.proc.child.setMaxListeners(0); // each chat in it waits for its exit
     pool.proc.child.stderr.on('data', (chunk) => { pool.stderr = (pool.stderr + chunk).slice(-4096); });
     pool.proc.child.once('exit', () => { if (pools.get(provider) === pool) pools.delete(provider); });
@@ -1589,6 +1593,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     pool.users.delete(session);
     session.unwatch?.(); // its exit and error listeners on the process it shared, which may run on for days
     if (pool.sessions.get(session.sessionId) === session) pool.sessions.delete(session.sessionId);
+    pool.early.delete(session.sessionId); // held for it: never handed to the next start of the same session
     if (pool.users.size) return 'stopped';
     return retirePool(pool);
   }
@@ -1747,6 +1752,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const exited = session.exited.then(() => { throw new Error('adapter-exited'); });
     exited.catch(() => {});
     const bounded = (step) => Promise.race([step, exited, limit]);
+    // Stopped while session/new or session/resume ran: that Stop could not close a session it did not know yet, or the
+    // agent may reopen it after the Stop's close, and the shared process runs on. So it is closed here and leaves the pool.
+    const closeLate = async () => {
+      if (proc.child.exitCode === null) await Promise.race([(session.capabilities?.sessionCapabilities?.close ? session.agent.closeSession({ sessionId: session.sessionId }) : session.agent.cancel({ sessionId: session.sessionId })).catch(() => {}), wait(800)]);
+      if (pool.sessions.get(session.sessionId) === session) pool.sessions.delete(session.sessionId);
+      pool.early.delete(session.sessionId);
+      throw Object.assign(new Error('stopping'), { status: 409 });
+    };
     try {
       session.window = await bounded(Promise.resolve(sizing));
       // O52: P9 asks for the ACP version in ACP_ASK; the agent answers the one it speaks, and acp-v2.mjs translates a 2.
@@ -1777,11 +1790,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // #633: and its temp folder, so writing there never asks (the agent is told to use it).
       const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : [])] } : {};
       // #633: told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
-      if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp) }] };
-      else if (tmp) session.tmpNote = tmpText(tmp);
+      if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp, !!pool) }] };
+      else if (tmp) session.tmpNote = tmpText(tmp, !!pool);
       if (conversation.session) {
-        if (pool) { session.sessionId = conversation.session; joinPool(pool, session); }
+        // Joined before the resume, so what the agent sends while resuming reaches this chat; nothing held from an earlier start does.
+        if (pool) { session.sessionId = conversation.session; pool.early.delete(session.sessionId); if (!session.stopping) joinPool(pool, session); }
         const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
+        if (pool && session.stopping) await closeLate();
         session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
         session.sessionId = conversation.session;
         // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
@@ -1805,12 +1820,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       } else {
         const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
         session.sessionId = created.sessionId;
-        // Stopped while session/new ran: that Stop had no session to close, and the shared process runs on, so the new
-        // session is closed here and never joins it.
-        if (pool && session.stopping) {
-          if (proc.child.exitCode === null) await Promise.race([(session.capabilities?.sessionCapabilities?.close ? session.agent.closeSession({ sessionId: session.sessionId }) : session.agent.cancel({ sessionId: session.sessionId })).catch(() => {}), wait(800)]);
-          throw Object.assign(new Error('stopping'), { status: 409 });
-        }
+        if (pool && session.stopping) await closeLate();
         if (pool) joinPool(pool, session);
         db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
         // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
@@ -1856,8 +1866,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     for (const pending of session.pending.values()) pending.resolve(null);
     // In a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
     if (session.shared && session.sessionId && session.proc.child.exitCode === null) await Promise.race([session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}), wait(200)]);
+    let heard = true; // cancel is a notification, so only close's answer says the agent still reads
     if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null)
-      await Promise.race([session.agent.closeSession({ sessionId: session.sessionId }).catch(() => {}), session.exited, wait(800)]);
+      heard = await Promise.race([session.agent.closeSession({ sessionId: session.sessionId }).then(() => true, () => true), session.exited.then(() => true), wait(800).then(() => false)]);
+    // A shared process that did not answer the close is hung: the next chat to start ends it and gets a new one (poolOf).
+    // ponytail: a close slower than 800 ms is read as hung too; the other chats in it then stop as after a crash.
+    if (session.shared && !heard) session.shared.hung = true;
     if (session.shared) return leavePool(session.shared, session);
     session.proc.child.stdin.end();
     await Promise.race([session.exited, wait(1000)]);
@@ -2172,8 +2186,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     db, // O140: the schedules table (schedules.mjs) lives in the ledger's database
     login: loginRoutes,
     // The watcher (telemetry.mjs) reads a live chat's CPU and peak memory from its systemd scope: the unit, or null.
-    // A chat in a shared process has no scope of its own: null, so its use is not counted as the whole process's.
-    scopeOf: (id) => (live.get(id)?.shared ? null : live.get(id)?.proc.unit ?? null),
+    // A shared scope is read only while one chat uses it, so a turn's numbers are never another chat's.
+    scopeOf: (id) => { const s = live.get(id); return (s?.shared && s.shared.users.size !== 1 ? null : s?.proc.unit) ?? null; },
     // With a chat's id: also on while that chat's turn answers another chat's question (peer help), for P9's own tools.
     lock: (id) => ({ status: 200, on: locked || Boolean(live.get(id)?.solo), rev: lockRev }),
     // Unrestricted mode (v0.1.6 U1-U5): the agent lock off and File protection off, the two switches the mode turns off and the
