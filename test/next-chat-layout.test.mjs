@@ -810,3 +810,15 @@ test('/next on a phone: the composer stays fully above the on-screen keyboard', 
   await page.waitForTimeout(150);
   assert.deepEqual(await box(), open, 'the keyboard closed puts the composer back');
 });
+
+test('phone: New chat says the project it starts in, and one tap opens a chat there', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Open threads sidebar"]');
+  await page.click('[data-slot="project-switcher-trigger"]');
+  await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'Dockyard' }).click();
+  const button = page.getByRole('button', { name: 'New chat in Dockyard' });
+  assert.equal(await button.isVisible(), true, 'with Dockyard picked the button names Dockyard');
+  await button.click();
+  assert.equal(await drawerGone(page), 0, 'the drawer closes on the new chat');
+  assert.match(await page.locator('body').innerText(), /Dockyard\s*\/\s*New chat/, 'the new chat is in Dockyard');
+});

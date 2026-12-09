@@ -1368,6 +1368,9 @@ export default function NextApp() {
     setChips((prev) => (prev.includes(label) ? prev : [...prev, label]))
   }
 
+  // Where New chat starts: the picked project; for All projects none when live (as the old New button), else the first.
+  const picked = snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId)
+  const newChatIn: { id: string; name: string } | undefined = picked ?? (isLive ? undefined : snap.projects[0])
   const renderSidebarContent = () => (
     <div
       ref={sidebarElRef}
@@ -1379,25 +1382,22 @@ export default function NextApp() {
         variant="default"
         size="sm"
         onClick={() => {
-          const targetProject =
-            snap.selectedProjectId === "all"
-              ? snap.projects[0]
-              : snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId) ?? snap.projects[0]
           // Live: the daemon makes it, in the picked project (none for All projects, as the old New button).
           if (isLive) store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId })
           else
             store.addChat({
               title: "New chat",
-              projectId: targetProject?.id ?? "proj-p9",
-              projectName: targetProject?.name ?? "P9 · Event Horizon",
+              projectId: newChatIn?.id ?? "proj-p9",
+              projectName: newChatIn?.name ?? "P9 · Event Horizon",
             })
           setPage(null)
           setMobileDrawer(null)
         }}
         className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
       >
-        <PlusIcon className="size-4" />
-        New chat
+        <PlusIcon className="size-4 shrink-0" />
+        {/* It says where the chat starts, so a picked project is one obvious tap away (the phone's drawer most of all). */}
+        <span className="min-w-0 truncate">{newChatIn ? `New chat in ${newChatIn.name}` : "New chat"}</span>
       </Button>
 
       <ProjectSwitcher
