@@ -5648,6 +5648,8 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.locator('[data-slot="chat-main"]').waitFor();
   await page.locator('[data-slot="chat-dock"]').waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('eh-dan-chat:dev')), 'on', 'the switch is kept where the old screen kept it');
+  // Beside the chat the cards are the drawer again, closed until asked for: they never float over the chat.
+  assert.equal(await column.count(), 0, 'chat beside: no floating cards column');
   await page.evaluate(() => window.sayFiles({ tabs: 0, list: 260, rest: 48 }));
   await page.waitForFunction(() => window.asks.at(-1)?.only === true);
   assert.equal(Math.round((await pane.boundingBox()).width), 308, 'files-only is the icon strip plus the file list');
@@ -5690,6 +5692,13 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'open tm1'], 'no running shell: a new one is made and opened');
   await page.waitForFunction((h) => window.asks.at(-1)?.visible && window.asks.at(-1).height < h - 150, before);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-terminal ' + (await page.screenshot()).toString('base64'));
+  // The chat off again: the cards float beside the editor once more, and the view keeps clear of them.
+  await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
+  await page.locator('[data-slot="chat-main"]').waitFor({ state: 'hidden' });
+  if (!(await column.count())) await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await column.waitFor();
+  const alone = await want(), card2 = await column.locator('[data-slot="panel-header"]').first().boundingBox();
+  assert.ok(alone.x + alone.width <= card2.x - 8, 'chat off: the editor ends left of the cards: ' + JSON.stringify([alone, card2]));
   // Ctrl or Alt 1 typed inside the editor comes back as a focus: Chat, and the view goes.
   await page.evaluate(() => window.focusKey('chat'));
   await pane.waitFor({ state: 'detached' });

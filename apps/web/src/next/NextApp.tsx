@@ -1111,6 +1111,9 @@ export default function NextApp() {
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
   const hasRightPanelRef = React.useRef(hasRightPanel)
   hasRightPanelRef.current = hasRightPanel && floatStack
+  // Dev Focus with the chat beside the editor: the cards stay the drawer, so they never run over the chat.
+  const besideRef = React.useRef(false)
+  besideRef.current = snap.focus === "dev" && devChat
   const computeSteadyColumn = React.useCallback(() => {
     const el = chatMainRef.current
     if (!el || typeof window === "undefined") return
@@ -1119,9 +1122,9 @@ export default function NextApp() {
     )
     const rect = el.getBoundingClientRect()
     const vw = window.innerWidth
-    // 300px reading minimum + 2x32 padding + 320px card column, measured on the whole stage: in Dev Focus the chat is off
-    // or beside the editor, and the cards still float over the stage's right edge.
-    setStackFits((el.parentElement ?? el).getBoundingClientRect().width >= 684)
+    // 300px reading minimum + 2x32 padding + 320px card column, measured on the whole stage: in Dev Focus with the chat off
+    // the chat is hidden, and the cards float beside the editor.
+    setStackFits(!besideRef.current && (el.parentElement ?? el).getBoundingClientRect().width >= 684)
     if (vw < 768) {
       for (const c of cols) {
         c.style.width = ""
@@ -1168,7 +1171,7 @@ export default function NextApp() {
       ro.disconnect()
       window.removeEventListener("resize", computeSteadyColumn)
     }
-  }, [computeSteadyColumn, isDesktop, floatStack, snap.focus, page])
+  }, [computeSteadyColumn, isDesktop, floatStack, snap.focus, page, devChat])
 
   // Panel open/close: the only time the column width animates.
   const firstPanelRun = React.useRef(true)

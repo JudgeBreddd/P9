@@ -32,8 +32,8 @@ function wire() {
   p9().onFocus?.((f: string) => onFocusKey(f))
 }
 
-// clear: how far the floating cards reach in from the stage's right edge. With the chat off the pane (its header, the view
-// and the terminal) keeps that clear, as the chat's own header does; beside the chat, the split leaves the chat that much more.
+// clear: how far the floating cards reach in from the stage's right edge. They float only with the chat off (beside the chat
+// they are the drawer), and the pane (its header, the view and the terminal) keeps that clear, as the chat's own header does.
 export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; setChat: (on: boolean) => void; setFocus: (f: string) => void; clear: number }) {
   const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
@@ -79,10 +79,10 @@ export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; se
   const span = () => {
     if (!chat || !stage) return null
     if (only && files) {
-      const least = files.rest + (files.list ? LIST_MIN : 0), most = files.list ? Math.max(least, stage - clear - SIDE_GAP - SIDE_MIN) : least
+      const least = files.rest + (files.list ? LIST_MIN : 0), most = files.list ? Math.max(least, stage - SIDE_GAP - SIDE_MIN) : least
       return { least, most, now: width.current.only ?? files.rest + files.list, key: "only" as const }
     }
-    return { least: SIDE_MIN, most: Math.max(SIDE_MIN, stage - clear - SIDE_MIN), now: width.current.split ?? (stage - clear) / 2, key: "split" as const }
+    return { least: SIDE_MIN, most: Math.max(SIDE_MIN, stage - SIDE_MIN), now: width.current.split ?? stage / 2, key: "split" as const }
   }
   const s = span()
   const wide = s ? Math.round(Math.max(s.least, Math.min(s.most, s.now))) : null
