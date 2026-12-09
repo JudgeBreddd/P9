@@ -1,17 +1,18 @@
 // /next's live Files panel (the old screen's files-view.mjs tree and mission-view.mjs file modal): the Current project's or
 // the workspace's folders, and a file opened in the modal editor (edit, save with the daemon's hash check, the changed-on-disk
-// choice) or as an image. FileTree and FileEditor read only through a Files object, so the phone's Files view uses them too.
-// Loaded on first open.
+// choice) or as an image. FileTree and FileEditor read only through a Files object, so the phone's Files view (PhoneFiles,
+// over this origin's /files routes) uses them too. Loaded on first open.
 import * as React from "react"
-import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, FolderIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, FolderIcon, FolderOpenIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { FILE_IMAGE, fileImageError, fileImageSrc, saveWords } from "../helpers.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords } from "../helpers.mjs"
+import { csrfToken } from "../csrf.mjs"
 import { say } from "./say"
 
 export type Entry = { name: string; dir: boolean }
@@ -22,6 +23,8 @@ export type Files = {
   image: (name: string) => Promise<{ src: string } | Failed>
   // error: the reason in words; conflict: the file changed on disk (diskHash undefined: it is gone).
   save: (name: string, hash: string, content: string) => Promise<{ hash: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
+  // Which folder the names are in, when it can change under the same names (the phone's outside folder): drafts are kept per place.
+  place?: string
 }
 type Answer = { status: number; body?: Record<string, unknown> & { error?: string } }
 type Mission = (action: string, body: Record<string, unknown>) => Promise<Answer>
@@ -92,14 +95,15 @@ export function FileTree({ files, root, query, current, onOpen }: { files: Files
   return <div data-slot="file-tree" className="flex flex-col">{level(root, 0)}</div>
 }
 
-// A file's text while it is open or has a draft: kept across closing the editor, as the old screen's docs.
+// A file's text while it is open or has a draft: kept across closing the editor, as the old screen's docs. Keyed by
+// place and name, so a draft never shows on a file of the same name in another folder.
 type Doc = { text: string; saved: string; hash: string }
 const docs = new Map<string, Doc>()
 const saving = new Set<string>()
 
 // The modal editor for name: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
-// read-only, and so is a project's own file.
-export function FileEditor({ files, name, onClose }: { files: Files; name: string | null; onClose: () => void }) {
+// read-only, and so is a project's own file. readMd: a Markdown file opens rendered, with Edit and Preview to switch (the phone's).
+export function FileEditor({ files, name, onClose, readMd }: { files: Files; name: string | null; onClose: () => void; readMd?: boolean }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const [error, setError] = React.useState<string | null>(null)
   const [image, setImage] = React.useState<{ src: string } | Failed | null>(null)
@@ -111,33 +115,37 @@ export function FileEditor({ files, name, onClose }: { files: Files; name: strin
   const project = name ? PROJECT.exec(name) : null
   const shownName = project ? project[2] ?? "" : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
+  const isMd = !!readMd && !!name && /\.md$/i.test(name)
+  const [reading, setReading] = React.useState(isMd)
+  const key = name && (files.place ?? "") + "\0" + name
+  React.useEffect(() => setReading(isMd), [name, isMd])
   React.useEffect(() => {
     setError(null); setImage(null); setConflict(null); setCopied("")
-    if (!name) return
+    if (!name || !key) return
     let live = true
     if (isImage) void files.image(name).then((r) => live && setImage(r))
     // Read again on every open, so a file changed elsewhere shows as it is now; only a draft is kept.
     else {
-      const old = docs.get(name)
-      if (old && old.text === old.saved) { docs.delete(name); redraw() }
+      const old = docs.get(key)
+      if (old && old.text === old.saved) { docs.delete(key); redraw() }
       void files.read(name).then((r) => {
         if (!live) return
         if ("error" in r) setError(r.error)
-        else if (!docs.has(name)) docs.set(name, { text: r.content, saved: r.content, hash: r.hash })
+        else if (!docs.has(key)) docs.set(key, { text: r.content, saved: r.content, hash: r.hash })
         redraw()
       })
     }
     return () => { live = false }
-  }, [files, name, isImage, reads])
-  const d = name ? docs.get(name) : undefined
+  }, [files, name, key, isImage, reads])
+  const d = key ? docs.get(key) : undefined
   const conflict = answer?.name === name ? answer : null
   const dirty = !!d && d.text !== d.saved
-  const busy = !!name && saving.has(name)
+  const busy = !!key && saving.has(key)
   const save = async (over?: string) => {
-    if (!name || !d || saving.has(name) || (!over && d.text === d.saved)) return
-    saving.add(name); redraw()
+    if (!name || !key || !d || saving.has(key) || (!over && d.text === d.saved)) return
+    saving.add(key); redraw()
     const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
-    saving.delete(name)
+    saving.delete(key)
     if ("hash" in r) { d.saved = text; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
     else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + " changed on disk since you opened it. Your text is still here.", level: "warn" }, true) }
     else say({ kind: "not saved", txt: "Could not save " + name + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
@@ -176,6 +184,9 @@ export function FileEditor({ files, name, onClose }: { files: Files; name: strin
               : <img src={image.src} alt={shownName} className="m-auto max-h-full max-w-full object-contain" />
           ) : !d ? (
             <p className="m-auto text-xs text-muted-foreground">{error ? "Not readable: " + error : "Loading…"}</p>
+          ) : reading ? (
+            // md shows raw HTML as text and links and images as plain text, as the old screens' preview.
+            <div data-md data-slot="file-rendered" className="min-w-0 flex-1 overflow-auto p-3 text-sm" dangerouslySetInnerHTML={{ __html: md.parse(d.text) as string }} />
           ) : (
             <>
               <pre ref={gutter} aria-hidden className="m-0 overflow-hidden border-r border-border bg-muted/30 px-2 py-2 text-right font-mono text-xs leading-5 text-muted-foreground select-none">
@@ -201,8 +212,9 @@ export function FileEditor({ files, name, onClose }: { files: Files; name: strin
           <span className="flex-1" />
           {project || isImage ? <span>Read-only</span> : d && (
             <>
-              <span>Ctrl S</span>
-              {dirty && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (name) docs.delete(name); setConflict(null); setReads((n) => n + 1) }}>Discard</Button>}
+              <span className="max-sm:hidden">Ctrl S</span>
+              {isMd && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Edit" : "Preview"}</Button>}
+              {dirty && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (key) docs.delete(key); setConflict(null); setReads((n) => n + 1) }}>Discard</Button>}
               {dirty ? <><span className="rounded-md bg-muted px-1.5 py-0.5 text-foreground">draft</span><Button size="sm" disabled={busy} onClick={() => void save()}>Save</Button></> : <span>saved</span>}
             </>
           )}
@@ -241,5 +253,104 @@ export function LiveFiles({ at, host, onClose, className }: { at: { root: string
       </div>
       {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} />}
     </Panel>
+  )
+}
+
+// The phone's Files: this origin's /files routes, behind the phone's cookie and CSRF token (the daemon checks every one, as for
+// the old phone page). place: the outside folder the daemon checked (POST /files/root), else the workspace. A 401 signs in
+// again; onLost: the daemon no longer has the outside folder (it restarted), so the view goes back to the workspace.
+type Net = { fetch?: typeof fetch; csrf?: () => string | null; toLogin?: () => void }
+function phoneNet({ fetch: get = globalThis.fetch.bind(globalThis), csrf = csrfToken, toLogin = () => location.replace("/login") }: Net = {}) {
+  const call = async (url: string, init?: RequestInit): Promise<Answer> => {
+    try {
+      const r = await get(url, { cache: "no-store", ...init })
+      if (r.status === 401) toLogin()
+      return { status: r.status, body: await r.json().catch(() => ({})) }
+    } catch { return { status: 503, body: { error: "daemon-unavailable" } } }
+  }
+  // A write carries the token and an operation ID; with no token left, sign in again for a fresh one.
+  const send = async (url: string, method: string, body: unknown): Promise<Answer> => {
+    const token = csrf()
+    if (!token) { toLogin(); return { status: 401, body: { error: "login-required" } } }
+    return call(url, { method, body: JSON.stringify(body), headers: { "content-type": "application/json", "x-p9-csrf": token, "x-p9-op": crypto.randomUUID() } })
+  }
+  return { call, send }
+}
+const LOST = /^dev-root-(unset|changed)$/
+
+export function phoneFiles(place: string | null, onLost: () => void, net?: Net): Files {
+  const w = phoneNet(net)
+  const q = (p: string) => "path=" + encodeURIComponent(p) + (place ? "&root=" + encodeURIComponent(place) : "")
+  const get = async (route: string, p: string) => { const r = await w.call(route + "?" + q(p)); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
+  return {
+    place: place ?? "",
+    list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
+    read: async (name) => { const r = await get("/files", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: why(r) } },
+    image: async (name) => {
+      const r = await get("/files/image", name), src = r.status === 200 && fileImageSrc(r.body)
+      return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
+    },
+    save: async (path, hash, content) => {
+      const r = await w.send("/files", "PUT", { path, hash, content, ...(place && { root: place }) })
+      // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
+      if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
+      if (place && LOST.test(r.body?.error ?? "")) onLost()
+      return r.status === 200 ? { hash: r.body?.hash as string } : { error: saveWords(r) }
+    },
+  }
+}
+
+// The old phone page's words for a refused folder.
+const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "root-refused": "Not that folder: it holds P9's own files or your home folder.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
+
+// The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
+// daemon keeps the phone's folder until it restarts, so it is read first.
+export function PhoneFiles({ net }: { net?: Net }) {
+  const n = React.useMemo(() => phoneNet(net), [net])
+  const [place, setPlace] = React.useState<string | null | undefined>(undefined)
+  const [query, setQuery] = React.useState("")
+  const [openName, setOpenName] = React.useState<string | null>(null)
+  const [asking, setAsking] = React.useState(false)
+  const [typed, setTyped] = React.useState("")
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => { void n.call("/files/root").then((r) => setPlace(r.status === 200 && typeof r.body?.root === "string" ? r.body.root : null)) }, [n])
+  const lost = React.useCallback(() => { setPlace(null); setOpenName(null); say({ kind: "files", txt: "Outside folder closed: back in the workspace.", level: "warn" }, true) }, [])
+  const files = React.useMemo(() => place === undefined ? null : phoneFiles(place, lost, net), [place, lost, net])
+  const change = async (path: string | null) => {
+    const r = await n.send("/files/root", "POST", { path })
+    if (r.status !== 200) { setNote(FOLDER_REFUSED[r.body?.error ?? ""] ?? "Not opened: " + why(r)); return }
+    setPlace(typeof r.body?.root === "string" ? r.body.root : null); setOpenName(null); setAsking(false)
+  }
+  const label = place ? place.split("/").filter(Boolean).pop() || place : "Workspace"
+  return (
+    <div data-slot="footer-page" data-page="files" className="mt-6 flex flex-col gap-2 rounded-2xl border border-border bg-panel p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-foreground">Files</div>
+          <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={place ?? ""}>{label}</p>
+        </div>
+        <Button type="button" variant="ghost" size="xs" disabled={place === undefined}
+          onClick={() => { setTyped(place ?? ""); setNote(""); setAsking(true) }}><FolderOpenIcon />Change folder</Button>
+      </div>
+      <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
+      {files ? <FileTree key={place ?? ""} files={files} root="" query={query} current={openName} onOpen={setOpenName} />
+        : <p className="text-xs text-muted-foreground">Loading…</p>}
+      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd />}
+      <Dialog open={asking} onOpenChange={setAsking}>
+        <DialogContent data-slot="files-folder" className="sm:max-w-md">
+          <DialogTitle>Folder</DialogTitle>
+          <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void change(typed.trim() || null) }}>
+            <label htmlFor="files-folder-path" className="text-xs text-muted-foreground">A folder on the computer P9 runs on, by its full path</label>
+            <Input id="files-folder-path" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false}
+              placeholder="/srv/projects/site" className="font-mono text-sm" />
+            <DialogDescription role="status">{note || (place ? "Working in " + place : "Working in the workspace")}</DialogDescription>
+            <DialogFooter>
+              {place && <Button type="button" variant="outline" onClick={() => void change(null)}>Back to workspace</Button>}
+              <Button type="submit">Open folder</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
   )
 }

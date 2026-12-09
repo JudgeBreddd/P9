@@ -4,9 +4,11 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ChartNoAxesColumnIcon,
   FileTextIcon,
   FolderIcon,
   MessageCircleQuestionIcon,
+  MessageSquareIcon,
   MoreHorizontalIcon,
   PanelLeftIcon,
   PanelRightIcon,
@@ -106,6 +108,7 @@ const MacroForm = React.lazy(() => import("./macro-form"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
+const PhoneFiles = React.lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -409,6 +412,12 @@ const CARD_SOON: CardSection[] = ["tasks", "scripts", "session"]
 // plan windows, so those sections leave its card and its checklist.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
 const PHONE_OFF: CardSection[] = ["git", "usage"]
+// The phone's bottom nav, in order; a tab other than Chat is a footer page.
+const PHONE_TABS: { id: "chat" | "usage" | "files"; label: string; Icon: React.ComponentType }[] = [
+  { id: "chat", label: "Chat", Icon: MessageSquareIcon },
+  { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
+  { id: "files", label: "Files", Icon: FolderIcon },
+]
 
 function readCardHidden(): CardSection[] {
   if (typeof window === "undefined") return []
@@ -456,7 +465,7 @@ function OldScreen() {
     <div className="mt-4 flex flex-col items-center gap-1">
       <Button type="button" variant="outline" size="sm"
         onClick={() => { localStorage.removeItem("p9-next-chat"); location.replace("/phone/") }}>Back to the old screen</Button>
-      <span className="text-xs text-muted-foreground">Terminal, Mission and Files are there.</span>
+      <span className="text-xs text-muted-foreground">Terminal and Mission are there.</span>
     </div>
   )
   if (!nextChat) return null
@@ -471,8 +480,8 @@ function OldScreen() {
   )
 }
 
-type FooterPage = Exclude<SidebarFooterAction, "settings"> // Settings is its own window (settings.tsx)
-const PAGE_COPY: Record<Exclude<FooterPage, "usage">, { title: string; body: string }> = { // usage: usage-page.tsx
+type FooterPage = Exclude<SidebarFooterAction, "settings"> | "files" // Settings is its own window (settings.tsx); Files is the phone's tab
+const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
   terminal: { title: "Terminal", body: "The terminal opens here once real sessions wire in Phase 3 Part 2." },
   split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
 }
@@ -1451,7 +1460,7 @@ export default function NextApp() {
       )}
 
       <SidebarFooter
-        active={settingsOpen ? "settings" : page}
+        active={settingsOpen ? "settings" : page === "files" ? null : page}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
           else setPage((cur) => (cur === action ? null : action))
@@ -1575,7 +1584,8 @@ export default function NextApp() {
                 serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
                 workspace={workspaceInfo}
                 hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
-                onOpenFolder={() => setShowFiles((v) => !v)}
+                // A phone has no side panel for Files: its Files tab.
+                onOpenFolder={isPhone ? () => { closeCards(); setPage("files") } : () => setShowFiles((v) => !v)}
                 // A live chat's git actions; the preview's fake rows have none.
                 git={isLive && liveGit?.st && snap.activeChatId && (
                   <React.Suspense fallback={null}>
@@ -1857,6 +1867,8 @@ export default function NextApp() {
               />
             ) : page === "usage" ? (
               <UsagePage names={usageNames} onClose={() => setPage(null)} />
+            ) : page === "files" ? (
+              <React.Suspense fallback={null}><PhoneFiles /></React.Suspense>
             ) : page ? (
               <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
                 <div className="flex items-center justify-between">
@@ -2056,7 +2068,8 @@ export default function NextApp() {
         )}
         {/* Bottom dock: Goal bar + taller floating Composer on pure black void */}
         {/* A project's page has no message box: what is typed belongs to a chat, and the page names none. */}
-        {snap.focus === "chat" && !(projectPage && isLive && !page) && (
+        {/* A phone's Usage and Files tabs are their own screens, as on the old phone page. */}
+        {snap.focus === "chat" && !(projectPage && isLive && !page) && !(isPhone && page) && (
           <div
             data-slot="chat-dock"
             onPaste={onPasteFiles}
@@ -2548,6 +2561,18 @@ export default function NextApp() {
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
           openSetting={(k) => { setSettingsAt({ page: "Remote Connect", id: "xfer-" + k }); setSettingsOpen(true) }} />}
       </footer>
+      {/* A phone's bottom nav: Chat is the chat (no page), the others are pages drawn in the reading column. Hidden while a
+          keyboard is up (next.astro's fit). */}
+      {isPhone && (
+        <nav data-slot="phone-nav" aria-label="Phone workspace" className="next-phone-nav">
+          {PHONE_TABS.map(({ id, label, Icon }) => (
+            <Button key={id} type="button" variant="ghost" aria-current={(page ?? "chat") === id ? "page" : undefined}
+              onClick={() => { if (id === "chat") { setPage(null); setProjectPage(null); store.setFocus("chat") } else setPage(id) }}>
+              <Icon />{label}
+            </Button>
+          ))}
+        </nav>
+      )}
     </div>
     </Toaster>
     </TooltipProvider>
