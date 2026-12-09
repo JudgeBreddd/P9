@@ -146,7 +146,7 @@ export function FileEditor({ files, name, onClose }: { files: Files; name: strin
   const lines = d ? d.text.split("\n").length : 0
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent data-slot="file-editor" className="z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-4 max-sm:h-[70dvh] max-sm:translate-y-0 sm:max-w-4xl">
+      <DialogContent data-slot="file-editor" className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-4 max-sm:h-[70dvh] max-sm:translate-y-0 sm:max-w-4xl">
         <DialogTitle className="truncate pr-8 font-mono text-sm">{shownName}</DialogTitle>
         <DialogDescription className="sr-only">{project || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
         {conflict && (
