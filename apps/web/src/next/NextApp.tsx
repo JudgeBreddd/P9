@@ -1434,7 +1434,7 @@ export default function NextApp() {
       {/* Live: P9 not reached says so here too, where a phone with the list open looks; before the first list, a loader. */}
       {liveError && <div data-slot="sidebar-live-status" role="alert" className="px-1 text-xs text-muted-foreground">{liveError}</div>}
       {!liveReady ? !liveError && (
-        <div data-slot="sidebar-loading" role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+        <div data-slot="sidebar-loading" role="status" className="mb-auto flex items-center gap-2 px-1 text-xs text-muted-foreground">
           <Loader2Icon className="size-4 animate-spin" aria-hidden="true" />Loading chats…
         </div>
       ) : (
@@ -2490,8 +2490,9 @@ export default function NextApp() {
             showCloseButton={false}
             aria-label={navOpen ? "Chats" : "Workspace panels"}
             className={cn(
-              "top-0 h-full max-h-none translate-x-0 translate-y-0 content-start gap-2 overflow-y-auto rounded-none bg-transparent p-3 ring-0 next-scroll sm:max-w-none",
-              navOpen ? "left-0 w-[min(86vw,320px)]" : "right-0 left-auto w-[min(88vw,320px)]"
+              "top-0 h-full max-h-none translate-x-0 translate-y-0 gap-2 overflow-y-auto rounded-none bg-transparent p-3 ring-0 next-scroll sm:max-w-none",
+              // The Chats drawer's panel fills the height however short its list (loading, no chats); the cards stack from the top.
+              navOpen ? "left-0 w-[min(86vw,320px)]" : "right-0 left-auto w-[min(88vw,320px)] content-start"
             )}
           >
             {navOpen && <div className="flex h-full flex-col">{renderSidebarContent()}</div>}
