@@ -567,14 +567,9 @@ export default function NextApp() {
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
-  // In Dev with the chat off, whatever goes to the chat column (a footer page, a project's page, a chat picked or made)
-  // turns Chat beside on, so it is seen.
-  const seenChat = React.useRef(snap.activeChatId)
-  React.useEffect(() => {
-    const picked = !!seenChat.current && seenChat.current !== snap.activeChatId
-    seenChat.current = snap.activeChatId
-    if (snap.focus === "dev" && !devChat && (picked || page || projectPage)) setDevChat(true)
-  }, [snap.activeChatId, page, projectPage]) // eslint-disable-line react-hooks/exhaustive-deps
+  // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
+  // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
+  const showChat = () => { if (store.getState().focus === "dev") setDevChat(true) }
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
@@ -582,7 +577,7 @@ export default function NextApp() {
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
-      ["Settings", () => setSettingsOpen(true)], ["Usage", () => setPage("usage")], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
+      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
     return c
   }, [])
   React.useEffect(() => {
@@ -870,7 +865,7 @@ export default function NextApp() {
   // sent), Chat beside turned on so it is seen. Main sends it to the window's page; the old screen took it the same way.
   toChatNow = (x) => {
     if (!activeChat) return setRowNote({ text: "No chat yet. Start one first." })
-    if (snap.focus === "dev") setDevChat(true)
+    showChat()
     const file = x.lines ? `${x.path}:${x.lines}` : x.path, text = x.lines ? `${file}\n${x.text ?? ""}` : file
     if (quotes.some((q) => q.file === file && q.text === text)) return
     if (overCap([...quotes, { text }], draft.trim())) return setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
@@ -1402,6 +1397,7 @@ export default function NextApp() {
     setPage(null)
     setProjectPage(null)
     setMobileDrawer(null)
+    showChat()
   }
   // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
   const commandRows = (q: string) => {
@@ -1439,6 +1435,7 @@ export default function NextApp() {
             })
           setPage(null)
           setMobileDrawer(null)
+          showChat()
         }}
         className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
       >
@@ -1491,7 +1488,7 @@ export default function NextApp() {
         active={settingsOpen ? "settings" : page}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
-          else setPage((cur) => (cur === action ? null : action))
+          else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
         }}
       />

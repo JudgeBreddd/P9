@@ -5556,7 +5556,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
         if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
         if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
         if (action === 'gitStatus') return { status: 200, body: { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main', ahead: 0, behind: 1, stamp: 's1', files: [] } };
-        if (action === 'archiveChat') return { status: 200, body: {} };
+        if (action === 'archiveChat' || action === 'deleteChat') return { status: 200, body: {} };
         if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
         return new Promise(() => {});
       } };
@@ -5686,7 +5686,18 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await chatOff();
   await oldRow.click();
   await chatMain.waitFor({ timeout: 3000 });
+  await chatOff();
+  // The open chat deleted: the store opens another, but nobody asked for the chat, so it stays off.
+  await oldRow.hover();
+  await page.getByRole('button', { name: 'More for Old chat' }).click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await page.getByRole('button', { name: 'Delete chat' }).click();
+  await note.waitFor();
+  await oldRow.waitFor({ state: 'detached' });
+  await page.waitForTimeout(300);
+  assert.equal(await chatMain.isVisible(), false, 'deleting the open chat leaves the chat off');
   await thread.click();
+  await chatMain.waitFor({ timeout: 3000 });
   await chatOff();
   // Chat beside, no tab open: files-only, as wide as the icon strip and the file list; the chat takes the rest.
   await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
