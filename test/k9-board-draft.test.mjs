@@ -261,9 +261,12 @@ test('board: once the user chose, a file whose board is gone draws the default, 
 // Bento's names a user reads are plain English: the Add panel's groups are Built in, Yours and Community, one of your
 // widgets has Share to Community, and the agent button is Build with an agent.
 const namesOverview = overview(null);
+// One of yours, one an agent made before the rename (its stored author is the old name), and the real community clock.
+const community = path.join(root, 'community/widgets');
 const widgets = [
   { from: 'mine', json: { name: 'Mine', about: 'One of my widgets.', size: { w: 2, h: 2 } }, html: '<p>mine</p>' },
-  { from: 'clock', json: { name: 'Clock', about: 'A shared clock.', size: { w: 2, h: 2 } }, html: '<p>clock</p>', group: 'ekiben' },
+  { from: 'older', json: { name: 'Older', about: 'Made by an agent earlier.', author: 'Omakase', size: { w: 2, h: 2 } }, html: '<p>older</p>' },
+  { from: 'clock', json: await readFile(path.join(community, 'clock/widget.json'), 'utf8'), html: await readFile(path.join(community, 'clock/card.html'), 'utf8'), group: 'ekiben' },
 ];
 
 test('Bento names: the Add panel says Built in, Yours and Community; Share to Community; Build with an agent', { timeout: 60000 }, async (t) => {
@@ -279,6 +282,7 @@ test('Bento names: the Add panel says Built in, Yours and Community; Share to Co
     await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
   }, { overview: namesOverview, widgets });
 
+  assert.equal(await page.locator('.k9-bar .k9-title').innerText(), 'Bento', 'the board is Bento\'s');
   const agentButton = page.locator('.k9-bar [data-k9="omakase"]');
   assert.equal((await agentButton.innerText()).trim(), 'Build with an agent');
   await agentButton.click();
@@ -290,11 +294,14 @@ test('Bento names: the Add panel says Built in, Yours and Community; Share to Co
   await page.locator('.k9-bar [data-k9="add"]').click();
   const heads = await page.locator('.k9-add-group h3').evaluateAll((hs) => hs.map((h) => h.firstChild.textContent.trim()));
   assert.deepEqual(heads, ['Built in', 'Yours', 'Community']);
+  const by = (key) => page.locator(`.k9-add-item[data-key="${key}"] .k9-add-by`).innerText();
+  assert.equal(await by('folder:tezukuri:older'), 'by an agent', 'an agent-made widget from before the rename');
+  assert.equal(await by('folder:ekiben:clock'), 'by P9', 'a widget that comes with P9');
   const share = page.locator('.k9-add-item[data-key="folder:tezukuri:mine"] [data-k9="share"]');
   assert.equal((await share.innerText()).trim(), 'Share to Community');
   assert.equal(await share.getAttribute('aria-label'), 'Share Mine to Community');
   const panel = await page.locator('#o').innerText();
-  assert.doesNotMatch(panel, /Ekiben|Omakase|Makunouchi|Tezukuri/, 'no old name on screen');
+  assert.doesNotMatch(panel, /Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b|Mission Control/, 'no old name on screen');
 
   // The same names off the board: the tile menu, the draft's PR text and the agent's chat title.
   const labels = tileMenu({ own: true, wide: true }).map((i) => i.label);

@@ -59,7 +59,7 @@ export function loadFolders(list, group = 'tezukuri') {
     const key = f.hand ? handKeyOf(widget.name) : `folder:${g}:${slug(f.from ?? widget.name)}`;
     if (seen.has(key)) { refused.push({ from, error: `another widget is already called ${widget.name}.` }); continue; }
     seen.add(key);
-    ok.push({ key, title: widget.name, text: widget.about, size: widget.size, data: widget.data, html: widget.html, author: widget.author, settings: widget.settings,
+    ok.push({ key, title: widget.name, text: widget.about, size: widget.size, data: widget.data, html: widget.html, author: widget.author === 'Omakase' ? 'an agent' : widget.author, settings: widget.settings,
       group: f.hand ? 'tezukuri' : g, hand: !!f.hand, tone: 'live' });
   }
   return { ok, refused };

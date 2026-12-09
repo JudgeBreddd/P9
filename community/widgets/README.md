@@ -22,7 +22,7 @@ community/widgets/<slug>/
 {
   "name": "Clock",
   "about": "The time and date where you are, big enough to read across the room",
-  "author": "K9",
+  "author": "P9",
   "size": { "w": 3, "h": 3 }
 }
 ```

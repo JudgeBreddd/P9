@@ -92,7 +92,7 @@ export async function mountK9(outer, opts = {}) {
   const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
-  if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Mission Control…</p>';
+  if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Bento…</p>';
   const readOverview = () => Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
   let r = given ? { status: 200, body: given } : await readOverview();
   // A save from the mount before this one still on its way to this same file: its answer is part of what this one draws.
@@ -175,7 +175,7 @@ export async function mountK9(outer, opts = {}) {
   };
   let first = {};
 
-  outer.innerHTML = '<div class="k9-bar" role="toolbar" aria-label="Mission Control layout"></div><p class="k9-note k9-board-note" hidden></p><div class="k9-tray" hidden></div>'
+  outer.innerHTML = '<div class="k9-bar" role="toolbar" aria-label="Bento layout"></div><p class="k9-note k9-board-note" hidden></p><div class="k9-tray" hidden></div>'
     + '<section class="k9-add" aria-labelledby="k9-add-title" hidden></section>'
     + '<section class="k9-omakase" aria-labelledby="k9-omk-title" hidden></section>'
     + (folders.refused.length ? `<p class="k9-note k9-refused-note">${folders.refused.length === 1 ? 'One widget was' : folders.refused.length + ' widgets were'} not loaded. Edit layout says why.</p>` : '')
@@ -598,7 +598,7 @@ export async function mountK9(outer, opts = {}) {
         + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
     } else tools = btn('omakase', 'sparkles', 'Build with an agent', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top
-    bar.innerHTML = `<h1 class="k9-title">Mission Control</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
+    bar.innerHTML = `<h1 class="k9-title">Bento</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
 
     const hidden = cur.hidden.filter((k) => byKey.has(k));
     tray.hidden = !editing;
@@ -693,11 +693,11 @@ export async function mountK9(outer, opts = {}) {
         + `<button type="submit" class="k9-action is-primary"${omk.step === 'wait' ? ' disabled' : ''}>${icon('sparkles')}${omk.step === 'wait' ? 'Starting the agent…' : 'Ask an agent'}</button>`
         + `<button type="button" class="k9-action" data-k9="omakase-hand">${icon('pencil')}Make it by hand</button>${close()}</div></form>`;
     } else if (omk.step === 'sent') {
-      body = `<p class="k9-omk-text">${esc(agentName(omk.agent))} is making it in the P9 chat “${esc(omk.title)}”. When it says done, reload Mission Control to see the widget.</p>`
+      body = `<p class="k9-omk-text">${esc(agentName(omk.agent))} is making it in the P9 chat “${esc(omk.title)}”. When it says done, reload Bento to see the widget.</p>`
         + `<div class="k9-omk-row">${openChat ? `<button type="button" class="k9-action is-primary" data-k9="omakase-open">${icon('out')}Open the chat</button>` : ''}${close('Done')}</div>`;
     } else if (omk.step === 'copy') {
       body = `<p class="k9-omk-text" id="k9-omk-how">${omk.chat ? `P9 made the chat “${esc(omk.title)}” but did not send the prompt. Copy it, paste it into that chat and send it.`
-        : 'P9 could not start the chat from here. Copy this prompt, paste it into a new P9 chat and send it.'} When the agent says done, reload Mission Control.</p>`
+        : 'P9 could not start the chat from here. Copy this prompt, paste it into a new P9 chat and send it.'} When the agent says done, reload Bento.</p>`
         + `<textarea id="k9-omk-prompt" class="k9-input k9-omk-prompt" rows="8" readonly aria-describedby="k9-omk-how">${esc(omk.prompt)}</textarea>`
         + `<div class="k9-omk-row"><button type="button" class="k9-action is-primary" data-k9="omakase-copy">${icon('copy')}Copy prompt</button>${close('Done')}</div>`;
     } else {
