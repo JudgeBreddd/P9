@@ -7,6 +7,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { root } from './helpers.mjs';
+import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
+import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
+import { tileMenu } from '../apps/web/src/k9/menu.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
 async function serve(t) {
@@ -253,4 +256,50 @@ test('board: once the user chose, a file whose board is gone draws the default, 
   await page.waitForTimeout(1500);
   assert.equal((await page.evaluate(() => window.sent)).length, 1, 'only the first, refused save was sent');
   await page.close();
+});
+
+// Bento's names a user reads are plain English: the Add panel's groups are Built in, Yours and Community, one of your
+// widgets has Share to Community, and the agent button is Build with an agent.
+const namesOverview = overview(null);
+const widgets = [
+  { from: 'mine', json: { name: 'Mine', about: 'One of my widgets.', size: { w: 2, h: 2 } }, html: '<p>mine</p>' },
+  { from: 'clock', json: { name: 'Clock', about: 'A shared clock.', size: { w: 2, h: 2 } }, html: '<p>clock</p>', group: 'ekiben' },
+];
+
+test('Bento names: the Add panel says Built in, Yours and Community; Share to Community; Build with an agent', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url);
+  await page.evaluate(async ({ overview, widgets }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action) => (action === 'overview' ? { status: 200, body: structuredClone(overview) } : { status: 200, body: {} }) };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+  }, { overview: namesOverview, widgets });
+
+  const agentButton = page.locator('.k9-bar [data-k9="omakase"]');
+  assert.equal((await agentButton.innerText()).trim(), 'Build with an agent');
+  await agentButton.click();
+  assert.match(await page.locator('#k9-omk-title').innerText(), /^Build with an agent/);
+  await page.locator('[data-k9="omakase-close"]').click();
+
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  assert.match(await page.locator('.k9-agent').innerText(), /^Build with an agent/);
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  const heads = await page.locator('.k9-add-group h3').evaluateAll((hs) => hs.map((h) => h.firstChild.textContent.trim()));
+  assert.deepEqual(heads, ['Built in', 'Yours', 'Community']);
+  const share = page.locator('.k9-add-item[data-key="folder:tezukuri:mine"] [data-k9="share"]');
+  assert.equal((await share.innerText()).trim(), 'Share to Community');
+  assert.equal(await share.getAttribute('aria-label'), 'Share Mine to Community');
+  const panel = await page.locator('#o').innerText();
+  assert.doesNotMatch(panel, /Ekiben|Omakase|Makunouchi|Tezukuri/, 'no old name on screen');
+
+  // The same names off the board: the tile menu, the draft's PR text and the agent's chat title.
+  const labels = tileMenu({ own: true, wide: true }).map((i) => i.label);
+  assert.ok(labels.includes('Share to Community'), labels.join(', '));
+  const d = shareDraft({ title: 'Mine', text: 'One of my widgets.', html: '<p>mine</p>' });
+  assert.doesNotMatch(d.title + d.body, /Ekiben/);
+  assert.match(chatTitle('show the moon'), /^Build with an agent: /);
 });

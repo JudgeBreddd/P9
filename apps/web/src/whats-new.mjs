@@ -8,7 +8,7 @@ export const WHATS_NEW = {
     "Antigravity's default mode is Default (asks before editing) for your chats, and Accept edits for sprint workers.",
     "Bento: a fourth focus mode (Ctrl 4), off by default: tiles you drag, resize, hide and group into layouts.",
     "Bento's layouts are kept in the space file, so they follow the space and agents can arrange them.",
-    "Bento > Add widget > Ekiben lists community widgets: Clock, Focus timer, Moon, This month and Time left.",
+    "Bento > Add widget > Community lists community widgets: Clock, Focus timer, Moon, This month and Time left.",
     "Mission and Bento: archive a listed file, attach a file (up to 8 MiB) to a Quick note, link an app's repo and folder.",
     "Linux: a chat that runs without its memory cap (no session bus) says so once, with the fix; install.sh can warn too.",
     "Agents that support it reach P9's tools over loopback HTTP, with no helper process per chat (less memory).",

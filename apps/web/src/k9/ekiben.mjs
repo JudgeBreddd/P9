@@ -9,9 +9,9 @@ import { slug } from './folder.mjs';
 
 // The "+ Add" panel's three groups, with the plain-English subtitle the UI shows beside each name.
 export const GROUPS = [
-  { id: 'makunouchi', name: 'Makunouchi', sub: 'built in' },
-  { id: 'tezukuri', name: 'Tezukuri', sub: 'yours' },
-  { id: 'ekiben', name: 'Ekiben', sub: 'from the community' },
+  { id: 'makunouchi', name: 'Built in', sub: 'comes with P9' },
+  { id: 'tezukuri', name: 'Yours', sub: 'made by you or an agent' },
+  { id: 'ekiben', name: 'Community', sub: 'shared by others' },
 ];
 export const groupOf = (inst) => (inst?.type === 'folder' ? (inst.group === 'ekiben' ? 'ekiben' : 'tezukuri') : 'makunouchi');
 // A community widget is on a layout's board only once that layout has a spot for it; everything else is on unless hidden.
@@ -49,7 +49,7 @@ export function shareDraft(inst, { author } = {}) {
   const notes = cardNotes(inst.html);
   if (inst.data) notes.push(`widget.json names the data "${inst.data}": that id is in your space; someone else's space needs a data tile or card with the same id, or the widget shows no data.`);
   const body = [
-    `Adds the community widget **${name}** (Ekiben) at \`community/widgets/${s}/\`.`,
+    `Adds the community widget **${name}** at \`community/widgets/${s}/\`.`,
     '',
     `What it shows: ${inst.text}`,
     `Size: ${json.size.w} × ${json.size.h}${inst.data ? ` · data: \`${inst.data}\`` : ' · no data'}`,
@@ -58,13 +58,13 @@ export function shareDraft(inst, { author } = {}) {
     '**Review checklist** (from `community/widgets/README.md`)',
     ...CHECKLIST.map((c) => '- [ ] ' + c),
     '',
-    'Prepared with "Share to Ekiben" in Mission Control.',
+    'Prepared with "Share to Community" in Bento.',
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
   return {
     slug: s,
     folder: `community/widgets/${s}/`,
     files: { 'widget.json': JSON.stringify(json, null, 2) + '\n', 'card.html': inst.html.endsWith('\n') ? inst.html : inst.html + '\n' },
-    title: `Ekiben: add the ${name} widget`,
+    title: `Community: add the ${name} widget`,
     body,
     notes,
   };

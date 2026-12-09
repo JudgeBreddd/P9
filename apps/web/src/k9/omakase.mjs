@@ -43,7 +43,7 @@ export const askProblem = (s) => (typeof s !== 'string' || s.trim().length < 3 ?
 
 const clean = (ask) => String(ask).trim().replace(/\s+/g, ' ');
 // The chat's name in P9's list (P9 allows 120 characters).
-export const chatTitle = (ask) => { const t = 'Omakase: ' + clean(ask); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
+export const chatTitle = (ask) => { const t = 'Build with an agent: ' + clean(ask); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
 
 export function omakasePrompt(ask, { spaceName = '' } = {}) {
   const want = clean(ask);
@@ -63,7 +63,7 @@ export function omakasePrompt(ask, { spaceName = '' } = {}) {
     '     Style them with :root[data-view="min"] and so on; a card with no Minimal line shows only its title there.',
     '   - widget.json, kept beside card.html so the widget can be shared or moved later (Mission Control shows the card',
     '     from the space, not from this file): { "name": up to 40 characters, "about": one line saying what it shows,',
-    '     "author": "Omakase", "size": { "w": 1 to 12, "h": 1 to 12 }, "data": the card\'s id if it has a script }.',
+    '     "author": "an agent", "size": { "w": 1 to 12, "h": 1 to 12 }, "data": the card\'s id if it has a script }.',
     '3. Add the card to a section of the space (id, title, html = the path of card.html, script if any).',
     '   Dry-run the space with validate_space before you write it.',
     '4. Tell the user it is done and that it shows in Mission Control after a reload.',
@@ -79,7 +79,7 @@ const ok = (r) => Number(r?.status) >= 200 && Number(r?.status) < 300;
 // start: the host's own new-chat path (P9's shell: k9-board.mjs startChat), which starts the chat the way New chat does
 // and sends the prompt the way the chat box does, in the mode the user set for that agent. Without one (K9 on its own),
 // the chat is made and the prompt sent with P9's chat calls directly.
-export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Omakase', start = null } = {}) {
+export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Build with an agent', start = null } = {}) {
   if (!provider) return { how: 'copy' };
   if (typeof start === 'function') {
     const r = await Promise.resolve().then(() => start({ agent: provider, title, text })).catch(() => null);
