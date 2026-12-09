@@ -561,8 +561,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const head = await call('events', { after: 0, only: [], tail: TAIL }), l = await call('list', {});
     if (stopped) return true;
     if (head?.status !== 200 || l?.status !== 200) { error = why(head?.status === 200 ? l : head); emit(); return false; }
-    era++; cursor = head.body.cursor; chats.clear();
-    for (const c of l.body.conversations ?? []) chats.set(c.id, stubOf(c));
+    era++; cursor = head.body.cursor;
+    // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
+    const was = new Map(chats); chats.clear();
+    for (const c of l.body.conversations ?? []) {
+      const o = was.get(c.id), s = stubOf(c);
+      if (o) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k];
+      chats.set(c.id, s);
+    }
     readLists(l.body.lists);
     return true;
   };
@@ -572,7 +578,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
   let catching = null;
   const catchUp = () => catching ||= (async () => {
-    if (await readNow() && !stopped) { error = null; loadProjects(); show(chats.has(active) ? active : pick()); }
+    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); show(chats.has(active) ? active : pick()); }
   })().finally(() => { catching = null; });
   const run = async () => {
     while (!(await readNow())) await pause(2000);
