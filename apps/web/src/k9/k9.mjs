@@ -36,7 +36,7 @@ import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
 import { loadWset, saveWset, valuesOf, keptProblem, readSetting, withSettings, TEXT_MAX } from './settings.mjs';
 import {
-  VIEWS, VIEW_NAMES, loadViews, saveViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
+  VIEWS, VIEW_NAMES, loadViews, saveViews, boardViews, hasBoardViews, withViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
   viewSize, pack,
 } from './views.mjs';
 
@@ -158,9 +158,14 @@ export async function mountK9(outer, opts = {}) {
   let st = kept?.st ?? fromFile ?? loadLayouts(fileBoard && legacyDone() ? noStore : storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
-  // Tile views (views.mjs): per layout, kept beside the layouts. A view never changes the saved (Normal) size.
-  let views = loadViews(storage, space);
-  const setViews = (v) => { views = v; saveViews(storage, space, views); };
+  // Tile views (views.mjs): per layout, saved with the layouts (in the file, each layout's views field). A view never changes
+  // the saved (Normal) size. A file whose board has no views yet takes this browser's earlier ones on its first save; from
+  // then on the browser's are never read, so the file (and an agent's or another machine's change to it) is the only source.
+  const viewsMovedKey = 'k9.views.moved.v1.' + spaceKey(space);
+  const viewsMoved = () => { try { return Boolean(storage.getItem(viewsMovedKey)); } catch { return true; } };
+  let views = kept ? kept.views : fileBoard && (hasBoardViews(data.board) || viewsMoved()) ? boardViews(data.board) : loadViews(storage, space);
+  const setViews = (v) => { views = v; if (fileBoard) persist(); else saveViews(storage, space, views); };
+  const fileForm = () => withViews(st, views); // the board as the file should hold it
   // Widget settings and memory (settings.mjs), per space and widget key; folder widgets read them through ctx.mem.
   let wset = loadWset(storage, space);
   const putWset = (key, part) => { const e = { ...wset[key], ...part }; for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
@@ -264,7 +269,7 @@ export async function mountK9(outer, opts = {}) {
     // The space was deleted since this board was drawn: a space made again under its name is a new one, read afresh.
     if ((deletes.get(space ?? '') ?? 0) !== born) { edited = false; drawNote(null, null, true); return void remount(); }
     if (sending) { again = confirm || again === true; return; }
-    const board = structuredClone(st), text = boardText(board);
+    const board = structuredClone(fileForm()), text = boardText(board);
     if (text === boardSeen) { drawNote(null); return; }
     sending += 1; saves += 1;
     let landed; lastSave = new Promise((resolve) => { landed = resolve; });
@@ -278,9 +283,10 @@ export async function mountK9(outer, opts = {}) {
       boardSeen = text;
       if (r.body && Object.hasOwn(r.body, 'spaceId')) fileNow = r.body.spaceId; // a first save makes Main's file: the next one names it
       if (fromLegacy) { setLegacyDone(); fromLegacy = false; }
+      if (!viewsMoved()) { try { storage.setItem(viewsMovedKey, '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
     }
     const h = stopped ? held.get(mine) : null; // redrawn meanwhile: the next mount reads what this save left
-    if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(h.st) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
+    if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(withViews(h.st, h.views)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
     else if (h && error === 'board-changed') { h.why = 'changed'; h.theirs = r.body.board ?? null; }
     else if (h && r?.status === 403) h.why = 'protected';
     pendingKey = null; landed();
@@ -302,7 +308,7 @@ export async function mountK9(outer, opts = {}) {
   // What this mount found: a layout held from the last redraw (said again, or sent), or the browser's earlier layouts to offer.
   if (kept) {
     const now = boardText(data.board);
-    if (boardText(st) === now) boardSeen = now; // the file holds it already
+    if (boardText(fileForm()) === now) boardSeen = now; // the file holds it already
     else if (now !== boardSeen) { theirs = data.board ?? null; drawNote('changed'); } // the file moved meanwhile: the user picks
     else if (kept.why) drawNote(kept.why, kept.error);
     else boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
@@ -744,7 +750,7 @@ export async function mountK9(outer, opts = {}) {
     stopped = true; clearTimeout(pollT); outer.removeEventListener('k9:refresh', onAsk); outer.removeEventListener('k9:stop', teardown);
     if (boardT && !redrawing) { clearTimeout(boardT); void sendBoard(); } // Bento switched off: a change waiting for its write goes now
     clearTimeout(boardT); boardT = null;
-    if (fileBoard && (sending || (edited && boardText(st) !== boardSeen))) held.set(heldKey(space, fileNow), { born, st: structuredClone(st), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
+    if (fileBoard && (sending || (edited && boardText(fileForm()) !== boardSeen))) held.set(heldKey(space, fileNow), { born, st: structuredClone(st), views: structuredClone(views), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
     for (const k of [...stops.keys()]) unmount(k);
     for (const stop of previews) stop();
     for (const b of grids()) b.grid.destroy(true);

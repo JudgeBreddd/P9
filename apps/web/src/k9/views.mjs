@@ -6,11 +6,12 @@
 //   norm = the tile as it always was, at its saved (dragged) size.
 //   exp  = at least 12 columns wide, as tall as its content: nothing scrolls inside it.
 // A tile's view: its own (set from the tile menu), else its section's (the section header's switch), else norm.
-// Kept per layout in this browser at k9.views.v1.<space>:
-//   { [layout name]: { tiles: { key: view }, secs: { id: view }, mins?: { key: { w } } } }.
-// Not in the layout itself: DUWOP's bento keeps only x, y, w, h, s per tile, and K9 runs that code unchanged. The saved
-// layout always holds the Normal size, so a tile comes back to its own size after Minimal or Expanded.
-import { spaceKey } from './layout.mjs';
+// Held here per layout name: { [layout name]: { tiles: { key: view }, secs: { id: view }, mins?: { key: { w } } } }.
+// Kept in the space file, as each layout's optional views field (boardViews, withViews), so the p9 tools and other machines
+// see them. Only a board with no file (an older P9) keeps them in this browser at k9.views.v1.<space>; a file's first save
+// takes those in. DUWOP's bento reads only x, y, w, h, s per tile, and K9 runs that code unchanged, so the views are read
+// and added beside it. The saved layout always holds the Normal size, so a tile comes back to its own size after Minimal or Expanded.
+import { spaceKey, cleanName } from './layout.mjs';
 export const VIEWS = ['min', 'norm', 'exp'];
 export const VIEW_NAMES = { min: 'Minimal', norm: 'Normal', exp: 'Expanded' };
 export const MIN_W = 8, EXP_W = 12; // in 24-column units
@@ -35,6 +36,18 @@ export function loadViews(storage, space) {
   try { return cleanViews(JSON.parse(storage.getItem(viewsKey(space)) || '{}')); } catch { return {}; }
 }
 export const saveViews = (storage, space, vs) => { try { storage.setItem(viewsKey(space), JSON.stringify(vs)); } catch { /* not kept */ } };
+// The views a space file's board holds, by layout name (as Bento names layouts: spacing folded).
+export const boardViews = (board) => cleanViews(Object.fromEntries((Array.isArray(board?.layouts) ? board.layouts : [])
+  .filter((l) => l && typeof l === 'object' && Object.hasOwn(l, 'views') && typeof l.name === 'string').map((l) => [cleanName(l.name), l.views])));
+// Does the file's board say anything about views? (Then it is the only source, even when every view is gone.)
+export const hasBoardViews = (board) => (Array.isArray(board?.layouts) ? board.layouts : []).some((l) => l && typeof l === 'object' && Object.hasOwn(l, 'views'));
+// The board to save: each layout with its views, and none where it has none, so a board with no views is saved as it was.
+export const withViews = (board, vs) => ({ ...board, layouts: board.layouts.map((l) => {
+  const rest = { ...l }, v = own(vs, l.name) ? vs[l.name] : {};
+  delete rest.views;
+  const parts = Object.fromEntries(['tiles', 'secs', 'mins'].filter((k) => Object.keys(plain(v[k])).length).map((k) => [k, v[k]]));
+  return Object.keys(parts).length ? { ...rest, views: parts } : rest;
+}) });
 
 const layoutOf = (vs, name) => (own(vs, name) ? vs[name] : { tiles: {}, secs: {} });
 export const secView = (vs, name, sec) => { const l = layoutOf(vs, name); return own(l.secs, sec) ? l.secs[sec] : 'norm'; };
