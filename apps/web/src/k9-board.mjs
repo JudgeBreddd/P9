@@ -51,6 +51,7 @@ export function startBoard(outer, pane, opts = {}) {
   // If K9 throws, Bento says so in place (Mission Control is P9's own and unaffected). If P9 only did not answer yet
   // (mountK9 returns null and shows its own Try again), K9 tries again on its own every 5 s for half a minute.
   const fallBack = (e) => { console.error('K9 did not start', e); root.innerHTML = '<p class="muted sm" style="padding:24px">The widget board did not start. Mission Control has everything it shows.</p>'; };
+  let retryT = 0; // a retry waiting to run, cleared when Bento is turned off
   const start = async (n = 0) => {
     try {
       const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets: community, openChat, startChat, openFolder, openFile,
@@ -58,7 +59,7 @@ export function startBoard(outer, pane, opts = {}) {
       if (!root.isConnected) return void root.dispatchEvent(new Event('k9:stop')); // Bento was turned off meanwhile
       if (!k9) {
         mark('retry');
-        if (n < 6) setTimeout(() => { if (root.isConnected && root.querySelector('[data-k9="retry"]')) void start(n + 1); }, 5000); // not if Try again was pressed or Bento was turned off
+        if (n < 6) retryT = setTimeout(() => { if (root.isConnected && root.querySelector('[data-k9="retry"]')) void start(n + 1); }, 5000); // not if Try again was pressed or Bento was turned off
         return;
       }
       if (testing()) window.k9 = k9;
@@ -67,5 +68,5 @@ export function startBoard(outer, pane, opts = {}) {
   };
   void start();
   // Bento turned off (k9-mount.mjs bentoOff): the board ends (k9.mjs listens for k9:stop on its root) and leaves the pane.
-  return { root, stop() { root.dispatchEvent(new Event('k9:stop')); root.remove(); if (testing() && window.k9) delete window.k9; delete pane.dataset.k9; } };
+  return { root, stop() { clearTimeout(retryT); root.dispatchEvent(new Event('k9:stop')); root.remove(); if (testing() && window.k9) delete window.k9; delete pane.dataset.k9; } };
 }

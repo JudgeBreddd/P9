@@ -4,7 +4,7 @@
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
-import { chatFailed, modes, LOOSE, imgSrc, md } from '../helpers.mjs';
+import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
@@ -283,7 +283,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     });
     return true;
   };
-  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), chats: order().map(thread), activeChatId: active, projects, live: { error: error ?? newSay, ready, offline: !!error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  // The Files panel's Current project (next/files.tsx): its root and the line above the tree, as the old screen's.
+  const fileRootOf = s => { const p = s?.project ? projects.find(x => x.id === s.project) : null, root = filesRoot(p) ?? (s?.folder && !s.folder.startsWith(':') ? s.folder : '');
+    return { root, label: root.startsWith(':project-files/') ? p.work.kind !== 'p9' ? p.work.folder : p.name + ' / files' : root || 'Workspace' }; };
+  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), chats: order().map(thread), activeChatId: active, projects, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -475,7 +478,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       for (;;) {
         const r = await call('projects', {});
         if (stopped) break;
-        if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder })); emit(); break; }
+        if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work })); emit(); break; }
         await pause(2000);
       }
     } while (projectsAgain && !stopped);

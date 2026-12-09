@@ -4,7 +4,7 @@ import { writeFile, readFile as diskRead, symlink, link, mkdir, chmod, unlink, r
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
-import { readFile, guardedSave, createFile, hash, quietFfi, guardFolders, desktopFolders, listDirectory, createDirectory, renameFile } from '../packages/files/index.mjs';
+import { readFile, guardedSave, createFile, hash, quietFfi, guardFolders, desktopFolders, listDirectory, createDirectory, renameFile, moveFile } from '../packages/files/index.mjs';
 import { open } from 'node:fs/promises';
 import { fixture, externalEdit, daemon, authenticated, http } from './helpers.mjs';
 
@@ -352,4 +352,38 @@ test('U5: a root holding P9\'s own folders reaches everything but them; a save i
   assert.deepEqual([await diskRead(path.join(state, 'secret.txt'), 'utf8'), await diskRead(path.join(recovery, 'draft.txt'), 'utf8')], ['keep', 'draft']);
   assert.deepEqual(await readdir(state), ['secret.txt']);
   console.log('PASS U5: root holding state and recovery saves outside them; 8 reads/writes inside state and a save into recovery refused, both unchanged');
+});
+
+const linuxMove = { skip: process.platform === 'win32' ? 'renameat2 path; Windows holds its folders by handle' : false };
+const moveFixture = async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-move-')));
+  const outside = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-move-out-')));
+  await mkdir(path.join(root, 'notes', '_archive'), { recursive: true });
+  await writeFile(path.join(root, 'notes', 'x.md'), 'mine');
+  return { root, outside };
+};
+
+test('archive move: a folder moved out of the root between the check and the move is refused, the file back in place', linuxMove, async () => {
+  const { root, outside } = await moveFixture();
+  await assert.rejects(moveFile(root, 'notes/x.md', 'notes/_archive/x.md', {
+    beforeMove: () => rename(path.join(root, 'notes', '_archive'), path.join(outside, '_archive')),
+  }), /path-changed/);
+  assert.equal(await diskRead(path.join(root, 'notes', 'x.md'), 'utf8'), 'mine');
+  assert.deepEqual(await readdir(path.join(outside, '_archive')), []);
+});
+
+test('archive move: a swapped file whose old name is taken again goes back beside it, never left in the archive', linuxMove, async () => {
+  const { root } = await moveFixture();
+  const at = (...names) => path.join(root, 'notes', ...names);
+  await assert.rejects(moveFile(root, 'notes/x.md', 'notes/_archive/x.md', {
+    beforeMove: async () => { await rename(at('x.md'), at('kept.md')); await writeFile(at('x.md'), 'stranger'); },
+    beforeUndo: () => writeFile(at('x.md'), 'newcomer'),
+  }), /path-changed/);
+  assert.deepEqual(await readdir(at('_archive')), []);
+  assert.equal(await diskRead(at('x.md'), 'utf8'), 'newcomer');
+  assert.equal(await diskRead(at('kept.md'), 'utf8'), 'mine');
+  const back = (await readdir(at())).filter((name) => name.startsWith('x (moved back '));
+  assert.equal(back.length, 1);
+  assert.match(back[0], /^x \(moved back [0-9a-f]{8}\)\.md$/);
+  assert.equal(await diskRead(at(back[0]), 'utf8'), 'stranger');
 });

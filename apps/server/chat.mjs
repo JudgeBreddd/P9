@@ -1865,8 +1865,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     for (const pending of session.pending.values()) pending.resolve(null);
     // In a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
     if (session.shared && session.sessionId && session.proc.child.exitCode === null) await Promise.race([session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}), wait(200)]);
-    if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null)
-      await Promise.race([session.agent.closeSession({ sessionId: session.sessionId }).catch(() => {}), session.exited, wait(800)]);
+    if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null) {
+      const closed = session.agent.closeSession({ sessionId: session.sessionId }).then(() => true, () => true);
+      // A shared process that leaves a close unanswered for 10 s has stopped answering: the next start gets a new one.
+      // A slow close is only waited on in the background, so it replaces nothing. The old one ends with its last chat.
+      const pool = session.shared;
+      if (pool) Promise.race([closed, session.exited.then(() => true), wait(10000).then(() => false)]).then((answered) => { if (answered || pools.get(pool.provider) !== pool) return;
+        pools.delete(pool.provider);
+        console.error(JSON.stringify({ event: 'P9_SHARED_REPLACED', provider: pool.provider, pid: pool.proc.child.pid }));
+      });
+      await Promise.race([closed, session.exited, wait(800)]);
+    }
     if (session.shared) return leavePool(session.shared, session);
     session.proc.child.stdin.end();
     await Promise.race([session.exited, wait(1000)]);

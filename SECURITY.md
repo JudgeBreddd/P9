@@ -162,8 +162,13 @@ refused, never replaced, and the file is never made executable on Linux or macOS
 as a page: the file view reads it as text, and only image bytes are drawn as an image. On Windows a kept `.exe` is still
 an `.exe` to the file manager, as a downloaded one is. A folder list with `archive` can move one file it lists into that
 subfolder and back (`POST /mission/folder/archive`), never over a name: on Linux one `renameat2` with
-`RENAME_NOREPLACE` between the two opened folders, each first checked to still be its path in the root, so the move is
-atomic and a file swapped in meanwhile is put back where it was if that name is still free (if not, the move is refused and the swapped file stays in the archive folder, a known gap left for a follow-up). Only a file directly in the list's folder archives (the
+`RENAME_NOREPLACE` between the two opened folders, each checked before and after the move to still be its path in the
+root, so the move is atomic. Linux cannot stop another program moving a folder as Windows' handles do, so a folder moved
+in that window, or a file swapped in at the old name, is found after the move: the file goes back to the folder it came
+from and the move is refused. If its old name was taken again meanwhile, it goes back beside that name as
+`<name> (moved back <8 letters>)<extension>`, never left in the archive folder. A program racing on purpose that also
+takes that fresh name in the instant before the second rename leaves the file under its name in the archive folder, not
+lost; P9 cannot close that instant without a rename-by-handle call, which Linux does not have. Only a file directly in the list's folder archives (the
 list marks those `archive: true`), and a file comes back only if it passes the same pattern and `match` line. A Quick
 note file or an archive move into a named root needs the root as `allow_folder` saved it, still its own real path, with
 no part of it a name File protection keeps; and neither touches the space or registry while File protection is on. The

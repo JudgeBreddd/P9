@@ -7,6 +7,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { esc, limitLines, paceRow, planWindows } from "../helpers.mjs"
+import { toLogin } from "./phone-chat.mjs"
 
 type Answer = { status: number; body: any }
 type Api = { usage: () => Promise<Answer>; turns: ((days: number) => Promise<Answer>) | null }
@@ -20,7 +21,7 @@ function usageApi(): Api | null {
   // A body that is not JSON (cut short) reads as {}, which the page treats as a failed read.
   const get = (path: string) => fetch(path, { cache: "no-store" })
     .then(async (r) => {
-      if (r.status === 401) location.replace("/login")
+      if (r.status === 401) toLogin() // keeps unsaved drafts first
       return { status: r.status, body: await r.json().catch(() => ({})) }
     }, () => ({ status: 503, body: {} }))
   return { usage: () => get("/usage"), turns: (days) => get("/usage/turns?days=" + days) }
