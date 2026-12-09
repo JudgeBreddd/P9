@@ -3,10 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
-import { root } from './helpers.mjs';
+import { chromium, _electron } from '@playwright/test';
+import { daemon, root, versionSeen } from './helpers.mjs';
 import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
 import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
 import { tileMenu } from '../apps/web/src/k9/menu.mjs';
@@ -270,7 +271,7 @@ const widgets = [
   { from: 'clock', json: await readFile(path.join(community, 'clock/widget.json'), 'utf8'), html: await readFile(path.join(community, 'clock/card.html'), 'utf8'), group: 'ekiben' },
 ];
 
-test('Bento names: the Add panel says Built in, Yours and Community; Share to Community; Build with an agent', { timeout: 60000 }, async (t) => {
+test('Bento names: the Add panel says Built in, Yours and Community; Share to Community; Build with an agent', { timeout: 120000 }, async (t) => {
   // Every quoted string under the board's source, so states the screen check never draws are covered too.
   // Comments and ids stay as they are; the one literal allowed is the stored author the Add panel maps to "an agent".
   const OLD = /Mission Control|Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b/;
@@ -324,6 +325,30 @@ test('Bento names: the Add panel says Built in, Yours and Community; Share to Co
   const d = shareDraft({ title: 'Mine', text: 'One of my widgets.', html: '<p>mine</p>' });
   assert.doesNotMatch(d.title + d.body, /Ekiben/);
   assert.match(chatTitle('show the moon'), /^Build with an agent: /);
+
+  // The real app's status bar: with Bento on it says "Bento live"; turned off, it keeps "Mission Control live".
+  const instance = await daemon(t);
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-names-')), 'profile');
+  await mkdir(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
+  const win = await app.firstWindow();
+  const note = win.locator('#dataNote');
+  await win.locator('#rChat').waitFor();
+  await win.keyboard.press('Escape');
+  const bento = async (on) => {
+    await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
+    await win.locator('#setF-bento').evaluate((e, on) => { e.checked = on; e.dispatchEvent(new Event('change', { bubbles: true })); }, on);
+    await win.click('#setClose');
+  };
+  await bento(true);
+  await note.filter({ hasText: /^Bento live/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  assert.match(await note.textContent(), /^Bento live/, 'Bento on: the status bar says Bento');
+  await bento(false);
+  await note.filter({ hasText: /^Mission Control live/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  assert.match(await note.textContent(), /^Mission Control live/, 'Bento off: the status bar keeps Mission Control');
 });
 
 // A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it
