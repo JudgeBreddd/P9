@@ -322,13 +322,14 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (hidden !== undefined) at.hidden = hidden ? [...new Set([...(at.hidden ?? []), tile])] : (at.hidden ?? []).filter((key) => key !== tile);
       // The layout's views (optional): a part left empty is dropped, and so is views itself, so a board never given one stays as it was;
       // the last views on the board stays, even empty, as the file's sign that its views were cleared, not never set.
+      const hadViews = board.layouts.some((l) => l.views !== undefined);
       for (const [part, value] of [['tiles', view], ['mins', minW === undefined || minW === null ? minW : { w: minW }]]) {
         if (value === undefined) continue;
         const views = at.views ?? {}, entries = { ...views[part] };
         if (value === null) delete entries[tile]; else entries[tile] = value;
         at.views = { ...views, [part]: entries };
         if (!Object.keys(entries).length) delete at.views[part];
-        if (!Object.keys(at.views).length && board.layouts.some((l) => l !== at && l.views !== undefined)) delete at.views;
+        if (!Object.keys(at.views).length && (!hadViews || board.layouts.some((l) => l !== at && l.views !== undefined))) delete at.views;
       }
       const wrong = boardProblem(board);
       if (wrong) return { error: 'request-refused', detail: wrong };

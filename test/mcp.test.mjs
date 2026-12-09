@@ -800,6 +800,9 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
   assert.equal((await save({ space: null, board: { ...board, layouts: [{ ...board.layouts[0], views: {} }] } })).status, 200);
   await tool('place_tile', { tile: 'p9:usage', view: null, min_w: null });
   assert.deepEqual((await space()).board.layouts[0].views, {}, 'an empty views stays');
+  assert.equal((await save({ space: null, board: { ...board, layouts: [{ ...board.layouts[0], views: undefined }] } })).status, 200);
+  await tool('place_tile', { tile: 'p9:usage', view: null });
+  assert.equal(Object.hasOwn((await space()).board.layouts[0], 'views'), false, 'a board that never had views is not marked cleared');
   const schema = (await tool('describe_mission', {})).schema.properties.board;
   assert.deepEqual(Object.keys(schema.properties.layouts.items.properties.views.properties), ['tiles', 'secs', 'mins']);
   assert.ok(schema.example.layouts[0].views, 'the example shows one');
