@@ -23,14 +23,20 @@ import '../styles/code-colours.css';
       // The page is the size of the visible viewport, so the composer stays above an on-screen keyboard: Android resizes
       // the page (interactive-widget above), iOS Safari leaves it and shrinks and offsets visualViewport instead. The shell
       // reads --vvh and --vvtop (NextApp.tsx), as the old phone page does (phone.ts fit()).
+      // A keyboard is up while the visible height is under 75% of the tallest this window has been (the phone page's
+      // rule): the phone's bottom nav hides then.
+      let tallest = innerHeight;
       const fit = () => {
-        const vv = window.visualViewport, root = document.documentElement.style;
-        root.setProperty('--vvh', (vv?.height ?? innerHeight) + 'px');
+        const vv = window.visualViewport, root = document.documentElement.style, height = vv?.height ?? innerHeight;
+        tallest = Math.max(tallest, innerHeight);
+        root.setProperty('--vvh', height + 'px');
         root.setProperty('--vvtop', (vv?.offsetTop ?? 0) + 'px');
+        document.body.classList.toggle('kbd', height < tallest * 0.75);
       };
       window.visualViewport?.addEventListener('resize', fit);
       window.visualViewport?.addEventListener('scroll', fit);
       addEventListener('resize', fit);
+      addEventListener('orientationchange', () => { tallest = 0; fit(); });
       fit();
     </script>
   </body>
