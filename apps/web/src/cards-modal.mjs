@@ -2,7 +2,7 @@
 import { esc, svg } from './helpers.mjs';
 
 export function installCards(outer) {
-const centerCount = () => outer.cardList(true).filter(c => c.quiet).length + outer.S.alerts.length;
+const centerCount = () => outer.cardList().length + outer.S.alerts.length;
 const PET_ROLES = ['system', 'claude', 'codex'];
 const DEFAULT_PET ={ on: true, size: 48, claude: null, codex: null, system: null, top: null, pane: null };
 async function petLook(name) {
@@ -82,38 +82,20 @@ function petHome(p, cv, r, b) {
   return [(beside ? c.left - 8 - w / 2 : c.left + w / 2) - b.left, (beside ? b.top - h / 2 : c.top - h / 2 - 4) - b.top];
 }
 const petBox = p => p.querySelector('.composer')?.getBoundingClientRect();
-// The x and the body of a card: from the card itself, or from the Dev Focus overlay (main passes the clicked card's key).
-function cardAct(c, what) {
+// A bell row or its notice opens its item (the bell opens the welcome row itself).
+function cardAct(c) {
   if (!c) return;
-  if (c.key === 'welcome') return what === 'x' ? outer.skipWelcome() : outer.welcome();
   // D10-6: a card reopens where you left it, unless that item is already handled. O148: a review by its file, not its row
   // number (the queue may have moved since); a file that is gone opens the card as new, never another file.
   const k = c.key.split(':')[0] + (c.id || ''), r = outer.S.resume[k]; if (r?.f) r.i = outer.S.reviews.findIndex(x => x.file === r.f);
   openModal(r && !(r.i < 0) && !(k === 'asks' && !outer.S.sessions.find(s => s.id === r.id)?.pending) ? r : c.open, k);
 }
-// Dev Focus: the editor is a native view above this page, so the cards are drawn by their own overlay view (apps/desktop/cards-page.mjs).
-// This page's own stack stays in the layout, hidden, so the overlay lands where the stack would be.
-function cardsOverlay() {
-  if (!window.p9?.cards) return;
-  const cards = outer.cardList(), r = outer.$('#cards').getBoundingClientRect(), on = outer.S.focus === 'dev' && cards.length > 0 && !document.querySelector('dialog[open]') && r.width > 0;
-  const items = cards.slice(0, 8).map(c => ({ key: c.key.slice(0, 300), title: String(c.title).slice(0, 200), sub: String(c.sub ?? '').slice(0, 300), ...(c.n ? { n: Math.min(Number(c.n) || 0, 99999) } : {}) }));
-  const next = on ? { visible: true, x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), items } : { visible: false }, json = JSON.stringify(next);
-  if (json === outer.lastCards) return; // renderCards runs on every event; main hears only a change
-  outer.lastCards = json; window.p9.cards(next).catch(() => { outer.lastCards = ''; });
-}
 let notice, began;
 function renderCards() {
   renderIndicator();
-  const cards = outer.cardList();
-  // 733: asks, waiting items and finished agents go quietly to the bell (controller.mjs cardList); one new
+  // 733: every item goes quietly to the bell (controller.mjs cardList); one new
   // since the chats loaded also shows once as a notice (bell-notice.mjs, loaded with the first such item).
-  if (outer.S.loaded) { const b = began, all = outer.cardList(true); began = 1; if (notice || all.some(c => c.key.includes(':'))) (notice ||= import('./bell-notice.mjs')).then(m => m.notice(all, b, toast, cardAct, outer)); }
-  outer.morph(outer.$('#cards'), cards.map(c => `<article class="card" data-key="${esc(c.key)}"><button class="open">${c.n ? `<span class="n">${esc(c.n)}</span>` : `<span class="dot" data-agent="${esc(c.agent)}" data-live></span>`}<span class="truncate">${esc(c.title)}</span><span class="sub truncate">${esc(c.sub)}</span></button><button class="x" title="Snooze to the Notification Center">${svg.x}</button></article>`).join(''));
-  outer.$('#cards').querySelectorAll('.card').forEach((el, i) => {
-    el.querySelector('.x').onclick = () => cardAct(cards[i], 'x');
-    el.querySelector('.open').onclick = () => cardAct(cards[i], 'open');
-  });
-  cardsOverlay();
+  if (outer.S.loaded) { const b = began, all = outer.cardList(); began = 1; if (notice || all.some(c => c.key.includes(':'))) (notice ||= import('./bell-notice.mjs')).then(m => m.notice(all, b, toast, cardAct, outer)); }
   const n = centerCount();
   outer.$('#rBell').innerHTML = svg.bell + `<b>${n || ''}</b>`;
   outer.$('#rBell').dataset.items = n - outer.S.alerts.length; // the count from loaded chats and waiting items only; tests' shellReady reads it
@@ -156,5 +138,5 @@ const raiseToasts = () => {
   if (box.parentElement !== into) into.append(box);
   if (box.children.length && box.showPopover) { box.hidePopover(); box.showPopover(); }
 };
-  return { PET_ROLES, DEFAULT_PET, petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, cardsOverlay, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts };
+  return { PET_ROLES, DEFAULT_PET, petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts };
 }
