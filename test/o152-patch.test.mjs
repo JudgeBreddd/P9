@@ -82,7 +82,7 @@ test('O152 (d) without moveBefore, removing a keyed row above keeps focus in the
   assert.deepEqual(kept, [true, 1, true], 'the × keeps focus and stays the same node');
 });
 
-// #631 r1 (a): without moveBefore, two kept keyed rows that swap: the focused one stays put and the other moves past it.
+// Without moveBefore, two kept keyed rows that swap: the focused one stays put and the other moves past it.
 test('O152 (d2) without moveBefore, two keyed rows that swap keep focus in the focused row', { timeout: 30000 }, async (t) => {
   const page = await open(t);
   const a = '<div data-key="a"><button id="a">a</button></div>', b = '<div data-key="b"><button id="b">b</button></div>';
