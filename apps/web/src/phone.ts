@@ -2388,7 +2388,11 @@ const boardRead = (path: string) => request(path, deadline(20000)).then((body) =
 const boardBridge = {
   mission: (action: string, p: Record<string, string> = {}) => BOARD_READS[action] ? boardRead(BOARD_READS[action](p)) : Promise.resolve({ status: 403, body: { error: 'read-only' } }),
   usage: () => boardRead('/usage'),
-  openLink: (url: string) => /^https?:\/\//i.test(url) && open(url, '_blank', 'noopener') ? { status: 200, body: {} } : { status: 400, body: { error: 'only web links open' } },
+  openLink: (url: string) => { // web links only, as on the desktop; a throw makes the board say the link did not open
+    const u = String(url ?? '').trim();
+    if (!/^https?:\/\//i.test(u)) throw new Error('only web links open');
+    open(u, '_blank', 'noopener'); return { status: 200, body: {} };
+  },
 };
 let board: { stop(): void } | null = null;
 async function showBoard() {

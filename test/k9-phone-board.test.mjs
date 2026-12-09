@@ -21,7 +21,7 @@ async function setup(paths) {
   await writeFile(path.join(ws, '_waiting/pick-a-color.md'), '# Pick a color\n\nUse the blue one unless it clashes.\n\nQ. Which one?\n\nA.\n');
   // a second project, so the Waiting tile draws its sort buttons: they only reorder the screen, so read-only keeps them
   await writeFile(path.join(ws, '_waiting/plan-the-trip.md'), '# Plan the trip\n\nQ. Train or car?\n\nA.\n');
-  await writeFile(path.join(ws, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'home', title: 'Home', text: 'Tiles and buttons.',
+  await writeFile(path.join(ws, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'home', title: 'Home', text: 'Tiles and buttons.', links: [{ id: 'docs', title: 'Docs', url: 'https://example.test/docs' }],
     data: [{ id: 'tile-count', title: 'Count', script: 'count' }, { id: 'tile-new', title: 'New', script: 'fresh' }] },
     { id: 'waits', title: 'Waiting', widget: 'waiting' }] }));
   await writeFile(path.join(paths.directory, 'settings.json'),
@@ -82,6 +82,12 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   assert.match(text, /Allow it on the desktop\./, 'a tile waiting for its OK says where to give it');
   assert.match(text, /Read-only here/, 'the bar says the board is read-only');
   await run.click({ force: true });
+  // A web link on the board opens.
+  await page.context().route('https://example.test/**', (r) => r.fulfill({ contentType: 'text/html', body: 'docs' }));
+  const tab = page.waitForEvent('popup');
+  await page.locator('#missionBoard a.k9-link').first().click();
+  await (await tab).waitForURL(/example\.test\/docs/);
+  assert.doesNotMatch(await page.locator('#missionBoard').textContent(), /That link did not open/, 'the link opened');
   // Waiting's panel shows the question and says where to answer it: no answer box, choice or Save to be refused.
   await page.locator('#missionBoard [data-k9w="open"]').first().click();
   await page.locator('#missionBoard .k9-side').getByText('Answer it on the desktop.').waitFor({ timeout: 10000 });
