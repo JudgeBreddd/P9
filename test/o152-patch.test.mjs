@@ -82,6 +82,21 @@ test('O152 (d) without moveBefore, removing a keyed row above keeps focus in the
   assert.deepEqual(kept, [true, 1, true], 'the × keeps focus and stays the same node');
 });
 
+// Without moveBefore, two kept keyed rows that swap: the focused one stays put and the other moves past it.
+test('O152 (d2) without moveBefore, two keyed rows that swap keep focus in the focused row', { timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  const a = '<div data-key="a"><button id="a">a</button></div>', b = '<div data-key="b"><button id="b">b</button></div>';
+  const kept = await page.evaluate(([before, after]) => {
+    const box = document.getElementById('box');
+    delete Element.prototype.moveBefore;
+    window.setHTML(box, before);
+    const was = document.getElementById('b'); was.focus();
+    window.setHTML(box, after);
+    return [document.activeElement === was, [...box.children].map(n => n.dataset.key).join(''), document.getElementById('b') === was];
+  }, [a + b, b + a]);
+  assert.deepEqual(kept, [true, 'ba', true], 'b keeps focus and stays the same node, and the rows swap');
+});
+
 // The macro card loads after the chat's first draw and is drawn first in the pane. Without a key, morph paired the pane's
 // children by position, so the chat's .hist node was patched into the header row (a reader's scroll and a test's read of the
 // chat landed on the header). The card's own opening tag, and the text pane() writes around it, are read from the shipped
