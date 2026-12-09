@@ -387,4 +387,4 @@ export function saveWords(r, host) {
 // /files/list refuses it as a workspace path), is read by its id; a linked one by its work folder; null: no project folder,
 // so the caller falls back to the chat's own.
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
-export const filesRoot = p => p?.work.kind === 'p9' || ABSOLUTE.test(p?.work.folder) ? ':project-files/' + p.id : p?.work.folder ?? null;
+export const filesRoot = p => p?.work?.kind === 'p9' || ABSOLUTE.test(p?.work?.folder) ? ':project-files/' + p.id : p?.work?.folder ?? null;
