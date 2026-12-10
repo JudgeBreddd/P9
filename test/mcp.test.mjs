@@ -841,7 +841,7 @@ test('community_widget: installs main\'s copy into the board\'s pins, removes it
     if (req.url.endsWith('/git/ref/heads/main')) return send({ object: { sha: commit } });
     if (req.url.includes('/contents/community/widgets?ref=' + commit)) return send([{ name: 'tide', type: 'dir', sha: tree }, { name: 'clock', type: 'dir', sha: tree }]);
     const [, name, part] = req.url.match(/\/community\/widgets\/(tide|clock)\/(widget\.json|card\.html)$/) ?? [];
-    if (name) return send(part === 'widget.json' ? `{"name":"${name === 'tide' ? 'Tide' : 'Clock'}"}` : `<p>${name}</p>`);
+    if (name) return send(part === 'widget.json' ? (name === 'tide' ? '{"name":"Tide"}' : '{"name":"Clock"}') : (name === 'tide' ? '<p>tide</p>' : '<p>clock</p>')); // fixed text: nothing from the request is sent back
     res.writeHead(404); res.end('{}');
   });
   await new Promise((resolve) => gh.listen(0, '127.0.0.1', resolve));
