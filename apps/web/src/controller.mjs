@@ -1,4 +1,4 @@
-import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK } from './helpers.mjs';
+import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK, PING_NOTE } from './helpers.mjs';
 import { lastModels, lastPickers, listsAt, listState, listDef, takeLists as take, newLists, pickerKind } from './model-lists.mjs';
 // A choice is [value, label]; the sample data gives plain strings.
 const opt = o => Array.isArray(o) ? o : [o, o];
@@ -103,7 +103,7 @@ const $ = s => document.querySelector(s);
     startTurn, get still() { return still; }, get sync() { return sync; },
     get termGreeting() { return termGreeting; }, set termGreeting(v) { termGreeting = v; setEdits++; }, get tickPets() { return tickPets; },
     get toast() { return toast; }, get topAt() { return topAt; }, set topAt(v) { topAt = v; }, tree,
-    get updates() { return updates; }, set updates(v) { updates = v; },
+    get updates() { return updates; }, set updates(v) { updates = v; }, get ping() { return ping; }, set ping(v) { ping = v; },
     get updatesTimer() { return updatesTimer; }, set updatesTimer(v) { updatesTimer = v; }, get usage() { return usage; },
     get usageNow() { return usageNow; }, get usageRows() { return usageRows; },
     get usageSoon() { return usageSoon; }, set usageSoon(v) { usageSoon = v; }, get view() { return view; }, walkthrough,
@@ -427,10 +427,12 @@ function renderModal() {
     const w = m.w, changes = WHATS_NEW.version === w.version ? WHATS_NEW.changes : [];
     $('#mdlT').textContent = 'Updated to ' + w.version;
     body.innerHTML = `<div class="review news"><p>P9 went from ${w.from ? esc(w.from) : 'an earlier version'} to ${esc(w.version)}.${changes.length ? ' What changed:' : ''}</p>`
-      + (changes.length ? '<ul>' + changes.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '') + '</div>';
+      + (changes.length ? '<ul>' + changes.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '') + '</div>'
+      + (w.ping ? `<label class="set-row"><input type="checkbox" id="mdlPing"><span><strong>Send a usage ping</strong><span class="muted sm">${PING_NOTE}</span></span></label>` : ''); // asked once; closing is No
     $('#mdlFoot').innerHTML = `<button data-slot="button" data-variant="outline" data-full>Full list of changes</button><span class="spacer"></span><button data-slot="button" data-variant="outline" data-dismiss>Close</button>`;
     $('#mdlFoot [data-full]').onclick = () => window.p9.openLink(w.link);
     $('#mdlFoot [data-dismiss]').onclick = () => closeModal();
+    if (w.ping) $('#mdlPing').onchange = e => window.p9.ping(e.target.checked).catch(() => {});
   } else if (m.kind === 'alert') {
     const a = m.a; $('#mdlT').textContent = a.kind;
     body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}</div>`;
@@ -963,7 +965,7 @@ addEventListener('keydown', e => cmds.key(e));
 // The desktop keeps them in its profile folder (main.mjs checks the shape); a browser preview keeps them in localStorage.
 // The agent lock is the daemon's (threat model row 15): this page only shows and asks to change it.
 // CAT-2: until they are read, the desktop's own defaults (main.mjs DEFAULT_SETTINGS, over the preload): the one copy of them.
-let settings = structuredClone(window.p9.defaults), agentLock = null, fileProtect = null, termGreeting = null, serverInfo = null, pets = null, petMode = null, updates = null, updatesTimer = 0;
+let settings = structuredClone(window.p9.defaults), agentLock = null, fileProtect = null, termGreeting = null, serverInfo = null, pets = null, petMode = null, updates = null, updatesTimer = 0, ping = null;
 // ST1/ST2: Settings → Mission Control files, the daemon's settings.json (not this window's settings), so the paths stay
 // editable after setup. The wizard's path rows (PATH_KEYS) plus the other keys; each row saves on change through the daemon,
 // which checks it as it checks the file at start. A refused value stays in its box with the reason under it.
@@ -989,8 +991,9 @@ const setLoad = () => {
     window.p9?.server ? window.p9.server().catch(none) : null,
     window.p9?.chat ? window.p9.chat('missionFiles', {}).then(r => r?.status === 200 ? r.body : null, () => null) : missionFiles,
     window.p9?.updates ? window.p9.updates().catch(none) : null,
+    window.p9?.ping ? window.p9.ping().catch(none) : null, // { address, on }: no address, no switch
     loadStarts()]) // O133: the Default model and effort as the daemon keeps them now (a failed first read, or another window's save)
-    .then(v => { if (edits < setEdits) return; [pets, agentLock, fileProtect, termGreeting, serverInfo, missionFiles, updates] = v; if ($('#setDlg').open) renderSettings(); });
+    .then(v => { if (edits < setEdits) return; [pets, agentLock, fileProtect, termGreeting, serverInfo, missionFiles, updates, ping] = v; if ($('#setDlg').open) renderSettings(); });
 };
 $('#setBtn').onclick = async () => {
   await new Promise(r => setLoad().then(r, setTimeout(r, 500))); // the read, or 0.5 s

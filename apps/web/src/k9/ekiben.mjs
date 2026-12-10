@@ -47,6 +47,8 @@ const BLOCKED = [
   [/\b(parent|top|opener)\s*\.|window\.p9(?!(settings|kept|keep)\b)/, 'reaches for the page around it (parent, top, window.p9): the frame cuts it off.'],
   [/<(script|link|img|iframe)\b[^>]*\b(src|href)\s*=\s*["']?(https?:)?\/\//i, 'loads a file from another site: the frame blocks it; put the CSS and JS inline.'],
   [/<form\b/i, 'has a form: the frame does not allow forms to send.'],
+  // Not blocked, but it will not fit every theme: a colour of its own instead of the style kit's (kit.mjs).
+  [/:[^;{}]*#[0-9a-f]{3,8}\b(?![^;{}]*\{)|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i, 'writes its own colours (#hex, rgb(), hsl()): use the style kit\'s var(--p9-text) and the rest, so it fits every theme.'],
 ];
 export const cardNotes = (html) => BLOCKED.filter(([re]) => re.test(String(html))).map(([, say]) => 'card.html ' + say);
 
@@ -56,6 +58,7 @@ export const CHECKLIST = [
   'any memory it keeps with p9keep is small (under 4 KB) and works when p9settings and p9kept are missing',
   'card.html is inline CSS and JS only: no network, no storage, no files from other sites',
   'it follows the light and dark color scheme',
+  'it uses the style kit\'s colours, none of its own (no #hex, rgb() or hsl())',
   'it reads only the data it names, and that data says nothing private',
   'it looks right at its size and one step smaller',
   'Minimal (html data-view="min") is one line about 40px tall, or the card leaves it to Bento\'s title line',

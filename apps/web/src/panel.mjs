@@ -6,6 +6,7 @@
 import { svg, esc, dragBar } from './helpers.mjs';
 import { agentIcon } from './agent-icons.mjs';
 import { pressHold } from './press-hold.mjs';
+import { said, recent } from './chat-events.mjs';
 
 const ic = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
 export const PANEL_ICONS = {
@@ -24,7 +25,7 @@ export const stateOf = (s, busy) => s.pending ? 'needs' : s.failed ? 'failed' : 
 // whose result is not seen yet (unread or failed), in one order. A stopped chat leaves it when it is opened (renderChats clears done and failed).
 // The order (O304), here and in the list: the chat the owner wrote in last is first (said, the daemon's; a chat they never wrote
 // in counts from when it was made). The agent's work, a worker's notice or a stop never moves a row: its icon says those.
-const when = s => s.used || s.created || 0, said = s => s.said || s.created || 0, recent = (a, b) => !!b.pinned - !!a.pinned || said(b) - said(a); // O305: pinned chats first
+const when = s => s.used || s.created || 0;
 export const stripChats = sessions => { const live = s => s.state !== 'stopped', ok = sessions.filter(s => !s.archived);
   return ok.filter(s => live(s) || s.done || s.failed).sort(recent); };
 // The list: the chats a message was sent in, and the ones still open (what the tab row and History showed together).

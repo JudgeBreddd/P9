@@ -5,6 +5,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChartNoAxesColumnIcon,
+  ClockIcon,
   FileTextIcon,
   FolderIcon,
   MessageCircleQuestionIcon,
@@ -84,7 +85,7 @@ import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { phoneChat } from "./phone-chat.mjs"
 import { ProjectPage } from "./project-page"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE } from "../helpers.mjs"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
@@ -104,10 +105,11 @@ const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
-import { SettingsWindow, type Runners, type SettingsAt } from "./settings"
+import { Box, SettingsWindow, type Runners, type SettingsAt } from "./settings"
 import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
+const ScheduleDialog = React.lazy(() => import("./schedule"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
@@ -693,6 +695,8 @@ export default function NextApp() {
   const [remote, setRemote] = React.useState<Status | null>(null)
   // The macro form open on a project (macro null: a new one).
   const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
+  // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
+  const [sched, setSched] = React.useState<{ id: string; start: string } | null>(null)
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
     if (!project) return
@@ -807,7 +811,8 @@ export default function NextApp() {
   }
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
-  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string } | null>(null)
+  const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean } | null>(null)
+  const [newsPing, setNewsPing] = React.useState(false) // the usage ping, asked once in What's new; closing is No
   React.useEffect(() => { (window as any).p9?.whatsNew?.().then((w: any) => { if (w) setNews(w) }, () => {}) }, [])
   React.useEffect(() => {
     const click = (e: MouseEvent) => {
@@ -2325,6 +2330,13 @@ export default function NextApp() {
                   >
                     <PaperclipIcon className="size-3.5" />
                   </Button>
+                  {/* The daemon serves scheduled prompts desktop-only (server.mjs), so a phone gets no clock, as no macro Edit or New. */}
+                  {isLive && activeChat && !isPhone && (
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
+                      onClick={() => setSched({ id: activeChat.id, start: draft })} className="size-7 text-muted-foreground hover:text-foreground">
+                      <ClockIcon className="size-3.5" />
+                    </Button>
+                  )}
                   {draftsN > 0 && (
                     <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
@@ -2480,6 +2492,8 @@ export default function NextApp() {
               <p>P9 went from {news.from || "an earlier version"} to {news.version}.{changes.length ? " What changed:" : ""}</p>
               {changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
             </DialogDescription>)(WHATS_NEW.version === news.version ? WHATS_NEW.changes : [])}
+            {news?.ping && <Box title="Send a usage ping" on={newsPing} busy={false} note={PING_NOTE}
+              change={(on) => (window as any).p9.ping(on).then((p: { on: boolean }) => setNewsPing(p.on), () => {})} />}
             <DialogFooter>
               <Button variant="outline" onClick={() => news && openLink(news.link)}>Full list of changes</Button>
               <Button variant="outline" autoFocus onClick={() => setNews(null)}>Close</Button>
@@ -2623,6 +2637,12 @@ export default function NextApp() {
               run={(m) => store.toggleMacro(m.id, "run")}
               close={() => setMacroEdit(null)}
             />
+          </React.Suspense>
+        )}
+        {sched && (
+          <React.Suspense fallback={null}>
+            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any}
+              close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
           </React.Suspense>
         )}
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}

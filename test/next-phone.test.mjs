@@ -190,6 +190,8 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   assert.ok((await box.boundingBox()).width >= 250, 'the message box keeps a usable width at 390 px');
   await shot(page, 'phone-next-composer');
+  // No clock: the daemon serves scheduled prompts desktop-only, so a phone's dialog could never read or save one.
+  assert.equal(await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).count(), 0);
   // Continue on phone is the desktop's: no Phone button on the phone.
   assert.equal(await page.locator('[data-slot="phone-button"]').count(), 0);
   // The card: no Git or Usage, in it or in its checklist, and no New macro.
@@ -211,7 +213,7 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   assert.equal(await page.getByRole('menuitem', { name: /^(Pin|Unpin)$/ }).count(), 0);
   assert.equal(await page.getByRole('menuitem', { name: /to questions/ }).count(), 0);
   await shot(page, 'phone-next-menu');
-  assert.ok(!asked.some((p) => /\/(askable|pin)$/.test(p)), asked.join(' '));
+  assert.ok(!asked.some((p) => /\/(askable|pin)$|\/schedules(\/|$)/.test(p)), asked.join(' '));
 });
 
 test('a phone\'s Settings shows only General, with what a phone can use, and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {

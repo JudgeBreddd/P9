@@ -397,7 +397,7 @@ export function createSeededFakeStore() {
         state: 'running',
         pinned: false,
         archived: false,
-        goal: null,
+        goal: { title: 'Review every merged PR of the goal run against the review bar and file a row for each finding that holds', steps: [] },
         messages: [
           {
             id: 'r-m1',

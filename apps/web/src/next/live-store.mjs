@@ -2,7 +2,7 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
+import { applyEvent, recent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
@@ -129,7 +129,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // 'turn', or a run nobody prompted). Its events, once loaded or as they come, keep both current.
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
 const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state ?? 'idle', used: c.used, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state ?? 'idle', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
@@ -179,6 +179,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // good read of the saved New chats defaults.
   let newSay = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
+  const sure = p => p.then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } });
   // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes.
   const pause = ms => new Promise(res => {
     const done = () => { clearTimeout(timer); globalThis.removeEventListener?.('p9:remote-up', done); res(); };
@@ -196,10 +197,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   globalThis.document?.addEventListener?.('visibilitychange', onWake); globalThis.addEventListener?.('online', onWake);
   const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); emit(); };
   globalThis.addEventListener?.('focus', onFocus);
-  const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => (b.used ?? b.created ?? 0) - (a.used ?? a.created ?? 0));
+  const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort(recent); // the old panel's order: a send moves a row, output never
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
-  // Picked for you: the newest chat not archived, else the newest.
-  const pick = () => order().find(s => !s.archived)?.id ?? order()[0]?.id ?? null;
+  // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
+  const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
   const show = id => { active = id; newSay = null; emit(); if (id) load(chats.get(id)); };
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
@@ -825,6 +826,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // reads as daemon-unavailable; a 200 puts the daemon's macro in the card's list.
     saveMacro: (pid, macro, rev, fields) => macroWrite(pid, call('saveMacro', { id: pid, macro, ...(rev && { rev }), fields })),
     deleteMacro: (pid, macro, rev) => macroWrite(pid, call('deleteMacro', { id: pid, macro, rev }), macro),
+    // A chat's scheduled prompts (the old card's schedule-card.mjs calls): no answer reads as daemon-unavailable.
+    schedules: id => sure(call('schedules', { id })),
+    saveSchedule: (id, schedule) => sure(call('saveSchedule', { id, schedule })),
+    removeSchedule: (id, schedule, by) => sure(call('removeSchedule', { id, schedule, by })),
     gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
     viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
