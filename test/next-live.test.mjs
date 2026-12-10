@@ -617,6 +617,37 @@ test('live store: a chat by a catalog agent shows its short name, not its id', a
   const replies = a.messages.filter(m => m.role === 'assistant');
   assert.ok(replies.length && replies.every(m => m.author === 'Extra'), JSON.stringify(a.messages.map(m => [m.role, m.author])));
 });
+
+test('live store: a running chat\'s row counts from its turn\'s start, kept on a steer and gone at its end; a Claude chat\'s card carries its cache clock, a Codex one\'s none', async (t) => {
+  const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = s => s.chats.find(c => c.id === A);
+  let s = await until(store, s => a(s)?.messages.length);
+  assert.equal(a(s).since, undefined, 'an idle chat has no turn start');
+  assert.equal(s.usage.cacheFrom, T0 + 8000, 'the cache clock runs from the agent\'s last output (the old screen\'s lastEnd)');
+  b.push(ev(9, A, 'user', { text: 'again' }));
+  s = await until(store, s => a(s).state === 'running');
+  assert.equal(a(s).since, T0 + 9000, 'the turn starts at its prompt');
+  b.push(ev(10, A, 'user', { text: 'a steer' }), chunk(11, A, 'ok'));
+  await b.polled(11);
+  s = store.getState();
+  assert.equal(a(s).since, T0 + 9000, 'a steer keeps the turn\'s start');
+  assert.equal(s.usage.cacheFrom, T0 + 11000, 'output re-warms the cache');
+  b.push(ev(12, A, 'turn-end', { stopReason: 'end_turn' }));
+  s = await until(store, s => a(s).state === 'idle');
+  assert.equal(a(s).since, undefined, 'the turn\'s end clears it');
+  // A turn nobody prompted (a background task's report) starts at its first output and ends at its costed usage.
+  b.push(chunk(13, A, 'woke up'));
+  s = await until(store, s => a(s).state === 'running');
+  assert.equal(a(s).since, T0 + 13000);
+  b.push(ev(14, A, 'update', { sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount: 0.01 } }));
+  s = await until(store, s => a(s).state === 'idle');
+  assert.equal(a(s).since, undefined);
+  assert.ok(store.selectChat(B));
+  s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).messages !== undefined && s.workspace.folder);
+  assert.equal(s.usage.cacheFrom, undefined, 'a Codex chat has no cache clock');
+});
+
 test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
   let names = 'first', count = 3;
   const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }], seen: () => count });
@@ -1594,6 +1625,61 @@ test('/next: a waiting message can be taken back into the box or dropped', { tim
   await page.getByText('and the tests', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
   assert.equal(await box.inputValue(), 'then fix the docs', 'the dropped one did not go in the box');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a running chat\'s row counts its turn up from the prompt, and a Claude chat shows the old cache clock beside Context, a Codex chat none', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, A }) => {
+      // Times from the page's own clock: the prompt 21 min ago, the agent's last output 20.5 min ago.
+      const now = Date.now(), HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: now - 21 * 60000, data: { text: 'Long job' } },
+        { cursor: 2, conversation: A, type: 'update', at: now - 20.5 * 60000, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working on it.' }, messageId: 'm1' } }];
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST: [{ ...LIST[0], state: 'turn' }, LIST[1]], A });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Working on it.').first().waitFor({ timeout: 15000 });
+    const phone = width < 800;
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+    const row = page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).first();
+    const first = (await row.getByText(/^Working/).textContent()).trim();
+    assert.match(first, /^Working 21m \d+s$/, 'the row counts from the prompt, not a fixed 12s: ' + first);
+    await page.waitForFunction(was => [...document.querySelectorAll('[data-slot="sidebar-thread-card"]')].some(r => /Working 21m \d+s/.test(r.textContent) && !r.textContent.includes(was)), first, { timeout: 4000 });
+    if (phone) {
+      if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-phone-rows ' + (await page.screenshot()).toString('base64'));
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+    }
+    const clock = page.locator('[data-slot="cache-clock"]');
+    await clock.waitFor();
+    assert.equal((await clock.textContent()).trim(), 'Cache 40 min', 'minutes left of the hour since the last output');
+    assert.equal(await clock.getAttribute('data-s'), 'warm');
+    assert.match(await clock.getAttribute('title'), /1-hour prompt cache/);
+    if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-' + (phone ? 'phone-card' : 'desktop') + ' ' + (await page.screenshot()).toString('base64'));
+    if (!phone) {
+      await page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Old chat' }).first().click();
+      await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]').filter({ hasText: 'Old chat' }).waitFor();
+      await page.locator('[data-slot="usage-pace"]').waitFor();
+      assert.equal(await clock.count(), 0, 'a Codex chat has no cache clock');
+    }
+    await page.close();
+  }
   assert.deepEqual(errors, []);
 });
 

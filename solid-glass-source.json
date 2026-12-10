@@ -116,12 +116,17 @@
     {
       "path": "apps/web/src/components/ui/sidebar-nav.tsx",
       "source": "p9/composed/sidebar-nav",
-      "sha256": "2f876b8e5d69fb67e7b023e3c7ab07e19cf86d6940bd07d3dba58d09939be2ad"
+      "sha256": "66cc3d6dbf047b35094714bb5b159677e40dd202d6636d9a7206dc3a0a9e27e6"
     },
     {
       "path": "apps/web/src/components/ui/usage-pace.tsx",
       "source": "p9/composed/usage-pace",
-      "sha256": "ecc0fd3e638b4c9ea3d4d074380676e00bca8f5d7b4f24248b515d127838b2f1"
+      "sha256": "a2c851752268605b4c69030b10fda74f9b884ed6d883471c9fac8e58c523c84a"
+    },
+    {
+      "path": "apps/web/src/components/ui/use-now.ts",
+      "source": "p9/composed/use-now",
+      "sha256": "06e242349b9c78f32b1485aefc5e7077e2beb89570dc199515b866e88ee5476e"
     },
     {
       "path": "apps/web/src/components/ui/collapsible.tsx",

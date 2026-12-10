@@ -18,9 +18,10 @@ const ALLOW = {
   'apps/server/setup-routes.mjs': 2,
   // Web: the sample view's two agents, the names shown until GET /agents answers, and Claude-only buttons (handoff, cache
   // timer); moving them to GET /agents costs startup bytes (CAT-2). Pets and the remote agents boxes read the catalog.
-  'apps/web/src/chat-view.mjs': 10, 'apps/web/src/phone.ts': 10, 'apps/web/src/controller.mjs': 3,
+  'apps/web/src/chat-view.mjs': 9, 'apps/web/src/phone.ts': 10, 'apps/web/src/controller.mjs': 3,
   'apps/web/src/onboarding.mjs': 2,
-  'apps/web/src/helpers.mjs': 1, 'apps/web/src/mission-view.mjs': 1, 'apps/web/src/sprint-view.mjs': 1,
+  // helpers.mjs: + the cache clock's Claude-only rule (cacheFrom), moved from chat-view so /next shares it.
+  'apps/web/src/helpers.mjs': 2, 'apps/web/src/mission-view.mjs': 1, 'apps/web/src/sprint-view.mjs': 1,
 };
 // ponytail: a count per file, not per line, so a literal moved inside an allowed file passes; the count still stops a new one.
 const LITERAL = /(['"`])(?:claude|codex)\1/g;
