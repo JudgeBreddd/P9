@@ -12,6 +12,7 @@ import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
 import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
 import { tileMenu } from '../apps/web/src/k9/menu.mjs';
 import { claudePrompt } from '../apps/web/src/k9/waiting-items.mjs';
+import { PINS_BYTES } from '../packages/protocol/index.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
 const proto = path.join(root, 'packages/protocol/index.mjs'); // ekiben.mjs reads its limits from here
@@ -33,9 +34,10 @@ const overview = (board, spaceName = null, more = {}) => ({ ...more, space: [sec
 const layout = (w) => ({ active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w, h: 6 } }, hidden: [], sections: [] }] });
 
 // Mounts the board with a fake bridge: overviews in turn, board saves answered by answer(body) (a promise holds one open).
-async function mount(page, url, { overviews, store = {}, answers }) {
+async function mount(page, url, { overviews, store = {}, answers, setup = false, width = null, widgets = [] }) {
   await page.goto(url);
-  await page.evaluate(async ({ overviews, store, answers }) => {
+  await page.evaluate(async ({ overviews, store, answers, setup, width, widgets }) => {
+    if (width) document.getElementById('o').style.width = width + 'px';
     const { mountK9 } = await import('/k9/k9.mjs');
     const mem = { ...store }, sent = [];
     window.sent = sent; window.mem = mem; window.release = null;
@@ -49,8 +51,9 @@ async function mount(page, url, { overviews, store = {}, answers }) {
       if (a === 'hold') await new Promise((resolve) => { window.release = resolve; });
       return a === 'hold' ? { status: 200, body: { action: 'board' } } : a;
     } };
-    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage });
-  }, { overviews, store, answers });
+    const openSetup = setup ? () => { window.setupOpened = (window.setupOpened ?? 0) + 1; } : null;
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, openSetup, widgets });
+  }, { overviews, store, answers, setup, width, widgets });
 }
 const note = (page) => page.locator('.k9-board-note');
 // A drag, as GridStack reports it: the ops tile resized to w.
@@ -609,4 +612,159 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   const later = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await start(later, { store: left, board: await mix.evaluate(() => window.board), cat: catalog(one, 'b'.repeat(40), 'High and low tide today') });
   assert.equal(await onBoard(later), false, 'removed stays removed: the browser\'s copy is not read for this file again');
+});
+
+// A space with nothing in it yet (a fresh profile): the board says what to do and opens the setup, and the Add panel does
+// not claim everything built in is already on the board.
+const emptyOverview = { ...overview(null), space: [], empty: true };
+test('Bento empty space: the board says the space is empty and Set up this space opens the setup', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [emptyOverview], answers: [{ status: 200, body: { action: 'board' } }], setup: true });
+  const empty = page.locator('.k9-empty-note');
+  await empty.waitFor({ timeout: 5000 });
+  assert.match(await empty.innerText(), /^This space is empty\. Set it up from a template or start blank/);
+  await empty.getByRole('button', { name: 'Set up this space' }).click();
+  assert.equal(await page.evaluate(() => window.setupOpened), 1);
+});
+test('Bento empty space: Add does not say everything built in is on the board when there is nothing built in', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [emptyOverview], answers: [{ status: 200, body: { action: 'board' } }] });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  const built = page.locator('#k9-add-makunouchi ~ .k9-note');
+  await built.waitFor({ timeout: 5000 });
+  assert.match(await built.innerText(), /^None in this space yet: built-in widgets come from its sections/);
+});
+
+// Folding a section outside Edit layout is a look, not an edit: with File protection on it is kept quietly, never the
+// Not saved banner. The next real edit still says it.
+const twoSecs = () => ({ active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } }, hidden: [], sections: [{ id: 's1', name: 'Top' }] }] });
+test('Bento fold outside Edit layout: File protection refusing it shows no Not saved banner', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview(twoSecs())], answers: [{ status: 403, body: { error: 'registry-read-only' } }] });
+  await page.locator('[data-sec="main"] [data-k9="fold"]').click();
+  await until(page, () => window.sent.length > 0);
+  await page.waitForTimeout(800);
+  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'the fold was sent');
+  assert.doesNotMatch(await note(page).innerText().catch(() => ''), /Not saved/);
+  await page.locator('[data-sec="main"] [data-k9="fold"]').click();
+  await until(page, () => window.sent.length > 1);
+  await page.waitForTimeout(800);
+  assert.doesNotMatch(await note(page).innerText().catch(() => ''), /Not saved/, 'not on the second fold either');
+});
+
+// Move to section into a section shown Minimal: the tile is drawn Minimal there, not left at Normal's look in a one-row box.
+test('Bento Move to section: a tile moved into a Minimal section is drawn Minimal', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview(twoSecs())], store: { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: {}, secs: { s1: 'min' } } }) }, answers: [{ status: 200, body: { action: 'board' } }] });
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.getByRole('button', { name: 'More for Ops' }).click();
+  await page.locator('.k9-menu').getByText('Top', { exact: true }).click();
+  const tile = () => page.evaluate(() => { const el = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops'); return el && { view: el.dataset.view, h: el.gridstackNode.h, min: !!el.querySelector('.k9-min') }; });
+  await until(page, () => [...document.querySelectorAll('[data-sec="s1"] .grid-stack-item')].length === 1);
+  assert.deepEqual(await tile(), { view: 'min', h: 1, min: true });
+});
+
+// A community widget that comes with P9 says so in the Add panel; Install from Community takes GitHub's copy into the space
+// file (pinned), and the panel then says which commit it came from.
+test('Bento community widget that comes with P9: the panel says where it came from, and Install from Community pins it', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:tide', one = 'a'.repeat(40);
+  const json = JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } });
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 3, h: 2 } }, hidden: [], sections: [] }] };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(url);
+  await page.evaluate(async ({ overview, board, cat, widgets }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    window.board = board;
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action, body) => {
+      if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
+      if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
+      if (action === 'community') return structuredClone(cat);
+      return { status: 404, body: {} };
+    } };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+  }, { overview: overview(null), board, cat: { status: 200, body: { commit: one, widgets: [{ slug: 'tide', tree: 'b'.repeat(40), json, html: '<p>tide</p>\n' }] } },
+    widgets: [{ from: 'tide', json, html: '<p>tide</p>\n', group: 'ekiben' }] });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  const item = page.locator(`.k9-add-item[data-key="${KEY}"]`);
+  const install = item.getByRole('button', { name: 'Install Tide from Community' });
+  await install.waitFor({ timeout: 5000 });
+  assert.equal(await item.locator('.k9-add-from').innerText(), 'Comes with P9.');
+  await install.click();
+  await until(page, () => window.board?.pins?.tide);
+  assert.equal(await page.evaluate(() => window.board.pins.tide.commit), one, 'pinned to the commit GitHub gave');
+  await item.locator('.k9-add-from').filter({ hasText: 'Installed from Community at aaaaaaa.' }).waitFor({ timeout: 5000 });
+  assert.equal(await install.count(), 0, 'installed: no second Install');
+  assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /now uses the copy installed from Community/);
+});
+
+// The phone column: a Normal tile is as tall as its content, shorter than its desktop size too (Clock stood tall and empty).
+test('Bento phone column: a short tile takes its content height, not the taller desktop size', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 10 } }, hidden: [], sections: [] }] };
+  await mount(page, url, { overviews: [overview(board)], answers: [{ status: 200, body: { action: 'board' } }], width: 360 });
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  await until(page, () => { const el = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops'); return el && el.gridstackNode.grid.getColumn() === 1 && el.gridstackNode.h < 10; });
+  await page.waitForTimeout(500);
+  const got = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops'), box = el.querySelector('.grid-stack-item-content'), was = box.style.cssText;
+    box.style.height = 'auto'; box.style.bottom = 'auto';
+    const px = box.offsetHeight; box.style.cssText = was;
+    return { cols: el.gridstackNode.grid.getColumn(), h: el.gridstackNode.h, rows: Math.ceil((px + 10) / el.gridstackNode.grid.getCellHeight()) };
+  });
+  assert.equal(got.cols, 1, 'the phone column');
+  assert.equal(got.h, got.rows, 'as tall as its content, not the phone\'s default size for it');
+});
+
+// This browser's pins from before the file kept them: one the file's board no longer places was removed there and stays
+// removed; a merge too big for the space file keeps the file's own pins only. A file that already holds views marks this
+// browser's views as moved at once, so a later file of the space never takes them by mistake.
+test('Bento browser pins: a widget removed in the file stays removed, and a merge too big for the file keeps the file\'s pins', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const json = JSON.stringify({ name: 'Tide', size: { w: 3, h: 2 } });
+  const mine = { tide: { commit: 'a'.repeat(40), tree: 'b'.repeat(40), json, html: '<p>tide</p>' } };
+  const drawn = (page) => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].map((e) => e.gridstackNode?.id));
+  let page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview({ ...layout(12), pins: {} })], store: { 'k9.community.v1': JSON.stringify(mine) }, answers: [{ status: 200, body: { action: 'board' } }] });
+  assert.deepEqual(await drawn(page), ['section:ops'], 'removed in the file: not drawn from this browser');
+  await resize(page, 10);
+  await until(page, () => window.sent.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.sent[0].board.pins), {}, 'nor written back by the next save');
+  await page.close();
+  // Too big: this browser's copy plus the file's would pass the file's limit, so only the file's pins are kept.
+  const big = { tide: { ...mine.tide, html: '<p>' + 'x'.repeat(PINS_BYTES + 1) + '</p>' } };
+  const placedTide = { ...layout(12), layouts: [{ ...layout(12).layouts[0], items: { ...layout(12).layouts[0].items, 'folder:ekiben:tide': { x: 0, y: 6, w: 3, h: 2 } } }], pins: {} };
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview(placedTide)], store: { 'k9.community.v1': JSON.stringify(big) }, answers: [{ status: 200, body: { action: 'board' } }] });
+  await resize(page, 10);
+  await until(page, () => window.sent.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.sent[0].board.pins), {}, 'the save keeps the file\'s pins, never a set the file refuses');
+});
+test('Bento views: a file that already holds views marks this browser\'s views as moved when the board loads', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview({ ...layout(12), layouts: [{ ...layout(12).layouts[0], views: { tiles: { 'section:ops': 'exp' } } }] })], store: mineViews, answers: [{ status: 200, body: { action: 'board' } }] });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.mem).filter((k) => k.startsWith('k9.views.moved.v1.')).map((k) => window.mem[k])), ['1'], 'marked with no save');
+  assert.equal((await page.evaluate(() => window.sent)).length, 0, 'and nothing sent');
+  // The file's views win over this browser's different ones: the file's Expanded is drawn, never this browser's Minimal.
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.dataset.view), 'exp');
 });

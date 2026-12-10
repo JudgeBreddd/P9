@@ -823,6 +823,13 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
   const open = await tool('set_section_view', { section: 's1', folded: false, view: 'min' });
   assert.deepEqual([open.folded, open.view, (await space()).board.layouts[0].sections[0].folded, (await space()).board.layouts[0].views], [false, 'min', false, { secs: { s1: 'min' } }]);
   assert.equal((await tool('set_section_view', { section: 's1', folded: 'yes' })).error, 'request-refused');
+  // A hand-written sections list without main: main folds as the board draws it (main added); a lone main draws no band to fold.
+  assert.equal((await save({ space: null, board: { ...sectioned, layouts: [{ ...sectioned.layouts[0], sections: [{ id: 's1', name: 'Top' }] }] } })).status, 200);
+  const rest = await tool('set_section_view', { section: 'main', folded: true });
+  assert.deepEqual([rest.isError, rest.folded, (await space()).board.layouts[0].sections], [false, true, [{ id: 's1', name: 'Top' }, { id: 'main', name: 'Everything else', folded: true }]], 'main folds with no main entry');
+  assert.equal((await save({ space: null, board: { ...sectioned, layouts: [{ ...sectioned.layouts[0], sections: [{ id: 'main', name: 'Rest' }] }] } })).status, 200);
+  const lone = await tool('set_section_view', { section: 'main', folded: true });
+  assert.deepEqual([lone.error, /no section of its own/.test(lone.detail), (await space()).board.layouts[0].sections], ['request-refused', true, [{ id: 'main', name: 'Rest' }]], 'a lone main is refused, by its real cause');
   const mission = await tool('describe_mission', {}), schema = mission.schema.properties.board;
   assert.match(JSON.stringify(mission), /set_section_view/, 'describe_mission names it');
   assert.match(JSON.stringify(mission), /fold, open or size/, 'and that it folds');
@@ -854,8 +861,10 @@ test('community_widget: installs main\'s copy into the board\'s pins, removes it
   await call(instance, '/file-protection', 'POST', { on: false });
   const own = await tool('community_widget', { slug: 'clock' });
   assert.deepEqual([own.isError, own.unchanged, asked, (await space()).board], [false, true, 0, undefined], 'a widget that comes with P9 keeps its own copy, as Add does');
+  assert.deepEqual([(await tool('set_section_view', { section: 'main', view: 'min' })).error, (await space()).board], ['request-refused', undefined], 'naming a layout makes no board');
   assert.equal((await tool('community_widget', { slug: 'clock', update: true })).action, 'installed', 'update takes main\'s copy');
   assert.equal((await space()).board.pins.clock.html, '<p>clock</p>');
+  assert.equal((await tool('community_widget', { slug: 'clock' })).action, 'installed', 'a bundled widget already pinned is refreshed, not answered as its own copy');
   assert.equal((await tool('community_widget', { slug: 'clock', remove: true })).action, 'removed');
   const got = await tool('community_widget', { slug: 'tide' });
   assert.deepEqual([got.isError, got.action, got.tile, got.commit], [false, 'installed', 'folder:ekiben:tide', commit]);
@@ -871,6 +880,8 @@ test('community_widget: installs main\'s copy into the board\'s pins, removes it
   assert.equal((await tool('community_widget', { slug: 'tide', remove: true })).error, 'not-installed');
   const described = await tool('describe_mission', {});
   assert.match(described.schema.properties.board.properties.pins.description, /community_widget/);
+  const pinsSchema = described.schema.properties.board.properties.pins;
+  assert.deepEqual([pinsSchema.propertyNames.pattern, pinsSchema.additionalProperties.additionalProperties, pinsSchema.additionalProperties.properties.html.maxLength], ['^[a-z0-9][a-z0-9-]{0,39}$', false, 200 * 1024], 'the schema says what pinsProblem checks');
   assert.match(JSON.stringify(described), /pins field/);
 });
 

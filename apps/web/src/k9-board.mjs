@@ -48,6 +48,8 @@ export function startBoard(outer, pane, opts = {}) {
   };
   // A card's p9open(path): P9's own file window for that card's folder (the card checks the click; the daemon checks the path).
   const openFile = (id, p) => outer.openModal({ kind: 'hubtext', title: String(p).split('/').pop(), req: { id, path: p }, call: 'folderFile' });
+  // An empty space's Set up this space: the focus that holds P9's own setup (templates or blank), where an empty space shows it.
+  const openSetup = () => document.getElementById('rMission')?.click();
   const mark = (v) => { if (testing()) pane.dataset.k9 = v; };
   // If K9 throws, Bento says so in place (Mission Control is P9's own and unaffected). If P9 only did not answer yet
   // (mountK9 returns null and shows its own Try again), K9 tries again on its own every 5 s for half a minute.
@@ -55,7 +57,7 @@ export function startBoard(outer, pane, opts = {}) {
   let retryT = 0; // a retry waiting to run, cleared when Bento is turned off
   const start = async (n = 0) => {
     try {
-      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets: community, openChat, startChat, openFolder, openFile,
+      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets: community, openChat, startChat, openFolder, openFile, openSetup,
         shown: () => !document.hidden && pane.classList.contains('on'), ...opts });
       if (!root.isConnected) return void root.dispatchEvent(new Event('k9:stop')); // Bento was turned off meanwhile
       if (!k9) {

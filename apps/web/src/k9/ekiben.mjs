@@ -53,7 +53,11 @@ export function pinSave(storage, w) {
 const NAMED = 'red|green|blue|black|white|gr[ae]y|silver|maroon|purple|fuchsia|lime|olive|yellow|navy|teal|aqua|orange|pink|gold|brown|tan|crimson|coral|salmon|tomato|violet|indigo|cyan|magenta|beige|ivory|khaki|lavender|plum|orchid|turquoise|chocolate|firebrick|hotpink|deeppink|skyblue|steelblue|royalblue|dodgerblue|seagreen|forestgreen|limegreen|rebeccapurple|whitesmoke|(?:dark|light)(?:red|blue|green|gr[ae]y)';
 const CSS_OWN = new RegExp(`:[^;{}]*#[0-9a-f]{3,8}\\b(?![^;{}]*\\{)|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(|(?:^|[;{\\s"'])(?:color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|fill|stroke|caret-color|accent-color|(?:box|text)-shadow)\\s*:[^;{}"]*\\b(?:${NAMED})\\b`, 'i');
 const JS_OWN = new RegExp(`(?:\\.style\\.\\w+\\s*=|\\b(?:fillStyle|strokeStyle|shadowColor)\\s*=|\\bsetProperty\\([^,)]*,)\\s*(['"\`])[^'"\`\\n]*?(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})(?![\\w-])|\\b(?:${NAMED})\\b)[^'"\`\\n]*\\1`, 'i');
-const ownColours = (html) => CSS_OWN.test(html) || [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].some(([, js]) => JS_OWN.test(js));
+// Only where a colour is set: style blocks, style="" attributes and scripts, with url() and var() taken out (a file or token name is no colour).
+const noRefs = (text) => text.replace(/\b(?:url|var)\([^()]*\)/gi, '');
+const ownColours = (html) => [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style[^>]*>/gi)].map(([, css]) => css)
+  .concat([...html.matchAll(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/gi)].map(([, , css]) => ';' + css)).some((css) => CSS_OWN.test(noRefs(css)))
+  || [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].some(([, js]) => JS_OWN.test(noRefs(js)));
 
 // Things in a card.html that P9's card frame blocks (no network, no storage, no parent page), as sentences for the
 // reviewer. Blocked anyway; the note only saves a reviewer from merging a widget that can never work.

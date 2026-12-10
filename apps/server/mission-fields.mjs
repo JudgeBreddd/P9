@@ -464,8 +464,10 @@ const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Opti
     pins: { type: 'object', maxProperties: COMMUNITY.widgets, description: 'Optional. The community widgets installed in this space, by folder name: each the copy read from P9\'s main at that commit, '
       + 'used until Update replaces it, so every machine draws the same one, offline too. A widget is on a layout once it has a place there (' + COMMUNITY.key + '<name>). At most ' + PINS_BYTES / 1024 / 1024 + ' MB together. '
       + 'Bento\'s Add panel (Add, Update, Remove), community_widget and the file all use this field. Left out, only the community widgets that come with P9 are there.',
-      additionalProperties: { type: 'object', required: ['commit', 'tree', 'json', 'html'], properties: { commit: { type: 'string', pattern: COMMUNITY.sha.source }, tree: { type: 'string', pattern: COMMUNITY.sha.source },
-        json: { type: 'string', description: 'widget.json as text.' }, html: { type: 'string', description: 'card.html as text.' } } } } },
+      propertyNames: { pattern: COMMUNITY.slug.source },
+      additionalProperties: { type: 'object', required: ['commit', 'tree', 'json', 'html'], additionalProperties: false, properties: { commit: { type: 'string', pattern: COMMUNITY.sha.source }, tree: { type: 'string', pattern: COMMUNITY.sha.source },
+        json: { type: 'string', maxLength: COMMUNITY.bytes['widget.json'], description: 'widget.json as text, ' + COMMUNITY.bytes['widget.json'] / 1024 + ' KB at most.' },
+        html: { type: 'string', maxLength: COMMUNITY.bytes['card.html'], description: 'card.html as text, ' + COMMUNITY.bytes['card.html'] / 1024 + ' KB at most.' } } } } },
   example: BOARD_EXAMPLE };
 // The space templates (M4, threat model row 72): files shipped with the app, sections with text and https links only.
 export const TEMPLATES = Object.entries({ icm, obsidian, homelab, blank }).map(([name, template]) => ({ name, ...template }));

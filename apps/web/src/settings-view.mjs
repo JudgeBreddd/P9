@@ -191,8 +191,9 @@ function settingsPages() {
   group('General', 'General', info('The docs, zoom, your name, and how P9 opens.', 'settings'), loose.filter(c => !chatRows.includes(c)));
   if (chatRows.length) group('Chat Focus', 'Chat windows', info('How a chat window opened from a card or the Notification Center behaves.', 'settings'), chatRows);
   for (const g of [...body.children]) {
-    // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip.
-    if (legend(g) === 'Focus modes') { for (const row of [...g.querySelectorAll('.set-row')]) { const one = g.cloneNode(false); one.append(g.querySelector('legend').cloneNode(true), row); (pages[outer.focusNames[row.querySelector('input').id.slice(5)]] ?? pages['Mission Control']).append(one); } continue; }
+    // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip. Modes that share a
+    // page (Bento lives on Mission Control's) share one box there, so the page never shows the heading twice.
+    if (legend(g) === 'Focus modes') { const boxes = new Map(); for (const row of [...g.querySelectorAll('.set-row')]) { const page = pages[outer.focusNames[row.querySelector('input').id.slice(5)]] ?? pages['Mission Control']; if (!boxes.has(page)) { const one = g.cloneNode(false); one.append(g.querySelector('legend').cloneNode(true)); page.append(one); boxes.set(page, one); } boxes.get(page).append(row); } continue; }
     pages[SET_PAGE_OF[legend(g)] ?? 'General'].append(g);
   }
   for (const p of Object.values(pages)) if (!p.children.length) p.innerHTML = '<p class="muted sm">Nothing to set here in this window.</p>';
