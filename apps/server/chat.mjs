@@ -1950,7 +1950,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   }
 
   // The agent's open asks answered cancelled (an approval's cancelled outcome, a question's cancel), so its wait on them
-  // ends. turn: only the asks that turn raised (O406, a failed prompt); without it, every one.
+  // ends. turn: only the asks that turn raised (a failed prompt); without it, every one.
   const cancelAsks = (session, turn) => { for (const p of session.pending.values()) if (turn === undefined || p.turn === turn) p.resolve(null); };
 
   // contracts.md rule 3, timed to finish inside 5 s: close the session, close stdin, then end the whole scope.
@@ -2844,7 +2844,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // A decline is a cancel the user chose, so it ends the same way; any other failure still shows its error.
           if (session.planDeclined === turn && /\[ede_diagnostic\][^]*stop_reason=tool_use/.test(String(error?.message))) return done({ stopReason: 'cancelled' });
           untake(id, turn); // O214: a failed turn is not a message that arrived
-          // O406: the error line ends this turn's asks on every screen, so the agent's wait on them ends too, as on a stop.
+          // The error line ends this turn's asks on every screen, so the agent's wait on them ends too, as on a stop.
           cancelAsks(session, turn);
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
