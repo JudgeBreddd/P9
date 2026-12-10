@@ -713,7 +713,7 @@ export async function mountK9(outer, opts = {}) {
         : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
         : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
       const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
-      const remove = i.pin ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
+      const remove = i.pin && Object.hasOwn(pins, i.pin.slug) && byKey.get(i.key) === i ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
       const gone = i.pin && cat?.items && !cat.items.some((x) => x.key === i.key) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
       const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
       const needs = [i.settings?.length ? 'Settings: ' + i.settings.map((x) => x.label).join(', ') : '', i.data ? `Needs the data tile or card "${i.data}" in your space` : ''].filter(Boolean).join(' · ');

@@ -25,10 +25,13 @@ test('B10: the bundled daemon is a few dozen files, starts, and its agents answe
   const notices = await bundleDaemon(root, out, `${process.platform}-${process.arch}`);
   const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
   // 0.1.3 shipped 26,028 files in daemon/node_modules; codex's binary package alone is about 46 of these.
-  assert.ok(files.length < 100, files.length + ' files in the bundled daemon');
+  assert.ok(files.length < 120, files.length + ' files in the bundled daemon'); // about 90, and the community widgets that come with P9
 
   const instance = await daemon(t, path.join(out, 'apps', 'server', 'main.mjs'));
   assert.ok(files.some((entry) => entry.name === 'mcp-relay.mjs'), 'the MCP relay is beside main.mjs');
+  // community_widget's check for a widget that comes with P9 resolves from main.mjs to the bundled widgets folder.
+  assert.match(await readFile(path.join(out, 'apps', 'server', 'main.mjs'), 'utf8'), /new URL\(["']\.\.\/\.\.\/community\/widgets\/["']/);
+  for (const slug of await readdir(path.join(root, 'community', 'widgets'))) if (!slug.includes('.')) assert.ok(files.some((e) => e.name === 'card.html' && e.parentPath.endsWith(path.join('community', 'widgets', slug))), slug + ' comes with the daemon');
   // The installed daemon folder also holds package.json, scripts/teh.mjs (package-windows.mjs, package-linux.mjs) and
   // packages/ (package.json extraResources); teh doctor run from there must load and reach the bundled daemon.
   await cp(path.join(root, 'package.json'), path.join(out, 'package.json'));

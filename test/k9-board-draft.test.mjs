@@ -523,6 +523,7 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   assert.equal(await item(page).locator('.k9-add-prev').count(), 1, 'its picture: a live preview in the card frame');
   assert.match(await page.locator('#k9-add-ekiben ~ .k9-note').innerText(), /^One community widget on GitHub did not load\. Try again$/);
   assert.equal(await onBoard(page), false, 'a catalog widget is not on the board until added');
+  assert.equal(await item(page).locator('[data-k9="unpin"]').count(), 0, 'and has no Remove until it is installed');
 
   await item(page).locator('[data-k9="get"]').click();
   await until(page, (key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY);
@@ -531,6 +532,7 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   await until(page, () => window.board?.pins?.tide);
   assert.equal((await pinned()).commit, one, 'pinned to the commit sha, never the branch, in the space file\'s board');
   assert.equal(await item(page).locator('[aria-label^="Update"]').count(), 0, 'no Update while main has the same copy');
+  assert.equal(await item(page).locator('[aria-label="Remove Tide"]').count(), 1, 'installed: Remove');
   await reopen(page);
   await until(page, () => window.asked.filter((a) => a === 'community').length === 2 && !/Looking on GitHub/.test(document.querySelector('.k9-add').innerText));
   assert.equal(await asked(page), 2, 'each opening of the panel reads the list again');
