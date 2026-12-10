@@ -193,8 +193,9 @@ function settingsPages() {
   group('General', 'General', info('The docs, zoom, your name, and how P9 opens.', 'settings'), loose.filter(c => !chatRows.includes(c)));
   if (chatRows.length) group('Chat Focus', 'Chat windows', info('How a chat window opened from a card or the Notification Center behaves.', 'settings'), chatRows);
   for (const g of [...body.children]) {
-    // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip.
-    if (legend(g) === 'Focus modes') { for (const row of [...g.querySelectorAll('.set-row')]) { const one = g.cloneNode(false); one.append(g.querySelector('legend').cloneNode(true), row); (pages[outer.focusNames[row.querySelector('input').id.slice(5)]] ?? pages['Mission Control']).append(one); } continue; }
+    // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip. Modes on one page share
+    // one box: its rows (every child after the legend) come in focusNames order, so a new box starts only when the page changes.
+    if (legend(g) === 'Focus modes') { let last, one; for (const row of [...g.children].slice(1)) { const page = pages[outer.focusNames[row.control.id.slice(5)]] ?? pages['Mission Control']; if (page !== last) (last = page).append(one = g.cloneNode()), one.append(g.firstChild.cloneNode(true)); one.append(row); } continue; }
     pages[SET_PAGE_OF[legend(g)] ?? 'General'].append(g);
   }
   for (const p of Object.values(pages)) if (!p.children.length) p.innerHTML = '<p class="muted sm">Nothing to set here in this window.</p>';
@@ -305,7 +306,7 @@ function bindArchive(ask = true) {
   };
   el.querySelector('#setAsks').onchange = async e => {
     const r = await window.p9.chat('asksSetting', { on: e.target.checked }).catch(none);
-    if (r?.status === 200) { asksOn = r.body.on; asksNote = ''; } else asksNote = CHATS.notSaved;
+    if (r?.status === 200) { asksOn = r.body.on; asksNote = ''; dispatchEvent(new Event('p9:asks')); } else asksNote = CHATS.notSaved; // Bento's Asks widgets read again (k9/widgets/card.mjs)
     drawArchive();
   };
   el.querySelector('[data-stop-after]').onchange = async e => {

@@ -7,7 +7,7 @@ export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]
 // The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
 // macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
 // New chat's saved defaults are read with no fields and saved one field at a time with set; onlyEmpty stays the old screen's.
-export const NEXT_ACTIONS = ['list', 'asks', 'answerAsk', 'withdrawAsk', 'asksSetting', 'events', 'notes', 'projects', 'project', 'updateProject', 'deleteProject', 'addProjectFile', 'removeProjectFile', 'prompt', 'cancel', 'unhold', 'answer', 'image', 'shot', 'agents', 'setup', 'installAgents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro', 'gitPr', 'lock', 'setLock', 'delegation', 'notices', 'autoArchive', 'idleStop', 'gitWriter', 'profileSave', 'profileRemove', 'devices', 'deviceApprove', 'deviceRefuse', 'deviceRemove', 'chatPaths', 'schedules', 'saveSchedule', 'removeSchedule'];
+export const NEXT_ACTIONS = ['list', 'asks', 'answerAsk', 'withdrawAsk', 'asksSetting', 'events', 'notes', 'projects', 'project', 'updateProject', 'deleteProject', 'addProjectFile', 'removeProjectFile', 'prompt', 'upload', 'cancel', 'unhold', 'answer', 'image', 'shot', 'agents', 'setup', 'installAgents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro', 'gitPr', 'lock', 'setLock', 'delegation', 'notices', 'autoArchive', 'idleStop', 'gitWriter', 'profileSave', 'profileRemove', 'devices', 'deviceApprove', 'deviceRefuse', 'deviceRemove', 'chatPaths', 'schedules', 'saveSchedule', 'removeSchedule', 'createProject', 'startedIn'];
 
 export const chatRoutes = (AGENT_IDS) => {
   const wizardPaths = body => Object.entries(body).every(([key, value]) => ['primary', 'registry', 'waiting', 'scripts_root'].includes(key) && typeof value === 'string' && value.length <= 400);
@@ -31,6 +31,7 @@ export const chatRoutes = (AGENT_IDS) => {
     // F10 b: which written paths this chat could read (the daemon checks each again; at most 100, as it allows).
     chatPaths: ({ id: item, paths }) => uuid(item) && Array.isArray(paths) && paths.length >= 1 && paths.length <= 100 && paths.every(p => typeof p === 'string' && p.length <= 1024) && ['POST', `/chat/${item}/paths`, { paths }],
     prompt: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/prompt`, body],
+    upload: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/upload`, body], // a big file's pieces, before its prompt (attach.mjs)
     answer: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/answer`, body],
     cancel: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/cancel`],
     note: ({ id: chat, text, ...rest }) => uuid(chat) && typeof text === 'string' && text.length <= 20000 && !Object.keys(rest).length && ['POST', `/chat/${chat}/note`, { text }], // I3: the Sprint View's Note

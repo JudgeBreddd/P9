@@ -38,6 +38,7 @@ community/widgets/<slug>/
 | `size` | no | `{ "w": 1 to 12, "h": 1 to 12 }`: its starting size on a 12-column board; people resize it after |
 | `data` | no | the id of a data tile or card in the user's space; the widget gets its answers |
 | `settings` | no | up to 8 things the user can set from the tile menu's **Settings…** (see below) |
+| `uses` | no | more of P9 the widget may reach; today only `["asks"]` (see **Asks** below) |
 
 Any other field is refused, and the board says which one.
 
@@ -47,7 +48,8 @@ A small page with inline CSS and JS only. It runs in P9's card frame (`sandbox="
 `default-src 'none'`), the same frame Mission cards use:
 
 - no network: `fetch`, XHR, WebSocket and files from other sites are blocked
-- no storage or cookies, and no access to the page around it (`parent`, `window.p9`)
+- no storage or cookies, and no access to the page around it (`parent`, `window.p9`); P9 hands it `p9settings`,
+  `p9kept`, `p9keep` and `p9answer` instead
 - with `data`, it gets each answer as a `p9data` event (`event.detail`), every 30 seconds
 - it follows P9's light or dark theme: the frame sets `color-scheme` for it, so `light-dark()` and system colours match the page.
   A `color-scheme` of its own is overridden, so don't pin one (`dark`, `only light`) with fixed text colours
@@ -106,6 +108,21 @@ Before the card's own scripts run, it gets:
 Both are kept in this browser only, per space. A card should still work when they are missing, as it does in a
 preview.
 
+## Asks
+
+An Ask is a question an agent put to the user without stopping its work. A widget whose widget.json has
+`"uses": ["asks"]` can show the open ones and answer them. The **Add widget** panel says "Can read and answer your Asks"
+for it before it is added. Such a widget cannot also name `data`.
+
+- It gets the open Asks, oldest first, as its `p9data` event: `event.detail` is `{ "asks": [...] }`, read again as soon
+  as an Ask is opened, answered or withdrawn, and every 30 seconds. Each Ask is
+  `{ id, question, recommended?, options?, why?, title, folder, at, age }`: `title` and `folder` are the asking
+  chat's, `at` is when it asked (ISO time) and `age` how long ago in milliseconds. Nothing else of the chat is sent.
+  With Asks off in Settings, the list is empty and the tile says Asks are off.
+- `p9answer(askId, text)` answers one. The answer goes to the chat that asked, marked as coming from this widget.
+  Bento sends it only right after a click or a key in the widget, so call it from a button's click or Enter in a text
+  box, never on a timer or when the card loads. From a widget without `"uses": ["asks"]`, Bento ignores it.
+
 ## Adding one
 
 1. Make the folder and its two files (Bento's **Share to Community** on a widget you made writes them for you,
@@ -114,7 +131,8 @@ preview.
 
 ## Review checklist
 
-- [ ] widget.json has only name, about, author, size, data and settings, and the board loads it (no "not loaded" note)
+- [ ] widget.json has only name, about, author, size, data, settings and uses, and the board loads it (no "not loaded" note)
+- [ ] a widget with uses: asks answers only on a click (or Enter in its text box), never on its own
 - [ ] any memory it keeps with p9keep is small (under 4 KB) and works when p9settings and p9kept are missing
 - [ ] card.html is inline CSS and JS only: no network, no storage, no files from other sites
 - [ ] it follows the light and dark color scheme

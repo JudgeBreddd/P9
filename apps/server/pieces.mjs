@@ -1,7 +1,7 @@
 // Pieces over the tunnel: one file carried in base64 pieces, appended only at its exact size so a lost answer resumes
 // from the 409's size. The tunnel send (xfer.mjs) uses them; the daemon update (/update/*) is meant to reuse them.
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { closeSync, constants, copyFileSync, createReadStream, linkSync, openSync, renameSync, unlinkSync } from 'node:fs';
 import { appendFile, stat } from 'node:fs/promises';
 
 // Raw bytes a piece: as base64 in JSON it stays well under the daemon's 12 MiB body limit (move.mjs PIECE, same value).
@@ -38,3 +38,17 @@ export async function appendPiece(file, offset, data, max, busy, tooLarge = 'too
 // The staged file is whole: its size and sha256 are the ones the sender named.
 export const checkStaged = async (file, bytes, sha256) => ((await stat(file).catch(() => null))?.size ?? 0) === bytes
   && await sha256File(file).catch(() => null) === sha256;
+// A finished stage into its folder without a second copy: a hard link. Where links do not work (a share or file system
+// without them) the name is taken first (O_EXCL, so never over a file there or through a link) and the stage renamed onto
+// it; across file systems, where a rename fails too, it is copied (once more O_EXCL). Either way a name already there
+// throws EEXIST, and the file keeps the stage's mode. link and move are parameters so a test can make them fail.
+const NO_LINK = new Set(['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+export const linkOrCopy = (from, to, link = linkSync, move = renameSync) => {
+  try { link(from, to); return; } catch (error) { if (!NO_LINK.has(error.code)) throw error; }
+  closeSync(openSync(to, 'wx', 0o600));
+  try { move(from, to); } catch (error) {
+    unlinkSync(to);
+    if (error.code !== 'EXDEV') throw error;
+    copyFileSync(from, to, constants.COPYFILE_EXCL); // ponytail: synchronous, so a cross-device copy of 512 MiB holds the daemon a second or two
+  }
+};

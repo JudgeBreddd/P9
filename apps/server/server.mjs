@@ -705,6 +705,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // macro (U11): a prompt macro's send carries its macro's id and rev, and goes only as that entry is now (macros.promptCheck).
   api.post('/chat/:id/prompt', async (c) => { const id = c.req.param('id'), body = await json(c), bad = await macros.promptCheck(id, body);
     return reply(c, bad ?? taken(id, await chat.prompt(id, body))); });
+  api.post('/chat/:id/upload', async (c) => reply(c, await chat.upload(c.req.param('id'), await json(c))));
   api.post('/chat/:id/answer', async (c) => reply(c, chat.answer(c.req.param('id'), await json(c))));
   // I3 worker window (the Sprint View's Note): the owner's note to a chat, as send_chat's note: it starts no turn, a
   // running turn takes it when it can, else it waits for the next message. Text only, at most 20000 characters.
@@ -859,6 +860,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.get('/profiles', (c) => reply(c, chat.profiles.list()));
   app.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
   app.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
+  // A linked pdf or document in pieces, for desktop main to open on its own machine (desktop only, never the phone).
+  app.post('/chat/:id/found-piece', async (c) => reply(c, await chat.foundPiece(c.req.param('id'), await json(c))));
   app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
   app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
   app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));

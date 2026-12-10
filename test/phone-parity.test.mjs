@@ -474,7 +474,7 @@ test('P8: images attach on the phone from the + sheet or a paste, show as chips 
   await shot(page, 'phone-a2-file-sent');
   assert.equal(await page.isHidden('#attached'), true);
   await choose([{ name: 'big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(6 * 1024 * 1024 + 1) }]);
-  await noted('Not attached: big.bin: over 6 MiB, the most a file can be.');
+  await noted('Not attached: big.bin: over 6 MiB, the most this page can send; the P9 desktop app sends files up to 512 MiB.');
   assert.equal(await page.isHidden('#attached'), true);
 });
 // CI job 135799199043: after the reload P8 saw fewer than its 5 sent photos for 15 s. The chat's folder answer redraws the
