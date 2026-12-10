@@ -103,7 +103,7 @@ export const DELEGATE_TOOLS = (input) => {
     input({ chat, after: { type: 'integer', minimum: 0 }, view: { type: 'string', enum: ['messages', 'activity'] } }, ['chat'])],
     ['stop_chat', 'Interrupt the running turn of a chat you started, and of the chats it started. With close: true they are stopped altogether, which frees their places, and archived (archive_chat with archived: false brings one back). A chat the user stops takes the chats it started with it.',
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
-    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted: the user can open or unarchive it. A chat that is working or waiting on an answer is refused: stop it first.',
+    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted: the user can open or unarchive it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
     ['compact_chat', 'Compact a chat you started once its work is finished, so restarting it later is cheap when its cache has gone cold. P9 sends that agent its own /compact as the whole message, with nothing in front. Only while it is idle: a chat in a turn or waiting on an answer is refused (turn-running).',
       input({ chat }, ['chat'])],
@@ -258,7 +258,9 @@ export function createDelegate({ chat, allowed, usage }) {
   // daemon-7: a stopped worker started again (send_chat, ask_chat) takes a place under Workers per chat from the check
   // until its start is through, held like open_chat's, so two starts at once never pass the limit together. Its own row
   // is the one held. Returns tooMany, or the place with its release.
-  // The cap check every new place passes: a start, a stopped worker started again, an archived worker brought back.
+  // The cap check an agent's new place passes: a start, a stopped worker started again, an archived worker brought back.
+  // The user's own Unarchive (the sidebar, or a message to a chat the unused-chats check archived) takes no Workers place,
+  // as when they press Send.
   const full = (parent) => {
     const set = chat.delegation(), lead = sprintLead(parent);
     if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= (lead ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return lead ? tooManySprint(parent) : tooMany(set, parent);
@@ -1266,14 +1268,19 @@ export function createDelegate({ chat, allowed, usage }) {
   }
 
   // F2 (SECURITY.md § Delegate, "Archiving"): the sidebar's Archive for a chat the caller started. Never a delete.
-  function archiveChat(caller, args) {
+  async function archiveChat(caller, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (!reach(caller, args.chat, true)) return { error: reach(caller, args.chat) ? 'not-a-descendant' : 'chat-not-found' };
     if (args.archived !== undefined && typeof args.archived !== 'boolean') return { error: 'request-refused' };
     const archived = args.archived ?? true, no = archived && unsettled(chat.info(args.chat));
     if (no) return no;
+    // An archived worker holds no place, so it must not run on: one still running is stopped first, as stop_chat close does.
+    if (archived && !['stopped', 'moved'].includes(chat.info(args.chat)?.state)) {
+      const done = await stopChat(caller, { chat: args.chat, close: true });
+      return done.archived?.includes(args.chat) ? { chat: args.chat, action: 'archived', stopped: done.chats } : { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? done.error ?? 'archive-failed' };
+    }
     // An archived worker that is not stopped takes its place back, so it passes the cap check a new worker does.
-    const back = archived ? null : chat.family().find((c) => c.id === args.chat);
+    const back = !archived && shelved(args.chat) ? chat.family().find((c) => c.id === args.chat) : null;
     const over = back?.parent && !['stopped', 'moved'].includes(back.state) && full(back.parent);
     if (over) return over;
     const result = chat.projects.chats.archive(args.chat, { archived });

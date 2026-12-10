@@ -1121,13 +1121,13 @@ test('Delegate: an archived worker holds no place under Workers per chat, whatev
   const a = await agent(t, instance, { project }), kids = [];
   // Row 1 runs on the parent's settings, row 2 starts opus on high: the archived worker's row must be free again too.
   await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: five(ROW, opus) });
-  // Two leaves a background command running, so the idle stop never takes it once archived: it stays running.
+  // Two leaves a background command running, so the idle stop never takes it once the user archives it: it stays running.
   for (const [title, text] of [['One', 'hello'], ['Two', 'bg-hold']]) { const k = await a.tool('open_chat', { text, title }); assert.equal((await a.done(k.chat)).state, 'idle'); kids.push(k.chat); }
   const over = await a.tool('open_chat', { text: 'hello', title: 'Over' });
   assert.equal(over.error, 'too-many-chats', JSON.stringify(over));
   for (const [i, id] of kids.entries()) assert.match(over.detail, new RegExp(id + ' \\(' + ['One', 'Two'][i] + ', '), 'the refusal did not name ' + id);
-  // An idle worker keeps its process (its state is not stopped) when archived; it still gives up its place.
-  assert.equal((await a.tool('archive_chat', { chat: kids[1] })).action, 'archived');
+  // The user's own Archive (the sidebar) leaves it running; it still gives up its place.
+  assert.equal((await call(instance, '/chat/' + kids[1] + '/archive', 'POST', { archived: true })).status, 200);
   await pause(500);
   assert.ok(!['stopped', 'stopping'].includes((await rows(instance)).find((c) => c.id === kids[1]).state), 'the archived worker was stopped, so this does not test O350');
   const room = await a.tool('open_chat', { text: 'hello', title: 'Room', model: opus.model, effort: opus.effort });
@@ -1137,9 +1137,26 @@ test('Delegate: an archived worker holds no place under Workers per chat, whatev
   const back = await a.tool('archive_chat', { chat: kids[1], archived: false });
   assert.equal(back.error, 'too-many-chats', JSON.stringify(back));
   assert.equal((await a.tool('send_chat', { chat: kids[1], text: 'still away?' })).error, 'chat-archived');
+  // A chat that is not archived takes no new place: unarchiving it at the cap changes nothing and is not refused.
+  assert.equal((await a.tool('archive_chat', { chat: kids[0], archived: false })).action, 'unarchived');
   assert.equal((await a.tool('stop_chat', { chat: room.chat, close: true })).action, 'stopped');
   assert.equal((await a.tool('archive_chat', { chat: kids[1], archived: false })).action, 'unarchived');
   console.log('PASS O350: at Workers per chat 2 the refusal named both workers; archiving one freed its place and its Settings row; bringing it back at the cap was refused, and allowed once a place was free');
+});
+
+test('Delegate: an agent\'s archive_chat stops a worker its background command keeps running, so no archived worker runs past the cap', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
+  const a = await agent(t, instance, { project });
+  const kid = (await a.tool('open_chat', { text: 'bg-hold', title: 'Held' })).chat;
+  assert.equal((await a.done(kid)).state, 'idle');
+  const done = await a.tool('archive_chat', { chat: kid });
+  assert.equal(done.action, 'archived', JSON.stringify(done));
+  let state; for (let i = 0; i < 50 && (state = (await rows(instance)).find((c) => c.id === kid).state) === 'stopping'; i += 1) await pause(100);
+  assert.equal(state, 'stopped', 'the archived worker still runs');
+  assert.equal((await a.tool('send_chat', { chat: kid, text: 'still away?' })).error, 'chat-archived');
+  console.log('PASS O350 r1: archive_chat stopped the worker its background command held, and archived it');
 });
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.
