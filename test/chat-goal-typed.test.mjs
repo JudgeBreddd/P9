@@ -3,7 +3,8 @@
 // goes as the next prompt, the ordinary way, so the project's instructions still go in with it. "/goal status" asks about the goal: it goes as a bare /goal, not as a new goal named "status". The agent's own check
 // of its goal (how many times it found it not met, and why) is kept with it. The stand-in agent reads /goal from the
 // prompt's first text block only, as claude-agent-acp does. A /goal queued behind another message goes in a prompt of its own.
-// One line only: a pasted /goal line with more after it is an ordinary message. A file sent with it does not change that.
+// What P9 would put in front of it (project instructions, a parked note, a move note) goes first, as a turn of its own,
+// so the /goal still opens its prompt. A multi-line paste starting with /goal is a goal too, the whole paste its text.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -60,6 +61,7 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   assert.ok((await say('/goal status')).status < 300);
   await userOf('/goal', from);
   await ended(from);
+  await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'goal: ship E', from); // the agent's answer to the question
   assert.deepEqual(await goalOf(), { objective: 'ship E', status: 'active' }, '/goal status replaced the goal');
   assert.ok(!(await events(instance, chat)).some((e) => e.data?._meta?.jetbrains?.air?.goal?.objective === 'status'), 'a goal named "status" was reported');
   // With a file it still asks: the agent would take "status" as the new goal.
@@ -73,31 +75,36 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   assert.ok((await say('goal {"objective":"ship E","status":"active","iterations":3,"lastReason":"two tests still fail"}')).status < 300);
   await ended(from);
   assert.deepEqual(await goalOf(), { objective: 'ship E', status: 'active', iterations: 3, lastReason: 'two tests still fail' });
-  // r2 #3: a pasted /goal line with more after it is an ordinary message, not a command (the agent would take the whole
-  // paste as the goal): in a project chat the project's instructions go in first, read from what the agent was sent.
+  // In a project chat with the instructions due, they go first in a P9 turn of their own, and the /goal follows alone,
+  // first in its prompt, so the agent's goal and the line agree. A multi-line paste is a goal (r2 #3 made it a message).
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', instructions: 'Use tabs.', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const pchat = (await agent(t, instance, { project })).conversation;
   // The fake agent logs in its own working folder: the workspace or the project's folder, whichever the chat runs in.
   const logDirs = [instance.workspace, path.join(instance.workspace, 'fresh')];
   for (const dir of logDirs) if (fs.existsSync(dir)) fs.writeFileSync(path.join(dir, 'log-prompts'), '');
-  // agent() sent 'mcp' first, which carried the note: new instructions make one due again for the paste.
+  const logged = (name) => logDirs.filter((dir) => fs.existsSync(path.join(dir, name))).flatMap((dir) => fs.readFileSync(path.join(dir, name), 'utf8').split('\n')).filter(Boolean).map((line) => JSON.parse(line));
+  const pGoal = async () => (await rows(instance)).find((c) => c.id === pchat).goal;
+  const goalSent = async (text, more, note) => {
+    const from = await now();
+    assert.ok((await call(instance, `/chat/${pchat}/prompt`, 'POST', { text, ...more })).status < 300);
+    const user = (await until(instance, (e) => e.conversation === pchat && e.type === 'user' && e.data?.text === text, from)).hit;
+    await until(instance, (e) => e.conversation === pchat && e.type === 'turn-end', user.cursor);
+    const sent = logged('prompts.log'), at = sent.findIndex((blocks) => blocks[0]?.startsWith(text.split('\n')[0]));
+    assert.ok(at > 0, 'the /goal did not open its prompt: ' + JSON.stringify(sent));
+    assert.ok(sent.slice(0, at).some((blocks) => blocks.some((b) => b.includes(note)) && blocks.some((b) => b.includes('context for the user'))), 'the instructions did not go first in a turn of their own: ' + JSON.stringify(sent));
+    assert.ok(!sent[at].some((b) => b.includes(note)), 'the instructions went in again with the /goal');
+    for (let i = 0; i < 100 && (await pGoal())?.objective !== text.slice(6).trim(); i += 1) await pause(100);
+    assert.equal((await pGoal())?.objective, text.slice(6).trim(), 'the agent\'s goal and the line differ');
+    return logged('prompt-kinds.log')[at];
+  };
+  // agent() sent 'mcp' first, which carried the note: new instructions make one due again.
   assert.equal((await call(instance, `/projects/${project}`, 'POST', { name: 'Fresh', instructions: 'Use spaces.' })).status, 200);
-  from = await now();
-  const paste = '/goal ship F\n\nand a second paragraph pasted with it';
-  assert.ok((await call(instance, `/chat/${pchat}/prompt`, 'POST', { text: paste })).status < 300);
-  const pUser = (await until(instance, (e) => e.conversation === pchat && e.type === 'user' && e.data?.text === paste, from)).hit;
-  assert.ok(!pUser.data?.command, 'the multiline /goal paste went as a command');
-  await until(instance, (e) => e.conversation === pchat && e.type === 'turn-end', pUser.cursor);
-  const sentP = logDirs.filter((dir) => fs.existsSync(path.join(dir, 'prompts.log'))).flatMap((dir) => fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').split('\n')).filter(Boolean).map((line) => JSON.parse(line)).find((blocks) => blocks.some((b) => b.includes('ship F')));
-  assert.ok(sentP && sentP[0].includes('Use spaces.') && !sentP[0].startsWith('/goal'), 'the project note did not go in front of the paste: ' + JSON.stringify(sentP));
-  // #627 r2: a one-line /goal with a file, sent while the project's instructions are due, still carries them in front.
+  await goalSent('/goal ship F\n\nand a second paragraph pasted with it', {}, 'Use spaces.');
+  // A /goal with a file: the file goes with the /goal, the instructions still go first.
   assert.equal((await call(instance, `/projects/${project}`, 'POST', { name: 'Fresh', instructions: 'Use tabs again.' })).status, 200);
-  from = await now();
-  assert.ok((await call(instance, `/chat/${pchat}/prompt`, 'POST', { text: '/goal review this', images: [{ mimeType: 'image/png', data: Buffer.from('a file').toString('base64') }] })).status < 300);
-  const gUser = (await until(instance, (e) => e.conversation === pchat && e.type === 'user' && e.data?.text === '/goal review this', from)).hit;
-  await until(instance, (e) => e.conversation === pchat && e.type === 'turn-end', gUser.cursor);
-  const sentG = logDirs.filter((dir) => fs.existsSync(path.join(dir, 'prompts.log'))).flatMap((dir) => fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').split('\n')).filter(Boolean).map((line) => JSON.parse(line)).find((blocks) => blocks.some((b) => b.includes('review this')));
-  assert.ok(sentG && sentG[0].includes('Use tabs again.'), 'the goal with a file skipped the project\'s instructions: ' + JSON.stringify(sentG));
+  const kinds = await goalSent('/goal review this', { images: [{ mimeType: 'image/png', data: Buffer.from('a file').toString('base64') }] }, 'Use tabs again.');
+  assert.equal(kinds[0], 'text');
+  assert.ok(['image', 'resource_link'].includes(kinds[1]), 'the file did not go with the /goal: ' + JSON.stringify(kinds));
 });
 
 test('a held steer edited into a /goal line waits for the turn\'s end and goes as a prompt; edited into /goal status it asks', { timeout: 180000 }, async (t) => {
@@ -134,4 +141,70 @@ test('a held steer edited into a /goal line waits for the turn\'s end and goes a
   await userOf('/goal', from);
   assert.deepEqual(await goalOf(), { objective: 'ship F', status: 'active' }, '/goal status replaced the goal');
   console.log('PASS O308 held goal: an edited held steer went as /goal ship F after the turn; /goal status went as a bare /goal');
+});
+
+test('O310: a typed /goal with a parked note waiting: the note goes first in a turn of its own, the /goal alone after it', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
+  const a = await agent(t, instance);
+  const made = await a.tool('open_chat', { text: 'hello', title: 'Target' });
+  const now = async () => (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', 0);
+  assert.match((await a.tool('send_chat', { chat: made.chat, text: 'a parked note', when: 'note' })).sent, /with its next message/);
+  const from = await now();
+  assert.ok((await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: '/goal ship N' })).status < 300);
+  const user = (await until(instance, (e) => e.conversation === made.chat && e.type === 'user' && e.data?.text === '/goal ship N', from)).hit;
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', user.cursor);
+  const sent = fs.readFileSync(path.join(instance.workspace, 'prompts.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const at = sent.findIndex((blocks) => blocks[0] === '/goal ship N');
+  assert.ok(at > 0, 'the /goal did not open its prompt: ' + JSON.stringify(sent));
+  assert.ok(sent.slice(0, at).some((blocks) => blocks.some((b) => b.includes('a parked note')) && blocks.some((b) => b.includes('context for the user'))), 'the note did not go first: ' + JSON.stringify(sent));
+  assert.ok(!sent.slice(at).some((blocks) => blocks.some((b) => b.includes('a parked note'))), 'the note went twice');
+  const goal = async () => (await rows(instance)).find((c) => c.id === made.chat).goal;
+  for (let i = 0; i < 100 && (await goal())?.objective !== 'ship N'; i += 1) await pause(100);
+  assert.equal((await goal())?.objective, 'ship N', 'the agent\'s goal and the line differ');
+});
+
+// What P9 cut is told first too: another chat's stop_chat leaves a cut line due, and it goes in the context turn.
+test('O310: a typed /goal after another chat cut the turn: the cut line goes first, the /goal alone; Stop in that turn hands the /goal back', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
+  const a = await agent(t, instance);
+  const made = await a.tool('open_chat', { text: 'slow', title: 'Worker' });
+  const dir = path.resolve(instance.workspace, made.folder ?? '.');
+  fs.writeFileSync(path.join(dir, 'log-prompts'), '');
+  const now = async () => (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  const sent = () => fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const goal = async () => (await rows(instance)).find((c) => c.id === made.chat).goal;
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'user', 0);
+  assert.equal((await a.tool('stop_chat', { chat: made.chat })).action, 'interrupted');
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', 0);
+  let from = await now();
+  assert.ok((await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: '/goal ship K' })).status < 300);
+  const user = (await until(instance, (e) => e.conversation === made.chat && e.type === 'user' && e.data?.text === '/goal ship K', from)).hit;
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', user.cursor);
+  const at = sent().findIndex((blocks) => blocks[0] === '/goal ship K');
+  assert.ok(at > 0, 'the /goal did not open its prompt: ' + JSON.stringify(sent()));
+  assert.ok(sent().slice(0, at).some((blocks) => blocks.some((b) => b.includes('cut short by stop_chat')) && blocks.some((b) => b.includes('context for the user'))), 'the cut line did not go first: ' + JSON.stringify(sent()));
+  assert.ok(!sent()[at].some((b) => b.includes('cut short')), 'the cut line went in again with the /goal');
+  for (let i = 0; i < 100 && (await goal())?.objective !== 'ship K'; i += 1) await pause(100);
+  assert.equal((await goal())?.objective, 'ship K', 'the agent\'s goal and the line differ');
+  // The user's Stop during the context turn: the /goal waiting behind it is handed back, never sent.
+  // Another cut first, so a context turn is due again.
+  from = await now();
+  assert.equal((await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'slow' })).status, 202);
+  await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text === 'working', from);
+  assert.equal((await a.tool('stop_chat', { chat: made.chat })).action, 'interrupted');
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', from);
+  fs.writeFileSync(path.join(dir, 'slow-context'), '');
+  from = await now();
+  assert.ok((await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: '/goal ship S' })).status < 300);
+  await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text === 'context held', from);
+  assert.equal((await call(instance, `/chat/${made.chat}/cancel`, 'POST', {})).status, 200);
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'unheld' && e.data?.text === '/goal ship S' && e.data?.why === 'cancelled', from);
+  await pause(1000);
+  assert.ok(!sent().some((blocks) => blocks[0] === '/goal ship S'), 'the /goal went after the Stop');
+  assert.equal((await goal())?.objective, 'ship K', 'the goal changed after the Stop');
 });
