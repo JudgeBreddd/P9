@@ -310,8 +310,8 @@ export async function mountK9(outer, opts = {}) {
       drawNote(null, null, true); fromLegacy = true; edited = true; st = loadLayouts(storage, space, sq());
       // This browser's widgets those layouts place come with them (the file's board may not have had them), if the file has room.
       const more = { ...Object.fromEntries(Object.entries(pinLoad(storage)).filter(([slug]) => holds(st.layouts, slug))), ...pins };
-      if (!pinsTooBig(more)) pins = more;
-      remount('Bento now shows this browser’s earlier layouts.'); return;
+      const fits = !pinsTooBig(more); if (fits) pins = more;
+      remount('Bento now shows this browser’s earlier layouts.' + (fits ? '' : ' Its community widgets would be too big for the space file together, so they stay out of it.')); return;
     }
     if (act === 'over') boardSeen = boardText(theirs); // the user's own yes over the file's board, now seen
     void sendBoard(act === 'confirm'); // confirm: the user's own yes past File protection, as the edit form sends it
@@ -1305,18 +1305,18 @@ export async function mountK9(outer, opts = {}) {
       case 'cat-again': loadCat(); return drawAdd();
       // openSetup answers true once the setup is open, or what to tell the user when it cannot be opened: that takes the
       // button's place in the note, so it is seen as well as read out.
-      case 'setup': { const why = (r) => { const text = typeof r === 'string' ? r : NO_SETUP; say(text); b.replaceWith(text); };
+      case 'setup': { const why = (r) => { const text = typeof r === 'string' ? r : NO_SETUP; say(text); const note = Object.assign(document.createElement('span'), { textContent: text, tabIndex: -1 }); b.replaceWith(note); note.focus(); };
         return void Promise.resolve().then(() => openSetup?.()).then((r) => r === true || why(r), why); }
       // Removes an installed community widget: its kept copy and its spot on every layout. One that comes with P9 keeps its
-      // spot and goes back to P9's own copy. A copy that does not load has no tile: only its kept copy goes.
+      // spot and goes back to P9's own copy, loaded or not. Any other copy that does not load has no tile: only its kept copy goes.
       case 'unpin': {
         const name = b.dataset.slug, gone = b.dataset.key ? byKey.get(b.dataset.key) : null;
         if (!Object.hasOwn(pins, name) || (gone && gone.pin?.slug !== name)) return;
         pins = { ...pins }; delete pins[name];
         if (!fileBoard) pinSave(storage, name); // a file's pins are its own; this browser's copy stays for the spaces still reading it
-        if (gone && (Array.isArray(widgets) ? widgets : []).some((w) => w?.group === 'ekiben' && w.from === name)) {
+        if ((Array.isArray(widgets) ? widgets : []).some((w) => w?.group === 'ekiben' && w.from === name)) {
           if (fileBoard) persist();
-          return remount(`${gone.title ?? name} uses the copy that comes with P9 again.`);
+          return remount(`${gone?.title ?? name} uses the copy that comes with P9 again.`);
         }
         if (gone) {
           st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; delete items[gone.key]; return { ...l, items, hidden: l.hidden.filter((k) => k !== gone.key) }; }) };

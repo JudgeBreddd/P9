@@ -799,6 +799,7 @@ test('Bento empty space in P9: Set up this space opens Mission Control\'s setup,
   const said = 'The setup is in Mission Control, which is turned off. Turn it on in Settings, Focus modes, to set up this space.';
   await win.locator('.k9-empty-note').filter({ hasText: said }).waitFor({ timeout: 5000 });
   assert.equal(await setUp.count(), 0, 'the words take the button\'s place');
+  assert.equal(await win.evaluate(() => document.activeElement?.textContent), said, 'keyboard focus moves to the words, not the page');
   assert.equal(await win.locator('#fMission').isVisible(), false, 'still in Bento');
 });
 
@@ -857,6 +858,21 @@ test('Bento legacy import: this browser\'s layouts bring this browser\'s widgets
   assert.equal(await until(page, () => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === 'folder:ekiben:tide')), true, 'and is drawn');
 });
 
+// The same import when this browser's widgets would be too big for the space file: they stay out, and it is said.
+test('Bento legacy import: this browser\'s widgets too big for the space file stay out, and it is said', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const json = JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } });
+  const mine = { tide: { commit: 'a'.repeat(40), tree: 'b'.repeat(40), json, html: '<p>' + 'x'.repeat(1100000) + '</p>' } };
+  const old = layout(18); old.layouts[0].items['folder:ekiben:tide'] = { x: 0, y: 6, w: 3, h: 2 };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(old), 'k9.community.v1': JSON.stringify(mine) }, answers: [{ status: 200, body: { action: 'board' } }] });
+  await note(page).getByRole('button', { name: 'Replace the file’s layouts' }).click({ timeout: 5000 });
+  await until(page, () => window.sent.length > 0);
+  assert.deepEqual(Object.keys(await page.evaluate(() => window.sent[0].board.pins ?? {})), [], 'no pins over the limit');
+  assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /too big for the space file/);
+});
+
 // Install from Community then Remove, on a widget that comes with P9: the tile stays where it was, on P9's own copy.
 test('Bento community widget that comes with P9: Remove after Install keeps its spot, on the copy that comes with P9', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
@@ -892,6 +908,35 @@ test('Bento community widget that comes with P9: Remove after Install keeps its 
   assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /uses the copy that comes with P9 again/);
 });
 
+// Remove on an installed copy that does not load, of a widget that comes with P9: it says P9's own copy is back.
+test('Bento community widget that comes with P9: Remove on a copy that does not load says P9\'s own copy is back', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:tide', good = JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } });
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 3, h: 2 } }, hidden: [], sections: [] }],
+    pins: { tide: { commit: 'a'.repeat(40), tree: 'b'.repeat(40), json: JSON.stringify({ name: 'Tide' }), html: '<p>tide</p>' } } };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(url);
+  await page.evaluate(async ({ overview, board, widgets }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    window.board = board;
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action, body) => {
+      if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
+      if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
+      return { status: 404, body: {} };
+    } };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+  }, { overview: overview(null), board, widgets: [{ from: 'tide', json: good, html: '<p>tide</p>\n', group: 'ekiben' }] });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  await page.getByRole('button', { name: 'Remove tide', exact: true }).click({ timeout: 5000 });
+  await until(page, () => !window.board?.pins?.tide);
+  assert.deepEqual(await page.evaluate((k) => window.board.layouts[0].items[k], KEY), { x: 6, y: 0, w: 3, h: 2 }, 'its spot is kept');
+  assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /uses the copy that comes with P9 again/);
+});
+
 // Look checks, styled as P9 draws the board: the agent picker is a dropdown that fits its text, and an empty Waiting on
 // you tile does not scroll. The ask's example names no product.
 test('Bento looks: the agent picker fits its text and is no pill, an empty Waiting on you does not scroll, the ask\'s example names no product', { timeout: 60000 }, async (t) => {
@@ -912,5 +957,5 @@ test('Bento looks: the agent picker fits its text and is no pill, an empty Waiti
   const pick = page.locator('.k9-agent select');
   const got = await pick.evaluate((s) => ({ scroll: s.scrollHeight, client: s.clientHeight, radius: parseFloat(getComputedStyle(s).borderTopLeftRadius), h: s.offsetHeight }));
   assert.ok(got.scroll <= got.client, 'the text fits: ' + JSON.stringify(got));
-  assert.ok(got.radius < got.h / 2, 'square-ish corners, not a pill: ' + JSON.stringify(got));
+  assert.ok(got.radius > 0 && got.radius < got.h / 2, 'rounded corners, not a pill, with no theme radius set: ' + JSON.stringify(got));
 });

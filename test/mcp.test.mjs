@@ -827,14 +827,14 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
   assert.equal((await save({ space: null, board: { ...sectioned, layouts: [{ ...sectioned.layouts[0], sections: [{ id: 's1', name: 'Top' }] }] } })).status, 200);
   const rest = await tool('set_section_view', { section: 'main', folded: true });
   assert.deepEqual([rest.isError, rest.folded, (await space()).board.layouts[0].sections], [false, true, [{ id: 's1', name: 'Top' }, { id: 'main', name: 'Everything else', folded: true }]], 'main folds with no main entry');
-  // Eight sections of its own (the most a layout holds) and no main: another section still folds, with no main added;
-  // main has no room to be folded, and the refusal says so instead of dropping a section.
+  // Eight sections of its own and no main leaves the board no room for main (Everything else): the board check refuses it,
+  // instead of Bento dropping the eighth. Seven and no main: unfolding main changes nothing and writes no main entry.
   const eight = Array.from({ length: 8 }, (_, n) => ({ id: 's' + (n + 1), name: 'S' + (n + 1) }));
-  assert.equal((await save({ space: null, board: { ...sectioned, layouts: [{ ...sectioned.layouts[0], sections: eight }] } })).status, 200);
-  const full = await tool('set_section_view', { section: 's1', folded: true });
-  assert.deepEqual([full.isError, (await space()).board.layouts[0].sections.map((x) => x.id)], [false, eight.map((x) => x.id)], 'eight of its own: s1 folds, no main added');
-  const noRoom = await tool('set_section_view', { section: 'main', folded: true });
-  assert.deepEqual([noRoom.error, /8 sections of its own/.test(noRoom.detail)], ['request-refused', true], noRoom.detail);
+  const full = await save({ space: null, board: { ...sectioned, layouts: [{ ...sectioned.layouts[0], sections: eight }] } });
+  assert.deepEqual([full.status, /at most 7 of its own without main/.test(JSON.stringify(full.body))], [400, true], JSON.stringify(full.body));
+  assert.equal((await save({ space: null, board: { ...sectioned, layouts: [{ ...sectioned.layouts[0], sections: eight.slice(0, 7) }] } })).status, 200);
+  const open7 = await tool('set_section_view', { section: 'main', folded: false });
+  assert.deepEqual([open7.isError, (await space()).board.layouts[0].sections.map((x) => x.id)], [false, eight.slice(0, 7).map((x) => x.id)], 'unfolding an absent main adds nothing');
   assert.equal((await save({ space: null, board: { ...sectioned, layouts: [{ ...sectioned.layouts[0], sections: [{ id: 'main', name: 'Rest' }] }] } })).status, 200);
   const lone = await tool('set_section_view', { section: 'main', folded: true });
   assert.deepEqual([lone.error, /no section of its own/.test(lone.detail), (await space()).board.layouts[0].sections], ['request-refused', true, [{ id: 'main', name: 'Rest' }]], 'a lone main is refused, by its real cause');

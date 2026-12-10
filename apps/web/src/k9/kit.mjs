@@ -43,7 +43,7 @@ export function kitCss(dark, read = (v) => getComputedStyle(document.documentEle
 const isDark = () => !!globalThis.document?.documentElement.classList.contains('dark');
 export const kitTag = () => `<style data-p9-kit>${kitCss(isDark())}</style>`;
 const frames = new Set();
-const theme = () => { const d = document.documentElement; return [isDark(), d.dataset?.theme, d.dataset?.amoled].join(); };
+const theme = () => { const d = document.documentElement; return [isDark(), d.dataset?.theme, d.hasAttribute?.('data-amoled')].join(); };
 let look = null;
 const inPage = new WeakSet(); // frames seen in the page: only those count as taken out when they are not (one followed before its box is attached stays)
 const prune = (switched = false) => { for (const f of frames) if (f.isConnected) inPage.add(f); else if (switched || inPage.has(f)) frames.delete(f); if (!frames.size) { look?.disconnect(); look = null; } };

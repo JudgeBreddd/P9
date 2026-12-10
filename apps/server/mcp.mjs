@@ -420,11 +420,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (section !== 'main' && !listed) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
       if (folded !== undefined) {
         // Bento draws a section band only with 2 sections or more, main (Everything else) counted, as cleanSections adds it.
-        // main gets its own entry only when it is the one folded; with 8 of the layout's own there is no room for it.
+        // main gets its own entry only when it is folded; a missing main is already open (the board check leaves it room).
         const own = at.sections ?? [], hasMain = own.some((entry) => entry.id === 'main');
         if (own.length + (hasMain ? 0 : 1) < 2) return { error: 'request-refused', detail: name + ' has no section of its own, so the board draws no section band to fold; add a section first.' };
-        if (section === 'main' && !hasMain && own.length >= 8) return { error: 'request-refused', detail: name + ' has 8 sections of its own, the most a layout holds, so Everything else has no room to be folded; remove a section first.' };
-        at.sections = (section === 'main' && !hasMain ? [...own, { id: 'main', name: 'Everything else', folded: false }] : own).map((entry) => (entry.id === section ? { ...entry, folded } : entry));
+        at.sections = (section === 'main' && !hasMain && folded ? [...own, { id: 'main', name: 'Everything else', folded: false }] : own).map((entry) => (entry.id === section ? { ...entry, folded } : entry));
       }
       if (view !== undefined) putView(board, at, 'secs', section, view === 'norm' ? null : view);
       const wrong = boardProblem(board);

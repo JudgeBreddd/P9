@@ -127,6 +127,24 @@ test('a pop-up opening is no theme switch: a frame followed before its box is in
   }
 });
 
+test('AMOLED set as a bare attribute is a theme switch: a frame never in the page is dropped on it', async () => {
+  const { kitFollow } = await import('../apps/web/src/k9/kit.mjs');
+  const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle, mo: globalThis.MutationObserver };
+  let amoled = false, changed = () => {};
+  globalThis.MutationObserver = class { constructor(fn) { changed = fn; } observe() {} disconnect() {} };
+  globalThis.document = { documentElement: { dataset: {}, hasAttribute: (a) => a === 'data-amoled' && amoled, classList: { contains: () => true } } };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  try {
+    const f = { isConnected: false, got: [], contentWindow: { postMessage: (m) => f.got.push(m) } };
+    const stop = kitFollow(f); // never in the page: a real switch drops it, as it does for dark
+    amoled = true; globalThis.document.documentElement.dataset = { amoled: '' }; changed();
+    assert.equal(f.got.length, 0, 'turning AMOLED on counts as a switch');
+    stop();
+  } finally {
+    globalThis.document = saved.document; globalThis.getComputedStyle = saved.getComputedStyle; globalThis.MutationObserver = saved.mo;
+  }
+});
+
 test('a card frame already taken out when it is followed does not keep the theme observer alive', async () => {
   const { kitFollow } = await import('../apps/web/src/k9/kit.mjs');
   const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle, mo: globalThis.MutationObserver };

@@ -352,6 +352,7 @@ export function boardProblem(board) {
     if (l.hidden !== undefined && !(Array.isArray(l.hidden) && l.hidden.length <= BOARD.tiles && l.hidden.every(boardKey))) return at + 'hidden is a list of tile keys';
     if (l.sections !== undefined) {
       if (!Array.isArray(l.sections) || l.sections.length > BOARD.sections) return at + 'sections is a list of at most ' + BOARD.sections;
+      if (l.sections.length >= BOARD.sections && !l.sections.some((s) => s?.id === 'main')) return at + 'sections holds at most ' + (BOARD.sections - 1) + ' of its own without main, as the board adds main (Everything else) to them';
       const ids = new Set();
       for (const s of l.sections) {
         if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !BOARD_SECTION.test(s.id) || ids.has(s.id)) return at + 'each section has its own id: main or s1, s2, ...';
