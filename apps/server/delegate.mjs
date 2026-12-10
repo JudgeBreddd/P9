@@ -1277,7 +1277,7 @@ export function createDelegate({ chat, allowed, usage }) {
     // An archived worker holds no place, so it must not run on: one still running is stopped first, as stop_chat close does.
     if (archived && !['stopped', 'moved'].includes(chat.info(args.chat)?.state)) {
       const done = await stopChat(caller, { chat: args.chat, close: true });
-      return done.archived?.includes(args.chat) ? { chat: args.chat, action: 'archived', stopped: done.chats } : { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? done.error ?? 'archive-failed' };
+      return done.archived?.includes(args.chat) ? { chat: args.chat, action: 'archived' } : { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? done.error ?? 'archive-failed' };
     }
     // An archived worker that is not stopped takes its place back, so it passes the cap check a new worker does.
     const back = !archived && shelved(args.chat) ? chat.family().find((c) => c.id === args.chat) : null;
