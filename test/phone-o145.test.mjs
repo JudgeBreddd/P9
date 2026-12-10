@@ -137,5 +137,11 @@ test('O404: an ask whose turn failed is not drawn open or last', { timeout: 1200
   await page.waitForSelector('#events article[data-kind="error"]', { timeout: 15000 });
   const order = await page.$$eval('#events > article', (nodes) => nodes.map((node) => node.dataset.kind + (node.classList.contains('open') ? ':open' : '')));
   assert.deepEqual(order, ['user', 'approval', 'tool', 'error'], 'order: ' + order.join(' '));
-  console.log('PASS O404: a failed turn ends its ask');
+  // Its ask no longer holds the chat: a message sent now goes to the daemon, not into the phone's queue for good.
+  const sent = page.waitForRequest((request) => request.method() === 'POST' && /\/chat\/[^/]+\/prompt$/.test(new URL(request.url()).pathname), { timeout: 15000 });
+  await page.route('**/chat/*/prompt', (route) => route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ accepted: true }) }));
+  await page.fill('#prompt', 'after the failed turn');
+  await page.click('#send', { force: true });
+  assert.match((await sent).postData() ?? '', /after the failed turn/, 'the message was queued on the phone, not sent');
+  console.log('PASS O404: a failed turn ends its ask, and the chat sends again');
 });

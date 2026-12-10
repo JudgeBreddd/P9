@@ -27,6 +27,8 @@ type Json = Record<string, unknown>;
 type Usage = { state: 'recorded' | 'stale' | 'unavailable'; updatedAt: number | null; samples: number; discarded: number; tokens?: string; totals: { inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number }; contexts: { conversation: string; provider: string; used: number; size: number }[]; limits?: Record<string, Limits | null> & { signedOut?: string[] }; profiles?: { id: string; name: string; inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number; turns: number }[]; telemetryTab?: boolean };
 type Window = { usedPercent: number; resetsAt: number | null; windowMins?: number };
 type Limits = { fiveHour: Window | null; sevenDay: Window | null; models?: (Window & { name: string })[]; asOf: number };
+// The events that end a turn's open asks: the server's ENDS (chat.mjs). Fold, asking and the drawn cards all read this one list.
+const ASK_ENDS = ['turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'];
 const one = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
 const when = (ms: unknown) => new Date(Number(ms)).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -686,7 +688,7 @@ function fold(chat: Fold, event: Json) {
     }
     else if (kind === 'approval' || kind === 'question') chat.open.add(String(data.request));
     else if (kind === 'answered') chat.open.delete(String(data.request));
-    else if (['turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'].includes(kind)) { chat.working = chat.prompted = false; chat.open.clear(); }
+    else if (ASK_ENDS.includes(kind)) { chat.working = chat.prompted = false; chat.open.clear(); }
   }
 }
 const clock = (ms: unknown) => { const date = new Date(Number(ms)); return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : date.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
@@ -1353,7 +1355,7 @@ const asking = perChat((events) => {
     const kind = String(event.type), request = String((event.data as Json | undefined)?.request);
     if (kind === 'approval' || kind === 'question') open.add(request);
     else if (kind === 'answered') open.delete(request);
-    else if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(kind)) open.clear();
+    else if (ASK_ENDS.includes(kind)) open.clear();
   }
   return open.size > 0;
 });
