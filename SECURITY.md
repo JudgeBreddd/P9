@@ -2165,8 +2165,8 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
 - **Bento's community widgets.** Opening Bento's Add panel (or its Try again) has the daemon read
   `community/widgets` on P9's GitHub main branch: main's commit and the folder list from `https://api.github.com` (no
   token, 2 calls, kept 5 minutes), then each widget's `widget.json` and `card.html` at that commit from
-  `https://raw.githubusercontent.com` (16 KB and 200 KB at most). Never at startup, never on a timer, nothing with Bento
-  off. An installed widget is the copy read at that commit, kept in the browser until you press Update. Widget code is
+  `https://raw.githubusercontent.com` (16 KB and 200 KB at most). Never at startup, never on a timer; with Bento off the
+  panel never opens, so nothing is read. An installed widget is the copy read at that commit, kept in the browser until you press Update. Widget code is
   untrusted: it runs only in the card frame every widget uses (sandboxed, no network, no storage, no `window.p9`), and
   only widgets merged into the repo are listed, so the PR review is the approval. GitHub learns your IP address and when.
 - **Your name.** The name cards use ("needs <name>") comes from Settings (or your account's

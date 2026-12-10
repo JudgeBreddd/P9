@@ -25,11 +25,12 @@ export async function readCatalog(bridge) {
     items: widgets.filter((w) => typeof w?.slug === 'string').map((w) => {
       const made = w.error ? null : loadFolders([{ from: w.slug, json: w.json, html: w.html, group: 'ekiben', pin: { commit, tree: w.tree } }]).ok[0];
       const inst = made ? { ...made, type: 'folder' } : null; // as the board's registry hands folder widgets out
-      return { slug: w.slug, key: inst?.key ?? 'folder:ekiben:' + w.slug, commit, tree: w.tree, json: w.json, html: w.html, inst };
+      return { slug: w.slug, key: inst?.key, commit, tree: w.tree, json: w.json, html: w.html, inst };
     }),
   };
 }
 
 // An installed copy that came with P9 (no pin) is the same as main's when every field the board shows matches.
-export const sameWidget = (a, b) => ['title', 'text', 'author', 'html'].every((k) => a[k] === b[k])
+const lf = (s) => String(s ?? '').replace(/\r\n/g, '\n'); // a Windows checkout may turn a bundled card.html's line ends to CRLF
+export const sameWidget = (a, b) => ['title', 'text', 'author'].every((k) => a[k] === b[k]) && lf(a.html) === lf(b.html)
   && JSON.stringify([a.size, a.data, a.settings]) === JSON.stringify([b.size, b.data, b.settings]);

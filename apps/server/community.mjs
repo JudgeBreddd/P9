@@ -30,11 +30,11 @@ export function createCommunity({ api = 'https://api.github.com', raw = 'https:/
   };
   const file = async (commit, slug, name) => {
     const text = await ask(`${raw}/${repo}/${commit}/community/widgets/${slug}/${name}`, 'text');
-    if (text.length > LIMITS[name]) throw new Error('too big');
+    if (Buffer.byteLength(text) > LIMITS[name]) throw new Error('too big');
     return text;
   };
   const read = async () => {
-    const commit = (await ask(`${api}/repos/${repo}/commits/main`))?.sha;
+    const commit = (await ask(`${api}/repos/${repo}/git/ref/heads/main`))?.object?.sha;
     if (!SHA.test(commit ?? '')) throw { status: 502, error: 'github', code: 200 };
     const list = await ask(`${api}/repos/${repo}/contents/community/widgets?ref=${commit}`);
     const dirs = (Array.isArray(list) ? list : []).filter((e) => e?.type === 'dir' && SLUG.test(e.name ?? '') && SHA.test(e.sha ?? '')).slice(0, MAX_WIDGETS);

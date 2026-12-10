@@ -111,7 +111,7 @@ async function fakeGitHub(t) {
     const send = (status, body, headers = {}) => { res.writeHead(status, headers); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (gh.mode === 'limit') return send(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1900000000' });
     if (gh.mode === '404') return send(404, { message: 'Not Found' });
-    if (req.url === `/repos/${REPO}/commits/main`) return send(200, { sha: gh.commit });
+    if (req.url === `/repos/${REPO}/git/ref/heads/main`) return send(200, { object: { sha: gh.commit } });
     if (req.url === `/repos/${REPO}/contents/community/widgets?ref=${gh.commit}`) return send(200, [{ name: 'README.md', type: 'file', sha: 'c'.repeat(40) }, { name: 'tide', type: 'dir', sha: gh.tree }]);
     if (req.url === `/${REPO}/${gh.commit}/community/widgets/tide/widget.json`) return send(200, JSON.stringify({ name: 'Tide', about: 'High and low tide today' }));
     if (req.url === `/${REPO}/${gh.commit}/community/widgets/tide/card.html`) return send(200, '<p>tide</p>');

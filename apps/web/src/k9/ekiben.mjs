@@ -1,11 +1,12 @@
 // Ekiben (the station bentos, one from every place) = community widgets (phase 6). They live in P9's repo, in
-// community/widgets/<slug>/ (widget.json + card.html, the same folder format as folder.mjs), bundled with P9 and reviewed
-// in P9's pull request flow. The host reads that folder and hands the widgets to mountK9 with group 'ekiben'. Unlike your own
+// community/widgets/<slug>/ (widget.json + card.html, the same folder format as folder.mjs), reviewed in P9's pull request
+// flow. The host hands the copies built into P9 to mountK9 with group 'ekiben'; the Add panel also lists main's widgets
+// (catalog.mjs), and an installed one is kept pinned here (withPins). Unlike your own
 // widgets they are not on the board until you add one from "+ Add" (a layout holds a community widget once it has a spot
 // for it, so Reset sends them back to the panel). "Share to Ekiben" turns one of your widgets into the files and PR text
 // for that folder; K9 never pushes anything: the host keeps the draft (K9's dev page keeps it in a git-ignored folder), and
 // the user posts it.
-import { slug } from './folder.mjs';
+import { slug, loadFolders } from './folder.mjs';
 
 // The "+ Add" panel's three groups, with the plain-English subtitle the UI shows beside each name.
 export const GROUPS = [
@@ -26,7 +27,7 @@ export function pinLoad(storage) {
 }
 // The host's widgets with each installed copy in place of the one that came with P9 (same slug, same key on the board).
 export function withPins(widgets, storage) {
-  const pins = Object.entries(pinLoad(storage)).filter(([, p]) => p && typeof p === 'object');
+  const pins = Object.entries(pinLoad(storage)).filter(([from, p]) => p && typeof p === 'object' && loadFolders([{ from, json: p.json, html: p.html }]).ok.length); // a copy that no longer loads leaves the bundled one
   const mine = new Set(pins.map(([slug]) => slug));
   return [...widgets.filter((w) => w?.group !== 'ekiben' || !mine.has(w.from)),
     ...pins.map(([slug, p]) => ({ from: slug, json: p.json, html: p.html, group: 'ekiben', pin: { commit: p.commit, tree: p.tree } }))];

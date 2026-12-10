@@ -7,7 +7,8 @@ import { mountK9 } from './k9/k9.mjs';
 import { openFilesAt } from './chat-paths.mjs';
 import './k9/k9.css';
 
-// Community widgets bundled with P9 (community/widgets/<slug>/widget.json + card.html), read at build time.
+// Community widgets bundled with P9 (community/widgets/<slug>/widget.json + card.html), read at build time; newer ones on
+// main come from the Add panel's catalog (k9/catalog.mjs).
 const files = import.meta.glob('../../../community/widgets/*/{widget.json,card.html}', { query: '?raw', import: 'default', eager: true });
 const community = Object.entries(files).filter(([p]) => p.endsWith('/widget.json')).map(([p, json]) => {
   const from = p.split('/').at(-2);

@@ -452,10 +452,10 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   const browser = await chromium.launch(); t.after(() => browser.close());
   const KEY = 'folder:ekiben:tide';
   const tide = (about) => JSON.stringify({ name: 'Tide', about, size: { w: 3, h: 2 }, settings: [{ id: 'place', label: 'Place', type: 'text', default: 'Here' }] });
-  const catalog = (commit, tree, about) => ({ status: 200, body: { commit, widgets: [{ slug: 'tide', tree, json: tide(about), html: '<p>tide</p>' }, { slug: 'broken', tree: 'f'.repeat(40), error: 'its files did not load' }] } });
-  const start = async (page, { store = {}, board = null, cat }) => {
+  const catalog = (commit, tree, about) => ({ status: 200, body: { commit, widgets: [{ slug: 'tide', tree, json: tide(about), html: '<p>tide</p>\n' }, { slug: 'broken', tree: 'f'.repeat(40), error: 'its files did not load' }] } });
+  const start = async (page, { store = {}, board = null, cat, widgets = [] }) => {
     await page.goto(url);
-    await page.evaluate(async ({ overview, store, board, cat }) => {
+    await page.evaluate(async ({ overview, store, board, cat, widgets }) => {
       const { mountK9 } = await import('/k9/k9.mjs');
       const mem = { ...store };
       window.mem = mem; window.asked = []; window.cat = cat; window.board = board;
@@ -467,8 +467,8 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
         if (action === 'community') return structuredClone(window.cat);
         return { status: 404, body: {} };
       } };
-      await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage });
-    }, { overview: namesOverview, store, board, cat });
+      await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+    }, { overview: namesOverview, store, board, cat, widgets });
   };
   const onBoard = (page) => page.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY);
   const asked = (page) => page.evaluate(() => window.asked.filter((a) => a === 'community').length);
@@ -524,4 +524,14 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   assert.equal(await onBoard(again), true, 'the installed widget draws from its own copy with GitHub out of reach');
   assert.equal(await asked(again), 0, 'and loading the board asks GitHub nothing');
   assert.match(await again.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key).textContent, KEY), /High and low tide, with times/);
+  // A copy that came with P9, checked out with CRLF line ends, is the same as main's LF copy (no Update); a stored copy
+  // that no longer loads falls back to it instead of the widget vanishing.
+  const crlf = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await start(crlf, { store: { 'k9.community.v1': JSON.stringify({ tide: { commit: one, tree: 'b'.repeat(40), json: '{', html: '' } }) },
+    cat: catalog(one, 'b'.repeat(40), 'High and low tide today'), widgets: [{ from: 'tide', json: tide('High and low tide today'), html: '<p>tide</p>\r\n', group: 'ekiben' }] });
+  await crlf.locator('.k9-bar [data-k9="edit"]').click();
+  await crlf.locator('.k9-bar [data-k9="add"]').click();
+  await until(crlf, () => window.asked.includes('community') && !/Looking on GitHub/.test(document.querySelector('.k9-add').innerText));
+  assert.equal(await item(crlf).locator('[data-k9="add-one"]').count(), 1, 'the copy that came with P9 is listed when the stored one does not load');
+  assert.equal(await item(crlf).locator('[aria-label^="Update"]').count(), 0, 'line ends alone are no Update');
 });
