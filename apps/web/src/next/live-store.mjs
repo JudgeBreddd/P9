@@ -737,6 +737,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.
     updateProject: (id, body) => call('updateProject', { id, ...body }).then(r => { if (r?.status === 200 && ('name' in body)) loadProjects(); return r; }),
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
+    // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.
+    createProject: body => call('createProject', body).then(r => { if (r?.status === 201) loadProjects(); return r; }),
+    startedIn: folder => call('startedIn', { folder }),
     addProjectFile: (id, name, data) => call('addProjectFile', { id, name, data }),
     removeProjectFile: (id, name) => call('removeProjectFile', { id, name }),
     addChat: newChat,
@@ -888,12 +891,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
+    // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the
+    // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx); Cancel is undefined.
+    async pickDir() {
+      const picked = await pickFolder?.().catch(() => undefined);
+      return picked?.remote ? remotePick ? await remotePick().catch(() => undefined) : undefined : picked;
+    },
     async pickFolder(id) {
       const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
       if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
-      let picked = await pickFolder?.().catch(() => undefined);
-      // An agent on the server: the page's server folder picker (onPickRemote, next/remote-folders.tsx); Cancel is undefined.
-      if (picked?.remote) picked = remotePick ? await remotePick().catch(() => undefined) : undefined;
+      const picked = await this.pickDir();
       const note = picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
       if (note) { s.swapNote = note; return emit(); }
       if (typeof picked === 'string' && picked !== s.folder && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);

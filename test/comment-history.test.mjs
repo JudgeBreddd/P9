@@ -96,7 +96,7 @@ const ALLOW = {
   'apps/web/src/phone.ts': 121,
   'apps/web/src/pinned.mjs': 4,
   'apps/web/src/press-hold.mjs': 1,
-  'apps/web/src/projects-view.mjs': 14,
+  'apps/web/src/projects-view.mjs': 13,
   'apps/web/src/quote.mjs': 9,
   'apps/web/src/settings-view.mjs': 16,
   'apps/web/src/shell-start.ts': 2,
