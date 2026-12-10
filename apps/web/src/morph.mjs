@@ -20,12 +20,12 @@ export function addHalos(root) {
 // next item. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
 const pet = n => n.nodeType === 1 && n.matches('canvas.pet'), keyOf = n => n.nodeType === 1 && n.getAttribute('data-key');
 export function sync(a, b) {
-  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), byTag = new Map();
-  for (const o of olds) { const k = keyOf(o); if (k && !byKey.has(k)) byKey.set(k, o); else (byTag.get(o.nodeName) ?? byTag.set(o.nodeName, []).get(o.nodeName)).push(o); }
+  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), byTag = {};
+  for (const o of olds) { const k = keyOf(o); if (k && !byKey.has(k)) byKey.set(k, o); else (byTag[o.nodeName] ??= []).push(o); }
   // Pair every new child first, then remove the old ones nothing kept, then place: without moveBefore, insertBefore drops
   // the focus of a kept node it moves, and a stale node still above it would make it move (#630 r2).
   const pairs = [...b.childNodes].map(n => {
-    const k = keyOf(n), m = k ? byKey.get(k) : byTag.get(n.nodeName)?.shift();
+    const k = keyOf(n), m = k ? byKey.get(k) : byTag[n.nodeName]?.shift();
     if (k) byKey.delete(k);
     return [n, m?.nodeName === n.nodeName ? m : null];
   });
