@@ -641,7 +641,7 @@ test('Cards: no rebuild per event, old _tyler/ items wait in the bell, a chat-ma
   await page.locator('#fMission .needs [data-list] li button', { hasText: 'No answer line' }).click();
   await page.locator('#mdlBody textarea').fill('Q1 yes, Q2 yes');
   await page.click('#mdlFoot [data-save]');
-  await page.locator('#toasts', { hasText: 'qa-lines.md has no empty A. line' }).waitFor({ timeout: 10000 });
+  await page.locator('#toasts', { hasText: 'qa-lines.md has no empty answer line' }).waitFor({ timeout: 10000 });
   assert.equal(await readFile(path.join(instance.workspace, '_tyler/qa-lines.md'), 'utf8'), noLine);
   await page.keyboard.press('Escape');
   await page.click('#rChat');
