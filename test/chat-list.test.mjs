@@ -51,6 +51,9 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'usage_update', used: 2, cost: { amount: 0.1, currency: 'USD' } }), Date.now() - 1100e3);
   add(id(3), 'user', { text: 'A prompt with no reply yet\nand a second line' }); // the prompt is the last thing said
   db.prepare("UPDATE conversations SET state = 'turn' WHERE id = ?").run(id(3)); // #978: its turn is running
+  // An error with no ends (a retried 529) does not end the turn, as the client's rule: the agent works on, the prompt stays its start.
+  event.run(id(3), 'error', JSON.stringify({ message: 'API Error: 529 Overloaded' }), Date.now() + 60e3);
+  event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'r3', title: 'Read' }), Date.now() + 61e3);
   // Two unprompted runs and no prompt: the open run counts from its own first output, not the first run's.
   event.run(id(9), 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Run one' } }), Date.now() - 1200e3);
   event.run(id(9), 'update', JSON.stringify({ sessionUpdate: 'usage_update', used: 2, cost: { amount: 0.1, currency: 'USD' } }), Date.now() - 1100e3);
