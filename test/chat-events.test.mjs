@@ -141,10 +141,14 @@ test('chat-events: a cut text says the real count when pieces come before their 
     assert.ok(!lone.test(cutText(t)), 'cutText splits no emoji');
     assert.ok(!lone.test(grow(cutText(t), 'b' + '😀'.repeat(10))), 'grow splits no emoji');
   }
+  // An emoji right at the cut point: growing the cut text keeps the whole count.
+  const g = grow(cutText('a' + '😀'.repeat(5000)), 'b'.repeat(10));
+  assert.equal(g.length - /\n… [\d,]+ characters cut …\n/.exec(g)[0].length + count(g), 10011, 'the count survives an emoji at the cut');
   assert.ok(!lone.test(inputKept({ command: 'a' + '😀'.repeat(20000) }).command), 'the daemon splits no emoji');
   // A Codex list shows as the shell line that ran.
   assert.equal(inputText({ command: ['bash', '-lc', 'grep "a b" src'] }), `bash -lc 'grep "a b" src'`);
   assert.equal(inputText({ command: ['echo', "it's"] }), `echo 'it'\\''s'`);
+  assert.equal(inputText({ command: ['rg', '-g', '*.mjs', 'a|b;c&d', 'x?', '~x', '<in', '(y)', '#z', '!w', '{1,2}', 'k=v', 'a/b.c', ''] }), `rg -g '*.mjs' 'a|b;c&d' 'x?' '~x' '<in' '(y)' '#z' '!w' '{1,2}' k=v a/b.c ''`, 'shell specials are quoted');
 });
 
 test('chat-events: the daemon keeps a too-big call\'s command under its size once escaped, where the memory reads it', () => {

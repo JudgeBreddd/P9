@@ -259,7 +259,11 @@ export const cutText = t => {
   const e = HEAD - pair(t, HEAD), s = t.length - TAIL + pair(t, t.length - TAIL);
   return t.slice(0, e) + cutSaid(s - e) + t.slice(s);
 };
-const parts = t => { const m = CUT.exec(t.slice(HEAD)); return m ? [t.slice(0, HEAD), Number(m[1].replace(/,/g, '')), t.slice(HEAD + m[0].length)] : [t]; };
+// The cut line starts at HEAD, or one earlier when cutText stepped off an emoji (pair).
+const parts = t => {
+  for (const at of [HEAD, HEAD - 1]) { const m = CUT.exec(t.slice(at)); if (m) return [t.slice(0, at), Number(m[1].replace(/,/g, '')), t.slice(at + m[0].length)]; }
+  return [t];
+};
 export function grow(kept, more) {
   const p = [...parts(kept), ...parts(more)], i = p.findIndex(x => typeof x === 'number'), j = p.findLastIndex(x => typeof x === 'number');
   if (i < 0) return cutText(kept + more);
