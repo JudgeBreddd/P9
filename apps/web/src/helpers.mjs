@@ -242,7 +242,7 @@ const textOf = d => (d.content || []).filter(c => c.type === 'content' && c.cont
 // whose content carries a diff or anything but text stay, so a file it brought is still there when Show earlier merges.
 const only = d => Object.keys(d).every(k => ['sessionUpdate', 'toolCallId', 'content', '_meta'].includes(k)) && (d._meta === undefined || piece(d))
   && (d.content || []).every(c => c.type === 'content' && c.content?.type === 'text');
-// O336: a long tool text keeps its first 2,000 and last 4,000 characters, a line in between saying how many were cut, so
+// A long tool text keeps its first 2,000 and last 4,000 characters, a line in between saying how many were cut, so
 // both its start (the command's first lines, an error's cause) and its end read. grow adds streamed text to a kept one: the
 // cut line, always just after the first part, carries the count on.
 const HEAD = 2000, TAIL = 4000, CUT = /^\n… ([\d,]+) characters cut …\n/;
@@ -254,7 +254,7 @@ export function grow(kept, more) {
   const tail = kept.slice(HEAD + m[0].length) + more, over = Math.max(0, tail.length - TAIL);
   return kept.slice(0, HEAD) + cutSaid(Number(m[1].replace(/,/g, '')) + over) + tail.slice(over);
 }
-// O336: what a tool call was asked to do, from its rawInput, for every agent: a command string (Claude), a command list
+// What a tool call was asked to do, from its rawInput, for every agent: a command string (Claude), a command list
 // (Codex), a text the daemon cut to size (chat.mjs trim), else the input as JSON.
 export function inputText(raw) {
   const c = raw?.command, t = typeof raw === 'string' ? raw : typeof c === 'string' ? c : Array.isArray(c) && c.every(x => typeof x === 'string') ? c.join(' ')

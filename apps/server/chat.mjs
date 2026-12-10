@@ -283,7 +283,7 @@ function agentImages(update) {
 
 // Event payloads are stored as sent by the adapter, minus oversized tool output. The text made to measure one is kept
 // (measured) for the ledger to store, so a streamed update is serialized once (finding 16). An oversized one keeps the
-// call's input (O336): whole up to MAX_INPUT as JSON, else its command (or JSON) as text cut to MAX_INPUT.
+// call's input: whole up to MAX_INPUT as JSON, else its command (or JSON) as text cut to MAX_INPUT.
 const measured = new WeakMap();
 const MAX_INPUT = 16 * 1024;
 const inputKept = (raw) => {
