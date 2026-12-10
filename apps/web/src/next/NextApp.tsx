@@ -5,6 +5,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChartNoAxesColumnIcon,
+  ClockIcon,
   FileTextIcon,
   FolderIcon,
   MessageCircleQuestionIcon,
@@ -108,6 +109,7 @@ import { Box, SettingsWindow, type Runners, type SettingsAt } from "./settings"
 import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
+const ScheduleDialog = React.lazy(() => import("./schedule"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
@@ -226,6 +228,7 @@ type ChatMessage = {
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
+  held?: { id: string; back: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box
   ask?: {
     question: string
     detail?: string
@@ -650,19 +653,30 @@ export default function NextApp() {
   // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
-  // opens the file in the editor (files.tsx openReplyPath; a toast where it cannot open here).
+  // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
+  // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: those stay text.
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
+  const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
+  // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
+  React.useEffect(() => { if (!showFiles && page !== "files") setFilesAt(null) }, [showFiles, page])
   React.useEffect(() => {
     const paths = (store as { paths?: (id: string, list: string[]) => Promise<unknown[] | null> }).paths
     if (!paths) return
+    const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
     Object.assign(pathAsk, { ask: paths, redraw: () => { pathsSeen++; redrawReplies() },
-      usable: (f: { type?: string; rel?: unknown; real?: unknown }) => ["text", "image", "svg"].includes(f.type ?? "") && (typeof f.rel === "string" || typeof f.real === "string") })
+      usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
+        : (["text", "image", "svg"].includes(f.type ?? "") || main && ["pdf", "other"].includes(f.type ?? "")) && (typeof f.rel === "string" || typeof f.real === "string") })
     const go = (e: MouseEvent | KeyboardEvent) => {
       const a = (e.target as Element).closest?.<HTMLElement>("[data-path-link]")
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
       e.preventDefault()
       const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
-      void import("./files").then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => open && setReplyFile(open))
+      void import("./files").then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => {
+        if (!open) return
+        if (!("dir" in open)) return setReplyFile(open)
+        setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 }))
+        if (isPhone) setPage("files"); else setShowFiles(true)
+      })
     }
     document.addEventListener("click", go); document.addEventListener("keydown", go)
     return () => { pathAsk.ask = null; document.removeEventListener("click", go); document.removeEventListener("keydown", go) }
@@ -693,6 +707,8 @@ export default function NextApp() {
   const [remote, setRemote] = React.useState<Status | null>(null)
   // The macro form open on a project (macro null: a new one).
   const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
+  // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
+  const [sched, setSched] = React.useState<{ id: string; start: string } | null>(null)
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
     if (!project) return
@@ -1728,7 +1744,7 @@ export default function NextApp() {
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} onClose={() => setShowFiles(false)} className={panelClass} />
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
             </React.Suspense>
           </div>
         )}
@@ -1935,7 +1951,7 @@ export default function NextApp() {
             ) : page === "usage" ? (
               <UsagePage names={usageNames} onClose={() => setPage(null)} />
             ) : page === "files" ? (
-              <React.Suspense fallback={null}><PhoneFiles /></React.Suspense>
+              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} /></React.Suspense>
             ) : page ? (
               <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
                 <div className="flex items-center justify-between">
@@ -2017,7 +2033,24 @@ export default function NextApp() {
                     <div key={msg.id} className="flex justify-end">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
-                          {msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}
+                          <div className="flex items-center gap-1">
+                          <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}</span>
+                          {msg.held && activeChat && (() => {
+                            const { id, back } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean) => Promise<unknown> }).unhold
+                            return (
+                              <>
+                                {back && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
+                                    <PencilIcon />
+                                  </Button>
+                                )}
+                                <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                  <Trash2Icon />
+                                </Button>
+                              </>
+                            )
+                          })()}
+                          </div>
                         </div>
                         <div className="whitespace-pre-wrap">{msg.text}</div>
                         {pictures(msg.images, "Sent picture")}
@@ -2326,6 +2359,13 @@ export default function NextApp() {
                   >
                     <PaperclipIcon className="size-3.5" />
                   </Button>
+                  {/* The daemon serves scheduled prompts desktop-only (server.mjs), so a phone gets no clock, as no macro Edit or New. */}
+                  {isLive && activeChat && !isPhone && (
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
+                      onClick={() => setSched({ id: activeChat.id, start: draft })} className="size-7 text-muted-foreground hover:text-foreground">
+                      <ClockIcon className="size-3.5" />
+                    </Button>
+                  )}
                   {draftsN > 0 && (
                     <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
@@ -2626,6 +2666,12 @@ export default function NextApp() {
               run={(m) => store.toggleMacro(m.id, "run")}
               close={() => setMacroEdit(null)}
             />
+          </React.Suspense>
+        )}
+        {sched && (
+          <React.Suspense fallback={null}>
+            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any}
+              close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
           </React.Suspense>
         )}
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}

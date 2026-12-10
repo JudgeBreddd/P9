@@ -1,0 +1,21 @@
+// A chat's scheduled prompts: the words and checks shared by the old card (schedule-card.mjs) and /next's dialog
+// (next/schedule.tsx). The daemon checks every field again (schedules.mjs); these say why first.
+export const EVERY_MAX = 7 * 24 * 60, TEXT_MAX = 4000;
+// A time as the person reads it: the hour today, else the day too.
+export const when = iso => { const d = new Date(iso), t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + t; };
+export const often = m => m % 1440 === 0 ? (m === 1440 ? 'every day' : `every ${m / 1440} days`) : m % 60 === 0 ? (m === 60 ? 'every hour' : `every ${m / 60} h`) : `every ${m} min`;
+// A datetime-local value for a time: the person's own clock, to the minute.
+export const local = t => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+// A row's second line: its plan (or Paused), who set it, and whether it goes to another chat. chatId: the chat shown.
+export const schedMeta = (x, chatId) => [x.paused ? 'Paused' : x.everyMinutes ? `${often(x.everyMinutes)} · next ${when(x.nextRun)}` : `once · ${when(x.nextRun)}`,
+  x.by === 'agent' && 'set by its agent', x.chat !== chatId && 'to another chat'].filter(Boolean).join(' · ');
+// The form's check and the body it saves. x: the schedule being edited (null: a new one); at: the datetime-local value.
+// A repeat edited from once (or back) is a new one: the daemon keeps a schedule's every unless told, so it is said here.
+export function schedBody({ x, text, repeat, every, at }) {
+  text = text.trim(); const n = Number(every), t = new Date(at), was = !!x?.everyMinutes;
+  const no = !text ? 'Write the prompt it sends.' : repeat ? (!Number.isInteger(n) || n < 1 || n > EVERY_MAX ? `Every: whole minutes, 1 to ${EVERY_MAX}.` : null)
+    : !at || !(t > Date.now()) ? 'Pick a time still to come.' : null;
+  if (no) return { no };
+  return { schedule: { ...(x && { id: x.id }), text, ...(repeat ? { every: n, ...(x && !was && { at: new Date(Date.now() + n * 60000).toISOString() }) } : { at: t.toISOString(), ...(x && was && { every: null }) }) } };
+}

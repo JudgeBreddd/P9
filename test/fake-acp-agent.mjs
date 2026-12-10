@@ -325,6 +325,19 @@ const connection = acp.connectAgent(stream, {
       await think('c'); await think('d'); await say('e'); await say('f'); await think('g');
       return { stopReason: 'end_turn' };
     }
+    // "long call": a 300-character command with 20,000 characters of output, its input sent after the call as Claude's
+    // adapter does; then a call whose update is over the daemon's 64 KB (its output and rawOutput), its input still small.
+    if (text === 'long call') {
+      const command = ('grep -rn "needle" ' + 'src/'.repeat(80)).slice(0, 300) + ' # end';
+      const output = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')} ` + 'x'.repeat(40)).join('\n');
+      const out = (t) => [{ type: 'content', content: { type: 'text', text: t } }];
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'long', title: 'Terminal', kind: 'execute', status: 'pending', rawInput: {} } });
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'long', status: 'in_progress', rawInput: { command, description: 'Find the needle' } } });
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'long', status: 'completed', content: out(output), rawOutput: output } });
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'huge', title: 'Terminal', kind: 'execute', status: 'completed', rawInput: { command: 'cat big.log' }, content: out('y'.repeat(40000)), rawOutput: 'y'.repeat(40000) } });
+      await say('long done');
+      return { stopReason: 'end_turn' };
+    }
     // n tool calls at once, each its own event (none merge): a window that is held back falls a full page behind.
     const tools = /^tool flood (\d+)$/.exec(text);
     if (tools) {

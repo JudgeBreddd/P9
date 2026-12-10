@@ -7,6 +7,7 @@
 // for that folder; K9 never pushes anything: the host keeps the draft (K9's dev page keeps it in a git-ignored folder), and
 // the user posts it.
 import { slug, loadFolders } from './folder.mjs';
+import { PINS_BYTES } from '../../../../packages/protocol/index.mjs';
 
 // The "+ Add" panel's three groups, with the plain-English subtitle the UI shows beside each name.
 export const GROUPS = [
@@ -18,26 +19,41 @@ export const groupOf = (inst) => (inst?.type === 'folder' ? (inst.group === 'eki
 // A community widget is on a layout's board only once that layout has a spot for it; everything else is on unless hidden.
 export const onBoard = (layout, inst) => groupOf(inst) !== 'ekiben' || Object.hasOwn(layout?.items ?? {}, inst.key);
 
-// Community widgets installed from the catalog (catalog.mjs), kept in this browser for every space: { slug: { commit, tree,
-// json, html } }. Each is the copy read at that commit and never changes until Update replaces it, so a widget on the board
-// keeps working offline and whatever main does next. The board's layout (where it sits) stays in the space file.
+// Community widgets installed from the catalog (catalog.mjs): { slug: { commit, tree, json, html } }. Each is the copy read
+// at that commit and never changes until Update replaces it, so a widget on the board keeps working offline and whatever
+// main does next. Kept in the space file (the board's pins field) when P9 keeps the board there, so every machine and the
+// p9 tools see the same ones; else in this browser (pinLoad), shared by every space. A space file takes this browser's
+// ones once (k9.mjs: the file's own win by slug), on its first save from here.
 const PINS = 'k9.community.v1';
 export function pinLoad(storage) {
   try { const v = JSON.parse(storage.getItem(PINS) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
 }
-// The host's widgets with each installed copy in place of the one that came with P9 (same slug, same key on the board).
-export function withPins(widgets, storage) {
-  const pins = Object.entries(pinLoad(storage)).filter(([from, p]) => p && typeof p === 'object' && loadFolders([{ from, json: p.json, html: p.html }]).ok.length); // a copy that no longer loads leaves the bundled one
-  const mine = new Set(pins.map(([slug]) => slug));
+// The host's widgets with each installed copy (pins, as above) in place of the one that came with P9 (same slug, same key on the board).
+export function withPins(widgets, pins) {
+  const kept = Object.entries(pins ?? {}).filter(([from, p]) => p && typeof p === 'object' && loadFolders([{ from, json: p.json, html: p.html }]).ok.length); // a copy that no longer loads leaves the bundled one
+  const mine = new Set(kept.map(([slug]) => slug));
   return [...widgets.filter((w) => w?.group !== 'ekiben' || !mine.has(w.from)),
-    ...pins.map(([slug, p]) => ({ from: slug, json: p.json, html: p.html, group: 'ekiben', pin: { commit: p.commit, tree: p.tree } }))];
+    ...kept.map(([slug, p]) => ({ from: slug, json: p.json, html: p.html, group: 'ekiben', pin: { slug, commit: p.commit, tree: p.tree } }))];
 }
-// Keeps one catalog widget ({ slug, commit, tree, json, html }) as installed; false when this browser would not store it.
+// The installed copies are too much for the space file together (the file's own check, boardProblem, refuses the same).
+export const pinsTooBig = (pins) => new TextEncoder().encode(JSON.stringify(pins)).length > PINS_BYTES;
+// Keeps one catalog widget ({ slug, commit, tree, json, html }) as installed in this browser, or drops one (w: its slug alone);
+// false when this browser would not store it.
 export function pinSave(storage, w) {
   const all = pinLoad(storage);
-  all[w.slug] = { commit: w.commit, tree: w.tree, json: w.json, html: w.html };
+  if (typeof w === 'string') delete all[w]; else all[w.slug] = { commit: w.commit, tree: w.tree, json: w.json, html: w.html };
   try { storage.setItem(PINS, JSON.stringify(all)); return true; } catch { return false; }
 }
+
+// A colour of the card's own: #hex in a CSS value, a colour function, a colour name in a colour property, or a script
+// setting one (#hex or a colour name in the string given to .style.x =, fillStyle, strokeStyle, shadowColor or setProperty;
+// a link's '#add' or a class called 'red' is no colour). System colours (Canvas, GrayText),
+// currentColor and transparent follow the theme, so they pass. Advisory: a reviewer note, never a block.
+// ponytail: the common colour names, not all 148; a rare one (papayawhip) slips through to the reviewer.
+const NAMED = 'red|green|blue|black|white|gr[ae]y|silver|maroon|purple|fuchsia|lime|olive|yellow|navy|teal|aqua|orange|pink|gold|brown|tan|crimson|coral|salmon|tomato|violet|indigo|cyan|magenta|beige|ivory|khaki|lavender|plum|orchid|turquoise|chocolate|firebrick|hotpink|deeppink|skyblue|steelblue|royalblue|dodgerblue|seagreen|forestgreen|limegreen|rebeccapurple|whitesmoke|(?:dark|light)(?:red|blue|green|gr[ae]y)';
+const CSS_OWN = new RegExp(`:[^;{}]*#[0-9a-f]{3,8}\\b(?![^;{}]*\\{)|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(|(?:^|[;{\\s"'])(?:color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|fill|stroke|caret-color|accent-color|(?:box|text)-shadow)\\s*:[^;{}"]*\\b(?:${NAMED})\\b`, 'i');
+const JS_OWN = new RegExp(`(?:\\.style\\.\\w+\\s*=|\\b(?:fillStyle|strokeStyle|shadowColor)\\s*=|\\bsetProperty\\([^,)]*,)\\s*(['"\`])[^'"\`\\n]*?(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})(?![\\w-])|\\b(?:${NAMED})\\b)[^'"\`\\n]*\\1`, 'i');
+const ownColours = (html) => CSS_OWN.test(html) || [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].some(([, js]) => JS_OWN.test(js));
 
 // Things in a card.html that P9's card frame blocks (no network, no storage, no parent page), as sentences for the
 // reviewer. Blocked anyway; the note only saves a reviewer from merging a widget that can never work.
@@ -48,9 +64,9 @@ const BLOCKED = [
   [/<(script|link|img|iframe)\b[^>]*\b(src|href)\s*=\s*["']?(https?:)?\/\//i, 'loads a file from another site: the frame blocks it; put the CSS and JS inline.'],
   [/<form\b/i, 'has a form: the frame does not allow forms to send.'],
   // Not blocked, but it will not fit every theme: a colour of its own instead of the style kit's (kit.mjs).
-  [/:[^;{}]*#[0-9a-f]{3,8}\b(?![^;{}]*\{)|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i, 'writes its own colours (#hex, rgb(), hsl()): use the style kit\'s var(--p9-text) and the rest, so it fits every theme.'],
+  [ownColours, 'writes its own colours (#hex, rgb(), hsl(), a colour name): use the style kit\'s var(--p9-text) and the rest, so it fits every theme.'],
 ];
-export const cardNotes = (html) => BLOCKED.filter(([re]) => re.test(String(html))).map(([, say]) => 'card.html ' + say);
+export const cardNotes = (html) => BLOCKED.filter(([t]) => (typeof t === 'function' ? t(String(html)) : t.test(String(html)))).map(([, say]) => 'card.html ' + say);
 
 // The review checklist, the same lines as community/widgets/README.md in P9's repo.
 export const CHECKLIST = [

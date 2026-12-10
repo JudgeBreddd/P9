@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyEvent, prependPage, answerContent } from '../apps/web/src/chat-events.mjs';
 import { toMessages } from '../apps/web/src/next/live-store.mjs';
+import { cutText, grow, inputText } from '../apps/web/src/helpers.mjs';
+import { inputKept } from '../apps/server/chat.mjs';
 
 const chat = () => ({ id: 'c1', agent: 'claude', state: 'running', events: [], held: [] });
 const up = (d, at = 1) => ({ conversation: 'c1', type: 'update', data: d, at });
@@ -104,4 +106,75 @@ test('chat-events: a question form\'s reply leaves out untouched optional fields
   assert.deepEqual(answerContent(fields, { f0: 'dev', f3: '  ' }, new Set(['f0', 'f3'])), { env: 'dev' }, 'a number box of spaces is blank, never 0');
   assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' 7 ' }, new Set(['f0'])), { n: 7 }, 'a number is read trimmed');
   assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' ' }, new Set(['f0'])), { n: '' }, 'a required number of spaces is sent blank for the daemon to refuse');
+});
+
+// A long tool call reads in full: the call's input on the row, and a long output's start and end with the cut said.
+test('chat-events: a long call keeps its whole command and its output\'s first and last lines, the cut marked', () => {
+  const command = ('grep -rn "needle" ' + 'src/'.repeat(80)).slice(0, 300) + ' # end';
+  const lines = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')} ` + 'x'.repeat(40)), output = lines.join('\n'); // 20,000 characters
+  assert.equal(output.length, 19999);
+  const text = (t) => [{ type: 'content', content: { type: 'text', text: t } }];
+  // Every agent's shape: a command string (Claude), a command list (Codex), anything else as its JSON; whole output, or streamed pieces.
+  for (const [rawInput, shown, pieces] of [[{ command, description: 'find it' }, command, false], [{ command: ['bash', '-lc', command], cwd: '/w' }, `bash -lc '${command}'`, true], [{ query: command }, JSON.stringify({ query: command }, null, 2), false]]) {
+    const s = chat();
+    applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't9', title: command.slice(0, 60), kind: 'execute', status: 'in_progress', rawInput: {} }));
+    applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', rawInput }));
+    if (pieces) for (let i = 0; i < output.length; i += 1000) applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', content: text(output.slice(i, i + 1000)), _meta: { 'p9/append': true } }));
+    else applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', content: text(output) }));
+    applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', status: 'completed' }));
+    const row = s.events.find((e) => e.t === 'tool');
+    assert.equal(row.input, shown, 'the whole input is on the row');
+    assert.ok(row.output.startsWith(lines[0] + '\n'), 'the first line is kept');
+    assert.ok(row.output.endsWith('\n' + lines.at(-1)), 'the last line is kept');
+    const cut = /\n… ([\d,]+) characters cut …\n/.exec(row.output);
+    assert.ok(cut, 'the cut is said');
+    assert.equal(row.output.length - cut[0].length + Number(cut[1].replace(/,/g, '')), output.length, 'the count is what was cut');
+  }
+});
+
+test('chat-events: a cut text says the real count when pieces come before their row, an emoji is never split, and a Codex list keeps its quoting', () => {
+  const lines = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')} ` + 'x'.repeat(40)), output = lines.join('\n');
+  const text = (t) => [{ type: 'content', content: { type: 'text', text: t } }];
+  const count = (t) => Number(/\n… ([\d,]+) characters cut …\n/.exec(t)?.[1].replace(/,/g, ''));
+  // Pieces that come before the tool_call wait as one kept piece, then go on the row when it is drawn.
+  const s = chat();
+  for (let i = 0; i < output.length; i += 1000) applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 'l1', content: text(output.slice(i, i + 1000)), _meta: { 'p9/append': true } }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 'l1', title: 'grep', kind: 'execute', status: 'in_progress', rawInput: { command: 'grep' } }));
+  assert.equal(count(s.events.find((e) => e.t === 'tool').output), output.length - 6000, 'the loose pieces keep their real count');
+  // Adding cut text to cut or uncut text adds the counts: what is shown plus what is cut is the whole.
+  for (const [a, b] of [['', output], ['short start\n', output], [output, output]]) {
+    const g = grow(a.length > 6000 ? cutText(a) : a, cutText(b)), n = count(g);
+    assert.equal(g.length - /\n… [\d,]+ characters cut …\n/.exec(g)[0].length + n, a.length + b.length, `grow keeps the whole count (${a.length} + ${b.length})`);
+  }
+  // An emoji at the cut stays whole on both sides.
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  for (const t of ['a' + '😀'.repeat(5000), '😀'.repeat(5000) + 'a']) {
+    assert.ok(!lone.test(cutText(t)), 'cutText splits no emoji');
+    assert.ok(!lone.test(grow(cutText(t), 'b' + '😀'.repeat(10))), 'grow splits no emoji');
+  }
+  // An emoji right at the cut point: growing the cut text keeps the whole count.
+  const g = grow(cutText('a' + '😀'.repeat(5000)), 'b'.repeat(10));
+  assert.equal(g.length - /\n… [\d,]+ characters cut …\n/.exec(g)[0].length + count(g), 10011, 'the count survives an emoji at the cut');
+  assert.ok(!lone.test(inputKept({ command: 'a' + '😀'.repeat(20000) }).command), 'the daemon splits no emoji');
+  // A Codex list shows as the shell line that ran.
+  assert.equal(inputText({ command: ['bash', '-lc', 'grep "a b" src'] }), `bash -lc 'grep "a b" src'`);
+  assert.equal(inputText({ command: ['echo', "it's"] }), `echo 'it'\\''s'`);
+  assert.equal(inputText({ command: ['rg', '-g', '*.mjs', 'a|b;c&d', 'x?', '~x', '<in', '(y)', '#z', '!w', '{1,2}', 'k=v', 'a/b.c', ''] }), `rg -g '*.mjs' 'a|b;c&d' 'x?' '~x' '<in' '(y)' '#z' '!w' '{1,2}' k=v a/b.c ''`, 'shell specials are quoted');
+});
+
+test('chat-events: the daemon keeps a too-big call\'s command under its size once escaped, where the memory reads it', () => {
+  for (const command of ['\n'.repeat(40000), '"'.repeat(40000), '\u0001'.repeat(40000), 'ls ' + 'a'.repeat(40000)]) {
+    const kept = inputKept({ command, description: 'x'.repeat(10) });
+    assert.equal(typeof kept.command, 'string', 'kept as { command }, the shape memory.mjs reads');
+    assert.ok(JSON.stringify(kept).length <= 16 * 1024 + 64, `stored size ${JSON.stringify(kept).length}`);
+    assert.ok(kept.command.endsWith('…') && command.startsWith(kept.command.slice(0, -1)), 'the start of the command, the cut marked');
+    assert.equal(inputText(kept), cutText(kept.command), 'the row shows it');
+  }
+  // A Codex list: kept as the shell line the row shows, so the memory reads it like a string command.
+  const list = ['bash', '-lc', 'grep "a b" ' + 'src/'.repeat(10000)], kept = inputKept({ command: list, cwd: '/w' });
+  assert.equal(typeof kept.command, 'string', 'a Codex list is kept as { command }');
+  assert.ok(JSON.stringify(kept).length <= 16 * 1024 + 64, `stored size ${JSON.stringify(kept).length}`);
+  assert.ok(kept.command.startsWith(`bash -lc 'grep "a b" src/`) && kept.command.endsWith('…'), 'the start of its shell line, the cut marked');
+  const small = { command: 'ls', cwd: '/w' };
+  assert.equal(inputKept(small), small, 'a small input is kept as it came');
 });

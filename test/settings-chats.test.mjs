@@ -13,6 +13,10 @@ import { daemon, http, authenticated, root, versionSeen, openFiles } from './hel
 import { REPO } from '../apps/server/anymouse.mjs';
 import { AZURE, FIXTURE, OTHERS } from './azure-fixture.mjs';
 const look = (on, roles = {}) => ({ on, size: 48, claude: null, codex: null, system: null, top: null, pane: null, ...roles });
+// Review #990 round 1: the pet check of every released P9 (main.mjs before O369), copied as it was. An older P9 refuses the
+// whole settings file, and resets every setting, unless each focus's pet block has exactly these keys.
+const exactly = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === keys;
+const oldPetsOk = (file) => exactly(file.pet, 'chat,dev,mission') && ['chat', 'dev', 'mission'].every((f) => exactly(file.pet[f], 'claude,codex,on,pane,size,system,top'));
 const PETS = { chat: look(true), dev: look(false), mission: look(false) };
 const SKIPPER = { system: 'skipper' }, DEFAULT_PETS = { chat: look(true, SKIPPER), dev: look(false, SKIPPER), mission: look(false, SKIPPER) };
 const DOCS_URL = 'https://github.com/' + REPO + '#readme'; // main.mjs loads only inside Electron
@@ -130,6 +134,25 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   assert.equal(await page.locator('#setPet-claude option').count(), 3);
   assert.equal(await page.locator('#setDlg img').count(), 0, 'the pet name stays text');
   await page.selectOption('#setPet-codex', 'other-pet');
+  // Every agent of the catalog has its own pick, named as GET /agents names it, not only the two built in.
+  assert.match(await page.locator('#setPet-agy').locator('xpath=ancestor::label').innerText(), /AGY/);
+  await page.selectOption('#setPet-agy', 'good-pet');
+  await page.waitForFunction(() => window.p9.getSettings().then(s => s.pet.chat.agy === 'good-pet'), null, { timeout: 5000 }).catch(() => null);
+  assert.equal((await settingsNow()).pet.chat.agy, 'good-pet', 'the AGY pet is saved under its own key');
+  await page.locator('#setPet-agy').scrollIntoViewIfNeeded(); await shot('pets-agent-picks.png');
+  // On disk the settings file keeps the shape older P9 versions read; AGY's pet sits in p9-pets.json, which they never read.
+  const onDisk = async () => [JSON.parse(await readFile(path.join(profile, 'p9-settings.json'), 'utf8')), await readFile(path.join(profile, 'p9-pets.json'), 'utf8').then(JSON.parse, (e) => e.code)];
+  let [file, side] = await onDisk();
+  assert.ok(oldPetsOk(file), 'an older P9 still reads the settings file: ' + JSON.stringify(file.pet));
+  assert.deepEqual(side, { chat: { agy: 'good-pet' } });
+  // Clearing the pick leaves no AGY key anywhere; picked again, it is kept across the restart below.
+  await page.selectOption('#setPet-agy', '');
+  await page.waitForFunction(() => window.p9.getSettings().then(s => !s.pet.chat.agy), null, { timeout: 5000 });
+  [file, side] = await onDisk();
+  assert.ok(oldPetsOk(file), 'cleared: ' + JSON.stringify(file.pet));
+  assert.deepEqual(side, {});
+  await page.selectOption('#setPet-agy', 'good-pet');
+  await page.waitForFunction(() => window.p9.getSettings().then(s => s.pet.chat.agy === 'good-pet'), null, { timeout: 5000 });
   await page.click('#setClose');
   // Claude waits with only a Codex pet, then with its own pet: the spinner either way.
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'permission' });
@@ -323,7 +346,10 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   // The chat pet's spot is kept across a restart; the settings file no longer holds one shared spot.
   await app.close();
   ({ app, page } = await launch());
-  assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-settings.json'), 'utf8')).pet.chat, look(true, { system: 'dotdot', claude: 'good-pet', codex: 'other-pet' }));
+  [file, side] = await onDisk();
+  assert.deepEqual(file.pet.chat, look(true, { system: 'dotdot', claude: 'good-pet', codex: 'other-pet' }));
+  assert.ok(oldPetsOk(file), 'after the restart: ' + JSON.stringify(file.pet));
+  assert.equal((await settingsNow()).pet.chat.agy, 'good-pet', 'the AGY pet from p9-pets.json is read back');
   assert.deepEqual(await petSpots(), { ['mdlBody:' + codex]: dragged });
   await page.locator('#agentInd[data-state="waiting"]').waitFor({ timeout: 15000 });
   assert.equal(await topPets(), 0, 'after the restart: no top-bar pet');
@@ -391,15 +417,19 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   await page.locator('[data-pet-remove="new-pet"]').waitFor({ state: 'detached' });
   await assert.rejects(readdir(path.join(pets, 'new-pet')), { code: 'ENOENT' });
   assert.equal((await settingsNow()).pet.mission.system, null);
-  // "Use these pets in all focus modes" copies Chat's three picks; show, size and spots stay per focus.
+  // "Use these pets in all focus modes" copies Chat's picks, System and one per catalog agent (AGY's none included);
+  // show, size and spots stay per focus.
   await page.click('[data-pet-mode="chat"]');
-  const before = (await settingsNow()).pet, picks = (o) => ({ system: o.system, claude: o.claude, codex: o.codex });
+  const before = (await settingsNow()).pet, picks = (o) => ({ system: o.system, claude: o.claude, codex: o.codex, agy: o.agy ?? null });
   await page.click('#petAll');
   await page.locator('#petAll[disabled]').waitFor({ timeout: 5000 });
   const after = (await settingsNow()).pet;
   for (const m of ['dev', 'mission']) assert.deepEqual(after[m], { ...before[m], ...picks(before.chat) }, m);
   assert.deepEqual(after.chat, before.chat);
   assert.notDeepEqual(picks(before.dev), picks(before.chat), 'the copy changed something');
+  [file, side] = await onDisk();
+  assert.ok(oldPetsOk(file), 'after Use these pets in all focus modes: ' + JSON.stringify(file.pet));
+  assert.deepEqual(side, { chat: { agy: 'good-pet' }, dev: { agy: 'good-pet' }, mission: { agy: 'good-pet' } });
   const ipc = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
     const sender = BrowserWindow.getAllWindows()[0].webContents, event = { sender, senderFrame: sender.mainFrame };
     const run = (channel, ...args) => ipcMain._invokeHandlers.get(channel)(event, ...args).then(() => 'accepted', (e) => e.message);
@@ -611,7 +641,7 @@ test('Cards: no rebuild per event, old _tyler/ items wait in the bell, a chat-ma
   await page.locator('#fMission .needs [data-list] li button', { hasText: 'No answer line' }).click();
   await page.locator('#mdlBody textarea').fill('Q1 yes, Q2 yes');
   await page.click('#mdlFoot [data-save]');
-  await page.locator('#toasts', { hasText: 'qa-lines.md has no empty A. line' }).waitFor({ timeout: 10000 });
+  await page.locator('#toasts', { hasText: 'qa-lines.md has no empty answer line' }).waitFor({ timeout: 10000 });
   assert.equal(await readFile(path.join(instance.workspace, '_tyler/qa-lines.md'), 'utf8'), noLine);
   await page.keyboard.press('Escape');
   await page.click('#rChat');
@@ -650,6 +680,26 @@ test('Models and slash commands: the Model pill lists the agent\'s own models, t
   if (process.env.P9_EVIDENCE) await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, 'slash-menu-long.png') });
   await menu.evaluate((m) => [...m.children].slice(3).forEach((b) => b.remove()));
   assert.ok(rows.min >= 20 && rows.scrolls, '43 commands: shortest row ' + rows.min + 'px, ' + JSON.stringify(rows));
+  // A redraw while the menu is open keeps its rows and where it was scrolled: every chat event rebuilt every row.
+  const short = await page.addStyleTag({ content: '[data-slash] { max-height: 40px !important; overflow-y: auto !important; }' });
+  const low = await menu.evaluate((m) => { m.scrollTop = m.scrollHeight; m.firstElementChild.old = 1; return m.scrollTop; });
+  const sent = await pane.locator('.msg.user').count();
+  await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
+  await page.waitForFunction(([pid, n]) => document.querySelectorAll('.pane[data-id="' + pid + '"] .msg.user').length > n, [id, sent], { timeout: 15000 });
+  await page.locator('#navList .rowwrap[data-live]:not(:has([data-busy])) .row[data-chat="' + id + '"]').waitFor({ timeout: 15000 });
+  const after = await menu.evaluate((m) => ({ top: m.scrollTop, old: m.firstElementChild?.old, hidden: m.hidden }));
+  await short.evaluate((el) => el.remove());
+  assert.deepEqual(after, { top: low, old: 1, hidden: false }, 'menu scrolled to ' + low + ' px; after the redraw: same rows, same scroll');
+  assert.ok(low > 0, 'the short menu scrolls');
+  // A full repaint (split on, then off) with the menu open: the rows are still this chat's, and a click still fills the box.
+  const split = pane.locator('[data-tool="split"]');
+  await split.click(); await page.locator('#chats .pane[data-id="' + id + '"] [data-tool="split"][aria-pressed="true"]').waitFor({ timeout: 10000 });
+  await split.click(); await page.locator('#chats .pane[data-id="' + id + '"] [data-tool="split"][aria-pressed="false"]').waitFor({ timeout: 10000 });
+  assert.equal(await ta.inputValue(), '/');
+  assert.deepEqual(await menu.locator('[data-cmd]').evaluateAll((b) => b.map((x) => x.dataset.cmd)), ['compact', 'context', 'review'], 'rows after split on and off');
+  await menu.locator('[data-cmd="context"]').click();
+  assert.equal(await ta.inputValue(), '/context ', 'a row click after the repaint fills the box');
+  await ta.fill('/');
   await page.keyboard.type('co');
   assert.deepEqual(await menu.locator('[data-cmd]').evaluateAll((b) => b.map((x) => x.dataset.cmd)), ['compact', 'context']);
   if (process.env.P9_EVIDENCE) await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, 'slash-menu.png') });

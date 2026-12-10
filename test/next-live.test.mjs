@@ -579,6 +579,18 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
 });
 
+// A chat by an agent the catalog added (not one of the two built in) shows the catalog's short name as its agent and as
+// its replies' author, not its id.
+test('live store: a chat by a catalog agent shows its short name, not its id', async (t) => {
+  const list = [{ ...LIST[0], provider: 'extra' }];
+  const b = bridge({ list, act: (action) => action === 'agents' ? { status: 200, body: { agents: [{ id: 'extra', name: 'Extra Agent CLI', short: 'Extra', modes: [] }] } } : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const s = await until(store, s => s.chats.find(c => c.id === A)?.agent === 'Extra' && s.chats.find(c => c.id === A).messages.some(m => m.role === 'assistant'));
+  const a = s.chats.find(c => c.id === A);
+  const replies = a.messages.filter(m => m.role === 'assistant');
+  assert.ok(replies.length && replies.every(m => m.author === 'Extra'), JSON.stringify(a.messages.map(m => [m.role, m.author])));
+});
 test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
   let names = 'first', count = 3;
   const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }], seen: () => count });
@@ -972,6 +984,72 @@ test('live store: a held send is drawn as waiting, and what the daemon hands bac
   assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:')).length, 0, 'no longer waiting');
 });
 
+// A waiting message's Take back and Drop (the old screen's x, chat-view.mjs takenBack): both send the daemon's unhold; taken
+// back, its words and files go in the box once; dropped, nothing comes back, not even files whose 202 comes after it.
+test('live store: a waiting message taken back goes in the box with its files, and one dropped puts nothing back', async (t) => {
+  let gate = null;
+  const calls = [], b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => {
+    if (a === 'unhold') { calls.push({ id: body.id, held: body.held, ...(body.drop && { drop: body.drop }) }); return { status: 200, body: { ok: true } }; }
+    if (a !== 'prompt') return null;
+    if (body.text === 'late') await new Promise(r => { gate = r; });
+    return { status: 202, body: { held: { 'keep me': 'h1', 'drop me': 'h2', late: 'h3' }[body.text] } };
+  } });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text, files) => back.push([id, text, files.map(f => f.name)]));
+  t.after(() => { store.stop(); b.push(); });
+  const pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' }, doc = { file: true, name: 'notes.txt', mimeType: 'text/plain', data: 'aGk=' };
+  await store.sendMessage(A, 'keep me', 'user', { files: [pic] });
+  await store.sendMessage(A, 'drop me', 'user', { files: [doc] });
+  b.push(ev(20, A, 'held', { id: 'h1', text: 'keep me', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'drop me', when: 'queue' }), ev(22, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B }));
+  const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'from a worker'))).chats.find(c => c.id === A).messages.filter(m => m.held);
+  assert.deepEqual(held.map(m => [m.text, m.held]), [['keep me', { id: 'h1', back: true }], ['drop me', { id: 'h2', back: true }], ['from a worker', { id: 'h9', back: false }]], 'only the user\'s own can be taken back');
+  await store.unhold(A, 'h1');
+  await store.unhold(A, 'h2', true);
+  assert.deepEqual(calls, [{ id: A, held: 'h1' }, { id: A, held: 'h2', drop: true }], 'the same daemon call, Drop marked');
+  b.push(ev(23, A, 'unheld', { id: 'h1', text: 'keep me', why: 'removed' }), ev(24, A, 'unheld', { id: 'h2', text: 'drop me', why: 'dropped' }));
+  await b.polled(24);
+  assert.deepEqual(back, [[A, 'keep me', ['shot.png']]], 'taken back with its file; the dropped one stays gone');
+  // Dropped before its send's 202 came: the files that 202 brings do not come back either.
+  const late = store.sendMessage(A, 'late', 'user', { files: [doc] });
+  await waitFor(() => gate, 'the late send asked');
+  b.push(ev(25, A, 'held', { id: 'h3', text: 'late', when: 'queue' }));
+  await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.held?.id === 'h3'));
+  await store.unhold(A, 'h3', true);
+  b.push(ev(26, A, 'unheld', { id: 'h3', text: 'late', why: 'dropped' }));
+  await b.polled(26);
+  gate();
+  await late;
+  assert.deepEqual(back.length, 1, 'nothing more comes back');
+});
+
+// Review #981 r1: Drop is the daemon's (unheld why 'dropped'), so no other window on the chat puts the text in its box,
+// and a quick Take back then Drop still hands the taken-back one back once.
+test('live store: a message dropped in one window comes back in no other window', async (t) => {
+  let late = null;
+  const both = [], act = async (a, body) => {
+    if (a !== 'unhold') return null;
+    if (body.held === 'h1' && body.drop) { await new Promise(r => { late = r; }); return { status: 409, body: { error: 'not-held' } }; }
+    const e = ev({ h1: 32, h2: 31 }[body.held], A, 'unheld', { id: body.held, text: body.held, why: body.drop ? 'dropped' : 'removed' });
+    for (const x of both) x.push(e);
+    return { status: 200, body: { ok: true } };
+  };
+  const b1 = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act }), b2 = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act });
+  both.push(b1, b2);
+  const one = await opened(b1), two = await opened(b2), back1 = [], back2 = [];
+  one.onPutBack((id, text) => back1.push(text)); two.onPutBack((id, text) => back2.push(text));
+  t.after(() => { one.stop(); two.stop(); b1.push(); b2.push(); });
+  for (const x of both) x.push(ev(20, A, 'held', { id: 'h1', text: 'h1', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'h2', when: 'queue' }));
+  await b1.polled(21); await b2.polled(21);
+  await one.unhold(A, 'h2', true);
+  await b1.polled(31); await b2.polled(31);
+  assert.deepEqual([back1, back2], [[], []], 'dropped: no window puts it back');
+  await one.unhold(A, 'h1');
+  const drop = one.unhold(A, 'h1', true); // pressed before the take-back's event came
+  await b1.polled(32); await b2.polled(32);
+  late(); await drop;
+  assert.deepEqual([back1, back2], [['h1'], ['h1']], 'taken back: in the box once, the late Drop swallows nothing');
+});
+
 // Review #707 (cut) r1: a retried answer that goes through clears the failed one's words; a sprint pause says so.
 test('live store: an answer retried after a failure clears the failure', async (t) => {
   const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] });
@@ -1143,6 +1221,51 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   const label = page.getByText(long, { exact: true });
   await label.waitFor();
   assert.ok(await label.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'the whole step is readable');
+  assert.deepEqual(errors, []);
+});
+
+// A long call opens to its whole command and its output's first and last lines, the cut said, as on the old screen.
+test('/next opens a long call to its whole command and its output\'s first and last lines, the cut said', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const command = ('grep -rn "needle" ' + 'src/'.repeat(80)).slice(0, 300) + ' # end';
+  const output = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')} ` + 'x'.repeat(40)).join('\n');
+  const HISTORY = [ev(1, A, 'user', { text: 'Find the needle' }),
+    ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'L1', title: 'Terminal', kind: 'execute', status: 'pending', rawInput: {} }),
+    ev(3, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'L1', status: 'in_progress', rawInput: { command, description: 'Find the needle' } }),
+    ev(4, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'L1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: output } }] }),
+    ev(5, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Found it.' }, messageId: 'm9' }),
+    ev(6, A, 'turn-end', { stopReason: 'end_turn' })];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Found it.', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('Terminal', { exact: true }).click();
+  const blocks = page.locator('[data-slot="output-block"]');
+  await blocks.first().waitFor({ timeout: 5000 });
+  assert.equal(await blocks.count(), 2, 'the input and the output');
+  assert.equal(await blocks.nth(0).locator('pre').textContent(), command, 'the whole command');
+  assert.ok(await blocks.nth(0).locator('pre').evaluate((el) => el.scrollWidth <= el.clientWidth), 'a long word wraps, no sideways scroll');
+  const shown = await blocks.nth(1).locator('pre').textContent();
+  assert.ok(shown.startsWith('line 000 '), 'the first line');
+  assert.ok(shown.endsWith('line 399 ' + 'x'.repeat(40)), 'the last line');
+  assert.match(shown, /\n… 13,999 characters cut …\n/, 'the cut, said');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o336-next ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   assert.deepEqual(errors, []);
 });
 
@@ -1374,6 +1497,53 @@ test('/next: a chat with a question open reads Needs you on its row, and its hel
   assert.equal(await page.getByText(/^Running \d+ steps?$/).count(), 0, 'no step says it is running');
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT needs-you ' + png.toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
+// A waiting message's Take back and Drop on the page: each sends unhold; taken back, its words land in the box.
+test('/next: a waiting message can be taken back into the box or dropped', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const HISTORY = [ev(1, A, 'user', { text: 'Ship it' }), ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Run the build', kind: 'execute', status: 'in_progress' }),
+    ev(3, A, 'held', { id: 'h1', text: 'then fix the docs', when: 'queue' }), ev(4, A, 'held', { id: 'h2', text: 'and the tests', when: 'queue' }), ev(5, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B })];
+  await page.addInitScript(({ LIST, HISTORY, A, T0 }) => {
+    window.unholds = []; const later = []; let cur = 8;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') { await new Promise(r => setTimeout(r, 100)); return { status: 200, body: { events: later.splice(0), cursor: cur } }; }
+      if (action === 'unhold') { window.unholds.push(body.held + (body.drop ? ':drop' : '')); const h = HISTORY.find(e => e.data.id === body.held); cur++; later.push({ cursor: cur, conversation: A, type: 'unheld', at: T0 + cur * 1000, data: { id: body.held, text: h.data.text, why: body.drop ? 'dropped' : 'removed', ...(h.data.from && { from: h.data.from }) } }); return { status: 200, body: { ok: true } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], HISTORY, A, T0 });
+  const shot = async name => { const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('then fix the docs', { exact: true }).first().waitFor({ timeout: 15000 });
+  const box = page.getByRole('textbox', { name: 'Message composer' });
+  assert.equal(await page.getByRole('button', { name: 'Take it back into the box' }).count(), 2, 'Take back on the user\'s own two, not the worker\'s');
+  assert.equal(await page.getByRole('button', { name: 'Drop it' }).count(), 3, 'Drop on every waiting one');
+  await shot('queue-takeback-1440');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('queue-takeback-390');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: 'Take it back into the box' }).first().click();
+  await page.waitForFunction(() => window.unholds.length === 1);
+  await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs');
+  await page.getByRole('button', { name: 'Drop it' }).first().click();
+  await page.waitForFunction(() => window.unholds.length === 2);
+  await page.getByText('and the tests', { exact: true }).waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
+  assert.equal(await box.inputValue(), 'then fix the docs', 'the dropped one did not go in the box');
   assert.deepEqual(errors, []);
 });
 
@@ -3623,6 +3793,98 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
   assert.deepEqual(errors, []);
 });
 
+test('/next live: the clock beside the paperclip schedules the box\'s text with the old card\'s checks and calls, and lists, pauses and removes the chat\'s schedules', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const AG = '55555555-5555-4555-8555-555555555555', MINE = '66666666-6666-4666-8666-666666666666', soon = new Date(Date.now() + 7200000).toISOString();
+  const SCHEDS = [{ id: AG, text: 'Check the deploy log', by: 'agent', paused: false, chat: A, nextRun: soon, everyMinutes: 60 },
+    { id: MINE, text: 'Summarise the day', by: 'you', paused: true, chat: A, nextRun: soon }];
+  await page.addInitScript(({ LIST, HISTORY, SCHEDS }) => {
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
+      if (action === 'saveSchedule' || action === 'removeSchedule') return { status: 200, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, SCHEDS });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  // op: liveCall's one operation ID per write, not part of what the old card sends.
+  const calls = a => page.evaluate(x => window.__calls.filter(c => c[0] === x).map(({ 1: { op, ...b } }) => b), a);
+  const box = page.getByLabel('Message composer'), dlg = page.locator('[data-slot="schedule-dialog"]'), alert = dlg.locator('form [role="alert"]');
+  // The clock sits in the box's own row; nothing above the box (Steer, Queue, Interrupt) is part of it.
+  await box.fill('Check the deploy again');
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.waitFor();
+  assert.equal(await dlg.locator('textarea[name="text"]').inputValue(), 'Check the deploy again', 'the form starts from the box');
+  await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
+  assert.match(await dlg.locator('[data-slot="schedule-row"]').nth(0).innerText(), /every hour · next .* · set by its agent/);
+  assert.match(await dlg.locator('[data-slot="schedule-row"]').nth(1).innerText(), /Paused/);
+  assert.equal(await dlg.locator('[data-slot="schedule-row"]').nth(0).getByRole('button', { name: 'Edit' }).count(), 0, 'an agent\'s schedule is not edited, only paused or removed');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-desktop ' + (await page.screenshot()).toString('base64'));
+  // The old card's checks, nothing sent while one refuses.
+  const pad = n => String(n).padStart(2, '0'), at = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  await dlg.locator('input[name="at"]').fill(at(new Date(Date.now() - 3600000)));
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Pick a time still to come.');
+  await dlg.locator('textarea[name="text"]').fill('  ');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Write the prompt it sends.');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.locator('textarea[name="text"]').fill('Check the deploy again');
+  await dlg.locator('input[name="every"]').fill('0');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Every: whole minutes, 1 to 10080.');
+  assert.deepEqual(await calls('saveSchedule'), [], 'a refused form sent nothing');
+  // Once at a time to come: the old card's body; the box is emptied.
+  await dlg.getByRole('button', { name: 'Once' }).click();
+  const later = new Date(Date.now() + 3 * 3600000); later.setSeconds(0, 0);
+  await dlg.locator('input[name="at"]').fill(at(later));
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual(await calls('saveSchedule'), [{ id: A, schedule: { text: 'Check the deploy again', at: later.toISOString() } }]);
+  assert.equal(await box.inputValue(), '', 'the scheduled text left the box');
+  await page.getByText(/^Scheduled: once · /).first().waitFor(); // the dialog closed, so a notice says it went in
+  // The list's Pause and Remove are the old card's calls.
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  const first = dlg.locator('[data-slot="schedule-row"]').nth(0);
+  await first.getByRole('button', { name: 'Pause' }).click();
+  await first.getByRole('button', { name: 'Remove' }).click();
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'removeSchedule'));
+  assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { id: AG, by: 'agent', paused: true } });
+  assert.deepEqual(await calls('removeSchedule'), [{ id: A, schedule: AG, by: 'agent' }]);
+  // Removing the row being edited drops its Edit form, so Save cannot aim at a schedule that is gone.
+  const mine = dlg.locator('[data-slot="schedule-row"]').nth(1);
+  await mine.getByRole('button', { name: 'Edit' }).click();
+  await dlg.getByText('Edit scheduled prompt').waitFor();
+  await mine.getByRole('button', { name: 'Remove' }).click();
+  await dlg.getByText('Schedule a prompt', { exact: true }).waitFor();
+  // Repeat: every N minutes, no time.
+  await dlg.locator('textarea[name="text"]').fill('Ping');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.locator('input[name="every"]').fill('30');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { text: 'Ping', every: 30 } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-phone ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
 test('/next live: the chat row menu pins, renames, moves with Undo, archives with Undo, opens to questions and deletes after its confirm', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -4563,13 +4825,16 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
 
   // Connected after a password login, first time on a slim Temporary P9: one window asks all three.
   await page.evaluate(() => { window.__key = { error: 'key-not-accepted' }; });
-  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'] });
+  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'],
+    agentsCan: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'later', name: 'Later' }] });
   await layer.waitFor({ state: 'detached' });
   const keep = page.locator('[data-slot="keep-ask"]');
   await keep.getByText('How should P9 run on box?', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.__up), 1, 'p9:remote-up once, on the first answer');
   assert.equal(await keep.getByRole('checkbox', { name: 'Claude' }).isChecked(), true);
   assert.equal(await keep.getByRole('checkbox', { name: 'Codex' }).isChecked(), false);
+  // Every downloadable agent main names gets a box, a third catalog agent included.
+  assert.equal(await keep.getByRole('checkbox', { name: 'Later' }).isChecked(), false);
   assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), true);
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-keep ' + (await page.screenshot()).toString('base64')); }
   await keep.getByRole('button', { name: 'Always on' }).click();
@@ -7771,6 +8036,64 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
   assert.equal(await ed.count(), 0, 'nothing opened for it');
   assert.deepEqual(await page.evaluate(() => window.__reads.length), 4, 'no read for it');
   assert.deepEqual(errors, []);
+});
+
+// A folder in a reply opens the Files panel on Workspace with every folder down to it open; a pdf or another kind goes to
+// main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
+// browser) a pdf or another kind is no link.
+test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and is text without main', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip` and `far.zip`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  const open = async (main) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    await page.addInitScript(({ list, history, main }) => {
+      window.__opened = []; localStorage.setItem('eh-file-scope', 'project');
+      const found = { 'docs/deep/sub': { type: 'dir', rel: 'docs/deep/sub' }, 'doc.pdf': { type: 'pdf', rel: 'doc.pdf' }, 'pack.zip': { type: 'other', rel: 'pack.zip' }, 'far.zip': { type: 'other', rel: 'far.zip' } };
+      const tree = { '': ['docs/', 'top.txt'], docs: ['deep/'], 'docs/deep': ['sub/'], 'docs/deep/sub': ['in.txt'] };
+      window.p9 = {
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+          if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+          if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter(p => found[p]).map(p => ({ text: p, real: '/w/' + p, ...found[p] })) } };
+          return new Promise(() => {});
+        },
+        mission: async (action, body) => action === 'list' && tree[body.path] ? { status: 200, body: { entries: tree[body.path].map(n => ({ name: n.replace('/', ''), dir: n.endsWith('/') })) } } : new Promise(() => {}),
+        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'far.zip' ? { opened: false, why: 'remote' } : { opened: true }) }),
+      };
+    }, { list: LIST, history, main });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    return { page, errors, link: (p) => page.locator('[data-reply]').first().locator(`[data-path-link][data-path="${p}"]`) };
+  };
+  const { page, errors, link } = await open(true);
+  await link('docs/deep/sub').waitFor({ timeout: 15000 });
+  await link('docs/deep/sub').click();
+  const panel = page.locator('[data-slot="files-panel"]');
+  await panel.locator('[data-file="docs/deep/sub/in.txt"]').waitFor({ timeout: 10000 });
+  assert.deepEqual(await panel.locator('[data-dir]').evaluateAll(d => d.map(x => [x.dataset.dir, x.getAttribute('aria-expanded')])), [['docs', 'true'], ['docs/deep', 'true'], ['docs/deep/sub', 'true']], 'every folder down to it is open');
+  assert.equal(await panel.locator('[data-slot="files-where"]').innerText(), 'Workspace', 'on the Workspace scope');
+  assert.equal(await page.evaluate(() => localStorage.getItem('eh-file-scope')), 'project', 'the saved scope is left alone');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT reply-folder-files ' + (await page.screenshot()).toString('base64'));
+  await link('doc.pdf').click(); await link('pack.zip').focus(); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__opened.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.__opened), [[A, 'doc.pdf'], [A, 'pack.zip']], 'a pdf and another kind go to main by the chat and the words');
+  await link('far.zip').click();
+  await page.locator('[data-slot="toast-title"]', { hasText: 'far.zip is on the server this chat runs on; P9 opens a pdf or a file of this kind only from this computer.' }).first().waitFor();
+  assert.deepEqual(errors, []);
+  // No main (the phone's page, a browser): the folder is still a link, a pdf and another kind are text.
+  const plain = await open(false);
+  await plain.link('docs/deep/sub').waitFor({ timeout: 15000 });
+  assert.equal(await plain.page.locator('[data-reply] [data-path="doc.pdf"]').count(), 1, 'the pdf is marked');
+  assert.equal(await plain.link('doc.pdf').count() + await plain.link('pack.zip').count(), 0, '... but no link without main');
+  assert.deepEqual(plain.errors, []);
 });
 
 // The first start after an update says so on /next too, as the old screen does: the version, one line per change and the

@@ -275,3 +275,29 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
   assert.deepEqual((await opened()).split('\n').filter(Boolean).sort(), ['other:' + path.join(pl, 'pack.zip'), 'other:' + path.join(pl, 'r.docx'), 'pdf:' + path.join(pl, 'doc.pdf')], 'a pdf and listed documents go to main by the daemon\'s path');
   console.log('PASS path links window, every kind: markdown link, svg picture, outside file read and saved, pdf and zip opened by main');
 });
+
+// /next in the app: main's p9:open-found takes the loaded page, so a pdf in a reply there opens by the daemon's path too.
+test('path links: on /next in the window a pdf goes to main', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    .then((r) => ({ ...r, body: JSON.parse(r.text) }));
+  const pl = path.join(instance.workspace, 'pl'); await mkdir(pl, { recursive: true });
+  await writeFile(path.join(pl, 'doc.pdf'), '%PDF-1.4\n');
+  const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'pl' })).body.conversation;
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'see doc.pdf' });
+  for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
+  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-paths-')), opener = path.join(top, 'open');
+  await writeFile(opener, `#!/bin/sh\necho "$1" >> "${top}/opened"\n`); await chmod(opener, 0o755);
+  const env = { ...process.env, P9_NEXT: '1', P9_OPEN_URL: opener }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(top, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  const link = page.locator('[data-reply] [data-path="doc.pdf"][data-path-link]').first();
+  await link.waitFor({ timeout: 30000 });
+  await link.click();
+  const opened = async () => readFile(path.join(top, 'opened'), 'utf8').catch(() => '');
+  for (let i = 0; i < 100 && !(await opened()); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await opened()).trim(), 'pdf:' + path.join(pl, 'doc.pdf'), 'the pdf goes to main by the daemon\'s path');
+});

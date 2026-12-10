@@ -79,7 +79,8 @@ export function mountFrame(box, a, { page: src, base, onSelection, onState, onHe
   const frame = document.createElement('iframe'), { html, runtimes: need } = frameDoc(a);
   frame.setAttribute('sandbox', 'allow-scripts'); // no allow-same-origin, allow-forms, allow-popups or allow-top-navigation
   frame.className = 'art-frame'; frame.title = a.title; frame.src = src;
-  const scripts = Promise.all([Promise.all(need.map(name => runtime(base, name))), after]); // after: HTML put after the artifact's (a promise)
+  const scripts = Promise.all([Promise.all(need.map(name => runtime(base, name))), after]); // after: HTML put after the artifact's (a promise of it, or of a function made at the first draw)
+  scripts.catch(() => {}); // a failure is said when the frame is ready for its first draw (below)
   let loads = 0, left = false;
   frame.addEventListener('load', () => {
     if (++loads < 2 || left) return;
@@ -91,7 +92,7 @@ export function mountFrame(box, a, { page: src, base, onSelection, onState, onHe
     const m = event.data;
     if (left || event.source !== frame.contentWindow || !m || m.p9 !== 'frame' || typeof m.kind !== 'string') return;
     const text = typeof m.text === 'string' ? m.text : '';
-    if (m.kind === 'ready') scripts.then(([list, more]) => frame.contentWindow?.postMessage({ p9: 'render', html: html + more, scripts: list }, '*'), error => onState?.('error', error.message));
+    if (m.kind === 'ready') scripts.then(([list, more]) => frame.contentWindow?.postMessage({ p9: 'render', html: html + (typeof more === 'function' ? more() : more), scripts: list }, '*'), error => onState?.('error', error.message));
     else if (m.kind === 'selection') onSelection?.(text.slice(0, 4000));
     else if (m.kind === 'rendered' || m.kind === 'error') onState?.(m.kind, text.slice(0, 500));
     else if (m.kind === 'height' && Number.isFinite(m.h)) onHeight?.(m.h);
@@ -103,13 +104,16 @@ export function mountFrame(box, a, { page: src, base, onSelection, onState, onHe
 }
 // A Mission card (threat model row M5): a space file's HTML in this same frame, with the style kit (k9/kit.mjs) after it:
 // P9's light or dark scheme (the host's CSS sets the same color-scheme on the frame, so it stays see-through), the theme
-// colours and the ready parts, as in Bento. A theme switch re-themes the drawn card in place.
+// colours and the ready parts, as in Bento. The kit is read when the card first draws, so a switch before then is in it;
+// a switch after re-themes the drawn card in place. A kit that does not load stops the card as a runtime that does not
+// load does (onState error). opts.kit: the kit module as a promise (its own chunk by default).
 // Wall 3: the frame's box takes the card's content height, between 60 and 720 px (ponytail: a card sized to 100vh grows to
 // the cap, since its height follows the box).
-export const mountCard = (box, title, html, opts) => { const kit = import('./k9/kit.mjs'); // loaded with the first card, not at startup
-  const frame = mountFrame(box, { kind: 'html', title, src: html }, { ...opts, what: 'card', after: kit.then(k => k.kitTag()),
+export const mountCard = (box, title, html, opts) => { const kit = opts?.kit ?? import('./k9/kit.mjs'); // loaded with the first card, not at startup
+  const k = Promise.resolve(kit).catch(() => { throw new Error('The style kit did not load'); });
+  const frame = mountFrame(box, { kind: 'html', title, src: html }, { ...opts, what: 'card', after: k.then(m => m.kitTag),
     onHeight: h => { frame.style.height = Math.min(720, Math.max(60, h)) + 'px'; } });
-  kit.then(k => k.kitFollow(frame), () => {}); return frame; };
+  k.then(m => m.kitFollow(frame), () => {}); return frame; };
 
 // modes (desktop): [{ label, on, go }], the panel's Pin and Full screen toggles.
 // Highlight and comment: select text in the frame, write a comment, Add; collect several; Send comments sends them as
