@@ -2252,7 +2252,9 @@ removed (an A/B run; logs in the private phase 12 folder).
 
 ## Usage ping
 
-Off unless you say yes. The setup wizard asks once, on its You step; Settings → Privacy changes it later. Yes makes a
+Off unless you say yes. The setup wizard asks once, on its You step (left unticked is No); an install from before the
+ping is asked once in the What's new window after the update (saved as No the moment it is asked, so closing it is No).
+Settings → Privacy changes it later, on either screen. Yes makes a
 random ID for this install (kept in `p9-ping.json` in the app's user data folder, 0600). At startup, at most once a
 day, the desktop app sends one HTTPS POST with exactly three things: that ID, the P9 version, and the system (linux,
 windows, mac or other). No chats, files, paths, names, account or machine details. One try, 5 s; a failure is retried

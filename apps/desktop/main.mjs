@@ -1479,8 +1479,8 @@ export async function createDesktop({ state, open } = {}) {
     // An install from before the usage ping is asked once, here. The answer is saved as off as it is asked, so closing
     // the window is No and it is never asked again; ticking the box says yes.
     if (!answer || !await pingAt || await ping.answered()) return answer;
-    await ping.set(false);
-    return { ...answer, ping: true };
+    // A save that fails skips the ask (asked again at the next update) and never costs the What's new window.
+    return await ping.set(false).then(() => ({ ...answer, ping: true }), () => answer);
   });
   ipcMain.handle('p9:open-updates', async (event, ...args) => {
     if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
