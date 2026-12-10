@@ -183,7 +183,7 @@ test('O357 (k) every redrawn list row carries its item\'s data-key', async () =>
   const rows = {
     'panel.mjs': ['<div class="rowwrap" data-key="${id}"', '<button class="bot" data-key="${esc(s.id)}"'],
     'phone.ts': ['<button type="button" class="row" data-key="${escape(id)}"', '<div class="sprint-row macro-row" data-key="m:${escape(m.id)}"'],
-    'chat-view.mjs': ['" data-key="${esc(s.id)}" data-id="${esc(s.id)}"'],
+    'chat-view.mjs': ['" data-id="${esc(s.id)}" data-key="${esc(s.id)}"'],
     'projects-view.mjs': ['<button class="crow" data-key="${esc(s.id)}"', '<div class="crow file" data-key="${esc(x.name)}"', '<div class="crow arch" data-key="${key}"',
       '<button class="crow" data-key="sp:${esc(sp.lead)}"', '<button class="crow file" data-key="f:${esc(f.name)}"'],
     'schedule-card.mjs': ['<li class="pc-run pc-sch" data-key="${esc(x.id)}"'],
