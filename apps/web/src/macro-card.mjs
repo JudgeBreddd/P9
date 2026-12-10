@@ -277,8 +277,15 @@ function placeSprints() {
     const open = sp.dataset.folded === 'false';
     // A folded card over the text column moves the column's start below it, so it never hides the chat's first lines.
     const c = sp.getBoundingClientRect(), h = p.querySelector('.hist'), col = h?.querySelector('.col')?.getBoundingClientRect();
+    const was = parseFloat(ROOM.get(p)) || 0; // the last room set (a paint's morph clears the style, not this)
     ROOM.set(p, !open && col && c.left < col.right && c.right > col.left ? Math.max(0, Math.ceil(c.bottom - h.getBoundingClientRect().top - 10)) + 'px' : '0px');
+    const st = h?.scrollTop; // read before the room changes: a shrink makes the browser clamp it to the new bottom
     p.style.setProperty('--pc-room', ROOM.get(p));
+    // The room is padding at the column's top, which the browser's scroll anchoring ignores: a reader scrolled into the chat
+    // keeps the same text on screen when it changes outside a paint (a pane resized as a focus comes back). At the very top
+    // the text moves with it, so the first lines stay clear of the card. Instant: the history scrolls smoothly otherwise.
+    const grew = parseFloat(ROOM.get(p)) - was, v = outer.view[p.parentElement?.id + ':' + p.dataset.id];
+    if (grew && st > 0) { h.scrollTo({ top: st + grew, behavior: 'instant' }); if (v) v.at = h.scrollTop; } // our scroll, not the reader's
     sp.querySelector('[data-sprint-fold]')?.setAttribute('aria-expanded', String(open));
   }
 }
