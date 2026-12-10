@@ -36,7 +36,10 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   const opened = path.join(home, 'opened.txt'), browser = path.join(home, 'browser');
   await writeFile(browser, '#!/bin/sh\nprintf "%s\\n" "$1" >> ' + opened + '\n');
   await chmod(browser, 0o755);
-  const env = { ...process.env, P9_OPEN_URL: browser }; delete env.ELECTRON_RUN_AS_NODE;
+  // The usage ping's address, as a release build carries it; nothing listens there, so the startup send just fails.
+  await mkdir(path.join(home, 'resources', 'ping'), { recursive: true }); await writeFile(path.join(home, 'resources', 'ping', 'url'), 'https://127.0.0.1:9/\n');
+  const env = { ...process.env, P9_OPEN_URL: browser, P9_PING_RESOURCES: path.join(home, 'resources') }; delete env.ELECTRON_RUN_AS_NODE;
+  const pinged = () => readFile(path.join(profile, 'p9-ping.json'), 'utf8').then(JSON.parse, () => null);
   const launch = async () => {
     const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
     const proc = app.process();
@@ -167,6 +170,13 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   // Issue #4 item 4, option C: petdex.dev, opened only through the fixed-address opener.
   await page.click('#welPetdex');
   await until(async () => (await readFile(opened, 'utf8')).includes(PETDEX_URL), 'petdex opened');
+  // The usage ping: asked here, off until ticked; ticking saves a random ID (SECURITY.md § Usage ping).
+  assert.equal(await page.locator('#welPing').isChecked(), false, 'off unless ticked');
+  assert.deepEqual(await until(pinged, 'the ask saved'), { on: false }, 'asked: saved as No until ticked, so What\'s new never asks again');
+  await page.check('#welPing');
+  const yes = await until(async () => { const p = await pinged(); return p?.on && p; }, 'the ping switched on');
+  assert.match(yes.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(await page.locator('#welPing').isChecked(), true, 'still ticked after the redraw');
   await shot('wizard-5-you.png');
   await next(); await at(total - 1, s.tmux === false ? 'Almost there' : 'You are set');
   await shot('wizard-6-done.png');

@@ -39,10 +39,14 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
     page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state"] })
     window.addEventListener("resize", soon)
     window.addEventListener("scroll", soon, true)
+    // A popup or notice reaches its place as its entry animation ends, after the last change to the page.
+    window.addEventListener("transitionend", soon, true)
+    window.addEventListener("animationend", soon, true)
     place()
     return () => {
       live = false; cancelAnimationFrame(frame); size.disconnect(); page.disconnect()
       window.removeEventListener("resize", soon); window.removeEventListener("scroll", soon, true)
+      window.removeEventListener("transitionend", soon, true); window.removeEventListener("animationend", soon, true)
       void ask({ visible: false }).catch(() => {})
     }
   }, [ask, at.url, error, reloads])

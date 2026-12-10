@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { WIZ_ERR } from "../wiz-err.mjs"
-import { cleanName, save, settings } from "./settings"
+import { Box, cleanName, save, settings } from "./settings"
+import { PING_NOTE } from "../helpers.mjs"
 import { loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
 import { Remote } from "./settings-remote"
 
@@ -54,6 +55,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const [remoteCommand, setRemoteCommand] = React.useState<string | null>(null)
   const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
   const [name, setName] = React.useState<string | null>(null)
+  const [ping, setPing] = React.useState<{ address: boolean; on: boolean } | null>(null)
   const known = React.useRef<Agent[] | null>(null)
   const refresh = React.useCallback(async () => {
     const [r, l, a] = await Promise.all([loadSetup(), p9().agentLogin?.("state").catch(() => null), known.current ?? readAgents()])
@@ -65,6 +67,9 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     if (!open) return
     setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null)
     void p9().getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
+    // The usage ping, only in a build with an address: asked on the You step, saved as No the moment it is asked, so
+    // leaving it unticked is No (the old screen's wizard does the same).
+    void p9().ping?.().then((p: { address: boolean; on: boolean }) => { setPing(p); if (p?.address && !p.on) p9().ping(false).catch(() => {}) }, () => {})
     void refresh().then((r) => { const d = r && (setupDone(r) as Record<string, boolean>); setI(Math.max(0, d ? stepsOf(r).findIndex((k) => d[k] === false) : 0)) })
   }, [open, refresh])
   const signing = Object.values(login).some((l) => l?.running)
@@ -275,11 +280,13 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     </>
   } else if (key === "you") {
     title = "You"
-    body = (
+    body = (<>
       <Row name="Your name" note={'Cards waiting on you put this name after "needs". Empty: no name.'}>
         <Input aria-label="Your name" className="w-48" maxLength={40} autoComplete="off" spellCheck={false} disabled={!saved}
           value={name ?? saved?.name ?? ""} onChange={(e) => setName(e.target.value)} onBlur={keepName} />
       </Row>
+      {ping?.address && <Box title="Send a usage ping" on={ping.on} busy={false} note={PING_NOTE} change={(on) => p9().ping(on).then(setPing, () => {})} />}
+    </>
     )
   } else {
     const rows = rowsOf(s!)
