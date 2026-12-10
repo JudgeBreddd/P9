@@ -271,7 +271,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
   const f = await askAgain(chat, text) as Found | "gone" | null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
   if (f.type === "dir") return { dir: f.rel! }
-  if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
+  if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (phone && (f.rel === undefined || f.project))
     return say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true), null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null

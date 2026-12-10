@@ -8314,7 +8314,7 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
           return new Promise(() => {});
         },
         mission: async (action, body) => action === 'list' && tree[body.path] ? { status: 200, body: { entries: tree[body.path].map(n => ({ name: n.replace('/', ''), dir: n.endsWith('/') })) } } : new Promise(() => {}),
-        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'far.zip' ? { opened: false, why: 'remote' } : { opened: true }) }),
+        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'far.zip' ? { opened: false, why: 'program' } : { opened: true }) }),
       };
     }, { list: LIST, history, main });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
@@ -8333,7 +8333,7 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   await page.waitForFunction(() => window.__opened.length === 2);
   assert.deepEqual(await page.evaluate(() => window.__opened), [[A, 'doc.pdf'], [A, 'pack.zip']], 'a pdf and another kind go to main by the chat and the words');
   await link('far.zip').click();
-  await page.locator('[data-slot="toast-title"]', { hasText: 'far.zip is on the server this chat runs on; P9 opens a pdf or a file of this kind only from this computer.' }).first().waitFor();
+  await page.locator('[data-slot="toast-title"]', { hasText: 'far.zip did not open: P9 never runs a program from a link.' }).first().waitFor();
   assert.deepEqual(errors, []);
   // No main (the phone's page, a browser): the folder is still a link, a pdf and another kind are text.
   const plain = await open(false);
