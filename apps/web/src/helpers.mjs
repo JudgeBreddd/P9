@@ -235,39 +235,40 @@ export const imgSrc = b => b?.type === 'image' && IMG_OK.includes(b.mimeType) &&
   : typeof b.shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(b.shot) ? 'shot:' + b.shot : null) || null; // O249: shot: a place, fetched when seen (agentImgs)
 // O266 review 6: a tool row's own updates (chat-view.mjs ups), with a run of streamed output pieces (acp-v2.mjs: only text,
 // marked p9/append) kept as one piece, cut as a row cuts it (grow), so a noisy command keeps one update.
-const piece = d => d._meta?.['p9/append'] === true && Object.keys(d._meta).length === 1 && Object.keys(d).every(k => ['sessionUpdate', 'toolCallId', 'content', '_meta'].includes(k));
-const textOf = d => (d.content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n');
+const bare = d => Object.keys(d).every(k => ['sessionUpdate', 'toolCallId', 'content', '_meta'].includes(k));
+const piece = d => d._meta?.['p9/append'] === true && Object.keys(d._meta).length === 1 && bare(d);
+const isText = c => c.type === 'content' && c.content?.type === 'text';
+export const textIn = content => (content || []).filter(isText).map(c => c.content.text).join('\n');
 // Review 7: an update of only output text that is not a piece replaces the row's whole content (toolUpdate), so the
 // output-only updates just before it (terminal snapshots, pieces) are dropped; status, exit and (review 8) any update
 // whose content carries a diff or anything but text stay, so a file it brought is still there when Show earlier merges.
-const only = d => Object.keys(d).every(k => ['sessionUpdate', 'toolCallId', 'content', '_meta'].includes(k)) && (d._meta === undefined || piece(d))
-  && (d.content || []).every(c => c.type === 'content' && c.content?.type === 'text');
+const only = d => (d._meta === undefined ? bare(d) : piece(d))
+  && (d.content || []).every(isText);
 // A long tool text keeps its first 2,000 and last 4,000 characters, a line in between saying how many were cut, so
 // both its start (the command's first lines, an error's cause) and its end read. grow adds text to a kept one, either
 // of them cut already: the counts add, so what is shown plus what is cut is always the whole. A cut never splits an
 // emoji (a surrogate pair): the cut point steps off it.
 const HEAD = 2000, TAIL = 4000, CUT = /^\n… ([\d,]+) characters cut …\n/;
-const cutSaid = n => `\n… ${n.toLocaleString('en-US')} characters cut …\n`;
-const pair = (t, i) => i > 0 && i < t.length && t.charCodeAt(i - 1) >> 10 === 0x36 && t.charCodeAt(i) >> 10 === 0x37 ? 1 : 0;
+// Out of range, charCodeAt is NaN and NaN >> 10 is 0, so no bounds check is needed.
+const pair = (t, i) => t.charCodeAt(i - 1) >> 10 === 0x36 && t.charCodeAt(i) >> 10 === 0x37 ? 1 : 0;
 // front, then `hidden` characters cut, then back: front's first 2,000 and back's last 4,000 stay.
 function joinCut(front, hidden, back) {
   const e = front.length > HEAD ? HEAD - pair(front, HEAD) : front.length, b = Math.max(0, back.length - TAIL), s = b + pair(back, b);
-  return front.slice(0, e) + cutSaid(hidden + front.length - e + s) + back.slice(s);
+  return front.slice(0, e) + `\n… ${(hidden + front.length - e + s).toLocaleString('en-US')} characters cut …\n` + back.slice(s);
 }
 export const cutText = t => {
-  if (t.length <= HEAD + TAIL) return t;
-  const e = HEAD - pair(t, HEAD), s = t.length - TAIL + pair(t, t.length - TAIL);
-  return t.slice(0, e) + cutSaid(s - e) + t.slice(s);
+  const s = t.length - TAIL + pair(t, t.length - TAIL);
+  return t.length <= HEAD + TAIL ? t : joinCut(t.slice(0, s), 0, t.slice(s));
 };
 // The cut line starts at HEAD, or one earlier when cutText stepped off an emoji (pair).
 const parts = t => {
-  for (const at of [HEAD, HEAD - 1]) { const m = CUT.exec(t.slice(at)); if (m) return [t.slice(0, at), Number(m[1].replace(/,/g, '')), t.slice(at + m[0].length)]; }
+  for (const at of [HEAD, HEAD - 1]) { const m = CUT.exec(t.slice(at)); if (m) return [t.slice(0, at), +m[1].replace(/,/g, ''), t.slice(at + m[0].length)]; }
   return [t];
 };
 export function grow(kept, more) {
-  const p = [...parts(kept), ...parts(more)], i = p.findIndex(x => typeof x === 'number'), j = p.findLastIndex(x => typeof x === 'number');
+  const num = x => typeof x === 'number', p = [...parts(kept), ...parts(more)], i = p.findIndex(num), j = p.findLastIndex(num);
   if (i < 0) return cutText(kept + more);
-  return joinCut(p.slice(0, i).join(''), p.slice(i, j + 1).reduce((n, x) => n + (typeof x === 'number' ? x : x.length), 0), p.slice(j + 1).join(''));
+  return joinCut(p.slice(0, i).join(''), p.slice(i, j + 1).reduce((n, x) => n + (num(x) ? x : x.length), 0), p.slice(j + 1).join(''));
 }
 // What a tool call was asked to do, from its rawInput, for every agent: a command string (Claude, or a too-big call's
 // command the daemon cut, chat.mjs inputKept), a command list (Codex), a text the daemon cut to size, else the input as JSON.
@@ -281,7 +282,7 @@ export function inputText(raw) {
 export const shownInput = e => e.input && !e.diff && !e.plan ? e.input : '';
 export function upKept(ups, d) {
   const last = ups.at(-1);
-  if (piece(d) && last && piece(last)) ups[ups.length - 1] = { ...d, content: [{ type: 'content', content: { type: 'text', text: grow(textOf(last), textOf(d)) } }] };
+  if (piece(d) && last && piece(last)) ups[ups.length - 1] = { ...d, content: [{ type: 'content', content: { type: 'text', text: grow(textIn(last.content), textIn(d.content)) } }] };
   else { if (Array.isArray(d.content) && d._meta === undefined && only(d)) while (ups.length && only(ups.at(-1))) ups.pop(); ups.push(d); }
 }
 export const toolImages = content => (content || []).map(c => imgSrc(c?.type === 'content' ? c.content : c)).filter(Boolean).slice(0, 4);
