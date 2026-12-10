@@ -401,7 +401,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
       // The flag and its event in one write, so a crash leaves both or neither (never an archive with no history).
-      emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); crashAt?.('archive-flag'); });
+      // A failed write leaves neither, and Archive fails (strict), so no window shows an archive the database does not have.
+      if (!emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); crashAt?.('archive-flag'); }, true)) return refused(500, 'archive-failed');
       if (body.archived) settled?.(id);
       return { status: 200, archived: body.archived };
     },

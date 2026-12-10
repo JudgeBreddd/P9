@@ -123,6 +123,7 @@ test('archive: a sprint script\'s message to a chat archived after it was sent n
   assert.equal((await call(instance, `/chat/${worker}/prompt`, 'POST', { text: 'the owner after the parked note' })).status, 202);
   await wait(() => logged('prompts.log').includes('the owner after the parked note'), 'the owner\'s prompt at the agent');
   assert.equal(logged('prompts.log').includes('a parked script note'), false, 'the parked script note went with the owner\'s prompt');
+  await refusedLater('a parked script note');
   const db = new DatabaseSync(ledgerPath(instance), { readOnly: true, timeout: 5000 });
   t.after(() => db.close());
   assert.equal(db.prepare('SELECT value FROM prefs WHERE key = ?').get('parked:' + worker)?.value?.includes('a parked script note') ?? false, false, 'its saved copy is still kept');
@@ -200,4 +201,57 @@ test('archive: killed inside Archive, the flag and its event are both there or b
   assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true })).status, 200);
   assert.deepEqual(read(), [1, 1], 'Archive after the restart');
   console.log('PASS archive one write: killed inside Archive left no flag and no event; Archive after the restart wrote both');
+});
+
+// A script prompt queued behind one of P9's own lines (same sender, 'p9'): never joined to it, so its first line still leads
+// its batch and the archive check sees it. Kept over a restart, as above: the first record runs a held turn, the others queue
+// behind it, and the chat is archived while they wait.
+test('archive: a script prompt queued behind a P9 line is not joined to it, so an archived chat never gets it', { timeout: 240000 }, async (t) => {
+  let instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate' })).status, 202);
+  await until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes('gating'));
+  for (const text of ['gate', 'a p9 line', 'a joined script prompt', 'the owner after them']) assert.ok((await call(instance, `/chat/${chat}/prompt`, 'POST', { text, when: 'queue' })).body.held);
+  instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
+  const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 });
+  try {
+    const key = 'resuming:' + chat, list = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key).value);
+    const as = (text) => { const item = list.find((i) => i.body?.text === text); assert.ok(item, text + ': ' + JSON.stringify(list)); return Object.assign(item, { from: 'p9', fromTitle: null }); };
+    as('a p9 line').body.text = '[p9] a p9 line';
+    as('a joined script prompt').body.text = SCRIPT('watch') + 'a joined script prompt';
+    db.prepare('UPDATE prefs SET value = ? WHERE key = ?').run(JSON.stringify(list), key);
+  } finally { db.close(); }
+  fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
+  instance = await restart(t, instance, 'state-2');
+  const sent = () => { try { return fs.readFileSync(path.join(instance.workspace, 'prompts.log'), 'utf8'); } catch { return ''; } };
+  const gatings = async () => (await eventsOf(instance, chat)).filter((e) => e.data?.content?.text === 'gating').length;
+  for (let i = 0; i < 300 && (await gatings()) < 2; i += 1) await pause(100);
+  assert.equal(await gatings(), 2, 'the kept gate did not start a turn');
+  await pause(1500); // the three behind it are in the turn's queue by now
+  assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true })).status, 200);
+  fs.writeFileSync(path.join(instance.workspace, 'go'), '');
+  for (let i = 0; i < 300 && !sent().includes('the owner after them'); i += 1) await pause(100);
+  assert.ok(sent().includes('[p9] a p9 line'), 'P9\'s own line did not go');
+  assert.ok(sent().includes('the owner after them'), 'the owner\'s message did not go');
+  assert.equal(sent().includes('a joined script prompt'), false, 'the script prompt went to an archived chat, joined behind P9\'s line');
+  const why = (await eventsOf(instance, chat)).filter((e) => e.type === 'unheld' && e.data?.text?.includes('a joined script prompt')).map((e) => e.data.why);
+  assert.ok(why.length && why.every((w) => w === 'chat-archived'), 'not handed back as chat-archived: ' + JSON.stringify(why));
+  console.log('PASS archive join: the script prompt behind P9\'s line went alone and was handed back; P9\'s line and the owner\'s message went');
+});
+
+// Archive's write failing (here a trigger refuses the flag) answers 500 and leaves neither the flag nor the event.
+test('archive: when the flag cannot be written, Archive fails and writes no event', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 });
+  t.after(() => db.close());
+  db.exec("CREATE TRIGGER no_archive BEFORE UPDATE OF archived ON conversations BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  const read = () => [db.prepare('SELECT archived FROM conversations WHERE id = ?').get(chat).archived, db.prepare("SELECT count(*) AS n FROM events WHERE conversation = ? AND type = 'archived'").get(chat).n];
+  assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true })).status, 500);
+  assert.deepEqual(read(), [0, 0], 'a failed Archive left a flag or an event');
+  db.exec('DROP TRIGGER no_archive');
+  assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true })).status, 200);
+  assert.deepEqual(read(), [1, 1], 'Archive once the write works');
+  console.log('PASS archive failed write: 500, no flag, no event; then Archive wrote both');
 });

@@ -651,7 +651,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     heldChunks.delete(conversation); clearTimeout(held.timer);
     write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
   };
-  const emit = (conversation, type, data = {}, also) => {
+  // strict (with also): if also fails, nothing is written and emit returns false, instead of the event alone.
+  const emit = (conversation, type, data = {}, also, strict) => {
     const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), piece = shape ? data.content.text : '', size = shape ? JSON.stringify(piece).length : 0;
     // A run grows while: the whole event stays under MAX_EVENT as JSON (it never needs trim()), its text stays within what
     // read_chat returns of one event (READ_MAX; past it a reader paging by cursor would lose the end), and the join does
@@ -659,12 +660,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
       && !(held.text.length < WARN.length && warns(held.text + piece))) { held.text += piece; held.size += size; return; }
     flushChunks(conversation);
-    if (!shape) return write(conversation, type, data, also);
+    if (!shape) return write(conversation, type, data, also, strict);
     const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);
     timer.unref?.();
     heldChunks.set(conversation, { data, shape, text: piece, size: shape.length + size, timer });
   };
-  const write = (conversation, type, data = {}, also) => {
+  const write = (conversation, type, data = {}, also, strict) => {
     const kept = gauges.get(conversation);
     if (kept && type === 'config') {
       if (data.model?.current) kept.model = data.model.current;
@@ -679,12 +680,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.exec('SAVEPOINT emit_also');
       try { also(); appendEvent(conversation, type, data); db.exec('RELEASE emit_also'); written = true; }
       catch (error) { db.exec('ROLLBACK TO emit_also'); db.exec('RELEASE emit_also'); throw error; }
-    } catch (error) { failed(error, type + '+also'); }
+    } catch (error) { failed(error, type + '+also'); if (strict) return false; }
     if (!written) try { appendEvent(conversation, type, data); } catch (error) { failed(error); }
     // O109: a prompt's user event is written before the agent has it, so drain settles those once the prompt was taken.
     if (type === 'user' && Array.isArray(data.held) && data.steered) settleResumed(data.held);
     else if (type === 'unheld') settleResumed([data.id]);
     publish(conversation, type);
+    return true;
   };
   // emit's two halves, for a caller that writes in its own transaction (U11 Macros): the append, which throws, and the
   // wake and after-turn work, done after the caller's COMMIT. emit itself is unchanged for every other caller.
@@ -2146,7 +2148,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // O310: a /goal line waits for a turn of its own, so it goes alone, as a command (prompt()).
         || (send.length > 0 && (GOAL_LINE.test(item.body.text) || GOAL_LINE.test(send[0].body.text)))
         // U11: so does a prompt macro, so its id (the user event's macro, below) marks its own text only.
-        || (send.length > 0 && (item.body.macro !== undefined || send[0].body.macro !== undefined));
+        || (send.length > 0 && (item.body.macro !== undefined || send[0].body.macro !== undefined))
+        // Nor a script's message with anything else, so a batch with one always starts with the script's first line (archivedFor).
+        || (send.length > 0 && scripted(item.body) !== scripted(send[0].body));
       // rest: once one message waits for the next turn, so does every later one, or they would run out of order.
       if (rest || (send.length && (other || joined.length > MAX_TEXT || photos(images).length + photos(item.images).length > MAX_IMAGES || images.length + item.images.length - photos(images).length - photos(item.images).length > MAX_FILES))) { rest = true; session.queued.push(item); continue; }
       send.push(item); text = joined; images = [...images, ...item.images]; mode ??= item.body.mode; model ??= item.body.model; config = { ...config, ...item.body.config };
@@ -2693,7 +2697,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
-        told = told.filter((n) => !archivedFor(id, n)); // dropped: their note events are their record
+        // A script's note for a chat archived now is dropped, and said so: its note event alone would read as told.
+        const dropped = told.filter((n) => archivedFor(id, n));
+        told = told.filter((n) => !dropped.includes(n));
+        for (const n of dropped) emit(id, 'unheld', { id: randomUUID(), text: n.text, why: 'chat-archived', from: 'p9' });
+        // Refused here, the prompt's user event is already written (only the note read refuses before it): Not sent follows it.
         if (archivedFor(id, body)) handBack(null, 'chat-archived');
         const prompt = build(told.length > 0 && !mixed.has(body));
         session.heard?.forEach((m) => { m.copied = true; });
