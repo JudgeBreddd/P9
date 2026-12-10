@@ -806,6 +806,7 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
   // set_section_view: a board section's view, as the board's fold and section view set it; norm is the default, kept as no entry.
   const folded = await tool('set_section_view', { section: 'main', view: 'min' });
   assert.deepEqual([folded.isError, folded.view, (await space()).board.layouts[0].views], [false, 'min', { secs: { main: 'min' } }]);
+  await tool('place_tile', { tile: 'p9:usage', layout: 'School', hidden: true }); // place_tile starts a layout; set_section_view only names one
   assert.deepEqual((await tool('set_section_view', { section: 'main', view: 'exp', layout: 'School' })).layout, 'School');
   assert.deepEqual((await space()).board.layouts[1].views, { secs: { main: 'exp' } }, 'on the layout named');
   assert.deepEqual([(await tool('set_section_view', { section: 'main', view: 'norm' })).view, Object.hasOwn((await space()).board.layouts[0], 'views')], ['norm', false], 'norm drops it');
