@@ -370,20 +370,20 @@ test('declining the plan by message ends the turn as cancelled, not as an error'
 
 // A subagent's asked tool call can end with no answer while the parent keeps working: the approval is withdrawn as an MCP
 // one is (an answered cancelled event), on every agent, so the chat stops saying it needs you; another call ending withdraws nothing.
-test('an approval whose tool call ended unanswered is withdrawn, on Claude and Codex', async (t) => {
+test('an approval or question whose tool call ended unanswered is withdrawn, on Claude and Codex', async (t) => {
   const instance = await start(t);
   let after = 0;
-  for (const [provider, status] of [['claude', 'failed'], ['codex', 'completed']]) {
+  for (const [provider, status, kind] of [['claude', 'failed', 'approval'], ['codex', 'completed', 'approval'], ['claude', 'failed', 'question']]) {
     const id = await create(instance, provider);
-    await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'permission ends ' + status });
-    const { hit: open, cursor } = await until(instance, (event) => event.type === 'approval' && event.conversation === id, after);
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: kind === 'question' ? 'question ends' : 'permission ends ' + status });
+    const { hit: open, cursor } = await until(instance, (event) => event.type === kind && event.conversation === id, after);
     const shut = await until(instance, (event) => event.type === 'answered' && event.conversation === id, cursor);
     assert.deepEqual([shut.hit.data.request, shut.hit.data.answer], [open.data.request, { outcome: { outcome: 'cancelled' } }], provider);
     const ended = shut.seen.findIndex((event) => event.data?.toolCallId === 'call-end' && event.data.status === status);
     assert.ok(ended >= 0 && ended < shut.seen.indexOf(shut.hit), 'withdrawn after its own call ended, not the other one: ' + provider);
     const end = await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, cursor);
-    assert.ok(end.seen.some(said(id, 'permission:cancelled')), 'the agent got the cancel: ' + provider);
-    assert.equal((await call(instance, `/chat/${id}/answer`, 'POST', { request: open.data.request, answer: { optionId: 'allow' } })).status, 404, 'nothing left to answer');
+    assert.ok(end.seen.some(said(id, kind === 'question' ? 'question:cancel' : 'permission:cancelled')), 'the agent got the cancel: ' + provider + ' ' + kind);
+    assert.equal((await call(instance, `/chat/${id}/answer`, 'POST', { request: open.data.request, answer: kind === 'question' ? { action: 'accept', content: { colour: 'red' } } : { optionId: 'allow' } })).status, 404, 'nothing left to answer');
     after = end.cursor;
   }
 });

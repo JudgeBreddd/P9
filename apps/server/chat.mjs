@@ -1783,7 +1783,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update') toolStep(conversation.id, session, update);
         unprompted(session, conversation.id, update);
       },
-      // Never the SDK's second argument as a signal: only P9's own MCP approvals can be withdrawn.
+      // Never the SDK's second argument as a signal: an ask is withdrawn by P9's own MCP approvals' signal or by its tool call ending (toolStep).
       asyncTask: ({ update }) => marked(session, conversation.id, update),
       // O214: an ACP v2 agent took this turn's message (v1 has no such answer): it reached the agent even if P9 stops
       // before the turn ends. A failed turn undoes it (the prompt's failure handler).
@@ -2121,8 +2121,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     if (update.status === 'completed' || update.status === 'failed') {
       session.tools.delete(update.toolCallId);
-      // An approval whose tool call ended unanswered (a subagent's, while the parent works on) is withdrawn, on every agent.
-      for (const p of [...session.pending.values()]) if (p.kind === 'approval' && p.request.toolCall?.toolCallId === update.toolCallId) p.withdraw();
+      // An approval or question whose tool call ended unanswered (a subagent's, while the parent works on) is withdrawn, on
+      // every agent. An approval names its call in toolCall, a question (AskUserQuestion's elicitation) in toolCallId.
+      for (const p of [...session.pending.values()]) if ((p.kind === 'approval' ? p.request.toolCall?.toolCallId : p.request.toolCallId) === update.toolCallId) p.withdraw();
       for (const item of session.held.splice(0)) steerHeld(id, session, item);
     } else if (update.status === 'pending' || update.status === 'in_progress') { if (!session.tools.has(update.toolCallId)) act(id); session.tools.add(update.toolCallId); }
   }
