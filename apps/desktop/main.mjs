@@ -12,7 +12,7 @@ import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTa
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
 import { droppedFolder } from './dropped-folder.mjs';
-import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey } from './remote.mjs';
+import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword } from './remote.mjs';
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
@@ -238,6 +238,7 @@ export async function createDesktop({ state, open } = {}) {
   // daemon. Both daemons keep running; switching reloads the window onto the other. The choice is kept in p9-server.json.
   const localState = state;
   const sshCommand = (!app.isPackaged && process.env.P9_SSH) || 'ssh'; // P9_SSH: the tests' stand-in, source checkouts only
+  if (app.isPackaged) delete process.env.P9_SSH_NO_MASTER; // the same for remote.mjs noMaster's test switch
   // last: the host used before, so Local can show a one-click way back.
   const saved = await savedSoon.then(text => JSON.parse(text), () => ({})), named = h => typeof h === 'string' && HOST.test(h) ? h : null;
   // Aborted on quit: ends a forward connectServer is still waiting on (a quit mid-connect left its ssh running).
@@ -354,7 +355,7 @@ export async function createDesktop({ state, open } = {}) {
     } catch (error) {
       if (attempt !== serverTry) return; // an attempt replaced (O95: ended by its abort) says nothing over the new one
       serverError = error.message; knownHosts = error.knownHosts ?? null;
-      // Row 78: a changed host key, or a remote that needs a key from this Windows computer, stops here until the person's
+      // Row 78: a changed host key, or a key needed (a Windows ssh too old to ask, remote.mjs asksForce), stops here until the person's
       // Try again: no password window, no timed retry.
       if (serverError === 'ssh-host-key-changed' || serverError === 'ssh-key-needed' || serverError === 'ssh-missing') return;
       // Row 78: key-only ssh refused. One login with the password window, then connect over it. Never retried on a timer:
@@ -397,7 +398,7 @@ export async function createDesktop({ state, open } = {}) {
   if (serverHost) { state = serverFolder(serverHost); connect(++serverTry); }
   // Here, after local (made once serverHost exists): wake() reads serverHost.
   if (process.platform === 'win32' && localState) health(localState).catch(local.wake);
-  app.on('will-quit', () => { serverTry++; leaving.abort(); server?.close().catch(() => {}); });
+  app.on('will-quit', () => { serverTry++; leaving.abort(); server?.close().catch(() => {}); forgetPassword(); }); // a held ssh password goes with the window
   // A profile with no pets folder yet gets the bundled Skipper through Add's checks; one the user removes stays removed.
   if (!(await petsSoon)) await addPet(petsFolder, fileURLToPath(new URL('pets/skipper', import.meta.url))).catch(() => null);
   // Copy buttons write plain text (threat model row 19) and turn-finished notices show (row 21); everything else, clipboard read included, stays refused.

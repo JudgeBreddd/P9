@@ -4,14 +4,14 @@
 // ssh is run with fixed argv (no shell here) and BatchMode: keys or an agent only, never a password prompt. A remote with no
 // key gets one login with the password (ssh-login.mjs, threat model row 78); every call here then rides it (ControlPath).
 // After that login the person may say yes to P9's own key (row 79): every call then offers it too (sshOptions).
-// Windows: its OpenSSH has no control master, so there ssh stays key-only, as before.
+// Windows: its OpenSSH has no control master, so the login's password is held in memory instead (sshCall).
 import { spawn, execFile } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises';
 import { existsSync, mkdirSync, lstatSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { health, RESTART_UNIT, RESTART_GRACE } from '../../scripts/teh.mjs';
 // The admin password's shape (row I2): one line, at most 1024 characters. Also remote-install.mjs's.
 export const PASSWORD = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\0\r\n]/.test(value);
@@ -46,7 +46,10 @@ const ownControl = () => {
     return true;
   } catch { return false; }
 };
-const control = () => WINDOWS ? [] : ['-o', 'ControlPath=' + (ownControl() ? CONTROL_DIR + '/%C' : 'none')];
+// Windows' OpenSSH has no control master. P9_SSH_NO_MASTER=1 takes that path on any platform, so the tests can run it
+// (source checkouts only, as P9_SSH: a packaged main.mjs removes it).
+export const noMaster = () => WINDOWS || process.env.P9_SSH_NO_MASTER === '1';
+const control = () => noMaster() ? [] : ['-o', 'ControlPath=' + (ownControl() ? CONTROL_DIR + '/%C' : 'none')];
 // U6 (threat model row 50 U6): trust on first use. An unknown host key is accepted and recorded; a changed one still refuses (CHANGED).
 export const TOFU = ['-o', 'StrictHostKeyChecking=accept-new'];
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', ...TOFU, '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
@@ -65,13 +68,93 @@ export const LOGIN = /Permission denied|Host key verification failed|No more aut
 export const CHANGED = /REMOTE HOST IDENTIFICATION HAS CHANGED/;
 export const knownHostsLine = (err) => { const m = /Offending \S+ key in ([^\x00-\x1f\x7f]{1,300}):(\d{1,7})$/m.exec(err); return m ? { file: m[1], line: Number(m[2]) } : null; };
 const changed = (err) => Object.assign(new Error('ssh-host-key-changed'), { knownHosts: knownHostsLine(err) });
-// Why an ssh read failed. Windows stays key-only in 0.1.6 (its OpenSSH has no control master, so no password window): a
-// remote that refuses every key says it needs a key from this computer (ssh-key-needed), and how to add one. An unknown
-// host key there is not that, so it stays server-unreachable. P9_SSH_KEYS_ONLY=1 gives the same keys-only behaviour on any
-// platform (as P9_SSH names the ssh to run), so the Windows path can be tested.
+// Why an ssh read failed: key-only login refused is the password window's cue. keysOnly: this ssh cannot ask through P9
+// (askable below), so a remote that refuses every key needs one from this computer (ssh-key-needed), and how to add one; an
+// unknown host key there is not that, so it stays server-unreachable.
 const KEYLESS = /Permission denied|No more authentication methods/;
-export const sshFailure = (err, windows = WINDOWS || process.env.P9_SSH_KEYS_ONLY === '1') => CHANGED.test(err) ? changed(err)
-  : new Error(!LOGIN.test(err) ? 'server-unreachable' : !windows ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable');
+export const sshFailure = (err, keysOnly = false) => CHANGED.test(err) ? changed(err)
+  : new Error(!LOGIN.test(err) ? 'server-unreachable' : !keysOnly ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable');
+// With no control master the password goes through SSH_ASKPASS_REQUIRE=force, OpenSSH 8.4 and later. Windows 10's own ssh
+// (OpenSSH_for_Windows_7.7p1) is older and would read a hidden console instead, so there P9 stays keys only. `ssh -V` once
+// per ssh program; a version it cannot read counts as too old. A -V that fails or times out (an antivirus scan on first run)
+// counts as too old for that connect only: it is not kept, so the next connect reads it again.
+export const asksForce = (version) => { const m = /OpenSSH\S*?_(\d+)\.(\d+)/.exec(version); return !!m && Number(m[1]) * 100 + Number(m[2]) >= 804; };
+const versions = new Map();
+const askable = (ssh) => {
+  if (!noMaster()) return Promise.resolve(true); // the control master's login has no such need
+  if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true }, (error, out, err) => {
+    if (error) versions.delete(ssh);
+    resolve(asksForce(String(err) + String(out)));
+  })));
+  return versions.get(ssh);
+};
+
+// SECURITY.md "Server mode ssh passwords": with no control master, the password the login used is held here, in memory,
+// per host, for the window session, and given to each later ssh call to that host through a fresh askpass. Forgotten when
+// ssh itself fails a connect to that host (connectServer) and when P9 quits (main.mjs). Never on a command line, in the env or a file.
+const held = new Map();
+export const holdPassword = (host, password) => { if (noMaster() && HOST.test(host) && PASSWORD(password)) held.set(host, password); };
+export const forgetPassword = (host) => { if (host === undefined) held.clear(); else held.delete(host); };
+export const holdsPassword = (host) => held.has(host);
+
+// SSH_ASKPASS (row 78). ssh runs the helper, this app run as Node; it sends ssh's prompt and a newline to P9 over a socket
+// with a random name (a Unix socket, 0600, in this user's own folder; Windows: a named pipe) and writes the answer on its
+// stdout, a pipe to ssh. No answer: it exits 1, which stops ssh asking. P9 answers only after the newline, so a client that
+// can only read (another Windows user's default access to a pipe) gets nothing. Windows runs a .cmd, and cmd reads its
+// command line as commands, so ssh's prompt is never given to it there (ASKING keeps keyboard-interactive text away too).
+// answer(prompt) -> the text, or null. -> { env, close() }, or null when the folder is not this user's own.
+const HELPER = "const c=require('net').connect(process.argv[3]);let o='';c.on('connect',()=>c.write(String(process.argv[2]||'').replace(/[\\r\\n]/g,' ')+'\\n'));"
+  + "c.setEncoding('utf8').on('data',d=>{o+=d});c.on('end',()=>{if(!o)process.exit(1);process.stdout.write(o+'\\n')});c.on('error',()=>process.exit(1))";
+const q = (s) => "'" + String(s).replaceAll("'", "'\\''") + "'";
+// The Windows helper: cmd reads %name% as a variable even in quotes, so a % in the app's path or TEMP is doubled.
+export const askpassCmd = (exec, script, sock) => { const p = (s) => '"' + String(s).replaceAll('%', '%%') + '"'; return '@set ELECTRON_RUN_AS_NODE=1\r\n@' + p(exec) + ' ' + p(script) + ' "" ' + p(sock) + '\r\n'; };
+export async function askpass(answer, dir = CONTROL_DIR) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (!WINDOWS) { // Windows: os.tmpdir() is the user's own; it has no uid to check
+    const folder = await lstat(dir);
+    if (!folder.isDirectory() || folder.uid !== process.getuid()) return null; // another user's folder: never ours to use
+    await chmod(dir, 0o700);
+  }
+  const id = randomBytes(12).toString('hex'), base = path.join(dir, 'ask-' + id);
+  const sock = WINDOWS ? '\\\\.\\pipe\\p9-askpass-' + id : base + '.sock', helper = WINDOWS ? base + '.cmd' : base;
+  const server = net.createServer((c) => {
+    let prompt = '', asked = false;
+    c.setEncoding('utf8').on('error', () => {}).on('data', async (d) => {
+      if (asked) return;
+      prompt += d;
+      if (prompt.length > 4096) return c.destroy();
+      if (!prompt.includes('\n')) return;
+      asked = true;
+      const text = await Promise.resolve(answer(prompt.slice(0, Math.min(prompt.indexOf('\n'), 2000)))).catch(() => null);
+      c.end(typeof text === 'string' ? text : '');
+    });
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(sock, resolve));
+  const close = () => { server.close(); return Promise.all([helper, base + '.js', ...(WINDOWS ? [] : [sock])].map((f) => rm(f, { force: true }))); };
+  try {
+    if (!WINDOWS) await chmod(sock, 0o600);
+    await writeFile(base + '.js', HELPER, { mode: 0o600 });
+    await writeFile(helper, WINDOWS ? askpassCmd(process.execPath, base + '.js', sock)
+      :'#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ' + q(process.execPath) + ' ' + q(base + '.js') + ' "$1" ' + q(sock) + '\n', { mode: 0o700 });
+  } catch (error) { await close(); throw error; }
+  return { env: { SSH_ASKPASS: helper, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: process.env.DISPLAY || ':0' }, close };
+}
+// The options a call with a held password runs with, before the rest (ssh takes an option's first value): it may ask, once,
+// and only for password login, so a server's keyboard-interactive text never reaches the Windows helper. Not publickey:
+// keys were already tried (BatchMode), and the helper never sees ssh's prompt, so a key's passphrase question would get
+// the server password. The askpass listens until that ssh ends (for the tunnel, the whole connection) and answers once.
+export const PASSWORD_ONLY = ['-o', 'PreferredAuthentications=password'];
+export const ASKING = ['-o', 'BatchMode=no', '-o', 'NumberOfPasswordPrompts=1', ...PASSWORD_ONLY];
+// Every ssh call to host goes through here: run (execFile or spawn) with ssh and argv as given, plus, when a password is held
+// for host, ASKING and an askpass that answers it once from memory, closed when ssh ends. -> the child.
+export async function sshCall(run, ssh, host, argv, options = {}, callback) {
+  const password = held.get(host);
+  let given = false;
+  const ask = password ? await askpass(() => given ? null : (given = true, password)).catch(() => null) : null;
+  const child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...(options.env ?? process.env), ...ask.env } } : options, ...(callback ? [callback] : []));
+  if (ask) child.once('close', () => ask.close().catch(() => {}));
+  return child;
+}
 // What the server runs over ssh: its runtime folder, then its desktop credentials. The server's login shell expands $XDG_RUNTIME_DIR;
 // a non-tty ssh session can come without it (seen on a server), so systemd's own default /run/user/<uid> stands in.
 // exit 0: a server that answers always succeeds, so an ssh failure is server-unreachable and a missing file is server-no-p9.
@@ -89,7 +172,7 @@ export const READ = read(true), REREAD = read(false);
 // reads it (the cookie stays there). Fixed argv, no shell here, BatchMode, 4 s to connect, 8 s in all; only three words come back.
 // A background-mode P9 (row I1) counts as there: it may be stopped, and connecting starts it.
 export const PROBE = 'r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; { test -e "$r/p9-foundation/desktop.json" || test -f ' + RUN + '/background; } && echo p9; exit 0';
-export const probeServer = (host, ssh = 'ssh') => new Promise(resolve => execFile(ssh, ['-o', 'BatchMode=yes', ...TOFU, '-o', 'ConnectTimeout=4', ...control(), ...identity(), host, PROBE], { timeout: 8000 },
+export const probeServer = (host, ssh = 'ssh') => new Promise(resolve => sshCall(execFile, ssh, host, ['-o', 'BatchMode=yes', ...TOFU, '-o', 'ConnectTimeout=4', ...control(), ...identity(), host, PROBE], { timeout: 8000 },
   (error, out) => resolve(error ? 'unreachable' : out.trim() === 'p9' ? 'p9' : 'no-p9')));
 
 // Host aliases from ~/.ssh/config (no wildcards, no negations), for the Settings list. Include files are not followed.
@@ -105,9 +188,10 @@ export const serverFolder = (host, runtime = process.env.XDG_RUNTIME_DIR || os.t
 
 function readServer(host, ssh, signal, script = READ) {
   // 60 s: a background start waits up to 30 s for its daemon.
-  return new Promise((resolve, reject) => execFile(ssh, [...sshOptions(), host, script], { timeout: 60000, maxBuffer: 65536, signal }, (error, out, err) => {
+  return new Promise((resolve, reject) => sshCall(execFile, ssh, host, [...sshOptions(), host, script], { timeout: 60000, maxBuffer: 65536, signal }, (error, out, err) => {
     // No ssh program on this computer: said as such, not as an unreachable remote.
-    if (error) return reject(error.code === 'ENOENT' ? new Error('ssh-missing') : sshFailure(err));
+    // An abort (P9 quits, or a newer attempt) is not ssh refusing: it keeps a held password (connectServer).
+    if (error) return error.code === 'ENOENT' ? reject(new Error('ssh-missing')) : error.name === 'AbortError' ? reject(error) : askable(ssh).then((asks) => reject(sshFailure(err, !asks)));
     // U8: a slim line before the JSON marks the Temporary remote's small P9 (remote-install.mjs slimScript).
     let [runtime, ...rest] = out.split('\n');
     const slim = rest[0] === 'slim';
@@ -129,14 +213,15 @@ export function remoteMode(host, action, ssh = 'ssh', password = null) {
   if (!HOST.test(host) || !['keep', 'release'].includes(action) || (password !== null && (action !== 'keep' || !PASSWORD(password)))) return Promise.resolve({ phase: 'failed' });
   const command = 'b=' + RUN + '; [ -f "$b/start" ] || { echo P9_MODE no-start; exit 0; }; sh "$b/start" ' + action + (password !== null ? ' admin' : '');
   return new Promise(resolve => {
-    const child = execFile(ssh, [...sshOptions(), host, command], { timeout: 180000 }, (error, out) => {
+    sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 180000 }, (error, out) => {
       const admin = /^P9_ADMIN (wrong-password|not-allowed)$/m.exec(out ?? '')?.[1];
       const phase = admin ?? /^P9_(?:KEEP|RELEASE|MODE) (ok|refused|no-start|full)$/m.exec(out ?? '')?.[1] ?? 'failed';
       const shown = /^P9_ADMIN command (loginctl enable-linger [\w.-]+)$/m.exec(out ?? '')?.[1];
       resolve({ phase, ...(phase === 'refused' && shown && { command: shown }) });
+    }).then(child => {
+      child.stdin.on('error', () => {});
+      child.stdin.end(password !== null ? password + '\n' : '');
     });
-    child.stdin.on('error', () => {});
-    child.stdin.end(password !== null ? password + '\n' : '');
   });
 }
 
@@ -147,13 +232,14 @@ export function remoteDeps(host, ssh = 'ssh', password = null) {
   if (!HOST.test(host) || (password !== null && !PASSWORD(password))) return Promise.resolve({ phase: 'failed' });
   const command = 'b=' + RUN + '; [ -f "$b/start" ] || { echo P9_DEPS no-start; exit 0; }; sh "$b/start" deps' + (password !== null ? ' admin' : '');
   return new Promise(resolve => {
-    const child = execFile(ssh, [...sshOptions(), host, command], { timeout: password !== null ? 600000 : 60000 }, (error, out) => {
+    sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: password !== null ? 600000 : 60000 }, (error, out) => {
       const admin = /^P9_ADMIN (wrong-password|not-allowed)$/m.exec(out ?? '')?.[1];
       const shown = password === null && /^P9_ADMIN command (.+)$/m.exec(out ?? '')?.[1];
       resolve(admin ? { phase: admin } : shown ? { phase: 'admin', command: shown } : { phase: /^P9_DEPS (ok|none)$/m.exec(out ?? '')?.[1] ?? 'failed' });
+    }).then(child => {
+      child.stdin.on('error', () => {});
+      child.stdin.end(password !== null ? password + '\n' : '');
     });
-    child.stdin.on('error', () => {});
-    child.stdin.end(password !== null ? password + '\n' : '');
   });
 }
 
@@ -165,7 +251,7 @@ export function startServer(host, ssh = 'ssh') {
   const command = 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
     + 'if [ -e "$HOME/.config/systemd/user/p9-foundation.service" ] && [ ! -f "$b/background" ]; then systemctl --user start p9-foundation.service >/dev/null 2>&1; '
     + 'elif [ -f "$b/start" ]; then sh "$b/start" up >/dev/null 2>&1; else echo P9_START none; exit 0; fi && echo P9_START ok || echo P9_START failed';
-  return new Promise(resolve => execFile(ssh, [...sshOptions(), host, command], { timeout: 60000 }, (error, out) =>
+  return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 60000 }, (error, out) =>
     resolve(/^P9_START (ok|none)$/m.exec(out ?? '')?.[1] ?? 'failed')));
 }
 
@@ -178,7 +264,7 @@ export function stopServer(host, ssh = 'ssh') {
   const command = 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
     + 'if [ -e "$HOME/.config/systemd/user/p9-foundation.service" ] && [ ! -f "$b/background" ]; then systemctl --user stop p9-foundation.service >/dev/null 2>&1; '
     + 'elif [ -f "$b/start" ]; then sh "$b/start" stop >/dev/null 2>&1; else echo P9_STOP none; exit 0; fi && echo P9_STOP ok || echo P9_STOP failed';
-  return new Promise(resolve => execFile(ssh, [...sshOptions(), host, command], { timeout: 60000 }, (error, out) =>
+  return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 60000 }, (error, out) =>
     resolve(/^P9_STOP (ok|none)$/m.exec(out ?? '')?.[1] ?? 'failed')));
 }
 
@@ -191,7 +277,7 @@ export function restartServer(host, ssh = 'ssh') {
   const command = 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
     + 'if [ -e "$HOME/.config/systemd/user/p9-foundation.service" ] && [ ! -f "$b/background" ]; then set -- p9-foundation.service ' + RESTART_GRACE + '; ' + RESTART_UNIT + '; '
     + 'elif [ -f "$b/start" ]; then sh "$b/start" restart >/dev/null 2>&1; else exit 1; fi';
-  return new Promise(resolve => execFile(ssh, [...sshOptions(), host, command], { timeout: (RESTART_GRACE + 90) * 1000 }, error => resolve(!error)));
+  return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: (RESTART_GRACE + 90) * 1000 }, error => resolve(!error)));
 }
 
 // connectServer({ host }) -> { state, host, close(), check(), background, slim }. slim: the small Temporary P9 there (U8). background: P9 there runs in background mode (row I1). check() is /health, re-reading the credentials after a server restart. state is a folder holding daemon.sock and editor.sock (the forwards) and desktop.json.
@@ -205,7 +291,11 @@ export function restartServer(host, ssh = 'ssh') {
 // tcp (Windows): ssh forwards a loopback port to each server socket (Windows OpenSSH has no local Unix socket forward)
 // and a relay here carries socketPath's connections to it. Any local process can
 // reach the port; the server daemon's cookie still guards every route (threat model row 50, Windows).
-export async function connectServer({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS }) {
+// A connect that ssh itself refused forgets the password held for host; the next one asks again. Not one that logged in
+// and found no P9 (or none answering yet), nor an abort: setUp starts or installs P9 there with the same password.
+const SSH_REFUSED = new Set(['ssh-login-needed', 'ssh-host-key-changed', 'ssh-key-needed', 'server-unreachable']);
+export const connectServer = (options) => connectOnce(options).catch((error) => { if (SSH_REFUSED.has(error.message)) forgetPassword(options.host); throw error; });
+async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
   const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal);
   const state = serverFolder(host, runtime), parent = path.dirname(state);
@@ -256,9 +346,9 @@ export async function connectServer({ host, ssh = 'ssh', runtime = process.env.X
   const unrelay = () => { for (const relay of relays.splice(0)) relay.close(); };
   // The master keeps a forward it was handed until cancelled, and takes the same one again as already there: one a
   // tunnel before this left (a crash, an older P9) would hold the path with its socket file gone. Cancelled first, then.
-  const cancel = () => WINDOWS || tcp ? null : new Promise(resolve => execFile(ssh, [...sshOptions(), '-O', 'cancel', ...forwards, host], { timeout: 10000 }, () => resolve()));
+  const cancel = () => noMaster() || tcp ? null : new Promise(resolve => execFile(ssh, [...sshOptions(), '-O', 'cancel', ...forwards, host], { timeout: 10000 }, () => resolve()));
   await cancel();
-  const child = spawn(ssh, [...sshOptions(), '-o', 'ExitOnForwardFailure=yes', '-o', 'StreamLocalBindUnlink=yes', '-o', 'StreamLocalBindMask=0177',
+  const child = await sshCall(spawn, ssh, host, [...sshOptions(), '-o', 'ExitOnForwardFailure=yes', '-o', 'StreamLocalBindUnlink=yes', '-o', 'StreamLocalBindMask=0177',
     ...forwards, host, 'exec cat >/dev/null'], { stdio: ['pipe', 'ignore', 'ignore'], signal });
   child.on('error', () => {}); // the abort's AbortError; exit follows
   child.stdin.on('error', () => {});

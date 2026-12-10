@@ -33,7 +33,7 @@ async function launch(t, s, local, more = {}) {
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + s.profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
-  return app.firstWindow();
+  return Object.assign(await app.firstWindow(), { electron: app });
 }
 const shot = async (page, name, locator = page) => { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await locator.screenshot({ type: 'png' })).toString('base64')); };
 // Dark (the default) then light, with the same look the theme menu gives.
@@ -348,38 +348,135 @@ test('A changed host key: P9 says so and will not connect, offers no password wi
   await both(page, 'ssh-host-key-changed', page.locator('#connWhy').locator('xpath=ancestor::dialog[1]'));
 });
 
-// The 0.1.6 decision: Windows stays key-only in 0.1.6 (its OpenSSH has no control master, so no password window and no key
-// offer); a remote that wants a password says it needs a key from this computer and how to add one.
-test('sshFailure: what each ssh failure means, on Windows and elsewhere', { timeout: 10000 }, async () => {
+// H2 (SECURITY.md "Server mode ssh passwords"): Windows' OpenSSH has no control master, so P9 holds the password in memory
+// for the window session and gives it to each later ssh call through a fresh askpass. P9_SSH_NO_MASTER=1 takes that path here.
+test('sshFailure: a refused key asks for the password, on Windows too; a changed host key never does', { timeout: 10000 }, async () => {
   const { sshFailure } = await import('../apps/desktop/remote.mjs');
-  const denied = 'tester@password-host: Permission denied (publickey,password).\n';
-  assert.equal(sshFailure(denied, true).message, 'ssh-key-needed');
-  assert.equal(sshFailure(denied, false).message, 'ssh-login-needed');
-  assert.equal(sshFailure('Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\nNo more authentication methods to try.\n', true).message, 'ssh-key-needed');
-  assert.equal(sshFailure('Host key verification failed.\n', true).message, 'server-unreachable', 'an unknown host key on Windows is not a missing key');
-  assert.equal(sshFailure('ssh: connect to host password-host port 22: Connection refused\n', true).message, 'server-unreachable');
-  const changed = sshFailure('@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nOffending ED25519 key in C:\\Users\\tester\\.ssh\\known_hosts:4\nHost key verification failed.\n', true);
+  assert.equal(sshFailure('tester@password-host: Permission denied (publickey,password).\n').message, 'ssh-login-needed');
+  assert.equal(sshFailure('Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\nNo more authentication methods to try.\n').message, 'ssh-login-needed');
+  assert.equal(sshFailure('ssh: connect to host password-host port 22: Connection refused\n').message, 'server-unreachable');
+  const changed = sshFailure('@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nOffending ED25519 key in C:\\Users\\tester\\.ssh\\known_hosts:4\nHost key verification failed.\n');
   assert.equal(changed.message, 'ssh-host-key-changed');
   assert.deepEqual(changed.knownHosts, { file: 'C:\\Users\\tester\\.ssh\\known_hosts', line: 4 });
 });
 
-test('Windows: a remote with no key from this computer says how to add one; no password window, no key offer, no timed retry', { skip, timeout: 90000 }, async (t) => {
+// What Linux can check of the Windows helper: the .cmd text. cmd reads %name% as a variable even in quotes.
+test('Windows askpass helper: a percent sign in the app path or TEMP is doubled for cmd', { timeout: 10000 }, async () => {
+  const { askpassCmd } = await import('../apps/desktop/remote.mjs');
+  assert.equal(askpassCmd('C:\\Users\\a%b%\\P9\\P9.exe', 'C:\\Users\\a%b%\\AppData\\Local\\Temp\\p9-ssh-0\\ask-1.js', '\\\\.\\pipe\\p9-askpass-1'),
+    '@set ELECTRON_RUN_AS_NODE=1\r\n@"C:\\Users\\a%%b%%\\P9\\P9.exe" "C:\\Users\\a%%b%%\\AppData\\Local\\Temp\\p9-ssh-0\\ask-1.js" "" "\\\\.\\pipe\\p9-askpass-1"\r\n');
+  assert.equal(askpassCmd('C:\\P9\\P9.exe', 'C:\\T\\ask-1.js', '\\\\.\\pipe\\x'), '@set ELECTRON_RUN_AS_NODE=1\r\n@"C:\\P9\\P9.exe" "C:\\T\\ask-1.js" "" "\\\\.\\pipe\\x"\r\n');
+});
+
+// Windows 10's own ssh (7.7) predates SSH_ASKPASS_REQUIRE=force (8.4): there a refused key says a key is needed, as before H2.
+test('Windows ssh older than OpenSSH 8.4 says a key is needed; 8.4 and later asks for the password', { skip, timeout: 60000 }, async (t) => {
+  const { asksForce, connectServer, holdsPassword } = await import('../apps/desktop/remote.mjs');
+  const { keyNeeded, REMOTE_WHY } = await import('../apps/web/src/daemon-label.mjs');
+  for (const [v, asks] of [['OpenSSH_for_Windows_7.7p1, LibreSSL 2.6.5', false], ['OpenSSH_for_Windows_8.1p1, LibreSSL 3.0.2', false],
+    ['OpenSSH_for_Windows_8.6p1, LibreSSL 3.4.3', true], ['OpenSSH_8.4p1 Debian-5', true], ['OpenSSH_9.6p1, OpenSSL 3.0.13', true], ['OpenSSH_10.0p2', true], ['', false]]) assert.equal(asksForce(v), asks, v);
+  const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_SSH_VERSION: process.env.FAKE_SSH_VERSION };
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  process.env.P9_SSH_NO_MASTER = '1';
+  const old = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') }), current = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') });
+  process.env.FAKE_SSH_VERSION = 'OpenSSH_for_Windows_7.7p1, LibreSSL 2.6.5';
+  await assert.rejects(connectServer({ host: 'password-host', ssh: old.ssh, runtime: old.local }), /ssh-key-needed/);
+  process.env.FAKE_SSH_VERSION = 'OpenSSH_for_Windows_8.6p1, LibreSSL 3.4.3';
+  await assert.rejects(connectServer({ host: 'password-host', ssh: current.ssh, runtime: current.local }), /ssh-login-needed/);
+  assert.equal(holdsPassword('password-host'), false);
+  for (const said of [keyNeeded('password-host'), REMOTE_WHY['ssh-key-needed']]) { assert.match(said, /older than OpenSSH 8\.4/); assert.doesNotMatch(said, /on Windows, P9 connects/); }
+});
+
+// Review 2 finding 10: a failed `ssh -V` (an antivirus scan on first run) says a key is needed that once, and is not
+// kept, so the next connect reads the version again and asks for the password.
+test('Windows: a failed ssh version read is not kept, the next connect reads it again and asks for the password', { skip, timeout: 60000 }, async (t) => {
+  const { connectServer, holdsPassword } = await import('../apps/desktop/remote.mjs');
+  const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_SSH_VERSION: process.env.FAKE_SSH_VERSION };
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  process.env.P9_SSH_NO_MASTER = '1';
+  const s = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') });
+  process.env.FAKE_SSH_VERSION = 'fail';
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local }), /ssh-key-needed/);
+  process.env.FAKE_SSH_VERSION = 'OpenSSH_for_Windows_8.6p1, LibreSSL 3.4.3';
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local }), /ssh-login-needed/);
+  assert.equal(holdsPassword('password-host'), false);
+});
+
+// Review 1 finding 1: only ssh's own refusal forgets the password. A login that finds no P9 keeps it, so setUp can start
+// or install P9 there with it, and the retry does not ask again.
+test('Windows: a login that finds no P9 there keeps the held password, and the start after it gets the password', { skip, timeout: 60000 }, async (t) => {
+  const { holdPassword, holdsPassword, forgetPassword, connectServer, startServer } = await import('../apps/desktop/remote.mjs');
+  const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_PASSWORD: process.env.FAKE_PASSWORD };
+  t.after(() => { forgetPassword(); for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const s = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') });
+  process.env.FAKE_PASSWORD = PASSWORD; process.env.P9_SSH_NO_MASTER = '1';
+  holdPassword('password-host', PASSWORD);
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local }), /server-no-p9/);
+  assert.equal(holdsPassword('password-host'), true, 'kept: ssh logged in, there is just no P9 there');
+  assert.equal(await startServer('password-host', s.ssh), 'none', 'the start logged in with it (nothing to start there)');
+  const asks = (await s.calls()).filter((c) => 'askpass' in c);
+  assert.equal(asks.length, 2, 'the read and the start each asked once: ' + JSON.stringify(asks));
+  assert.ok(asks.every((a) => a.askpass === 0 && a.leaked.length === 0), JSON.stringify(asks));
+  // An abort is not ssh refusing either.
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local, signal: AbortSignal.abort() }));
+  assert.equal(holdsPassword('password-host'), true, 'kept after an abort');
+});
+
+test('Windows: a held password is forgotten when a connect fails and when P9 quits, and is never on a command line, in the environment or a file', { skip, timeout: 60000 }, async (t) => {
+  const { holdPassword, holdsPassword, forgetPassword, connectServer } = await import('../apps/desktop/remote.mjs');
+  const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_PASSWORD: process.env.FAKE_PASSWORD };
+  t.after(() => { forgetPassword(); for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const s = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') });
+  process.env.FAKE_PASSWORD = PASSWORD;
+  // Off Windows the control master carries the login: nothing is held.
+  delete process.env.P9_SSH_NO_MASTER;
+  holdPassword('password-host', PASSWORD);
+  assert.equal(holdsPassword('password-host'), false, 'held only where there is no control master');
+  process.env.P9_SSH_NO_MASTER = '1';
+  // A wrong (or since changed) password: ssh asks once, the connect fails, and the password is gone.
+  holdPassword('password-host', 'not it');
+  assert.equal(holdsPassword('password-host'), true);
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local }), /ssh-login-needed/);
+  assert.equal(holdsPassword('password-host'), false, 'forgotten after a failed connect');
+  const asks = (await s.calls()).filter((c) => 'askpass' in c);
+  assert.equal(asks.length, 1, 'one ask per call: ' + JSON.stringify(asks));
+  assert.equal(asks[0].askpass, 0, 'the askpass answered from memory');
+  assert.deepEqual(asks[0].leaked, [], 'in no environment variable ssh saw');
+  // An unreachable host: forgotten too.
+  holdPassword('unreachable-host', PASSWORD);
+  await assert.rejects(connectServer({ host: 'unreachable-host', ssh: s.ssh, runtime: s.local }), /server-unreachable/);
+  assert.equal(holdsPassword('unreachable-host'), false);
+  // Quitting forgets every host.
+  holdPassword('password-a', PASSWORD); holdPassword('password-b', PASSWORD);
+  forgetPassword();
+  assert.equal(holdsPassword('password-a') || holdsPassword('password-b'), false);
+  const calls = await s.calls();
+  assert.ok(calls.every((c) => !c.argv.some((a) => a.includes(PASSWORD) || a.includes('not it'))), 'never on a command line');
+  assert.deepEqual([...await filesHolding(s.directory, PASSWORD), ...await filesHolding(s.directory, 'not it')], [], 'in no file, the ssh log included');
+});
+
+test('Windows: no ssh key, P9 asks for the password once, every later ssh call gets it from memory, and a new start asks again', { skip, timeout: 150000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host', remotes: ['password-host'] }));
-  // Windows' keys-only ssh (remote.mjs sshFailure) without the rest of main taking its Windows paths.
-  const page = await launch(t, s, local, { P9_SSH_KEYS_ONLY: '1' });
-  const why = page.locator('#connWhy', { hasText: 'ssh key' });
-  await why.waitFor({ timeout: 30000 });
-  await page.waitForTimeout(8000); // more than one status poll and the first timed retry would have been
-  assert.equal(await page.locator('#connT').textContent(), 'Not connecting to password-host');
-  assert.equal(await page.locator('#connSteps').isVisible(), true);
-  const text = (await why.textContent()) + ' ' + (await page.locator('#connSteps').textContent());
-  for (const said of ['password-host needs an ssh key from this computer', 'ssh-keygen -t ed25519', 'authorized_keys', 'ssh password-host', 'Try again']) assert.ok(text.includes(said), said);
-  assert.equal(await page.locator('dialog#sshDlg[open]').count(), 0, 'no password window');
-  assert.equal(await page.locator('dialog#keepDlg[open]').count(), 0, 'no key offer');
-  const calls = await s.calls();
-  assert.ok(!calls.some((c) => c.argv.includes('BatchMode=no') || 'askpass' in c), 'no password login was started');
-  assert.equal(calls.filter((c) => c.argv.at(-1)?.includes('desktop.json')).length, 1, 'no timed retry');
-  assert.equal(await page.locator('#connRetry').isVisible(), true, 'Try again is the way back');
-  await both(page, 'ssh-windows-key-needed', page.locator('#connWhy').locator('xpath=ancestor::dialog[1]'));
+  const page = await launch(t, s, local, { P9_SSH_NO_MASTER: '1' });
+  await page.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
+  await page.fill('#sshPw', PASSWORD);
+  await page.press('#sshPw', 'Enter');
+  await connected(page);
+  await page.waitForTimeout(3000);
+  assert.equal(await page.locator('dialog#sshDlg[open]').count(), 0, 'the window asked once');
+  assert.equal((await page.evaluate(() => window.p9.getStatus())).sshAsk, undefined);
+  const calls = await s.calls(), asks = calls.filter((c) => 'askpass' in c);
+  // The login, then the read and the tunnel: no control master to ride, so each one's askpass answered from memory.
+  assert.ok(asks.length >= 3, 'each call asked: ' + JSON.stringify(asks));
+  assert.ok(asks.every((a) => a.askpass === 0 && a.leaked.length === 0), JSON.stringify(asks));
+  assert.ok(!calls.some((c) => c.argv.some((a) => /^Control(Master|Path|Persist)=/.test(a))), 'no control master on this path');
+  assert.ok(calls.some((c) => c.argv.includes('-L') && c.argv.includes('BatchMode=no')), 'the tunnel got the held password');
+  assert.ok(calls.filter((c) => c.argv.includes('BatchMode=no')).every((c) => c.argv.includes('PreferredAuthentications=password')), 'password login only, never a key passphrase');
+  assert.ok(calls.every((c) => !c.argv.some((a) => a.includes(PASSWORD))), 'never on a command line');
+  assert.deepEqual([...await filesHolding(s.directory, PASSWORD), ...await filesHolding(local.state, PASSWORD)], [], 'in no file or log');
+  // Nothing kept it: a new start asks again.
+  await page.electron.close();
+  const again = await launch(t, s, local, { P9_SSH_NO_MASTER: '1' });
+  await again.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
 });
+
