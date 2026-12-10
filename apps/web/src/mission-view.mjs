@@ -186,7 +186,7 @@ async function answerLive(r) {
   const res = await window.p9.mission('answer', { name: r.name, hash: r.hash, answer });
   if (res.status === 200) { outer.toast({ kind: 'saved', txt: 'Answer saved to ' + r.file, level: 'ok' }, true); r.draft = ''; }
   // Builder, 2026-10-21: an item with Q1:/Q2: lines and no A. line said "changed on disk" for days, so he kept retrying
-  else if (res.body?.error === 'no-empty-answer-line') outer.toast({ kind: 'not saved', txt: r.file + ' has no empty A. line, so P9 cannot write your answer. Ask an agent to add one; your answer is still here.', level: 'bad' }, true);
+  else if (res.body?.error === 'no-empty-answer-line') outer.toast({ kind: 'not saved', txt: r.file + ' has no empty answer line (A. or Answer:), so P9 cannot write your answer. Ask an agent to add one; your answer is still here.', level: 'bad' }, true);
   else if (res.status === 409) outer.toast({ kind: 'not saved', txt: r.file + ' changed on disk since you opened it. Reloaded it; your answer is still here.', level: 'warn' }, true);
   else outer.toast({ kind: 'not saved', txt: 'Could not save to ' + r.file + ': ' + outer.saveWhy(res) + '. Your answer is still here.', level: 'bad' }, true);
   await loadMission();

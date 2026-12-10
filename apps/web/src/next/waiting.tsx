@@ -70,7 +70,7 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
       const left = waiting.get().queue // the saved item has left: what followed it is in its place, else the last one
       return setAt(left.length ? { ...at!, name: left[Math.min(i!, left.length - 1)].name } : null)
     }
-    else if (res.body?.error === "no-empty-answer-line") say({ kind: "not saved", txt: file + " has no empty A. line, so P9 cannot write your answer. Ask an agent to add one; your answer is still here.", level: "bad" }, true)
+    else if (res.body?.error === "no-empty-answer-line") say({ kind: "not saved", txt: file + " has no empty answer line (A. or Answer:), so P9 cannot write your answer. Ask an agent to add one; your answer is still here.", level: "bad" }, true)
     else if (res.status === 409) say({ kind: "not saved", txt: file + " changed on disk since you opened it. Reloaded it; your answer is still here.", level: "warn" }, true)
     else say({ kind: "not saved", txt: "Could not save to " + file + ": " + (res.body?.error ?? res.status) + ". Your answer is still here.", level: "bad" }, true)
     await waiting.reload()

@@ -117,7 +117,7 @@ function mountWaiting(box, inst, ctx) {
     if (s?.kind === 'saved') return `<div class="k9-q is-saved" data-q="${esc(it.name)}">${top}<p class="k9-q-st">${icon('check')}Saved${s.why ? ': ' + esc(s.why) : ''}</p></div>`;
     const note = s?.kind === 'conflict' ? '<p class="k9-q-st is-bad" role="alert">Changed on disk since it was shown. Close this panel: the board reads it again within half a minute. Then answer again.</p>'
       : s?.kind === 'error' ? `<p class="k9-q-st is-bad" role="alert">${esc(s.why)}</p>` : '';
-    if (it.answerable === false || ro) return `<div class="k9-q" data-q="${esc(it.name)}">${top}${askOf(it, id)}<p class="k9-note">${ro ? 'Answer it on the desktop.' : 'This file has no empty A. line, so it can\'t be answered here. Open it in P9.'}</p></div>`;
+    if (it.answerable === false || ro) return `<div class="k9-q" data-q="${esc(it.name)}">${top}${askOf(it, id)}<p class="k9-note">${ro ? 'Answer it on the desktop.' : 'This file has no empty answer line (A. or Answer:), so it can\'t be answered here. Open it in P9.'}</p></div>`;
     // Its choices: Yes / No, or the numbered options, the agent's pick marked but never
     // pressed for you. A pressed choice is the answer; typed words in "Something else" go instead of it.
     const c = choicesOf(it.content), got = dec ? undefined : chosen.get(it.name), n = esc(it.name); // a decision wins at save, so its card shows no choice

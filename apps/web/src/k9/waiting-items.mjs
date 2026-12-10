@@ -161,7 +161,7 @@ export function claudePrompt(project, names) {
   return [
     project == null ? "I just answered waiting items from several projects in P9's Bento board."
       : `I just answered waiting items for the project "${String(project).replace(/\s+/g, ' ').trim()}" in P9's Bento board.`,
-    'Each answer is now on the A. line of its file in the waiting folder:',
+    'Each answer is now on the answer line (A. or Answer:) of its file in the waiting folder:',
     ...list(names).map((n) => '- ' + n),
     '',
     'Read each file and carry out its answer. A "Decision:" answer means: hand to Claude = you decide, do it, and tell me what you chose;',
