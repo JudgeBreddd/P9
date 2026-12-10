@@ -1,0 +1,7 @@
+{
+  "name": "Asks inbox",
+  "about": "Questions your agents asked you, oldest first; answer without opening the chat",
+  "author": "P9",
+  "size": { "w": 4, "h": 5 },
+  "uses": ["asks"]
+}

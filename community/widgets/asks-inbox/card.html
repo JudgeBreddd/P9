@@ -1,0 +1,118 @@
+<!doctype html>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 2px 4px 8px; font-size: 13px; color: var(--p9-text); }
+  /* P9's style kit gives the colours (--p9-*) and the list's lines between items (.p9-list). */
+  .p9-list > li { padding: 10px 0; }
+  .from { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .title { font-weight: 600; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder, .age { color: var(--p9-muted); font-size: 0.85em; white-space: nowrap; }
+  .folder { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+  .age { flex: none; margin-left: auto; }
+  .q { margin: 4px 0 0; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .why { margin: 4px 0 0; color: var(--p9-muted); font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .own { display: flex; gap: 6px; margin-top: 6px; }
+  button, input { font: inherit; color: inherit; min-height: 28px; box-sizing: border-box; border-radius: var(--p9-radius);
+    border: 1px solid var(--p9-line); background: transparent; }
+  button { max-width: 100%; padding: 3px 10px; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+  button:hover:not(:disabled) { background: color-mix(in oklab, var(--p9-text) 8%, transparent); }
+  button.rec { font-weight: 600; border-color: var(--p9-accent); background: color-mix(in oklab, var(--p9-accent) 18%, transparent); }
+  button.rec:hover:not(:disabled) { background: color-mix(in oklab, var(--p9-accent) 28%, transparent); }
+  button.none { border-color: transparent; color: var(--p9-muted); }
+  button:disabled, input:disabled { opacity: 0.5; cursor: default; }
+  input { flex: 1 1 auto; min-width: 0; padding: 3px 8px; }
+  input::placeholder { color: var(--p9-muted); }
+  :focus-visible { outline: 2px solid var(--p9-accent); outline-offset: 1px; }
+  @media (pointer: coarse) { button, input { min-height: 44px; } }
+  .empty { margin: 0; padding: 16px 4px; text-align: center; color: var(--p9-muted); }
+  #line { display: none; }
+  /* Bento's Minimal view (data-view="min"): one line, how many are waiting. */
+  :root[data-view="min"] body { display: flex; align-items: center; box-sizing: border-box; height: 100vh; padding: 0 2px; }
+  :root[data-view="min"] #list, :root[data-view="min"] .empty { display: none; }
+  :root[data-view="min"] #line { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+<ul class="p9-list" id="list"></ul>
+<p class="empty" id="empty" role="status">Your open Asks show here.</p>
+<div id="line"></div>
+<script>
+  // The open Asks come from P9 as the p9data event ({ asks: [...] }, oldest first, read again whenever one opens or
+  // closes). Each is answered with p9answer(id, text), called straight from a click or Enter: Bento sends an answer only
+  // right after the user's click or key, and shows a note on the tile when one does not go.
+  const NONE = 'None of these';
+  const $ = (id) => document.getElementById(id);
+  const rows = new Map(); // Ask id -> { ask, el, got: when its age was read }, so a refresh keeps typed text and focus
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const ago = (ms) => {
+    const m = Math.floor(ms / 60000), h = Math.floor(m / 60);
+    return m < 1 ? 'asked just now' : m < 60 ? `asked ${m} min ago` : h < 24 ? `asked ${h} h ago` : `asked ${Math.floor(h / 24)} d ago`;
+  };
+  const base = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+
+  // While an answer is on its way its controls are off; the next p9data (P9 reads the Asks again after every answer)
+  // drops an answered Ask, or turns a failed one's controls back on with the typed text still there.
+  const lock = (r, on) => {
+    r.busy = on;
+    r.el.querySelectorAll('button, input').forEach((c) => { c.disabled = on; });
+    r.send.textContent = on ? 'Sending…' : 'Send';
+    if (!on) r.send.disabled = !r.box.value.trim();
+  };
+  const answer = (r, text) => {
+    if (!text || r.busy || typeof window.p9answer !== 'function') return;
+    lock(r, true);
+    window.p9answer(r.ask.id, text);
+  };
+
+  const row = (ask) => {
+    const r = { ask, busy: false, el: make('li') };
+    const from = make('div', 'from');
+    r.title = from.appendChild(make('span', 'title'));
+    r.folder = from.appendChild(make('span', 'folder'));
+    r.age = from.appendChild(make('span', 'age'));
+    r.el.append(from, make('p', 'q', ask.question));
+    if (ask.why) r.el.append(make('p', 'why', ask.why));
+    const opts = r.el.appendChild(make('div', 'opts'));
+    const pick = (text, cls) => { const b = opts.appendChild(make('button', cls, text)); b.type = 'button'; b.onclick = () => answer(r, text); return b; };
+    if (ask.recommended) pick(ask.recommended, 'rec').title = 'Recommended';
+    for (const o of Array.isArray(ask.options) ? ask.options : []) if (o !== ask.recommended && o !== NONE) pick(o, '');
+    if (ask.recommended !== NONE) pick(NONE, 'none');
+    const own = r.el.appendChild(make('div', 'own'));
+    r.box = own.appendChild(make('input'));
+    Object.assign(r.box, { type: 'text', maxLength: 10000, placeholder: 'Or answer in your own words' });
+    r.box.setAttribute('aria-label', 'Your answer');
+    r.send = own.appendChild(make('button', '', 'Send'));
+    r.send.type = 'button';
+    r.send.disabled = true;
+    r.box.oninput = () => { r.send.disabled = r.busy || !r.box.value.trim(); };
+    r.box.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); answer(r, r.box.value.trim()); } };
+    r.send.onclick = () => answer(r, r.box.value.trim());
+    return r;
+  };
+
+  const tick = () => { for (const r of rows.values()) r.age.textContent = ago(r.ask.age + Date.now() - r.got); };
+  const draw = (detail) => {
+    const asks = (Array.isArray(detail?.asks) ? detail.asks : []).filter((a) => a && typeof a.id === 'string' && typeof a.question === 'string');
+    const ids = new Set(asks.map((a) => a.id));
+    for (const [id, r] of rows) if (!ids.has(id)) { r.el.remove(); rows.delete(id); }
+    let prev = null;
+    for (const a of asks) {
+      let r = rows.get(a.id);
+      if (!r) { r = row(a); rows.set(a.id, r); $('list').insertBefore(r.el, prev ? prev.nextSibling : $('list').firstChild); }
+      else if (r.busy) lock(r, false);
+      r.ask = { ...a, age: Number.isFinite(a.age) ? a.age : Date.now() - Date.parse(a.at) || 0 };
+      r.got = Date.now();
+      r.title.textContent = a.title || 'A chat';
+      r.folder.textContent = base(a.folder);
+      r.folder.title = a.folder || '';
+      r.age.title = a.at ? new Date(a.at).toLocaleString() : '';
+      prev = r.el;
+    }
+    const n = rows.size;
+    $('empty').textContent = 'Nothing waiting on you';
+    $('empty').hidden = n > 0;
+    $('line').textContent = n ? `${n} ${n === 1 ? 'Ask' : 'Asks'} waiting on you` : 'Nothing waiting on you';
+    tick();
+  };
+  addEventListener('p9data', (e) => draw(e.detail));
+  setInterval(tick, 30000);
+</script>
