@@ -1,13 +1,16 @@
 // The widget style kit: every card frame gets the page's theme colours and the ready parts, the agent's prompt names
-// them, and the community widgets pass the widget checks (no fixed colours).
+// them, and the community widgets pass the widget checks (no fixed colours). And the asks capability: widget.json's
+// "uses", the Add panel's line, the Asks a widget gets as its data, and p9answer taken only from a widget that uses asks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { root } from './helpers.mjs';
-import { frameCard } from '../apps/web/src/k9/widgets/card.mjs';
+import { frameCard, frameWithData } from '../apps/web/src/k9/widgets/card.mjs';
+import { parseWidget, loadFolders } from '../apps/web/src/k9/folder.mjs';
+import { withSettings } from '../apps/web/src/k9/settings.mjs';
 import { omakasePrompt } from '../apps/web/src/k9/omakase.mjs';
-import { cardNotes } from '../apps/web/src/k9/ekiben.mjs';
+import { cardNotes, needsOf, ASKS_LINE, shareDraft } from '../apps/web/src/k9/ekiben.mjs';
 import { mountCard } from '../apps/web/src/artifact.mjs';
 
 // A card frame on a fake page (Bento's frameCard, or with mission Mission's mountCard): returns every message the frame
@@ -186,4 +189,94 @@ test('the widget colour check also finds a colour a script sets, #hex or a name,
   for (const html of ["<script>document.querySelector('#bad').hidden = true</script>", '<a href="#add">add</a>', '<style>p{white-space:nowrap;color:GrayText}</style>',
     "<script>a.href = '#add'; if (location.hash === '#face') b.classList.add('red'); el.style.display = 'block'</script>",
     '<style>i{color:Canvas;background:transparent;border-color:currentColor}</style>']) assert.deepEqual(cardNotes(html), [], html);
+});
+
+test('widget.json uses: only asks is allowed, anything else is refused by name, and asks cannot come with data', () => {
+  const ok = parseWidget({ name: 'Asks inbox', about: 'Questions your agents asked you', uses: ['asks', 'asks'] }, '<p>x</p>');
+  assert.deepEqual(ok.widget?.uses, ['asks']);
+  assert.equal(parseWidget({ name: 'Plain', about: 'No asks' }, '<p>x</p>').widget.uses, undefined, 'a widget without uses has none');
+  assert.match(parseWidget({ name: 'Mail', about: 'x', uses: ['asks', 'mail'] }, '<p>x</p>').error, /can only list "asks", not "mail"/);
+  assert.match(parseWidget({ name: 'Mail', about: 'x', uses: 'asks' }, '<p>x</p>').error, /"uses" in widget\.json must be a list/);
+  assert.match(parseWidget({ name: 'Both', about: 'x', uses: ['asks'], data: 'pulse' }, '<p>x</p>').error, /cannot also name "data"/);
+  const [inst] = loadFolders([{ from: 'asks-inbox', json: { name: 'Asks inbox', about: 'x', uses: ['asks'] }, html: '<p>x</p>', group: 'ekiben' }]).ok;
+  assert.deepEqual(inst.uses, ['asks']);
+  assert.deepEqual(JSON.parse(shareDraft({ ...inst, html: '<p>x</p>' }).files['widget.json']).uses, ['asks'], 'Share to Community keeps it');
+  assert.deepEqual(cardNotes('<button onclick="window.p9answer(a, b)">Yes</button>'), [], 'p9answer is not flagged as reaching for the page');
+});
+
+test('the Add panel says a widget can read and answer your Asks before it is added', () => {
+  const [inst] = loadFolders([{ from: 'asks-inbox', json: { name: 'Asks inbox', about: 'x', uses: ['asks'] }, html: '<p>x</p>', group: 'ekiben' }]).ok;
+  assert.equal(needsOf({ ...inst, type: 'folder' }), ASKS_LINE);
+  assert.equal(ASKS_LINE, 'Can read and answer your Asks');
+  assert.equal(needsOf({ ...inst, type: 'folder', group: 'tezukuri', hand: true }), ASKS_LINE, 'one you or an agent made says it too');
+  assert.equal(needsOf({ type: 'folder', group: 'ekiben', settings: [{ label: 'Focus' }] }), 'Settings: Focus', 'a plain widget does not');
+});
+
+// A widget folder's frame on a fake page: every message posted to the frame, the bridge's calls, and send(m) as the frame.
+function board({ asks, chat, active = true }) {
+  const posted = [], calls = [], on = {}, warned = [];
+  const win = { postMessage: (m) => posted.push(m) };
+  const frame = { setAttribute() {}, addEventListener() {}, contentWindow: win, isConnected: true };
+  const note = { textContent: '', hidden: true };
+  const el = { isConnected: true, querySelector: () => note, getClientRects: () => [1] };
+  const saved = Object.fromEntries(['document', 'getComputedStyle', 'addEventListener', 'removeEventListener', 'navigator'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  const set = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  set('document', { createElement: () => frame, documentElement: { classList: { contains: () => false } }, hidden: false, get activeElement() { return active ? frame : null; } });
+  set('getComputedStyle', () => ({ getPropertyValue: () => '', visibility: 'visible' }));
+  set('addEventListener', (type, fn) => (on[type] ||= []).push(fn));
+  set('removeEventListener', (type, fn) => { on[type] = (on[type] || []).filter((f) => f !== fn); });
+  set('navigator', { userActivation: { get isActive() { return active; } } });
+  const warn = console.warn; console.warn = (t) => warned.push(t);
+  const bridge = { chat: async (action, body) => { calls.push([action, body]); return chat(action, body); } };
+  const stop = frameWithData(el, { replaceChildren() {}, classList: { toggle() {} } }, { page: 'p9://frame/', title: asks ?? 'Plain', html: withSettings('<p>x</p>', {}, null), bridge, asks });
+  const send = (data) => (on.message || []).forEach((fn) => fn({ source: win, origin: 'null', data: { p9: 'frame', ...data } }));
+  send({ kind: 'ready' }); send({ kind: 'rendered' });
+  return { posted, calls, note, warned, send, fire: (type) => (on[type] || []).forEach((fn) => fn()), listeners: on,
+    done() { stop(); console.warn = warn; for (const [k, d] of Object.entries(saved)) d ? Object.defineProperty(globalThis, k, d) : delete globalThis[k]; } };
+}
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const ASK = { id: '0b5a3c3e-7c1e-4a43-9d36-3b0c5f0f5a11', chat: '8d2e6f0a-1b3c-4d5e-8f70-9a1b2c3d4e5f', folder: 'web', project: '5c0e', question: 'Ship it tonight?',
+  recommended: 'Yes', options: ['Tomorrow'], why: 'Tests are green', at: '2026-01-02T03:04:05.000Z', state: 'open', title: 'Release chat', age: 65000 };
+
+test('a widget that uses asks gets the open Asks as its data, only the Ask and its chat\'s title and folder, read again on the live push', async () => {
+  let on = true;
+  const b = board({ asks: 'Asks inbox', chat: (action) => (action === 'asks' ? { status: 200, body: { on, asks: [ASK] } } : { status: 404, body: {} }) });
+  try {
+    await tick();
+    const data = b.posted.filter((m) => m.p9 === 'data').map((m) => m.json);
+    assert.deepEqual(data.at(-1), { asks: [{ id: ASK.id, question: 'Ship it tonight?', recommended: 'Yes', options: ['Tomorrow'], why: 'Tests are green', title: 'Release chat', folder: 'web', at: ASK.at, age: 65000 }] });
+    assert.deepEqual(b.calls, [['asks', {}]]);
+    on = false;
+    b.fire('p9:asks'); b.fire('p9:asks'); // a burst of pushes is one read
+    await tick(250);
+    assert.equal(b.calls.length, 2);
+    assert.deepEqual(b.posted.filter((m) => m.p9 === 'data').at(-1).json, { asks: [] }, 'Asks off: the widget gets none');
+    assert.match(b.note.textContent, /Asks are off/);
+  } finally { b.done(); }
+  assert.deepEqual(b.listeners['p9:asks'], [], 'a widget taken off the board stops listening');
+});
+
+test('p9answer is sent from a widget that uses asks, as that widget, and refused from a plain one', async () => {
+  const ok = board({ asks: 'Asks inbox', chat: (action) => (action === 'asks' ? { status: 200, body: { on: true, asks: [ASK] } } : { status: 200, body: { ask: { ...ASK, state: 'answered' } } }) });
+  try {
+    await tick();
+    ok.send({ kind: 'answer', askId: ASK.id, text: 'None of these' });
+    await tick(250);
+    assert.deepEqual(ok.calls.find(([a]) => a === 'answerAsk'), ['answerAsk', { id: ASK.id, text: 'None of these', via: 'widget:Asks inbox' }]);
+    assert.equal(ok.calls.filter(([a]) => a === 'asks').length, 2, 'the list is read again after the answer');
+  } finally { ok.done(); }
+  const plain = board({ chat: () => ({ status: 200, body: {} }) });
+  try {
+    plain.send({ kind: 'answer', askId: ASK.id, text: 'Yes' });
+    await tick(50);
+    assert.deepEqual(plain.calls, [], 'a plain widget reads no Asks and answers none');
+    assert.match(plain.warned.join('\n'), /ignored an answer from the widget Plain/);
+  } finally { plain.done(); }
+  const idle = board({ asks: 'Asks inbox', active: false, chat: (action) => (action === 'asks' ? { status: 200, body: { on: true, asks: [ASK] } } : { status: 200, body: {} }) });
+  try {
+    idle.send({ kind: 'answer', askId: ASK.id, text: 'Yes' });
+    await tick(1100);
+    assert.equal(idle.calls.filter(([a]) => a === 'answerAsk').length, 0, 'no answer without a click or key in the widget');
+    assert.match(idle.note.textContent, /only right after you click or type/);
+  } finally { idle.done(); }
 });

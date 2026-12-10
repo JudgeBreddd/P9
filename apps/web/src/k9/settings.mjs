@@ -4,6 +4,7 @@
 // The card gets them before its own scripts run (like data-view): window.p9settings (defaults filled in),
 // window.p9kept (its last kept value, or null) and p9keep(value), which posts the value to K9 so the card never
 // touches parent itself. Only folder widgets on the board keep anything; P9 Mission cards and previews don't.
+// p9answer(askId, text) answers an Ask the same way; K9 takes it only from a widget that uses "asks" (card.mjs).
 import { spaceKey } from './layout.mjs';
 export const SET_MAX = 8, OPTIONS_MAX = 20, TEXT_MAX = 200, KEPT_MAX = 4096;
 const TYPES = ['text', 'number', 'choice', 'check'];
@@ -106,11 +107,12 @@ export function keptProblem(value) {
   return t.length > KEPT_MAX ? `it is over ${KEPT_MAX / 1024} KB.` : null;
 }
 
-// The card's html with the settings, its memory and p9keep put in before its own scripts (after its doctype).
+// The card's html with the settings, its memory, p9keep and p9answer put in before its own scripts (after its doctype).
 const js = (v) => JSON.stringify(v ?? null).replace(/[<\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 export function withSettings(html, values, kept) {
   const tag = `<script>window.p9settings=Object.freeze(${js(values ?? {})});window.p9kept=${js(kept)};`
-    + "window.p9keep=function(value){parent.postMessage({p9:'frame',kind:'keep',value:value},'*')}</script>";
+    + "window.p9keep=function(value){parent.postMessage({p9:'frame',kind:'keep',value:value},'*')};"
+    + "window.p9answer=function(askId,text){parent.postMessage({p9:'frame',kind:'answer',askId:askId,text:text},'*')}</script>";
   const m = /^\s*<!doctype[^>]*>/i.exec(html);
   return m ? m[0] + tag + html.slice(m[0].length) : tag + html;
 }

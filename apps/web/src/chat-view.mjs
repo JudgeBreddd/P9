@@ -1438,6 +1438,7 @@ async function loadChat() {
       if (!replaying && !drawnFetching() && r.body.events.length >= 500 && await jump(r.body.events)) continue;
       const ended = [], answered_ = [], held = new Map();
       for (const ev of r.body.events) {
+        if (ev.type === 'ask') dispatchEvent(new Event('p9:asks')); // an Ask opened or closed: Bento's widgets that use Asks read them again (k9/widgets/card.mjs)
         // Review round 7: and while its buffer waits (a jump in flight), so nothing newer applies before it.
         const stub = outer.S.sessions.find(s => s.id === ev.conversation && (s.stub || s.behind));
         if (stub) { if (!held.has(stub)) held.set(stub, []); held.get(stub).push(ev); } else take(ev, ended, answered_);

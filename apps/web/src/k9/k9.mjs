@@ -29,7 +29,7 @@ import primary from './widgets/primary.mjs';
 import apps from './widgets/apps.mjs';
 import { frameWithData } from './widgets/card.mjs';
 import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml, communityKeyOf } from './folder.mjs';
-import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad, pinsTooBig } from './ekiben.mjs';
+import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad, pinsTooBig, needsOf } from './ekiben.mjs';
 import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
@@ -741,10 +741,10 @@ export async function mountK9(outer, opts = {}) {
       const remove = i.pin && Object.hasOwn(pins, i.pin.slug) && byKey.get(i.key) === i ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
       const gone = i.pin && cat?.items && !cat.items.some((x) => x.slug === i.pin.slug) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
       const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
-      const needs = [i.settings?.length ? 'Settings: ' + i.settings.map((x) => x.label).join(', ') : '', i.data ? `Needs the data tile or card "${i.data}" in your space` : ''].filter(Boolean).join(' · ');
+      const needs = needsOf(i);
       if (i.type === 'folder') prevs.push(i);
       return `<li class="k9-add-item" data-key="${esc(i.key)}"><div class="k9-add-head"><h4>${name}</h4>${i.author ? `<span class="k9-add-by">by ${esc(i.author)}</span>` : ''}</div>`
-        + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '') + (groupOf(i) === 'ekiben' && needs ? `<p class="k9-add-about">${esc(needs)}</p>` : '')
+        + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '') + (needs ? `<p class="k9-add-about">${esc(needs)}</p>` : '')
         + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${prevs.length - 1}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
         + (from ? `<p class="k9-add-about k9-add-from">${from}</p>` : '') + gone + `<div class="k9-omk-row">${act}${update}${install}${remove}${share}</div></li>`;
     };
