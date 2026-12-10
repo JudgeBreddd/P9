@@ -2255,6 +2255,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // pin_card and unpin_card (artifacts.mjs checked the card).
     pin: (id, card) => emit(id, 'card', card),
     unpin: (id, card) => emit(id, 'unpin', { id: card }),
+    // An Ask opened, answered or withdrawn (asks.mjs): the live update the Asks list and badges redraw from.
+    askChanged: (id, ask) => emit(id, 'ask', ask),
     // Desktop only (server.mjs). Live sessions switch now; one whose mode change fails is stopped rather than left writable.
     // O267b: rev, as POST /file-protection's (server.mjs): sent, the change is made only if it is still the last one.
     async setLock(body) {
