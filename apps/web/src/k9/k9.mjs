@@ -29,7 +29,7 @@ import primary from './widgets/primary.mjs';
 import apps from './widgets/apps.mjs';
 import { frameWithData } from './widgets/card.mjs';
 import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml } from './folder.mjs';
-import { GROUPS, groupOf, onBoard, shareDraft, draftText } from './ekiben.mjs';
+import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave } from './ekiben.mjs';
 import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
@@ -67,6 +67,27 @@ const safeRender = (inst, data, view = 'norm') => {
   catch { return `<header class="k9-head"><h2>${esc(inst.title ?? inst.key)}</h2></header><p class="k9-text">This widget could not draw. The rest of the page is fine.</p>`; }
 };
 
+// What a read-only board still answers: another layout, a section folded, a peek, a tile's (i), Try again after a failed load.
+const LOOK = new Set(['switch', 'fold', 'peek', 'peek-close', 'about', 'retry']);
+// The widgets' controls that only look: Waiting's cards and panel moves, a folder's files, a file, an app's link.
+const LOOK_SEL = [...[...LOOK].map((k) => `[data-k9="${k}"]`), ...['open', 'all', 'record', 'close', 'prev', 'next'].map((k) => `[data-k9w="${k}"]`),
+  ...['folder', 'file-open', 'back'].map((k) => `[data-k9s="${k}"]`), '[data-k9w="sort"]', '[data-k9a="repo"]', '[data-k9-link]'].join(', ');
+// Read-only is an allowlist: every control outside LOOK_SEL is locked, so a widget's new control is locked too. K9's own
+// buttons and the draft note are not drawn, everything else (a script button, a note box, a mark) is drawn disabled, and
+// Allow says where to allow it.
+const locked = new WeakSet();
+function lockReadOnly(root) {
+  const lock = () => {
+    for (const b of root.querySelectorAll('button[data-k9-allow]')) b.replaceWith(Object.assign(document.createElement('p'), { className: 'k9-note', textContent: 'Allow it on the desktop.' }));
+    for (const c of root.querySelectorAll('button, input, select, textarea')) {
+      if (c.matches(LOOK_SEL)) continue;
+      if (c.matches('[data-k9]:not([data-k9="run"]), [data-k9-draft]')) { if (c.style.display !== 'none') c.style.display = 'none'; } else if (!c.disabled) c.disabled = true;
+    }
+  };
+  lock();
+  // a widget that turns a control back on (its busy state ends) is locked again
+  if (!locked.has(root)) { locked.add(root); new MutationObserver(lock).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] }); }
+}
 const HOST = '.grid-stack-item-content, .k9-peek-box'; // where a tile's content is: on the board, or in a peek
 const STEP = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -92,6 +113,9 @@ export async function mountK9(outer, opts = {}) {
   const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
+  // readOnly: a board to look at (the phone): no layout saves, Edit layout, Omakase or tile menus; the host's bridge refuses writes.
+  const readOnly = opts.readOnly === true;
+  if (readOnly) lockReadOnly(outer);
   // The host ends the board (k9:stop on outer) while this first load or Try again still waits on P9: it stops at its next
   // step and draws nothing. A remount (given) never waits, so it always takes and sends a layout held for it.
   let wasStopped = false;
@@ -114,7 +138,7 @@ export async function mountK9(outer, opts = {}) {
   if (wasStopped) return null;
   if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return fail(Number(r?.status) || 'no answer from P9');
   const data = r.body, space = data.spaceName, seen = keyOf(data);
-  const folders = loadFolders([...(Array.isArray(widgets) ? widgets : []), ...handList(storage, space)]);
+  const folders = loadFolders([...withPins(Array.isArray(widgets) ? widgets : [], storage), ...handList(storage, space)]);
   data[FOLDERS] = folders.ok;
   data[WAIT_LIMIT] = loadLimit(storage, space); // Waiting on you: decide after N days (round 5a), per space
   data[WAIT_SORT] = loadSort(storage, space); // and its order, oldest or newest first (phase 11), kept beside the limit
@@ -302,6 +326,7 @@ export async function mountK9(outer, opts = {}) {
     if (next !== null && r?.status === 200) void sendBoard(next);
   };
   const persist = () => {
+    if (readOnly) return;
     edited = true;
     if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } return; }
     clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
@@ -385,7 +410,7 @@ export async function mountK9(outer, opts = {}) {
       const f = box.querySelector('.k9-frame'); if (f) f.style.height = px + 'px';
       fitSoon(inst.key);
     };
-    const stop = mountInstance(box, inst, { bridge, framePage, view: v, onHeight, onLevel: (l) => onLevel(inst.key, l), data, host: outer, openChat, openFolder, openFile, mem, keepSort });
+    const stop = mountInstance(box, inst, { bridge, framePage, view: v, onHeight, onLevel: (l) => onLevel(inst.key, l), data, host: outer, readOnly, openChat, openFolder, openFile, mem, keepSort });
     let watchBox = null;
     if (v !== 'min' && typeof MutationObserver === 'function') {
       watchBox = new MutationObserver(() => { if (fitting(el, v)) fitSoon(inst.key); });
@@ -623,7 +648,7 @@ export async function mountK9(outer, opts = {}) {
         + btn('delete', 'trash', 'Delete', st.layouts.length < 2 ? ' disabled title="The last layout can\'t be deleted"' : '')
         + btn('sec-add', 'rows', 'Add section', secsNow().length >= MAX_SECTIONS ? ` disabled title="Up to ${MAX_SECTIONS} sections"` : '')
         + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
-    } else tools = btn('omakase', 'sparkles', 'Build with an agent', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
+    } else tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Build with an agent', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top
     bar.innerHTML = `<h1 class="k9-title">Bento</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
 
@@ -642,31 +667,56 @@ export async function mountK9(outer, opts = {}) {
 
   // + Add: every widget K9 knows, in its group. Redrawn only when what it shows changed (its previews are live frames).
   let adding = false, shared = null, addSig = '', previews = [];
+  // The community catalog (catalog.mjs, loaded with the panel): null, { loading }, { say } or { items, same }. Read from
+  // GitHub when the panel opens and on Try again, never otherwise; dropped when the panel closes.
+  let cat = null, catN = 0;
+  const loadCat = () => {
+    const n = ++catN;
+    cat = { loading: true };
+    import('./catalog.mjs').then((m) => m.readCatalog(bridge).then((c) => ({ ...c, same: m.sameWidget })), () => ({ say: 'The community list did not load. Try again.' }))
+      .then((c) => { if (n === catN && !stopped) { cat = c; drawAdd(); } });
+  };
+  // Main's copy differs from the one installed: by tree sha for a copy installed here, by its fields for one that came with P9.
+  const moved = (c) => { const i = byKey.get(c.key); return Boolean(i && c.inst && (i.pin ? i.pin.tree !== c.tree : !cat.same(i, c.inst))); };
   const drawAdd = () => {
     const cur = current(st), hidden = new Set(cur.hidden), open = adding && editing;
+    if (open && !cat) loadCat();
     const there = (i) => onBoard(cur, i) && !hidden.has(i.key);
-    const sig = open ? JSON.stringify([insts.map(there), shared]) : '';
+    const found = open && cat?.items ? cat.items : [];
+    const sig = open ? JSON.stringify([insts.map(there), shared, cat?.loading ?? null, cat?.say ?? null, found.map((c) => [c.key, byKey.has(c.key), moved(c)])]) : '';
     if (sig === addSig) return;
     addSig = sig;
     for (const stop of previews) stop();
     previews = [];
     addEl.hidden = !open;
-    if (!open) { addEl.innerHTML = ''; return; }
-    const item = (i) => {
-      const n = insts.indexOf(i), name = esc(i.title ?? i.key);
-      const act = there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
+    if (!open) { addEl.innerHTML = ''; cat = null; catN++; return; }
+    const prevs = [];
+    // c: the catalog entry for this widget, if any (an Add that installs it, or an Update when main has a newer copy).
+    const item = (i, c = null) => {
+      const n = insts.indexOf(i), name = esc(i.title ?? i.key), ci = c ? found.indexOf(c) : -1;
+      const act = n < 0 ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Add ${name}">${icon('plus')}Add</button>`
+        : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
         : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
+      const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
       const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
+      const needs = [i.settings?.length ? 'Settings: ' + i.settings.map((x) => x.label).join(', ') : '', i.data ? `Needs the data tile or card "${i.data}" in your space` : ''].filter(Boolean).join(' · ');
+      if (i.type === 'folder') prevs.push(i);
       return `<li class="k9-add-item" data-key="${esc(i.key)}"><div class="k9-add-head"><h4>${name}</h4>${i.author ? `<span class="k9-add-by">by ${esc(i.author)}</span>` : ''}</div>`
-        + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '')
-        + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${n}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
-        + `<div class="k9-omk-row">${act}${share}</div></li>`;
+        + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '') + (groupOf(i) === 'ekiben' && needs ? `<p class="k9-add-about">${esc(needs)}</p>` : '')
+        + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${prevs.length - 1}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
+        + `<div class="k9-omk-row">${act}${update}${share}</div></li>`;
     };
-    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets came with this P9.' };
+    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets yet.' };
+    const catOf = (i) => found.find((c) => c.key === i.key) ?? null;
+    const newOnes = found.filter((c) => c.inst && !byKey.has(c.key)), broken = found.filter((c) => !c.inst).length;
+    const catNote = cat?.loading ? '<p class="k9-note" role="status">Looking on GitHub for community widgets…</p>'
+      : cat?.say ? `<p class="k9-note" role="status">${esc(cat.say)} <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>`
+      : broken ? `<p class="k9-note">${broken === 1 ? 'One community widget' : broken + ' community widgets'} on GitHub did not load.</p>` : '';
     const lists = GROUPS.map((g) => {
       const mine = insts.filter((i) => groupOf(i) === g.id && (g.id !== 'makunouchi' || !there(i)));
-      return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>`
-        + (mine.length ? `<ul class="k9-add-list">${mine.map(item).join('')}</ul>` : `<p class="k9-note">${EMPTY[g.id]}</p>`) + '</section>';
+      const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? newOnes.map((c) => item(c.inst, c)) : [])];
+      return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>` + (g.id === 'ekiben' ? catNote : '')
+        + (rows.length ? `<ul class="k9-add-list">${rows.join('')}</ul>` : g.id === 'ekiben' && cat?.loading ? '' : `<p class="k9-note">${EMPTY[g.id]}</p>`) + '</section>';
     }).join('');
     let note = '';
     if (shared) {
@@ -680,7 +730,7 @@ export async function mountK9(outer, opts = {}) {
     addEl.innerHTML = '<div class="k9-add-top"><h2 id="k9-add-title" class="k9-omk-title">Add a widget <small>built in, yours, or from the community</small></h2>'
       + '<button type="button" class="k9-action" data-k9="add">Close</button></div>' + note + `<div id="k9-add-list" class="k9-add-groups">${lists}</div>`;
     for (const box of addEl.querySelectorAll('[data-prev]')) {
-      const i = insts[+box.dataset.prev];
+      const i = prevs[+box.dataset.prev];
       if (!framePage) { box.innerHTML = '<p class="k9-note">Previews show inside P9 only.</p>'; continue; }
       previews.push(frameWithData(box.closest('li'), box, { page: framePage, title: 'Preview of ' + (i.title ?? i.key), html: withSettings(i.html, valuesOf(i.settings, {}), null), bridge })); // no dataId: a preview never gets P9's data
     }
@@ -872,7 +922,7 @@ export async function mountK9(outer, opts = {}) {
     fit();
     outer.append(veil, el); document.documentElement.classList.add('k9-modal-open');
     const done = (words) => { closePeek(true); toast(words); };
-    const stop = mountInstance(el.querySelector('.k9-peek-box'), inst, { bridge, framePage, view: 'norm', data, host: outer, openChat, openFolder, openFile, done, mem, keepSort });
+    const stop = mountInstance(el.querySelector('.k9-peek-box'), inst, { bridge, framePage, view: 'norm', data, host: outer, openChat, openFolder, openFile, done, readOnly, mem, keepSort });
     const typed = () => [...el.querySelectorAll('textarea, input:not([type="file"])')].some((x) => x.value.trim());
     const side = () => outer.querySelector('.k9-side:not([hidden])'); // the Waiting panel opened from inside the pop-up
     const out = (e) => {
@@ -921,6 +971,7 @@ export async function mountK9(outer, opts = {}) {
     }
   };
   const openTileMenu = (el, at, back) => {
+    if (readOnly) return;
     const key = el?.gridstackNode?.id, inst = byKey.get(key), band = el && bandOf(el);
     if (!inst || !band) return;
     menu?.close('outside');
@@ -1034,7 +1085,7 @@ export async function mountK9(outer, opts = {}) {
   bandsEl.oncontextmenu = (e) => {
     if (keyMenuAt && Date.now() - keyMenuAt < 400) { keyMenuAt = 0; return e.preventDefault(); } // the Menu key / Shift+F10 already opened it
     keyMenuAt = 0;
-    const el = menuTarget(e.target);
+    const el = readOnly ? null : menuTarget(e.target);
     if (!el || e.shiftKey) return; // Shift+right-click: the browser's own menu
     const sel = globalThis.getSelection?.();
     if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return; // selected text: the browser's menu copies it
@@ -1046,7 +1097,7 @@ export async function mountK9(outer, opts = {}) {
   let press = null, swallow = false;
   bandsEl.addEventListener('pointerdown', (e) => {
     clearTimeout(press?.t); press = null; keyMenuAt = 0; swallow = false;
-    if (e.pointerType !== 'touch' || editing) return;
+    if (e.pointerType !== 'touch' || editing || readOnly) return;
     const el = menuTarget(e.target);
     if (!el) return;
     const at = { x: e.clientX, y: e.clientY };
@@ -1073,7 +1124,7 @@ export async function mountK9(outer, opts = {}) {
     }
     // Anywhere on a Minimal line (not its own buttons) peeks, outside Edit layout (there a press is a drag).
     const b = e.target.closest?.('[data-k9]') ?? (editing ? null : e.target.closest?.('.k9-min')?.querySelector('[data-k9="peek"]'));
-    if (!b || b.disabled || !outer.contains(b)) return;
+    if (!b || b.disabled || !outer.contains(b) || (readOnly && !b.matches(LOOK_SEL))) return;
     const cur = current(st), secId = b.closest('[data-sec]')?.dataset.sec, sec = secsNow().find((x) => x.id === secId);
     switch (b.dataset.k9) {
       case 'switch': {
@@ -1179,6 +1230,21 @@ export async function mountK9(outer, opts = {}) {
         el?.focus?.();
         return say(`${inst.title ?? inst.key} is on the board.`);
       }
+      // Installs a catalog widget (its copy at that commit, kept in this browser) and puts it on the board, or replaces an
+      // installed copy with main's newer one in place (its spot and settings stay).
+      case 'get': {
+        const c = cat?.items?.[+b.dataset.c];
+        if (!c?.inst) return;
+        if (!pinSave(storage, c)) return say('This browser would not store the widget (storage full or blocked).');
+        const old = byKey.get(c.key);
+        if (old) { for (const k of Object.keys(old)) if (!Object.hasOwn(c.inst, k)) delete old[k]; Object.assign(old, c.inst); repaint(old.key); drawAdd(); return say(`${old.title} is updated to the newest copy.`); }
+        insts.push(c.inst); byKey.set(c.key, c.inst); data[FOLDERS].push(c.inst);
+        const el = putOn(c.inst);
+        drawBar();
+        el?.focus?.();
+        return say(`${c.inst.title} is on the board.`);
+      }
+      case 'cat-again': loadCat(); return drawAdd();
       case 'share': {
         const inst = insts[+b.dataset.i];
         if (!inst || groupOf(inst) !== 'tezukuri') return;

@@ -424,3 +424,55 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.deepEqual(refused, ['409 /files', '404 /files/root', '409 /files', '409 /files/list', '401 /files'], 'only the conflict, the missing folder and the faked answers are refused');
   assert.deepEqual(errors, []);
 });
+
+// A path in a reply on a phone's /next: the daemon finds it over the phone's own route, a workspace file opens in the Files
+// editor on a tap, and a file outside the workspace (found in Unrestricted mode) says where it opens instead.
+test('a phone\'s /next opens a workspace path in a reply in the Files editor, and says where one outside the workspace opens', { timeout: 120000 }, async (t) => {
+  let outside;
+  const server = await remoteDaemon(t, { setup: async (paths) => {
+    await mkdir(path.join(paths.workspace, 'notes'), { recursive: true });
+    await writeFile(path.join(paths.workspace, 'notes', 'plan.txt'), 'first line\n');
+    outside = path.join(paths.directory, 'outside');
+    await mkdir(outside, { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
+    return setup(paths);
+  } });
+  // Unrestricted mode, so the daemon finds the outside file at all.
+  assert.equal((await server.desk('/agent-lock', 'POST', { on: false })).status, 200);
+  assert.equal((await server.desk('/file-protection', 'POST', { on: false })).status, 200);
+  const away = path.join(outside, 'away.txt');
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt` and `' + away + '`' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-paths-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const link = (p) => page.locator(`[data-reply] [data-path-link][data-path="${p}"]`);
+  await link('notes/plan.txt').waitFor({ timeout: 30000 });
+  await link(away).waitFor();
+  await shot(page, 'phone-next-reply-paths');
+  await link('notes/plan.txt').click();
+  const editor = page.locator('[data-slot="file-editor"]');
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'first line\n');
+  await shot(page, 'phone-next-reply-path-editor');
+  // Saved through the phone's files route, as from the Files tab.
+  await editor.locator('[data-slot="file-text"]').fill('from the reply\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'from the reply\n');
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'detached' });
+  await link(away).click();
+  await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
+  assert.equal(await editor.count(), 0, 'nothing opened');
+  await shot(page, 'phone-next-reply-path-outside');
+  assert.deepEqual(errors, []);
+});

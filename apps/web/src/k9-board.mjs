@@ -7,7 +7,8 @@ import { mountK9 } from './k9/k9.mjs';
 import { openFilesAt } from './chat-paths.mjs';
 import './k9/k9.css';
 
-// Community widgets bundled with P9 (community/widgets/<slug>/widget.json + card.html), read at build time.
+// Community widgets bundled with P9 (community/widgets/<slug>/widget.json + card.html), read at build time; newer ones on
+// main come from the Add panel's catalog (k9/catalog.mjs).
 const files = import.meta.glob('../../../community/widgets/*/{widget.json,card.html}', { query: '?raw', import: 'default', eager: true });
 const community = Object.entries(files).filter(([p]) => p.endsWith('/widget.json')).map(([p, json]) => {
   const from = p.split('/').at(-2);
@@ -17,7 +18,8 @@ const community = Object.entries(files).filter(([p]) => p.endsWith('/widget.json
 // Test hooks (window.k9, data-k9-ready, data-k9) only when localStorage k9.test is '1' (dropin/run.mjs sets it).
 const testing = () => { try { return localStorage.getItem('k9.test') === '1'; } catch { return false; } };
 
-export function startBoard(outer, pane) {
+// opts: mountK9 options that replace the desktop's (the phone passes its own bridge, frame page and readOnly).
+export function startBoard(outer, pane, opts = {}) {
   pane.style.cssText = 'display:block;overflow:auto';
   const root = document.createElement('main');
   root.className = 'k9-root';
@@ -53,8 +55,8 @@ export function startBoard(outer, pane) {
   let retryT = 0; // a retry waiting to run, cleared when Bento is turned off
   const start = async (n = 0) => {
     try {
-      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME.page, widgets: community, openChat, startChat, openFolder, openFile,
-        shown: () => !document.hidden && pane.classList.contains('on') });
+      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets: community, openChat, startChat, openFolder, openFile,
+        shown: () => !document.hidden && pane.classList.contains('on'), ...opts });
       if (!root.isConnected) return void root.dispatchEvent(new Event('k9:stop')); // Bento was turned off meanwhile
       if (!k9) {
         mark('retry');

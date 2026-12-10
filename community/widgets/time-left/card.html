@@ -2,12 +2,12 @@
 <style>
   :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
   body { margin: 0; padding: 10px 6px; }
-  .row + .row { margin-top: 12px; }
-  .top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
-  .top b { font-weight: 600; }
-  .top span { opacity: 0.7; font-variant-numeric: tabular-nums; }
-  .bar { margin-top: 5px; height: 8px; border-radius: 4px; background: color-mix(in oklab, currentColor 15%, transparent); overflow: hidden; }
-  .fill { height: 100%; width: 0; border-radius: 4px; background: currentColor; opacity: 0.75; }
+  /* P9's style kit draws the rows and bars (.p9-row, .p9-muted, .p9-bar) in the theme's colours. */
+  .row + .row { margin-top: 10px; }
+  .p9-row { font-size: 13px; padding-bottom: 5px; }
+  .p9-row b { font-weight: 600; }
+  .p9-muted { font-size: inherit; font-variant-numeric: tabular-nums; }
+  .p9-bar > i { width: 0; }
   #line { display: none; }
   /* K9's Minimal view (data-view="min"): one line of four percents. */
   :root[data-view="min"] body { display: flex; align-items: center; box-sizing: border-box; height: 100vh; padding: 0 2px; }
@@ -41,8 +41,8 @@
   };
   const rows = document.getElementById('rows');
   rows.innerHTML = spans(new Date()).map((_, i) =>
-    '<div class="row"><div class="top"><b></b><span></span></div>' +
-    '<div class="bar" role="img"><div class="fill"></div></div></div>').join('');
+    '<div class="row"><div class="p9-row"><b></b><span class="p9-muted"></span></div>' +
+    '<div class="p9-bar" role="img"><i></i></div></div>').join('');
   const draw = () => {
     const now = new Date(), parts = [];
     spans(now).forEach(([name, from, to], i) => {
@@ -50,8 +50,8 @@
       const row = rows.children[i];
       row.querySelector('b').textContent = name;
       row.querySelector('span').textContent = pct + '% gone · ' + leftText(to - now);
-      row.querySelector('.fill').style.width = pct + '%';
-      row.querySelector('.bar').setAttribute('aria-label', name + ': ' + pct + '% gone');
+      row.querySelector('.p9-bar > i').style.width = pct + '%';
+      row.querySelector('.p9-bar').setAttribute('aria-label', name + ': ' + pct + '% gone');
       parts.push(name.replace('This ', '').replace(/^./, (c) => c.toUpperCase()) + ' ' + pct + '%');
     });
     document.getElementById('line').textContent = parts.join(' · ');

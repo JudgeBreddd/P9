@@ -443,3 +443,95 @@ test('Minimal tile shown again from Hidden widgets is one line at its default wi
   assert.equal(await page.evaluate((key) => window.sent.some((x) => x.board.layouts[0].views?.mins?.[key]), KEY), false, 'no Minimal width saved');
   await page.close();
 });
+
+// The community catalog: read from GitHub's main (the daemon's /mission/community, a stand-in here) only when the Add panel
+// opens; Add installs the copy at that commit, Update shows only once main's folder changed, a failed read is one line and
+// the installed widget keeps drawing from its own copy.
+test('Community catalog: listed when the Add panel opens, installed pinned to the commit sha, Update only when main moved, a failure is one line', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:tide';
+  const tide = (about) => JSON.stringify({ name: 'Tide', about, size: { w: 3, h: 2 }, settings: [{ id: 'place', label: 'Place', type: 'text', default: 'Here' }] });
+  const catalog = (commit, tree, about) => ({ status: 200, body: { commit, widgets: [{ slug: 'tide', tree, json: tide(about), html: '<p>tide</p>\n' }, { slug: 'broken', tree: 'f'.repeat(40), error: 'its files did not load' }] } });
+  const start = async (page, { store = {}, board = null, cat, widgets = [] }) => {
+    await page.goto(url);
+    await page.evaluate(async ({ overview, store, board, cat, widgets }) => {
+      const { mountK9 } = await import('/k9/k9.mjs');
+      const mem = { ...store };
+      window.mem = mem; window.asked = []; window.cat = cat; window.board = board;
+      const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+      const bridge = { mission: async (action, body) => {
+        window.asked.push(action);
+        if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
+        if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
+        if (action === 'community') return structuredClone(window.cat);
+        return { status: 404, body: {} };
+      } };
+      await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+    }, { overview: namesOverview, store, board, cat, widgets });
+  };
+  const onBoard = (page) => page.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY);
+  const asked = (page) => page.evaluate(() => window.asked.filter((a) => a === 'community').length);
+  const item = (page) => page.locator(`.k9-add-item[data-key="${KEY}"]`);
+  const reopen = async (page) => { await page.locator('.k9-add [data-k9="add"]').click(); await page.locator('.k9-bar [data-k9="add"]').click(); };
+  const one = 'a'.repeat(40), two = 'd'.repeat(40);
+
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await start(page, { cat: catalog(one, 'b'.repeat(40), 'High and low tide today') });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  assert.equal(await asked(page), 0, 'nothing is read from GitHub until the Add panel opens');
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  await item(page).waitFor();
+  assert.equal(await asked(page), 1);
+  const listed = await item(page).innerText();
+  assert.match(listed, /High and low tide today/, 'what it shows');
+  assert.match(listed, /Settings: Place/, 'the settings it needs');
+  assert.equal(await item(page).locator('.k9-add-prev').count(), 1, 'its picture: a live preview in the card frame');
+  assert.match(await page.locator('#k9-add-ekiben ~ .k9-note').innerText(), /^One community widget on GitHub did not load\.$/);
+  assert.equal(await onBoard(page), false, 'a catalog widget is not on the board until added');
+
+  await item(page).locator('[data-k9="get"]').click();
+  await until(page, (key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY);
+  assert.equal(await onBoard(page), true, 'Add installs it and puts it on the board');
+  const pinned = () => page.evaluate(() => JSON.parse(window.mem['k9.community.v1']).tide);
+  assert.equal((await pinned()).commit, one, 'pinned to the commit sha, never the branch');
+  assert.equal(await item(page).locator('[aria-label^="Update"]').count(), 0, 'no Update while main has the same copy');
+  await reopen(page);
+  await until(page, () => window.asked.filter((a) => a === 'community').length === 2 && !/Looking on GitHub/.test(document.querySelector('.k9-add').innerText));
+  assert.equal(await asked(page), 2, 'each opening of the panel reads the list again');
+  assert.equal(await item(page).locator('[aria-label^="Update"]').count(), 0, 'main moved, but not this widget\'s folder: no Update');
+
+  await page.evaluate((c) => { window.cat = c; }, catalog(two, 'e'.repeat(40), 'High and low tide, with times'));
+  await reopen(page);
+  const update = item(page).locator('[aria-label="Update Tide to the newest copy"]');
+  await update.waitFor();
+  await update.click();
+  await until(page, () => JSON.parse(window.mem['k9.community.v1']).tide.commit === 'd'.repeat(40));
+  assert.equal((await pinned()).commit, two, 'Update keeps main\'s newer copy, at its commit');
+  assert.equal(await update.count(), 0, 'and the Update goes away');
+  await until(page, () => window.board?.layouts?.[0]?.items?.['folder:ekiben:tide']);
+
+  // A failed read (here GitHub's rate limit) is one line; the installed copy still draws, on a fresh load too.
+  const limited = { status: 503, body: { error: 'rate-limit', reset: 1900000000 } };
+  await page.evaluate((c) => { window.cat = c; }, limited);
+  await reopen(page);
+  const state = page.locator('#k9-add-ekiben ~ .k9-note[role="status"]');
+  await state.filter({ hasText: /hourly limit/ }).waitFor();
+  assert.match(await state.innerText(), /^GitHub's hourly limit for P9 is used up; try again after .+\. Widgets you added keep working\. Try again$/);
+  const store = await page.evaluate(() => ({ ...window.mem })), board = await page.evaluate(() => window.board);
+  const again = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await start(again, { store, board, cat: { status: 503, body: { error: 'offline' } } });
+  assert.equal(await onBoard(again), true, 'the installed widget draws from its own copy with GitHub out of reach');
+  assert.equal(await asked(again), 0, 'and loading the board asks GitHub nothing');
+  assert.match(await again.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key).textContent, KEY), /High and low tide, with times/);
+  // A copy that came with P9, checked out with CRLF line ends, is the same as main's LF copy (no Update); a stored copy
+  // that no longer loads falls back to it instead of the widget vanishing.
+  const crlf = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await start(crlf, { store: { 'k9.community.v1': JSON.stringify({ tide: { commit: one, tree: 'b'.repeat(40), json: '{', html: '' } }) },
+    cat: catalog(one, 'b'.repeat(40), 'High and low tide today'), widgets: [{ from: 'tide', json: tide('High and low tide today'), html: '<p>tide</p>\r\n', group: 'ekiben' }] });
+  await crlf.locator('.k9-bar [data-k9="edit"]').click();
+  await crlf.locator('.k9-bar [data-k9="add"]').click();
+  await until(crlf, () => window.asked.includes('community') && !/Looking on GitHub/.test(document.querySelector('.k9-add').innerText));
+  assert.equal(await item(crlf).locator('[data-k9="add-one"]').count(), 1, 'the copy that came with P9 is listed when the stored one does not load');
+  assert.equal(await item(crlf).locator('[aria-label^="Update"]').count(), 0, 'line ends alone are no Update');
+});

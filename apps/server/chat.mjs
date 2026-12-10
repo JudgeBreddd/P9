@@ -577,7 +577,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const contexted = new WeakSet();
   const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
     || typeof keptPref('cut-by:' + id) === 'string' || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
-  const scripted = new WeakSet(); // #620 r1 #2 (O293): a sprint script's note or prompt (script, below)
+  // A sprint script's note or prompt (script, below): P9 as its sender and the script's first line. Both ride in every copy
+  // of a message (a turn's queue, a pause, a restart's records, a parked note), so it needs no mark of its own.
+  const SCRIPT = /^\[P9: from sprint script [^\n]*, not from the user\.\]\n\n/;
+  const scripted = (body) => senders.get(body) === 'p9' && SCRIPT.test(body.text);
+  // The one archive rule, read with no await before the message reaches the agent (prompt's admission, dispatch, steer):
+  // a script's message never goes to a chat archived now. The owner's own message to an archived chat still goes.
+  const archivedFor = (id, body) => scripted(body) && row(id)?.archived === 1;
   const goalSending = new Set(); // O265: chats with a goal-line press on its way (setGoal)
   let noteCount = 0;
   // A chat's waiting notes: from memory, or after a restart from prefs, each rebuilt as a note from its sender.
@@ -651,7 +657,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     heldChunks.delete(conversation); clearTimeout(held.timer);
     write(conversation, 'update', held.text === held.data.content.text ? held.data : { ...held.data, content: { ...held.data.content, text: held.text } });
   };
-  const emit = (conversation, type, data = {}, also) => {
+  // strict (with also): if also fails, nothing is written and emit returns false, instead of the event alone.
+  const emit = (conversation, type, data = {}, also, strict) => {
     const shape = also ? null : chunkShape(type, data), held = heldChunks.get(conversation), piece = shape ? data.content.text : '', size = shape ? JSON.stringify(piece).length : 0;
     // A run grows while: the whole event stays under MAX_EVENT as JSON (it never needs trim()), its text stays within what
     // read_chat returns of one event (READ_MAX; past it a reader paging by cursor would lose the end), and the join does
@@ -659,12 +666,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
       && !(held.text.length < WARN.length && warns(held.text + piece))) { held.text += piece; held.size += size; return; }
     flushChunks(conversation);
-    if (!shape) return write(conversation, type, data, also);
+    if (!shape) return write(conversation, type, data, also, strict);
     const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);
     timer.unref?.();
     heldChunks.set(conversation, { data, shape, text: piece, size: shape.length + size, timer });
   };
-  const write = (conversation, type, data = {}, also) => {
+  const write = (conversation, type, data = {}, also, strict) => {
     const kept = gauges.get(conversation);
     if (kept && type === 'config') {
       if (data.model?.current) kept.model = data.model.current;
@@ -679,12 +686,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.exec('SAVEPOINT emit_also');
       try { also(); appendEvent(conversation, type, data); db.exec('RELEASE emit_also'); written = true; }
       catch (error) { db.exec('ROLLBACK TO emit_also'); db.exec('RELEASE emit_also'); throw error; }
-    } catch (error) { failed(error, type + '+also'); }
+    } catch (error) { failed(error, type + '+also'); if (strict) return false; }
     if (!written) try { appendEvent(conversation, type, data); } catch (error) { failed(error); }
     // O109: a prompt's user event is written before the agent has it, so drain settles those once the prompt was taken.
     if (type === 'user' && Array.isArray(data.held) && data.steered) settleResumed(data.held);
     else if (type === 'unheld') settleResumed([data.id]);
     publish(conversation, type);
+    return true;
   };
   // emit's two halves, for a caller that writes in its own transaction (U11 Macros): the append, which throws, and the
   // wake and after-turn work, done after the caller's COMMIT. emit itself is unchanged for every other caller.
@@ -1952,6 +1960,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     await session.starting;
     // a Stop meanwhile sent no prompt; nor did a start handed back (dispatch sets cut too, O275)
     if (session.turn !== turn || session.stopping || session.cut === turn) return refused(409, 'turn-running');
+    if (archivedFor(id, body)) return refused(409, 'chat-archived');
     // O275: nor while a setting is unanswered or the lock unconfirmed (admit), read with no await from here to the
     // request: a steer never waits, so a Stop never misses one. 409: the message waits for the turn's end (the caller holds
     // it) and goes as a prompt, which meets the barrier. Round 3: never while the lock is on, even confirmed: an agent
@@ -2079,6 +2088,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (result.status === 202) return;
     markKept(id, item.id, { trying: undefined });
     if (result.status === 403) return unheld(id, [item], 'session-ended');
+    if (result.error === 'chat-archived') return unheld(id, [item], 'chat-archived');
     // A Stop of its turn meanwhile (the steer request was out) is that turn's end for it too: handed back, as the drain at
     // that end does, before it can join the queue of a turn started since (round 3). Not a cut alone: a send-now's Stop
     // cuts without halting, and its held steers go next.
@@ -2146,7 +2156,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // O310: a /goal line waits for a turn of its own, so it goes alone, as a command (prompt()).
         || (send.length > 0 && (GOAL_LINE.test(item.body.text) || GOAL_LINE.test(send[0].body.text)))
         // U11: so does a prompt macro, so its id (the user event's macro, below) marks its own text only.
-        || (send.length > 0 && (item.body.macro !== undefined || send[0].body.macro !== undefined));
+        || (send.length > 0 && (item.body.macro !== undefined || send[0].body.macro !== undefined))
+        // Nor a script's message with anything else, so a batch with one always starts with the script's first line (archivedFor).
+        || (send.length > 0 && scripted(item.body) !== scripted(send[0].body));
       // rest: once one message waits for the next turn, so does every later one, or they would run out of order.
       if (rest || (send.length && (other || joined.length > MAX_TEXT || photos(images).length + photos(item.images).length > MAX_IMAGES || images.length + item.images.length - photos(images).length - photos(item.images).length > MAX_FILES))) { rest = true; session.queued.push(item); continue; }
       send.push(item); text = joined; images = [...images, ...item.images]; mode ??= item.body.mode; model ??= item.body.model; config = { ...config, ...item.body.config };
@@ -2162,7 +2174,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (repeats.has(send[0].body)) repeats.add(body);
     const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => [item.id, ...(item.was ?? [])]), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
     // O246 round 3: a full held list refuses only this batch (another chat's or P9's); the owner's message behind it may run.
-    const full = result.error === 'sprint-paused-full';
+    // So does an archived chat refusing a script's prompt (archivedFor).
+    const full = result.error === 'sprint-paused-full' || result.error === 'chat-archived';
     if (result.status !== 202) { unheld(id, send, result.error ?? 'refused'); if (!full) unheld(id, session.queued.splice(0), result.error ?? 'refused'); }
     else settleResumed(send.map((item) => item.id)); // O109: taken, so a restart from here on does not send it again
     // O246 round 2: kept for Resume (a paused sprint) or refused as the held list is full, it started no turn, so no turn's
@@ -2172,7 +2185,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
 
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
-  const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles,
+  const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt,
     changed: () => { projectsSeen++; for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
     stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
@@ -2379,7 +2392,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!release) return refused(503, lifecycle.refusal());
       const conversation = ID.test(id) && row(id);
       if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
-      if (scripted.has(body) && conversation.archived) { release(); return refused(409, 'chat-archived'); }
+      if (archivedFor(id, body)) { release(); return refused(409, 'chat-archived'); }
       let images = body?.images ?? [];
       const files = body?.files ?? [];
       if (typeof body?.text !== 'string' || !imagesOk(images) || !filesOk(files) || images.length - photos(images).length + files.length > MAX_FILES || (files.length && !attachDir) || (!body.text.trim() && !images.length && !files.length) || body.text.length > MAX_TEXT) { release(); return refused(400, 'request-refused'); }
@@ -2494,7 +2507,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // turn (an unprompted run): no turn end would send it, and the drain below would steer it again, round and round.
           const turn = session?.turn, steered = await steer(id, body, images, held);
           if (steered.status === 409 && turn && session?.halt === turn && !notes.has(body)) return refused(409, 'turn-stopping'); // a Stop came while it waited
-          if (steered.status !== 409 || !turn || live.get(id) !== session || session.stopping || session.cut === turn || notes.has(body) || commands.has(body)) return steered;
+          if (steered.status !== 409 || steered.error === 'chat-archived' || !turn || live.get(id) !== session || session.stopping || session.cut === turn || notes.has(body) || commands.has(body)) return steered;
           const r = hold(id, session, body, images, 'queue', repicks, held ?? []);
           if (!session.turn) drain(id, session);
           return r;
@@ -2547,6 +2560,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
       // A shutdown that began during the note read has already stopped every session: starting one now would outlive it.
       if (closing) { setState(id, conversation.state); release(); return refused(503, 'shutting-down'); }
+      // Archived during the note read: refused before its user event, so the history never shows it as sent (archivedFor).
+      if (archivedFor(id, body)) { setState(id, conversation.state); release(); return refused(409, 'chat-archived'); }
       const lastNote = project && lastNoteOf(id);
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
@@ -2652,12 +2667,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
       // answers another chat: they wait for the chat's own next message.
-      const told = solo || bare ? [] : waitingFor(id).splice(0);
+      let told = solo || bare ? [] : waitingFor(id).splice(0);
       if (told.length) keepWaiting(id);
-      // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
-      const shared = told.length > 0 && !mixed.has(body);
       const cutLine = bare ? null : takeCut(id);
-      const prompt = bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
+      // Built in dispatch, after its last await, so a script's note to a chat archived meanwhile is left out (archivedFor).
+      // With notes in front, the message itself says who sent it too: the user's is not left to read as the last note's.
+      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
@@ -2681,13 +2696,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // need asking for again.
       // A handed-back start's turn is cut, so a steer that waited on its snapshot is refused (steer), not sent to an agent
       // with no turn while the start's Shell edits finish.
-      const handBack = (message) => {
+      const handBack = (message, why = 'stopped') => {
         session.cut = turn;
         // Round 3: a batch of several senders goes back as its messages, each with its own sender, as the drain hands back.
-        if (parts) unheld(id, parts, 'stopped');
+        if (parts) unheld(id, parts, why);
         // #638: an idle-only request (Create PR) was never typed: refused, not stopped, so no box (the window's or a phone's)
         // takes it back; it is said in the chat as Not sent. idle: the chat shows its first line only.
-        else emit(id, 'unheld', { id: turn, text: body.text, why: body.when === 'idle' ? 'refused' : 'stopped', ...(senders.has(body) && { from: senders.get(body) }), ...(body.when === 'idle' && { idle: true }) });
+        else emit(id, 'unheld', { id: turn, text: body.text, why: body.when === 'idle' ? 'refused' : why, ...(senders.has(body) && { from: senders.get(body) }), ...(body.when === 'idle' && { idle: true }) });
         if (message || images?.length) emit(id, 'error', { message: (message ?? 'Nothing was sent.') + (images?.length ? ' Attach its files again.' : ''), ends: true });
         throw Object.assign(new Error(message ?? 'stopping'), { told: true });
       };
@@ -2703,6 +2718,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
+        // A script's note for a chat archived now is dropped, and said so: its note event alone would read as told.
+        const dropped = told.filter((n) => archivedFor(id, n));
+        told = told.filter((n) => !dropped.includes(n));
+        for (const n of dropped) emit(id, 'unheld', { id: randomUUID(), text: n.text, why: 'chat-archived', from: 'p9' });
+        // Refused here, the prompt's user event is already written (only the note read refuses before it): Not sent follows it.
+        if (archivedFor(id, body)) handBack(null, 'chat-archived');
+        const prompt = build(told.length > 0 && !mixed.has(body));
         session.heard?.forEach((m) => { m.copied = true; });
         // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
         const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
@@ -2986,23 +3008,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     answering: (id) => !!live.get(id)?.solo,
     // A note for chat id from the chat `from` (notes, above). A running turn that cannot take it now leaves it parked.
     // title: the sender's name shown in the chat window, for a sender that is not a chat (the owner's note, server.mjs).
-    async note(id, text, from, title, byScript) {
+    async note(id, text, from, title) {
       const body = { text };
-      if (byScript) scripted.add(body);
       if (title) titles.set(body, title);
       waitingFor(id); // FIX1 (#241): notes kept over a restart are numbered first, so a new one sorts after them
       notes.set(body, noteCount += 1);
       const result = await api.prompt(id, body, undefined, from);
       return result.status === 409 && !['moving', 'moved', 'chat-archived'].includes(result.error) ? park(id, body) : result;
     },
-    // #620 r1 #2 (O293): sprint-hooks say(). An archived chat refuses a script's note or prompt where prompt() reads the one
-    // chat (row), not the request's earlier chat list. Only a script's: the owner's own message to an archived chat still goes.
-    // ponytail: checked once, at admission. One archived after that still goes: a prompt in the project note read, one
-    // waiting in a turn's queue (drain), a parked note, a held steer. O308 has the design for those.
-    script(id, action, text) {
-      if (action === 'note') return api.note(id, text, 'p9', undefined, true);
-      const body = { text, when: 'queue' }; scripted.add(body);
-      return api.prompt(id, body, undefined, 'p9');
+    // sprint-hooks say(): a script's note or prompt, under the script's first line (scripted, archivedFor).
+    script(id, action, name, text) {
+      const line = `[P9: from sprint script ${name}, not from the user.]\n\n` + text;
+      return action === 'note' ? api.note(id, line, 'p9') : api.prompt(id, { text: line, when: 'queue' }, undefined, 'p9');
     },
     // daemon-10: a slash command P9 chose (delegate.mjs compact_chat), alone in the prompt; refused during a turn.
     command(id, text, from) {

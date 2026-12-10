@@ -4,6 +4,8 @@
 // { id, text }) sends the prompt (apps/desktop/main.mjs chatRoutes). Only when P9 refuses either one does K9 show the
 // prompt to copy into a P9 chat. The agent writes the widget into the space as a Mission card, so it shows on the board
 // after a reload with no change to K9's code.
+import { KIT_GUIDE } from './kit.mjs';
+
 export const ASK_MAX = 500;
 
 // The agents P9 can start, in P9's order: its own list (apps/server/agents.mjs CATALOG), read through p9.chat('agents')
@@ -57,6 +59,7 @@ export function omakasePrompt(ask, { spaceName = '' } = {}) {
     '   - card.html: a small page with inline CSS and JS only. It runs in P9\'s card frame: no network, no cookies, no window.p9.',
     '     If it needs data, add a script that prints JSON; the card gets each answer as a p9data event (event.detail).',
     '     Follow the page\'s light or dark color scheme.',
+    ...KIT_GUIDE.map((l) => '     ' + l),
     '     Bento shows each widget in one of three views, set on <html data-view> before your script runs:',
     '     "min" = one line about 40px tall (the key number or next thing, no title: Bento draws the title),',
     '     "norm" = the card at its size, "exp" = everything, nothing cut off (Bento grows the tile to fit).',

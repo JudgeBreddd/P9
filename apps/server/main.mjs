@@ -11,6 +11,7 @@ import { createListener } from './server.mjs';
 import { openLedger } from './ledger.mjs';
 import { startTelemetry } from './telemetry.mjs';
 import { startMemory } from './memory.mjs';
+import { createCommunity } from './community.mjs';
 import { createAnymouse } from './anymouse.mjs';
 import { createHash } from 'node:crypto';
 import { parseSettings } from './mission.mjs';
@@ -200,7 +201,7 @@ const polls = Object.fromEntries(CATALOG.flatMap((a) => {
   const made = poll && (adapterOverride === undefined ? poll.make() : poll.stub && poll.make(poll.stub));
   return made ? [[a.id, made]] : [];
 }));
-const server = createListener({ workspace, savedWorkspace, recovery, state, credentials, transport: windows ? 'pipe' : 'unix', settings, settingsInvalid, settingsFile, ledger, adapterOverride, share, polls, accountApi, instance, tmuxSocket, terminalPlatform, ownership: ownershipDirectory, remote, anymouse: createAnymouse({ token: githubToken, api: githubApi }),
+const server = createListener({ workspace, savedWorkspace, recovery, state, credentials, transport: windows ? 'pipe' : 'unix', settings, settingsInvalid, settingsFile, ledger, adapterOverride, share, polls, accountApi, instance, tmuxSocket, terminalPlatform, ownership: ownershipDirectory, remote, anymouse: createAnymouse({ token: githubToken, api: githubApi }), community: createCommunity(githubApi ? { api: githubApi, raw: githubApi } : {}),
   ...(values['update-root'] ? { updateRoot: path.resolve(values['update-root']) } : {}), updateArchive: values['update-archive'],
   ...(values['update-turn-ms'] ? { updateTurnMs: Number(values['update-turn-ms']) } : {}) });
 try {
