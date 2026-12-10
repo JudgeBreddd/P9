@@ -159,8 +159,8 @@ export function sweepWhen(at, now, timeZone) {
 export const chatTitleFor = (project) => { const t = 'Waiting: ' + (project == null ? 'all projects' : String(project).replace(/\s+/g, ' ').trim()); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
 export function claudePrompt(project, names) {
   return [
-    project == null ? 'I just answered waiting items from several projects in Bento in P9.'
-      : `I just answered waiting items for the project "${String(project).replace(/\s+/g, ' ').trim()}" in Bento in P9.`,
+    project == null ? "I just answered waiting items from several projects in P9's Bento board."
+      : `I just answered waiting items for the project "${String(project).replace(/\s+/g, ' ').trim()}" in P9's Bento board.`,
     'Each answer is now on the A. line of its file in the waiting folder:',
     ...list(names).map((n) => '- ' + n),
     '',
