@@ -972,6 +972,72 @@ test('live store: a held send is drawn as waiting, and what the daemon hands bac
   assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:')).length, 0, 'no longer waiting');
 });
 
+// A waiting message's Take back and Drop (the old screen's x, chat-view.mjs takenBack): both send the daemon's unhold; taken
+// back, its words and files go in the box once; dropped, nothing comes back, not even files whose 202 comes after it.
+test('live store: a waiting message taken back goes in the box with its files, and one dropped puts nothing back', async (t) => {
+  let gate = null;
+  const calls = [], b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => {
+    if (a === 'unhold') { calls.push({ id: body.id, held: body.held, ...(body.drop && { drop: body.drop }) }); return { status: 200, body: { ok: true } }; }
+    if (a !== 'prompt') return null;
+    if (body.text === 'late') await new Promise(r => { gate = r; });
+    return { status: 202, body: { held: { 'keep me': 'h1', 'drop me': 'h2', late: 'h3' }[body.text] } };
+  } });
+  const store = await opened(b), back = [];
+  store.onPutBack((id, text, files) => back.push([id, text, files.map(f => f.name)]));
+  t.after(() => { store.stop(); b.push(); });
+  const pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' }, doc = { file: true, name: 'notes.txt', mimeType: 'text/plain', data: 'aGk=' };
+  await store.sendMessage(A, 'keep me', 'user', { files: [pic] });
+  await store.sendMessage(A, 'drop me', 'user', { files: [doc] });
+  b.push(ev(20, A, 'held', { id: 'h1', text: 'keep me', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'drop me', when: 'queue' }), ev(22, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B }));
+  const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'from a worker'))).chats.find(c => c.id === A).messages.filter(m => m.held);
+  assert.deepEqual(held.map(m => [m.text, m.held]), [['keep me', { id: 'h1', back: true }], ['drop me', { id: 'h2', back: true }], ['from a worker', { id: 'h9', back: false }]], 'only the user\'s own can be taken back');
+  await store.unhold(A, 'h1');
+  await store.unhold(A, 'h2', true);
+  assert.deepEqual(calls, [{ id: A, held: 'h1' }, { id: A, held: 'h2', drop: true }], 'the same daemon call, Drop marked');
+  b.push(ev(23, A, 'unheld', { id: 'h1', text: 'keep me', why: 'removed' }), ev(24, A, 'unheld', { id: 'h2', text: 'drop me', why: 'dropped' }));
+  await b.polled(24);
+  assert.deepEqual(back, [[A, 'keep me', ['shot.png']]], 'taken back with its file; the dropped one stays gone');
+  // Dropped before its send's 202 came: the files that 202 brings do not come back either.
+  const late = store.sendMessage(A, 'late', 'user', { files: [doc] });
+  await waitFor(() => gate, 'the late send asked');
+  b.push(ev(25, A, 'held', { id: 'h3', text: 'late', when: 'queue' }));
+  await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.held?.id === 'h3'));
+  await store.unhold(A, 'h3', true);
+  b.push(ev(26, A, 'unheld', { id: 'h3', text: 'late', why: 'dropped' }));
+  await b.polled(26);
+  gate();
+  await late;
+  assert.deepEqual(back.length, 1, 'nothing more comes back');
+});
+
+// Review #981 r1: Drop is the daemon's (unheld why 'dropped'), so no other window on the chat puts the text in its box,
+// and a quick Take back then Drop still hands the taken-back one back once.
+test('live store: a message dropped in one window comes back in no other window', async (t) => {
+  let late = null;
+  const both = [], act = async (a, body) => {
+    if (a !== 'unhold') return null;
+    if (body.held === 'h1' && body.drop) { await new Promise(r => { late = r; }); return { status: 409, body: { error: 'not-held' } }; }
+    const e = ev({ h1: 32, h2: 31 }[body.held], A, 'unheld', { id: body.held, text: body.held, why: body.drop ? 'dropped' : 'removed' });
+    for (const x of both) x.push(e);
+    return { status: 200, body: { ok: true } };
+  };
+  const b1 = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act }), b2 = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act });
+  both.push(b1, b2);
+  const one = await opened(b1), two = await opened(b2), back1 = [], back2 = [];
+  one.onPutBack((id, text) => back1.push(text)); two.onPutBack((id, text) => back2.push(text));
+  t.after(() => { one.stop(); two.stop(); b1.push(); b2.push(); });
+  for (const x of both) x.push(ev(20, A, 'held', { id: 'h1', text: 'h1', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'h2', when: 'queue' }));
+  await b1.polled(21); await b2.polled(21);
+  await one.unhold(A, 'h2', true);
+  await b1.polled(31); await b2.polled(31);
+  assert.deepEqual([back1, back2], [[], []], 'dropped: no window puts it back');
+  await one.unhold(A, 'h1');
+  const drop = one.unhold(A, 'h1', true); // pressed before the take-back's event came
+  await b1.polled(32); await b2.polled(32);
+  late(); await drop;
+  assert.deepEqual([back1, back2], [['h1'], ['h1']], 'taken back: in the box once, the late Drop swallows nothing');
+});
+
 // Review #707 (cut) r1: a retried answer that goes through clears the failed one's words; a sprint pause says so.
 test('live store: an answer retried after a failure clears the failure', async (t) => {
   const ask = ev(9, A, 'approval', { request: 'r8', toolCall: { title: 'Run it' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] });
@@ -1374,6 +1440,53 @@ test('/next: a chat with a question open reads Needs you on its row, and its hel
   assert.equal(await page.getByText(/^Running \d+ steps?$/).count(), 0, 'no step says it is running');
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT needs-you ' + png.toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
+// A waiting message's Take back and Drop on the page: each sends unhold; taken back, its words land in the box.
+test('/next: a waiting message can be taken back into the box or dropped', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const HISTORY = [ev(1, A, 'user', { text: 'Ship it' }), ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Run the build', kind: 'execute', status: 'in_progress' }),
+    ev(3, A, 'held', { id: 'h1', text: 'then fix the docs', when: 'queue' }), ev(4, A, 'held', { id: 'h2', text: 'and the tests', when: 'queue' }), ev(5, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B })];
+  await page.addInitScript(({ LIST, HISTORY, A, T0 }) => {
+    window.unholds = []; const later = []; let cur = 8;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') { await new Promise(r => setTimeout(r, 100)); return { status: 200, body: { events: later.splice(0), cursor: cur } }; }
+      if (action === 'unhold') { window.unholds.push(body.held + (body.drop ? ':drop' : '')); const h = HISTORY.find(e => e.data.id === body.held); cur++; later.push({ cursor: cur, conversation: A, type: 'unheld', at: T0 + cur * 1000, data: { id: body.held, text: h.data.text, why: body.drop ? 'dropped' : 'removed', ...(h.data.from && { from: h.data.from }) } }); return { status: 200, body: { ok: true } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], HISTORY, A, T0 });
+  const shot = async name => { const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('then fix the docs', { exact: true }).first().waitFor({ timeout: 15000 });
+  const box = page.getByRole('textbox', { name: 'Message composer' });
+  assert.equal(await page.getByRole('button', { name: 'Take it back into the box' }).count(), 2, 'Take back on the user\'s own two, not the worker\'s');
+  assert.equal(await page.getByRole('button', { name: 'Drop it' }).count(), 3, 'Drop on every waiting one');
+  await shot('queue-takeback-1440');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('queue-takeback-390');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: 'Take it back into the box' }).first().click();
+  await page.waitForFunction(() => window.unholds.length === 1);
+  await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs');
+  await page.getByRole('button', { name: 'Drop it' }).first().click();
+  await page.waitForFunction(() => window.unholds.length === 2);
+  await page.getByText('and the tests', { exact: true }).waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
+  assert.equal(await box.inputValue(), 'then fix the docs', 'the dropped one did not go in the box');
   assert.deepEqual(errors, []);
 });
 
