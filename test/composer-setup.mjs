@@ -43,9 +43,10 @@ export async function setup(t, name, { provider = 'claude', files = [], env: ext
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
-  await waitStartup(page, watch, page.locator('#navList .rowwrap[data-live] .row[data-chat="' + id + '"]'), { what: name + ' row live', chat: id, timeout: 15000 });
-  await page.locator('#nav .row[data-chat="' + id + '"]').click();
-  const pane = page.locator('.pane[data-id="' + id + '"]');
+  // With Chat Focus off the sidebar is its strip, one button per chat, and a chat opens as a dialog.
+  if (settings?.focus?.chat === false) await page.locator('#nav [data-chat="' + id + '"]').first().click({ timeout: 15000 });
+  else { await waitStartup(page, watch, page.locator('#navList .rowwrap[data-live] .row[data-chat="' + id + '"]'), { what: name + ' row live', chat: id, timeout: 15000 }); await page.locator('#nav .row[data-chat="' + id + '"]').click(); }
+  const pane = page.locator((settings?.focus?.chat === false ? 'dialog[open] ' : '') + '.pane[data-id="' + id + '"]');
   const type = async (text) => { await pane.locator('.composer textarea').click(); await page.keyboard.type(text); };
   const send = async (text) => { await type(text); await page.keyboard.press('Enter'); };
   return { app, instance, id, page, pane, type, send, agentSaid, errors };

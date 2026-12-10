@@ -29,6 +29,10 @@ test('O405: in a chat opened as a dialog, a meant Escape stops the turn, and a S
   const stops = async () => (await said(instance, id, 'turn-end')).filter((e) => e.data.stopReason === 'cancelled').map((e) => e.data.reason);
   await send('slow');
   await pane.locator('.working').waitFor({ timeout: 10000 });
+  await page.keyboard.press('Escape'); // the typing and Enter just before are the recent act
+  await until(async () => (await stops()).includes('escape-key'), 'a meant Escape in the chat dialog stopped the turn', 10000);
+  await send('slow');
+  await pane.locator('.working').waitFor({ timeout: 10000 });
   await page.waitForTimeout(ESC_FRESH + 500);
   await page.keyboard.press('Escape');
   await pane.locator('[data-box-say]', { hasText: 'Press Esc again' }).waitFor({ timeout: 5000 });
@@ -37,9 +41,5 @@ test('O405: in a chat opened as a dialog, a meant Escape stops the turn, and a S
   await until(async () => (await stops()).includes('stop-button'), 'the Stop button cancel ended the turn', 10000);
   await pane.getByText('Stopped with the Stop button.').waitFor({ timeout: 10000 });
   await until(async () => !(await pane.locator('[data-box-say]', { hasText: 'Press Esc again' }).count()), 'the ask for a second Escape went when the turn ended', 5000);
-  await send('slow');
-  await pane.locator('.working').waitFor({ timeout: 10000 });
-  await page.keyboard.press('Escape'); // the typing and Enter just before are the recent act
-  await until(async () => (await stops()).includes('escape-key'), 'a meant Escape in the chat dialog stopped the turn', 10000);
   console.log('PASS O405: in a dialog chat the Stop button cleared the Escape ask, and a meant Escape stopped the turn');
 });
