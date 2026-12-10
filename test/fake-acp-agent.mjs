@@ -859,7 +859,7 @@ const connection = acp.connectAgent(stream, {
       await say('permission:' + (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled'));
       return { stopReason: 'end_turn' };
     }
-    // O406 "permission fail": asks, then fails the prompt with the ask still open; the answer it gets later goes to
+    // "permission fail": asks, then fails the prompt with the ask still open; the answer it gets later goes to
     // permission-fail.log (the turn is gone, so it cannot be said).
     if (text === 'permission fail') {
       connection.requestPermission({ sessionId, toolCall: { toolCallId: 'call-fail', title: 'Write marker', kind: 'edit', status: 'pending' },
