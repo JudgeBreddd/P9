@@ -50,6 +50,7 @@ export const TAIL_MAX = 200;
 // What moves a chat up the list once, beside the user's send (said): the agent ending its turn (a run it started on its
 // own included), an error that ended the turn (ends), or asking the user something. Its output, and an error the turn goes
 // on after, never do. The daemon's list reads the newest as raised; applyEvent keeps it current with raises.
+// The ledger's partial index events_raise is built from this list once per ledger: a change here needs a new index name there.
 export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error']);
 export const raises = (type, data) => RAISE.includes(type) && (type !== 'error' || data?.ends === true);
 export const NOT_USE = Object.freeze(['created', 'stopped', 'closed', 'exited', 'interrupted', 'project', 'renamed', 'archived', 'askable', 'pinned', 'folder', 'ask']);

@@ -54,7 +54,7 @@ if (process.argv.includes('--cli') || process.argv[3] === 'cli') {
 
 const cancelled = new Set();
 // Messages that reach a running turn (a steer) or the unprompted work ("background"): answered at its next step.
-const turns = new Set(), background = new Set(), inbox = new Map();
+const turns = new Set(), background = new Set(), inbox = new Map(), openMarks = new Set();
 const deliver = (sessionId, text) => new Promise((done) => { if (!inbox.has(sessionId)) inbox.set(sessionId, []); inbox.get(sessionId).push({ text, done }); });
 const take = async (sessionId, say) => { for (const m of inbox.get(sessionId)?.splice(0) ?? []) { await say('got:' + m.text); m.done(); } };
 // A7: P9's sprint rules block is not the message: it goes to rules.log (one JSON string a line) and the commands below never see it.
@@ -242,7 +242,12 @@ const connection = acp.connectAgent(stream, {
       return existsSync('quiet-config') ? {} : answer;
     } finally { inflight -= 1; }
   },
-  async cancel(params) { cancelled.add(params.sessionId); },
+  // A Stop on a marked run that is still open ("bg-marked-open") ends its task as the adapter does: the interrupted
+  // run's final state comes with the cancel.
+  async cancel(params) {
+    cancelled.add(params.sessionId);
+    if (openMarks.delete(params.sessionId) && asyncTasks) await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'async_task_state_update', asyncTaskId: 'autonomous-turn-1', state: 'stopped' } });
+  },
   async setOne(params) {
     // #540 review 10: slow-config holds every setting 3 s (or the ms the file says: review 12, past P9's 5 s wait), and
     // config-started says one is under way (an Interrupt sent then).
@@ -793,6 +798,17 @@ const connection = acp.connectAgent(stream, {
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 1000, cost: { amount: 0.5, currency: 'USD' } } });
         return { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 900, cachedWriteTokens: 0, totalTokens: 915 } };
       }
+      return { stopReason: 'end_turn' };
+    }
+    // "bg-marked-open": a marked run started 1 s after its end, one tool call and a line, then open until a Stop.
+    if (text === 'bg-marked-open') {
+      setTimeout(async () => {
+        if (asyncTasks) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'async_task_spawned', asyncTaskId: 'autonomous-turn-1', name: 'Claude is working', taskType: 'turn', description: 'A background task finished.', showInTranscript: false, canStop: true } });
+        openMarks.add(sessionId);
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'resume-1', title: 'Resumed tool', kind: 'execute', status: 'completed' } });
+        await say(text + ' working');
+      }, 1000);
+      await say(text + ' reply');
       return { stopReason: 'end_turn' };
     }
     // O194 FIX1: "bg-lost-mark" is "bg-marked" whose end mark never comes; "bg-late-mark" sends it 12 s after its last line.

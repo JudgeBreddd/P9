@@ -1076,10 +1076,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: a tool call that never completes keeps the run open; a run that pauses longer than the quiet time ends twice.
   const UNPROMPTED_QUIET_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_QUIET_MS) > 0 ? Number(process.env.P9_UNPROMPTED_QUIET_MS) : 60000;
   const unpromptedOn = (id) => { const session = live.get(id); return !!session && !session.turn && !!(session.quiet || session.ghost); };
-  // ended: the run ended by its quiet time or its end mark, so its turn-end (unprompted, as a ghost turn's) is written here; a
-  // Stop writes its own. Not while an ask is open or a compaction holds the run: their own ends come.
+  // ended: the run ended (its quiet time, its end mark, or Codex's ghost timer), and this is the one place its turn-end is
+  // written: every timer that could end it again is cleared. Not while a Stop is pending (it writes its own cancelled end),
+  // an ask is open (the ask moved the chat already), or a compaction holds the run (a compaction's end runs the hooks only).
   const unpromptedEnd = (session, id, ended = false) => {
-    if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.compacting && !session.pending.size) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
+    if (ended) { clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null; }
+    if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.unstop && !session.compacting && !session.pending.size) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
   };
   // O194 FIX1: a marked run whose end mark never comes (the adapter crashed mid-run, a lost update) falls back to the
@@ -1097,8 +1099,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const ms = () => (session.marked ? UNPROMPTED_MARK_MS : UNPROMPTED_QUIET_MS);
     session.quiet = setTimeout(function end() {
       if (session.tools.size) { session.quiet = setTimeout(end, ms()); session.quiet.unref?.(); return; }
-      session.quiet = null;
-      session.marked = null;
       unpromptedEnd(session, id, true);
     }, ms());
     session.quiet.unref?.();
@@ -1124,8 +1124,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.marked = update.asyncTaskId;
       quiet(session, id);
     } else if (update?.sessionUpdate === 'async_task_state_update' && update.asyncTaskId === session.marked && ['completed', 'failed', 'stopped'].includes(update.state)) {
-      clearTimeout(session.quiet); session.quiet = null;
-      session.marked = null;
       unpromptedEnd(session, id, true);
     }
   };
@@ -2084,8 +2082,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // O253: during a Stop's pending cancel the run stays open; the cancel sends its one end, or a failed cancel leaves
       // it open for a retry (checked again in 1 s).
       if (session.unstop) { session.ghost = setTimeout(ended, 1000); return; }
-      session.ghost = null;
-      if (!session.turn && live.get(id) === session) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
+      unpromptedEnd(session, id, true);
     }, 10000);
     return { status: 202, steered: true };
   }

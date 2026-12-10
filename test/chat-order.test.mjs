@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { createChat } from '../apps/server/chat.mjs';
@@ -85,4 +85,45 @@ test('raised: a run the agent started on its own lifts the chat when it ends', {
   assert.equal(ends[1].data.unprompted, true);
   assert.equal((await rows(instance)).find((c) => c.id === id).raised, ends[1].at, 'raised is the self-started run\'s end');
   console.log('PASS raised: a self-started run ends with a turn-end that lifts the chat (1 chat)');
+});
+
+// A self-started run ends once, whichever end comes first: unpromptedEnd is its one writer (in process, short timers).
+async function inProcess(t, name, provider) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-' + name + '-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  Object.assign(process.env, { P9_TEST_HOME: dir, P9_UNPROMPTED_QUIET_MS: '1000' });
+  const chat = createChat({ ledger: openLedger(path.join(dir, 'ledger.db')), workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), instance: name + '-' + process.pid, lifecycle: createLifecycle() });
+  delete process.env.P9_TEST_HOME; delete process.env.P9_UNPROMPTED_QUIET_MS;
+  t.after(() => chat.shutdown());
+  const id = (await chat.create({ provider })).conversation;
+  const seen = [];
+  let cursor = 0;
+  const read = async () => { const page = await chat.events(cursor, 500); cursor = page.cursor; seen.push(...page.events.filter((e) => e.conversation === id)); return seen; };
+  const until = async (match, what) => { for (const end = Date.now() + 20000; Date.now() < end; await pause(50)) if ((await read()).some(match)) return; assert.fail('timed out: ' + what); };
+  return { chat, dir, id, seen, read, until };
+}
+const own = (seen) => seen.filter((e) => e.type === 'turn-end' && e.data.unprompted);
+
+test('a self-started run ends once: a Codex turn of its own (a steer past the turn end) is not ended again by the quiet time', { timeout: 60000 }, async (t) => {
+  const { chat, dir, id, seen, read, until } = await inProcess(t, 'ghost-once', 'codex');
+  assert.equal((await chat.prompt(id, { text: 'tools 1' })).status, 202);
+  await until((e) => e.type === 'update' && e.data?.sessionUpdate === 'tool_call' && e.data.status === 'in_progress', 'a tool is running');
+  await writeFile(path.join(dir, 'steer-wait'), '1500'); // the steer reaches the agent after its turn ended: startedNewTurn
+  assert.equal((await chat.prompt(id, { text: 'nudge' })).when, 'steer');
+  await until((e) => e.type === 'update' && e.data?.content?.text === 'got:nudge', 'the agent took the steer as a turn of its own');
+  await pause(13000); // past the 1 s quiet time and the 10 s ghost timer
+  await read();
+  assert.equal(own(seen).length, 1, 'the run Codex started on its own ended ' + own(seen).length + ' times');
+  console.log('PASS ghost once: the Codex run of its own ended once');
+});
+
+test('a self-started run ends once: Stop on a marked Claude run gives one end, the Stop\'s own', { timeout: 60000 }, async (t) => {
+  const { chat, id, seen, read, until } = await inProcess(t, 'stop-marked-once', 'claude');
+  assert.equal((await chat.prompt(id, { text: 'bg-marked-open' })).status, 202);
+  await until((e) => e.type === 'update' && e.data?.content?.text === 'bg-marked-open working', 'the marked run is working');
+  assert.equal((await chat.cancel(id)).status, 200);
+  await pause(3000); // past the 1 s quiet time
+  await read();
+  assert.deepEqual(own(seen).map((e) => e.data.stopReason), ['cancelled'], 'the stopped run ended other than once, by the Stop');
+  console.log('PASS stop once: the marked run ended once, cancelled');
 });
