@@ -83,17 +83,17 @@ const checkPet = p => p && typeof p === 'object' && !Array.isArray(p) && PET_KEY
   && typeof p.on === 'boolean' && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128
   && [p.system, ...AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => p[a])].every(petName) && spot(p.top) && spot(p.pane)
   && { on: p.on, size: p.size, ...Object.fromEntries(AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => [a, p[a]])), system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
-// Review #990: every released P9 refuses a settings file whose pet blocks hold any key but claude, codex and system (its
-// check is exact) and starts from defaults, then overwrites the file on the next save. So p9-settings.json keeps that shape,
-// and the other catalog agents' pets live in p9-pets.json, { focus: { agent: pet } }, which older versions never read. Main
-// merges the two on load and splits them on save; a key with no pet is not written.
-const FILE_ROLES = ['claude', 'codex', 'system'];
+// Older P9 versions refuse a settings file whose pet blocks hold any key but petLook's (their check is exact) and start
+// from defaults, then overwrite the file on the next save. So p9-settings.json keeps petLook's shape, and the other catalog
+// agents' pets live in p9-pets.json, { focus: { agent: pet } }, which older versions never read. Main merges the two on
+// load and splits them on save; an agent with no pet is not written.
+const FILE_PET = Object.keys(petLook(true)), FILE_ROLES = FILE_PET.filter(k => !PET_KEYS.includes(k));
 export function splitPets(settings) {
   const side = {}, pet = {};
   for (const [focus, p] of Object.entries(settings.pet)) {
     const extra = Object.fromEntries(AGENT_IDS.filter(a => !FILE_ROLES.includes(a) && p[a] != null).map(a => [a, p[a]]));
     if (Object.keys(extra).length) side[focus] = extra;
-    pet[focus] = { on: p.on, size: p.size, claude: p.claude ?? null, codex: p.codex ?? null, system: p.system, top: p.top, pane: p.pane };
+    pet[focus] = Object.fromEntries(FILE_PET.map(k => [k, p[k] ?? null]));
   }
   return [{ ...settings, pet }, side];
 }
