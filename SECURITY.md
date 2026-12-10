@@ -1660,8 +1660,15 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
 - A listed document or media file opens in this computer's default app. Desktop main asks the daemon again for the chat's path (the page
   sends only the chat and the words), then refuses anything that is not a regular file, has a program's name or has an
   execute bit (outside Windows).
-- A chat running on a remote daemon has the file on that server, so a pdf or another kind is refused there, with a
-  message that says why.
+- A chat running on a remote daemon has the file on that server. Desktop main fetches it over the SSH tunnel in pieces
+  (`POST /chat/:id/found-piece`, desktop only, never the phone), copies it into a private folder in its own data
+  folder (cleared at the next start; each file 1 GiB at most, the folder has no total), and opens the copy with the checks
+  above. Desktop main does not take the server's word for the kind: it works it out again from the name and refuses a
+  mismatch, so a program the server calls a document is never copied; a character Windows cannot hold in a name becomes
+  `_`, and a Windows device name (`con.pdf`) gets a `_` in front. The server finds the file again for every piece, opens it without following a link in the last part of the path
+  (on a Windows server, not even that), and refuses a program's name or an execute bit there, since the copy has no execute bit.
+  A file whose size, mtime, ctime or inode changes during the copy is not opened (ctime too, since a rewrite can put its
+  mtime back). A second click reuses the copy while those four still match and the copy here has its own size and mtime.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
@@ -1689,6 +1696,19 @@ it is a link, nothing is saved (500 `file-not-saved`), a chat start makes no fol
 Photos still go as photos (§ Photos you send). The desktop paperclip and the phone's + take any file: a PNG, JPEG, GIF
 or WebP goes as a photo, anything else as a file. Both check the limits above before sending and say why a file was not
 attached; the daemon checks them again. A file is shown before sending by its name only, never opened or drawn.
+
+A file over 6 MiB, from the desktop app (its old screen and `/next`, so also `/next` on a phone), does not ride the message.
+Before the message, it goes in base64 pieces of 1 MiB to `POST /chat/:id/upload` on the daemon that runs the chat (through
+the tunnel when that is a remote), and the message then names the saved file as above. The pieces are appended to one stage
+file, `<attachments>/.uploading/<chat>-<upload id>` (0600, in the 0700 attachments folder, not the agent's folder), only at
+its exact size (a lost answer gets 409 `offset` with the size that landed), one writer at a time, so the daemon holds one
+piece in memory. The upload id is a UUID and the chat must exist (404) before anything is written. The stage stops at 512 MiB
+(413 `file-too-large`, the stage removed); a full disk removes it too (507 `file-not-saved`). The last call names the file
+and its size: the size must match the stage (409 otherwise), the name passes the same rule as above, and the stage is
+hard-linked into the chat's folder under that name or a tagged one (copied where links do not work: another file system,
+or one without them), never over a taken name or through a link, then removed.
+A stage left by a send never finished is removed a day after its last piece, at the next upload's start. The old phone page
+keeps attached files in its own store and still refuses a file over 6 MiB, saying the desktop app sends up to 512 MiB.
 
 ## Files sent to the server
 

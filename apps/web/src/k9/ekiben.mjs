@@ -53,14 +53,21 @@ export function pinSave(storage, w) {
 const NAMED = 'red|green|blue|black|white|gr[ae]y|silver|maroon|purple|fuchsia|lime|olive|yellow|navy|teal|aqua|orange|pink|gold|brown|tan|crimson|coral|salmon|tomato|violet|indigo|cyan|magenta|beige|ivory|khaki|lavender|plum|orchid|turquoise|chocolate|firebrick|hotpink|deeppink|skyblue|steelblue|royalblue|dodgerblue|seagreen|forestgreen|limegreen|rebeccapurple|whitesmoke|(?:dark|light)(?:red|blue|green|gr[ae]y)';
 const CSS_OWN = new RegExp(`:[^;{}]*#[0-9a-f]{3,8}\\b(?![^;{}]*\\{)|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(|(?:^|[;{\\s"'])(?:color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|fill|stroke|caret-color|accent-color|(?:box|text)-shadow)\\s*:[^;{}"]*\\b(?:${NAMED})\\b`, 'i');
 const JS_OWN = new RegExp(`(?:\\.style\\.\\w+\\s*=|\\b(?:fillStyle|strokeStyle|shadowColor)\\s*=|\\bsetProperty\\([^,)]*,)\\s*(['"\`])[^'"\`\\n]*?(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})(?![\\w-])|\\b(?:${NAMED})\\b)[^'"\`\\n]*\\1`, 'i');
-const ownColours = (html) => CSS_OWN.test(html) || [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].some(([, js]) => JS_OWN.test(js));
+// Only where a colour is set: style blocks; style= and the SVG colour attributes (fill, stroke, ...) in tags, quoted or
+// not, comments out (a tag a script builds as a string counts, a script's own words do not; a quoted > does not end a tag);
+// and scripts. url() and var() are taken out (a file or token name is no colour).
+const noRefs = (text) => text.replace(/\b(?:url|var)\([^()]*\)/gi, '');
+const ownColours = (html) => [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style[^>]*>/gi)].map(([, css]) => css)
+  .concat((html.match(/<!--[\s\S]*?-->|<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi) ?? []).filter((t) => !t.startsWith('<!--')).flatMap((tag) => [...tag.matchAll(/\s(style|fill|stroke|color|stop-color|flood-color|lighting-color)\s*=\s*(?:(["'])([\s\S]*?)\2|([^\s>"'`=]+))/gi)]
+    .map(([, name, , q, u]) => (/^style$/i.test(name) ? ';' : ';fill:') + (q ?? u)))).some((css) => CSS_OWN.test(noRefs(css)))
+  || [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].some(([, js]) => JS_OWN.test(noRefs(js)));
 
 // Things in a card.html that P9's card frame blocks (no network, no storage, no parent page), as sentences for the
 // reviewer. Blocked anyway; the note only saves a reviewer from merging a widget that can never work.
 const BLOCKED = [
   [/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/, 'asks the network (fetch, XHR, WebSocket): the frame blocks it, so the widget must get its data from P9 instead.'],
   [/localStorage|sessionStorage|indexedDB|document\.cookie/, 'uses browser storage or cookies: the frame has none, so it forgets everything on reload.'],
-  [/\b(parent|top|opener)\s*\.|window\.p9(?!(settings|kept|keep)\b)/, 'reaches for the page around it (parent, top, window.p9): the frame cuts it off.'],
+  [/\b(parent|top|opener)\s*\.|window\.p9(?!(settings|kept|keep|answer)\b)/, 'reaches for the page around it (parent, top, window.p9): the frame cuts it off.'],
   [/<(script|link|img|iframe)\b[^>]*\b(src|href)\s*=\s*["']?(https?:)?\/\//i, 'loads a file from another site: the frame blocks it; put the CSS and JS inline.'],
   [/<form\b/i, 'has a form: the frame does not allow forms to send.'],
   // Not blocked, but it will not fit every theme: a colour of its own instead of the style kit's (kit.mjs).
@@ -68,9 +75,16 @@ const BLOCKED = [
 ];
 export const cardNotes = (html) => BLOCKED.filter(([t]) => (typeof t === 'function' ? t(String(html)) : t.test(String(html)))).map(([, say]) => 'card.html ' + say);
 
+// What the Add panel says a widget asks for, before it is added: a community widget's settings and the data it needs,
+// and, for any widget, that it can answer your Asks.
+export const ASKS_LINE = 'Can read and answer your Asks';
+export const needsOf = (i) => [groupOf(i) === 'ekiben' && i.settings?.length ? 'Settings: ' + i.settings.map((x) => x.label).join(', ') : '',
+  groupOf(i) === 'ekiben' && i.data ? `Needs the data tile or card "${i.data}" in your space` : '', i.uses?.includes('asks') ? ASKS_LINE : ''].filter(Boolean).join(' · ');
+
 // The review checklist, the same lines as community/widgets/README.md in P9's repo.
 export const CHECKLIST = [
-  'widget.json has only name, about, author, size, data and settings, and Bento loads it (no "not loaded" note)',
+  'widget.json has only name, about, author, size, data, settings and uses, and Bento loads it (no "not loaded" note)',
+  'a widget with uses: asks answers only on a click (or Enter in its text box), never on its own',
   'any memory it keeps with p9keep is small (under 4 KB) and works when p9settings and p9kept are missing',
   'card.html is inline CSS and JS only: no network, no storage, no files from other sites',
   'it follows the light and dark color scheme',
@@ -87,6 +101,7 @@ export function shareDraft(inst, { author } = {}) {
   const json = { name, about: inst.text, author: inst.author || author || 'you', size: inst.size ?? { w: 4, h: 4 } };
   if (inst.data) json.data = inst.data;
   if (Array.isArray(inst.settings) && inst.settings.length) json.settings = inst.settings;
+  if (inst.uses?.length) json.uses = inst.uses;
   const notes = cardNotes(inst.html);
   if (inst.data) notes.push(`widget.json names the data "${inst.data}": that id is in your space; someone else's space needs a data tile or card with the same id, or the widget shows no data.`);
   const body = [

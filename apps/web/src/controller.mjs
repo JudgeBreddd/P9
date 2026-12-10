@@ -1089,7 +1089,7 @@ liveChat.prompt = async (s, text, images = [], when, from, macro) => { usedAgent
   // Review 11: so a send whose turn comes while an Interrupt is still on its way (its files encoding, or its link waiting)
   // waits for that Interrupt's answer too (nowsOf: every 'now' not answered yet), read when its turn comes.
   // Review 12: read again after each wait, so an Interrupt made while it waited (still unanswered) is waited for too.
-  const prev = Promise.resolve(lines[s.id]).catch(() => {}), go = async (barrier) => { for (let seen; barrier && seen !== nowsOf[s.id];) await (seen = nowsOf[s.id]); return s.stops !== stops ? {} : liveChat.call('prompt', { ...body, ...(images.length && (await import('./attach.mjs')).attachBody(images)) }); };
+  const prev = Promise.resolve(lines[s.id]).catch(() => {}), go = async (barrier) => { for (let seen; barrier && seen !== nowsOf[s.id];) await (seen = nowsOf[s.id]); return s.stops !== stops ? {} : images.length ? (await import('./attach.mjs')).promptWith(s, images, body, liveChat.call, renderChats, toast) : liveChat.call('prompt', body); }; // files: big ones go up first (Sending… n%)
   const mine = when === 'now' ? go() : prev.then(() => go(true)); lines[s.id] = when === 'now' ? Promise.all([prev, mine]) : mine;
   if (when === 'now') nowsOf[s.id] = Promise.allSettled([nowsOf[s.id], mine]);
   const r = await mine.finally(() => s.sending--);

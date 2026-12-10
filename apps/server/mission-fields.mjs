@@ -17,7 +17,8 @@ export const optional = (record, key, check) => !(key in record) || check(record
 export const web = (value) => typeof value === 'string' && /^https?:\/\/[^\s]+$/.test(value);
 // One file or folder name every system can open: not hidden, no control or reserved characters, not a name Windows keeps for a
 // device (CON, nul.txt, "com1 .md", CONIN$, CONOUT$), not ending in a dot or space (the file manager, sync tools and Node could not open or remove those).
-const windowsOdd = (name) => /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i.test(name) || /[. ]$/.test(name);
+export const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i;
+const windowsOdd = (name) => DEVICE.test(name) || /[. ]$/.test(name);
 export const portableName = (name) => typeof name === 'string' && Boolean(name) && !name.startsWith('.') && !/[\x00-\x1f\x7f/\\:*?"<>|]/.test(name) && !windowsOdd(name);
 
 // A page may open with a scheme the user listed in settings.page_schemes. These never open, even when listed (they run code or read files).
@@ -352,6 +353,7 @@ export function boardProblem(board) {
     if (l.hidden !== undefined && !(Array.isArray(l.hidden) && l.hidden.length <= BOARD.tiles && l.hidden.every(boardKey))) return at + 'hidden is a list of tile keys';
     if (l.sections !== undefined) {
       if (!Array.isArray(l.sections) || l.sections.length > BOARD.sections) return at + 'sections is a list of at most ' + BOARD.sections;
+      if (l.sections.length >= BOARD.sections && !l.sections.some((s) => s?.id === 'main')) return at + 'sections holds at most ' + (BOARD.sections - 1) + ' of its own without main, as the board adds main (Everything else) to them';
       const ids = new Set();
       for (const s of l.sections) {
         if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !BOARD_SECTION.test(s.id) || ids.has(s.id)) return at + 'each section has its own id: main or s1, s2, ...';
@@ -464,8 +466,10 @@ const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Opti
     pins: { type: 'object', maxProperties: COMMUNITY.widgets, description: 'Optional. The community widgets installed in this space, by folder name: each the copy read from P9\'s main at that commit, '
       + 'used until Update replaces it, so every machine draws the same one, offline too. A widget is on a layout once it has a place there (' + COMMUNITY.key + '<name>). At most ' + PINS_BYTES / 1024 / 1024 + ' MB together. '
       + 'Bento\'s Add panel (Add, Update, Remove), community_widget and the file all use this field. Left out, only the community widgets that come with P9 are there.',
-      additionalProperties: { type: 'object', required: ['commit', 'tree', 'json', 'html'], properties: { commit: { type: 'string', pattern: COMMUNITY.sha.source }, tree: { type: 'string', pattern: COMMUNITY.sha.source },
-        json: { type: 'string', description: 'widget.json as text.' }, html: { type: 'string', description: 'card.html as text.' } } } } },
+      propertyNames: { pattern: COMMUNITY.slug.source },
+      additionalProperties: { type: 'object', required: ['commit', 'tree', 'json', 'html'], additionalProperties: false, properties: { commit: { type: 'string', pattern: COMMUNITY.sha.source }, tree: { type: 'string', pattern: COMMUNITY.sha.source },
+        json: { type: 'string', maxLength: COMMUNITY.bytes['widget.json'], description: 'widget.json as text, ' + COMMUNITY.bytes['widget.json'] / 1024 + ' KB of UTF-8 at most (maxLength counts characters, so it is only an upper bound: text with non-ASCII letters is refused sooner).' },
+        html: { type: 'string', maxLength: COMMUNITY.bytes['card.html'], description: 'card.html as text, ' + COMMUNITY.bytes['card.html'] / 1024 + ' KB of UTF-8 at most (maxLength counts characters, so it is only an upper bound: text with non-ASCII letters is refused sooner).' } } } } },
   example: BOARD_EXAMPLE };
 // The space templates (M4, threat model row 72): files shipped with the app, sections with text and https links only.
 export const TEMPLATES = Object.entries({ icm, obsidian, homelab, blank }).map(([name, template]) => ({ name, ...template }));

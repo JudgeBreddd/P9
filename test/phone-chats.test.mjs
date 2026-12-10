@@ -37,7 +37,8 @@ function seed(server) {
   update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: lines.join('\n\n') + '\n\n<img src=x onerror="window.pwned=3"> <script>window.pwned=5</script>' } });
   add('turn-end', { stopReason: 'end_turn' });
   add('user', { text: 'Write the marker file' });
-  add('approval', { request: 'seed-req', toolCall: { title: 'Write marker' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
+  add('auto-allowed', { toolCall: { title: 'Monitor' }, by: 'bypass' });
+  add('approval', { request: 'seed-req', toolCall: { title: 'Write marker' }, why: 'Leave a marker for the next run', input: 'echo done > marker.txt', options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
   db.close();
 }
 // No network in the dev space, so Chromium reports navigator.onLine false: the page is told it is online.
@@ -123,6 +124,14 @@ const checks = {
     const last = await page.locator('#events > :last-child').boundingBox(), area = await page.locator('#chatBody').boundingBox();
     assert.ok(last.y + last.height <= area.y + area.height + 1, 'the last message is on the screen');
     if (shots) await shot(page, 'c1-chat-long');
+    // O366: a Yes P9 gave alone in Bypass permissions is one note line, not nothing.
+    assert.equal(await page.locator('#events article.note', { hasText: 'P9 answered Yes · Bypass permissions · Monitor' }).count(), 1);
+    // The approval says what the call is for, and its whole input opens under it.
+    const more = page.locator('#events article[data-kind=approval] details.ask-more');
+    assert.equal((await more.locator('summary').textContent()).trim(), 'Leave a marker for the next run');
+    await more.locator('summary').click();
+    assert.equal(await more.locator('pre').textContent(), 'echo done > marker.txt');
+    if (shots) await shot(page, 'c1-approval-input');
   },
   // P3: a tick of the long poll adds to the page; nodes already drawn stay, and the reader stays where they were.
   async append(page, { server }) {

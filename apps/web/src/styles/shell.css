@@ -464,6 +464,7 @@ details.agent-warn code{display:block;margin:4px 0 0 22px;font-size:11.5px;overf
 .pending .eyebrow{color:var(--warn)}
 .pending h4{margin:4px 0 8px;font-size:14px;font-weight:600;white-space:pre-wrap}
 .pending .diff{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--background)}
+.pending details{margin:0 0 8px;font-size:13px}.pending details summary{cursor:pointer;white-space:pre-wrap;color:var(--muted-foreground)}.pending details pre{white-space:pre-wrap;word-break:break-word;max-height:40vh;overflow:auto;margin:6px 0 0;font-size:12px}
 .pending .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .pending label{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px}
 .pending .field{margin:6px 0}

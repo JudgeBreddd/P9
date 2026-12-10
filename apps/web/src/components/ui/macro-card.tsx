@@ -30,6 +30,8 @@ export function MacroCard({
   artifactCount,
   onOpenSession,
   onOpenArtifacts,
+  askCount,
+  onOpenAsks,
   className,
 }: {
   /** Left out when the card hides its Macros section; the Session and Artifacts buttons can still show. */
@@ -45,6 +47,9 @@ export function MacroCard({
   artifactCount?: number
   onOpenSession?: () => void
   onOpenArtifacts?: () => void
+  /** This chat's open Asks: the Asks (N) button, left out at 0. */
+  askCount?: number
+  onOpenAsks?: () => void
   className?: string
 }) {
   return (
@@ -157,8 +162,8 @@ export function MacroCard({
       </div>
       </>)}
 
-      {(sessionLabel || artifactCount !== undefined) && (
-        <div className={cn("grid gap-1.5 pt-1", sessionLabel && artifactCount !== undefined && "grid-cols-2")}>
+      {(sessionLabel || artifactCount !== undefined || !!askCount) && (
+        <div className={cn("grid gap-1.5 pt-1", [sessionLabel, artifactCount !== undefined, !!askCount].filter(Boolean).length > 1 && "grid-cols-2")}>
           {sessionLabel && (
             <Button
               type="button"
@@ -180,6 +185,19 @@ export function MacroCard({
               className="h-8 justify-center truncate rounded-lg border-border bg-card text-[12px] text-muted-foreground hover:border-ring/60 hover:text-foreground"
             >
               Artifacts ({artifactCount})
+            </Button>
+          )}
+          {!!askCount && (
+            // Waiting on the user, so it reads a step brighter than its neighbours; a full row when it is the third.
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="asks-button"
+              onClick={onOpenAsks}
+              className={cn("h-8 justify-center truncate rounded-lg border-ring/60 bg-card text-[12px] text-foreground hover:border-ring", sessionLabel && artifactCount !== undefined && "col-span-2")}
+            >
+              Asks ({askCount})
             </Button>
           )}
         </div>

@@ -58,9 +58,14 @@ test('phone: the chat list groups by project (point 12)', { timeout: 180000 }, a
     'projects in the order made, then Chats; the folder alone decides nothing, an archived project\'s chat is in Chats, an archived chat is not listed');
 
   // Moved into Garden on the desktop: the phone follows on its next poll.
+  await page.evaluate(([a, b]) => { const row = (id) => document.querySelector(`#chatList [data-chat="${id}"]`); window.rows = [row(a), row(b)]; row(a).focus(); }, [inSite, loose]);
   assert.equal((await call(server, '/chat/' + loose + '/project', { project: garden })).status, 200);
   await until(async () => JSON.stringify(sorted(await groups(page))) === JSON.stringify(sorted([['Site', [inSite]], ['Garden', [inGarden, loose]], ['Chats', [sameFolder, inOld]]])),
     'the moved chat under Garden: ' + JSON.stringify(await groups(page)));
+  // Redrawn in place (keyed rows): the moved chat's row is the same node under its new heading, and the focused row above keeps focus.
+  assert.deepEqual(await page.evaluate(([a, b]) => { const row = (id) => document.querySelector(`#chatList [data-chat="${id}"]`);
+    return [row(a) === window.rows[0], row(b) === window.rows[1], document.activeElement === window.rows[0]]; }, [inSite, loose]), [true, true, true],
+  'the list redraw keeps each chat\'s row node, and focus on the row it was on');
 });
 
 test('phone: an empty chat shows and changes its starting folder', { timeout: 180000 }, async (t) => {

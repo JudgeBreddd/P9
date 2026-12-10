@@ -859,6 +859,29 @@ const connection = acp.connectAgent(stream, {
       await say('permission:' + (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled'));
       return { stopReason: 'end_turn' };
     }
+    // permission ends <status>: the asked tool call ends (a subagent's call refused or timed out on its own) while the
+    // approval is still open; the agent then waits on the answer as it would.
+    if (text.startsWith('permission ends ')) {
+      const asked = connection.requestPermission({ sessionId,
+        toolCall: { toolCallId: 'call-end', title: 'Write marker', kind: 'edit', status: 'pending' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'other-call', status: 'completed' } });
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call-end', status: text.slice(16) } });
+      const result = await asked;
+      await say('permission:' + (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled'));
+      return { stopReason: 'end_turn' };
+    }
+    // question ends: a subagent's question (AskUserQuestion's elicitation, which names its tool call) whose call ends unanswered.
+    if (text === 'question ends') {
+      const asked = connection.createElicitation({ sessionId, toolCallId: 'call-end', mode: 'form', message: 'Pick a colour',
+        requestedSchema: { type: 'object', properties: { colour: { type: 'string', enum: ['red', 'blue'] } } } });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'other-call', status: 'completed' } });
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call-end', status: 'failed' } });
+      await say('question:' + (await asked).action);
+      return { stopReason: 'end_turn' };
+    }
     // plan decline: Claude's plan approval in its real shape (ledger, adapter 0.106.0), then the failure it gave after "No, keep
     // planning" in phone-1 (2026-11-15). It fails whatever the answer, so a test can show only the decline is turned into a cancel.
     // The turn's teardown races the decline message's steering (whichever stdio read comes first), as the real adapter's prompt
@@ -887,9 +910,11 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     // perm-json <toolCall>: a permission request in claude-agent-acp's real shape (0.88.0 and 0.104.1 alike) (its options as recorded in
-    // test/fixtures/acp/claude.json), for step 1d's own-project reads.
+    // test/fixtures/acp/claude.json), for step 1d's own-project reads. requestMeta: the request's own _meta, where the
+    // adapter puts the reason Claude Code gave for asking.
     if (text.startsWith('perm-json ')) {
-      const result = await connection.requestPermission({ sessionId, toolCall: { toolCallId: 'perm-' + Date.now(), status: 'pending', ...JSON.parse(text.slice(10)) },
+      const { requestMeta, ...call } = JSON.parse(text.slice(10));
+      const result = await connection.requestPermission({ sessionId, ...(requestMeta && { _meta: requestMeta }), toolCall: { toolCallId: 'perm-' + Date.now(), status: 'pending', ...call },
         options: [{ optionId: 'allow-once', name: 'Yes', kind: 'allow_once' }, { optionId: 'allow-with-updates', name: 'Yes, allow reading from this folder during this session', kind: 'allow_always' },
           { optionId: 'reject', name: 'No', kind: 'reject_once' }] });
       await say('permission:' + (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled'));

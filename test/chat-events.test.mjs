@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyEvent, prependPage, answerContent } from '../apps/web/src/chat-events.mjs';
+import { toMessages } from '../apps/web/src/next/live-store.mjs';
 import { cutText, grow, inputText } from '../apps/web/src/helpers.mjs';
 import { inputKept } from '../apps/server/chat.mjs';
 
@@ -28,6 +29,29 @@ test('chat-events: a call sent again after a compaction keeps its one row; an up
   const rows = s.events.filter((e) => e.t === 'tool');
   assert.equal(rows.length, 1, 'the repeat is not drawn twice');
   assert.equal(rows[0].status, 'completed', 'the early update went on the row when it was drawn');
+});
+
+// O366: a Yes P9 gave alone (Bypass permissions, or a read in the project's own files) drew nothing, on the old screen or /next.
+test('chat-events: an ask P9 answered Yes alone leaves one note line, on the old screen and on /next', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'auto-allowed', data: { toolCall: { title: 'Monitor' }, by: 'bypass' }, at: 1 });
+  applyEvent(s, { conversation: 'c1', type: 'auto-allowed', data: { toolCall: { title: 'Read notes.md' } }, at: 2 });
+  const lines = ['P9 answered Yes (Bypass permissions): Monitor', "P9 answered Yes (a read in this project's files): Read notes.md"];
+  assert.deepEqual(s.events.map((e) => [e.t, e.text]), lines.map((text) => ['notice', text]));
+  assert.deepEqual(toMessages(s).map((m) => [m.role, m.divider]), lines.map((text) => ['steps', text]));
+});
+
+// A subagent's ask leaves the parent working: on /next an open ask is drawn last, under the work that came after it,
+// as the old screen pins it under the transcript; once answered it is gone.
+test('chat-events: on next an open approval is drawn last, under later work, until answered', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'approval', data: { request: 'r1', toolCall: { title: 'Write marker' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }, at: 1 });
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run ls', status: 'completed' }));
+  applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'still working' } }));
+  const ids = (m) => m.map((x) => x.ask ? 'ask' : x.role);
+  assert.deepEqual(ids(toMessages(s)), ['steps', 'assistant', 'ask']);
+  applyEvent(s, { conversation: 'c1', type: 'answered', data: { request: 'r1', answer: { outcome: { outcome: 'cancelled' } } }, at: 2 });
+  assert.deepEqual(toMessages(s).map((m) => m.ask ? 'ask' : m.divider ?? m.role), ['steps', 'assistant', 'Approval cancelled'], 'answered: gone, its note line in its place');
 });
 
 test('chat-events: reply pieces join; a turn end settles the chat, returns it and calls the window hooks', () => {
