@@ -100,7 +100,7 @@ test('O310: a typed /goal goes alone and is reported, waits out a turn, and /goa
   // agent() sent 'mcp' first, which carried the note: new instructions make one due again.
   assert.equal((await call(instance, `/projects/${project}`, 'POST', { name: 'Fresh', instructions: 'Use spaces.' })).status, 200);
   await goalSent('/goal ship F\n\nand a second paragraph pasted with it', {}, 'Use spaces.');
-  // #627 r2: a /goal with a file: the file goes with the /goal, the instructions still go first.
+  // A /goal with a file: the file goes with the /goal, the instructions still go first.
   assert.equal((await call(instance, `/projects/${project}`, 'POST', { name: 'Fresh', instructions: 'Use tabs again.' })).status, 200);
   const kinds = await goalSent('/goal review this', { images: [{ mimeType: 'image/png', data: Buffer.from('a file').toString('base64') }] }, 'Use tabs again.');
   assert.equal(kinds[0], 'text');

@@ -108,7 +108,7 @@ const REPEAT = '[P9: P9 restarted while this message was being sent, so it may h
 // is the user's stop, so the agent's next text says what cut it: a steer carries STEERED, and the next prompt after a cut
 // P9 made carries CUT (cut-by:<chat> in prefs, so a restart keeps it until then; the user's own Stop leaves none).
 const CUT_WORDS = '"The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user"';
-// O310: a /goal the owner types (it waits out a turn and goes alone, first in its prompt), and the ones that only ask
+// A /goal the owner types (it waits out a turn and goes alone, first in its prompt), and the ones that only ask
 // about the goal (sent as a bare /goal). A multi-line paste starting with /goal counts too: the adapter takes the whole
 // first block as the objective, so it is a goal whatever P9 had to say first. The queue's split (drain), prompt() and
 // editHeld all read this one rule. GOAL_CONTEXT: the P9 turn that carries what was due in front of it (prompt()).
@@ -573,7 +573,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // daemon-10 compact_chat (api.command only, never a body field): a command P9 itself chose, sent as the prompt's only
   // block. The adapters take a slash command only from the first text block, so it carries no label, rules or notes.
   const commands = new WeakSet();
-  // O310: a typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
+  // A typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
   const contexted = new WeakSet();
   const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
     || typeof keptPref('cut-by:' + id) === 'string' || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
@@ -1083,7 +1083,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // file's hash) reaches a chat as that, naming who wrote it; a file changed since, or a sprint started before Start kept
   // these hashes, keeps the framing as the sending chat's. Either way "[P9:" in the text is quoted, so it cannot pass
   // as a block of P9's own. Its writer: the last write through P9 if the file still has that text, else unknown.
-  // N1: the project note hash the chat's last unsteered message carried (prompt() sends the note again when it changed).
+  // The project note hash the chat's last unsteered message carried (prompt() sends the note again when it changed).
   const lastNoteOf = (id) => db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
   const keptPref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   // O231: what cut a chat's last turn, if not the user (CUT above); taken by its next prompt.
@@ -2507,7 +2507,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (closing) { release(); return refused(503, 'shutting-down'); }
       // The moved note goes in with the next message's user event; a command cannot carry it, so it waits for that one.
       if (bare && movedNote(db, id)) { release(); return refused(409, 'moved-note-waiting'); }
-      // O310: the adapter reads a goal only from a prompt's first text block, so a typed /goal goes first in its prompt.
+      // The adapter reads a goal only from a prompt's first text block, so a typed /goal goes first in its prompt.
       // What P9 has due in front of it (parked notes, a move note, a cut line, the project's instructions) goes first as a
       // P9 turn of its own; the /goal then waits for that turn's end (repicks) and goes alone. contexted: once per message.
       if (goalLine && !contexted.has(body) && await goalContextDue(id, conversation)) {

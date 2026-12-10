@@ -189,7 +189,7 @@ const connection = acp.connectAgent(stream, {
     if (!turns.has(params.sessionId)) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
     if (existsSync('slow-steering')) await new Promise((resolve) => setTimeout(resolve, 6000)); // past chat.mjs's 5 s wait
     if (existsSync('steering-refuses')) throw new Error('steering refused');
-    // O310: claude-agent-acp publishes a steered /goal too, only once the steer is taken (a refused one changes nothing).
+    // claude-agent-acp publishes a steered /goal too, only once the steer is taken (a refused one changes nothing).
     await goalSays(params.sessionId, firstText(params.prompt));
     deliver(params.sessionId, textOf(params.prompt));
     return { outcome: 'injected' };
