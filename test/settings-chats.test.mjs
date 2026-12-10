@@ -661,6 +661,15 @@ test('Models and slash commands: the Model pill lists the agent\'s own models, t
   await short.evaluate((el) => el.remove());
   assert.deepEqual(after, { top: low, old: 1, hidden: false }, 'menu scrolled to ' + low + ' px; after the redraw: same rows, same scroll');
   assert.ok(low > 0, 'the short menu scrolls');
+  // A full repaint (split on, then off) with the menu open: the rows are still this chat's, and a click still fills the box.
+  const split = pane.locator('[data-tool="split"]');
+  await split.click(); await page.locator('#chats .pane[data-id="' + id + '"] [data-tool="split"][aria-pressed="true"]').waitFor({ timeout: 10000 });
+  await split.click(); await page.locator('#chats .pane[data-id="' + id + '"] [data-tool="split"][aria-pressed="false"]').waitFor({ timeout: 10000 });
+  assert.equal(await ta.inputValue(), '/');
+  assert.deepEqual(await menu.locator('[data-cmd]').evaluateAll((b) => b.map((x) => x.dataset.cmd)), ['compact', 'context', 'review'], 'rows after split on and off');
+  await menu.locator('[data-cmd="context"]').click();
+  assert.equal(await ta.inputValue(), '/context ', 'a row click after the repaint fills the box');
+  await ta.fill('/');
   await page.keyboard.type('co');
   assert.deepEqual(await menu.locator('[data-cmd]').evaluateAll((b) => b.map((x) => x.dataset.cmd)), ['compact', 'context']);
   if (process.env.P9_EVIDENCE) await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, 'slash-menu.png') });
