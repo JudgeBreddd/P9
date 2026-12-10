@@ -8056,7 +8056,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open workspace panels' }).click();
   await btn.waitFor();
-  await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished))); // the drawer fades in
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished))); // the drawer fades in
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-phone ' + (await page.screenshot()).toString('base64'));
   await page.close();
   // A window with no Send files bridge (the phone's, or an old main): no button.
