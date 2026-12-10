@@ -52,7 +52,7 @@ export const TAIL_MAX = 200;
 // on after, never do. The daemon's list reads the newest as raised; applyEvent keeps it current with raises.
 // The ledger's partial index events_raise is built from this list once per ledger: a change here needs a new index name there.
 export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error']);
-export const raises = (type, data) => RAISE.includes(type) && (type !== 'error' || data?.ends === true);
+export const raises = (type, data) => type === 'error' ? data?.ends === true : RAISE.includes(type);
 export const NOT_USE = Object.freeze(['created', 'stopped', 'closed', 'exited', 'interrupted', 'project', 'renamed', 'archived', 'askable', 'pinned', 'folder', 'ask']);
 // CAT-2: Mission's built-in widgets, the one list the space check (mission-fields.mjs), both pages and the shipped guide read.
 // tile: one of P9's own top-row tiles (W-D), not a panel; label: its name on the page and in the guide.
