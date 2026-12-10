@@ -9,7 +9,8 @@
 // prompt (not paused), and none has an unsettled delegation. So a worker never loses its place while its lead is in use.
 // An archived chat is done with: it counts as unused whatever the setting (Never too), so it stops as soon as it is idle,
 // when archived or at its turn's end (chat.archived), else at the next check; a busy one is never stopped mid-work.
-// ponytail: an archived chat under a lead still in use keeps running with its family, as any worker does.
+// An archived worker is done with too, so it heads its own family here: it stops once it is quiet, with its lead still in
+// use. Its lead counts on without it, except while it is mid-turn, and a message to it resumes it as any stopped chat's does.
 // Only agents with taskMarks in agents.mjs: Claude marks each background task, Codex lists its background terminals with
 // each state (acp-v2.mjs). An agent that says neither would look idle with a command still running.
 import { unsettled } from './delegate.mjs';
@@ -18,7 +19,7 @@ import { TASK_MARKS } from './agents.mjs';
 export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Settings offers.
 
 // The ids it began stopping.
-// only: just the family of that chat (an archive or an archived chat's turn end), not a whole pass.
+// only: just the families of that chat or those chats (archives or an archived chat's turn end), not a whole pass.
 export function idleStop({ chat, db, now = Date.now(), only }) {
   const minutes = chat.stopAfter();
   const ids = chat.idleLive();
@@ -28,20 +29,23 @@ export function idleStop({ chat, db, now = Date.now(), only }) {
   const before = minutes ? now - minutes * 60_000 : -Infinity, all = chat.list(), idle = new Set(ids);
   const old = (c) => c.archived || c.used <= before;
   const byId = new Map(all.map((c) => [c.id, c]));
-  const root = (c) => { for (let n = 0; c.parent && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
+  const root = (c) => { for (let n = 0; c.parent && !c.archived && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
   const families = new Map();
   for (const c of all) { const r = root(c); if (!families.has(r)) families.set(r, []); families.get(r).push(c); }
+  // An archived worker mid-turn still counts as use of its lead's family, so its end note and wake find the lead running.
+  const held = new Set(all.filter((c) => c.archived && c.state === 'turn' && byId.has(c.parent)).map((c) => root(byId.get(c.parent))));
   let scheduled = new Set();
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
   const quiet = (c) => idle.has(c.id) && TASK_MARKS[c.provider] && old(c) && !c.waiting && !c.unprompted && !c.paused && !c.task && !scheduled.has(c.id)
     && ((info) => !!info && !unsettled(info))(chat.info(c.id));
+  const picked = only == null ? null : new Set([only].flat().filter((id) => byId.has(id)).map((id) => root(byId.get(id))));
   const done = [];
   for (const id of ids) {
     const c = byId.get(id);
-    if (!c || done.includes(id) || (only && root(c) !== root(byId.get(only) ?? c))) continue;
+    if (!c || done.includes(id) || (picked && !picked.has(root(c)))) continue;
     const family = families.get(root(c)), running = family.filter((m) => chat.isLive(m.id));
-    if (family.some((m) => !old(m) || ['turn', 'stopping', 'moving'].includes(m.state)) || !running.every(quiet)) continue;
-    for (const m of running) if (chat.stopIdle(m.id)) done.push(m.id);
+    if (held.has(root(c)) || family.some((m) => !old(m) || ['turn', 'stopping', 'moving'].includes(m.state)) || !running.every(quiet)) continue;
+    try { for (const m of running) if (chat.stopIdle(m.id)) done.push(m.id); } catch { /* this family waits for the next check; the others still stop */ }
   }
   return done;
 }

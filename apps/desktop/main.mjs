@@ -31,11 +31,9 @@ import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, star
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
 import { updatedFrom } from './whats-new.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, openFolder } from './dev-folder.mjs';
-import { CARDS_URL, cardsSite } from './cards-page.mjs';
 import { PET_NAME, addPet } from './pet-files.mjs';
 import { devErrorPage, inlineHashes, assets } from './served-pages.mjs';
 import { sendIpc } from './send-ipc.mjs';
-import { cardsIpc } from './cards-ipc.mjs';
 import { previewIpc } from './preview-ipc.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
@@ -126,9 +124,8 @@ const isDevPage = url => url.split(/[?#]/)[0] === DEV_URL;
 
 export async function createDesktop({ state, open } = {}) {
   // outer: createDesktop's names that the modules split out of it (F9) read and set; getters and setters keep them live.
-  const outer = { devFiles: null, devOnly: false, get APP_URL() { return APP_URL; }, get cardsHide() { return cardsHide; }, set cardsHide(v) { cardsHide = v; },
-    get cardsItems() { return cardsItems; }, set cardsItems(v) { cardsItems = v; },
-    get cardsView() { return cardsView; }, set cardsView(v) { cardsView = v; }, get devFolder() { return devFolder; },
+  const outer = { devFiles: null, devOnly: false, get APP_URL() { return APP_URL; },
+    get devFolder() { return devFolder; },
     get devReady() { return devReady; }, set devReady(v) { devReady = v; }, get devServing() { return devServing; }, get devRoot() { return devRoot; },
     get devToWorkspace() { return devToWorkspace; }, get devView() { return devView; }, get editorHost() { return editorHost; },
     get fromApp() { return fromApp; }, get fromPage() { return fromPage; }, get fromDev() { return fromDev; }, get localState() { return localState; }, get look() { return look; },
@@ -807,8 +804,8 @@ export async function createDesktop({ state, open } = {}) {
     greeting: body => !Object.keys(body).length ? ['GET', '/terminal-greeting'] : Object.keys(body).join() === 'show' && typeof body.show === 'boolean' && ['POST', '/terminal-greeting', { show: body.show }] };
   ipcMain.handle('p9:terminal', async (event, ...args) => {
     const [action, payload = {}] = args;
-    // /next's Settings asks only for the welcome message setting; terminals themselves are the old screen's.
-    if (!(fromApp(event) || (action === 'greeting' && fromPage(event))) || args.length > 2 || !Object.hasOwn(terminalRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+    // The loaded page: the old screen's dock and Settings, or /next's (Dev Focus's terminal drawer and Settings).
+    if (!fromPage(event) || args.length > 2 || !Object.hasOwn(terminalRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = terminalRoutes[action](payload);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
@@ -1023,8 +1020,9 @@ export async function createDesktop({ state, open } = {}) {
     return { remotes };
   });
   sendIpc(outer);
+  // The dock's socket: the loaded page's (the old screen's dock, or /next's Dev Focus drawer).
   ipcMain.handle('p9:terminal-open', async (event, ...args) => {
-    if (!fromApp(event) || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
     endDock();
     const serial = dockSerial;
     const credentials = state && await readFile(path.join(state, 'desktop.json'), 'utf8').then(JSON.parse).catch(() => null);
@@ -1043,17 +1041,16 @@ export async function createDesktop({ state, open } = {}) {
   // A key frame is a lease and at most 32 KiB (the page's paste pieces); the one text frame is a resize.
   ipcMain.on('p9:terminal-send', (event, ...args) => {
     const [serial, frame] = args;
-    if (!fromApp(event) || args.length !== 2 || serial !== dockSerial || dockSocket?.readyState !== WebSocket.OPEN) return;
+    if (!fromPage(event) || args.length !== 2 || serial !== dockSerial || dockSocket?.readyState !== WebSocket.OPEN) return;
     if (typeof frame === 'string' ? frame.length <= 64 : frame instanceof Uint8Array && frame.length > 8 && frame.length <= 8 + 32768) dockSocket.send(frame);
   });
-  ipcMain.on('p9:terminal-close', (event, ...args) => { if (fromApp(event) && args.length === 1 && args[0] === dockSerial) endDock(); });
+  ipcMain.on('p9:terminal-close', (event, ...args) => { if (fromPage(event) && args.length === 1 && args[0] === dockSerial) endDock(); });
   // A reload (hot reload included) leaves no tmux client behind; the new page opens its own.
   window.webContents.on('did-start-loading', endDock);
   // Dev Focus: the editor page in its own view, session and origin, laid over the shell's Dev pane. Started on first open.
   // A failed start or a crashed page is rebuilt on the next open; the editor host, once up, is kept.
   // devFolder: Open Folder's choice ({ path, outside }), null for the workspace; kept until restart or Back to the workspace.
   // devServing: the folder the loaded page was given (its saves go there).
-  let cardsView = null, cardsItems = [], cardsHide = null;
   let devToken = null, devFailed = false, devGen = 0, devOpening = new Set(), dev = null, devView = null, editorHost = null, look = null, devReady = false, queued = [], devFolder = null, devServing = null, devRoot = null;
   // The editor page's build (about 18 MB; review item 22), kept while its index.html keeps the same mtime: every Dev Focus open
   // and reopen used to read it all again. Any build (Rebuild or a hand-run pnpm build:dev, which empties and rewrites dist)
@@ -1166,7 +1163,6 @@ export async function createDesktop({ state, open } = {}) {
       }
     });
     window.contentView.addChildView(devView);
-    if (cardsView) window.contentView.addChildView(cardsView); // the cards stay above the editor
     let config;
     try {
       if (!state) throw new Error('daemon-unavailable');
@@ -1299,11 +1295,11 @@ export async function createDesktop({ state, open } = {}) {
     const { folder, workspace } = where.body, join = serverHost ? path.posix : path;
     return openFolder(folderSide, [], join.isAbsolute(folder) ? folder : join.join(workspace, folder));
   });
+  // The loaded page places the view: the old screen's Dev pane, or /next's Dev Focus.
   ipcMain.handle('p9:dev-view', async (event, ...args) => {
     const [b] = args, whole = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000;
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length !== 1 || !b || typeof b.visible !== 'boolean' || (b.visible && !['x', 'y', 'width', 'height'].every(key => whole(b[key])))
-        || (b.only !== undefined && typeof b.only !== 'boolean')) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || !b || typeof b.visible !== 'boolean' || (b.visible && !['x', 'y', 'width', 'height'].every(key => whole(b[key])))
+        || (b.only !== undefined && typeof b.only !== 'boolean') || (b.focus !== undefined && b.focus !== false)) throw new Error('ipc-sender-refused');
     if (!b.visible) { devView?.setVisible(false); return { ok: true }; }
     const shown = devView?.getVisible();
     // D11 (the editor side flashed white while sliding, only when not connected): a failed start
@@ -1322,14 +1318,15 @@ export async function createDesktop({ state, open } = {}) {
     if (only !== outer.devOnly) { outer.devOnly = only; devView.webContents.send('p9dev:only', only); }
     devView.setBounds({ x: px(b.x), y: px(b.y), width: px(b.width), height: px(b.height) });
     devView.setVisible(true);
-    if (!shown) devView.webContents.focus();
+    // focus false: shown again after a menu, popover or dialog of the page, the keys stay with the page.
+    if (!shown && b.focus !== false) devView.webContents.focus();
     return { ok: true, files: outer.devFiles }; // files: what the editor page last said, for a shell that loaded after it
   });
   // The view draws above the page, so a top-bar menu opened over it
   // would be under it. The shell asks for a still of the editor, shows it in the view's place, then hides the view while the menu
-  // is open. Only the shell may ask; the still goes only to it.
+  // is open. Only the loaded page may ask (the old screen or /next); the still goes only to it.
   ipcMain.handle('p9:dev-still', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL || args.length) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     if (!devView?.getVisible()) return null;
     const image = await devView.webContents.capturePage().catch(() => null);
     if (!image || image.isEmpty()) return null;
@@ -1337,7 +1334,6 @@ export async function createDesktop({ state, open } = {}) {
     const { width, height } = devView.getBounds(), size = image.getSize();
     return 'data:image/jpeg;base64,' + (size.width > width ? image.resize({ width, height, quality: 'good' }) : image).toJPEG(80).toString('base64');
   });
-  cardsIpc(outer);
   previewIpc(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
@@ -1589,7 +1585,6 @@ export async function createDesktop({ state, open } = {}) {
     look = { dark: input.dark, theme: input.theme ?? '', colors: Object.fromEntries(LOOK_TOKENS.map(token => [token, input.colors[token]])) };
     if (overlay) window.setTitleBarOverlay({ ...overlay, symbolColor: look.colors.foreground.slice(0, 7) });
     devView?.webContents.send('p9dev:look', look);
-    cardsView?.webContents.send('p9cards:look', look);
     return { ok: true };
   });
   const { request } = devIpc(outer);

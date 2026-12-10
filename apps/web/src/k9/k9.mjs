@@ -36,7 +36,7 @@ import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
 import { loadWset, saveWset, valuesOf, keptProblem, readSetting, withSettings, TEXT_MAX } from './settings.mjs';
 import {
-  VIEWS, VIEW_NAMES, loadViews, saveViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
+  VIEWS, VIEW_NAMES, loadViews, saveViews, boardViews, hasBoardViews, withViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
   viewSize, pack,
 } from './views.mjs';
 
@@ -121,13 +121,13 @@ export async function mountK9(outer, opts = {}) {
   let wasStopped = false;
   const end = () => { wasStopped = true; };
   outer.addEventListener('k9:stop', end, { once: true });
-  if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Mission Control…</p>';
+  if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Bento…</p>';
   const readOverview = () => Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
   let r = given ? { status: 200, body: given } : await readOverview();
   // A save from the mount before this one still on its way to this same file: its answer is part of what this one draws.
   if (!wasStopped && !given && pendingKey && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === pendingKey) { await lastSave; r = await readOverview(); }
   const fail = (why) => {
-    outer.innerHTML = `<div class="k9-error" role="alert"><p>Mission Control could not load (${esc(why)}). Check that P9 is running, then try again.</p>`
+    outer.innerHTML = `<div class="k9-error" role="alert"><p>Bento could not load (${esc(why)}). Check that P9 is running, then try again.</p>`
       + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
     outer.querySelector('[data-k9="retry"]').onclick = () => mountK9(outer, { ...opts, overview: null });
     return null;
@@ -182,9 +182,15 @@ export async function mountK9(outer, opts = {}) {
   let st = kept?.st ?? fromFile ?? loadLayouts(fileBoard && legacyDone() ? noStore : storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
-  // Tile views (views.mjs): per layout, kept beside the layouts. A view never changes the saved (Normal) size.
-  let views = loadViews(storage, space);
-  const setViews = (v) => { views = v; saveViews(storage, space, views); };
+  // Tile views (views.mjs): per layout, saved with the layouts (in the file, each layout's views field). A view never changes
+  // the saved (Normal) size. A file whose board has no views yet takes this browser's earlier ones on its first save; from
+  // then on the browser's are never read, so the file (and an agent's or another machine's change to it) is the only source.
+  const viewsMovedKey = 'k9.views.moved.v1.' + spaceKey(space);
+  const viewsMoved = () => { try { return Boolean(storage.getItem(viewsMovedKey)); } catch { return true; } };
+  let views = kept ? kept.views : fileBoard && (hasBoardViews(data.board) || viewsMoved()) ? boardViews(data.board) : loadViews(storage, space);
+  const setViews = (v) => { views = v; if (fileBoard) persist(); else saveViews(storage, space, views); };
+  let viewsInFile = hasBoardViews(data.board); // the file has had views: it keeps an empty one once all are cleared
+  const fileForm = () => withViews(st, views, viewsInFile); // the board as the file should hold it
   // Widget settings and memory (settings.mjs), per space and widget key; folder widgets read them through ctx.mem.
   let wset = loadWset(storage, space);
   const putWset = (key, part) => { const e = { ...wset[key], ...part }; for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
@@ -207,7 +213,7 @@ export async function mountK9(outer, opts = {}) {
   };
   let first = {};
 
-  outer.innerHTML = '<div class="k9-bar" role="toolbar" aria-label="Mission Control layout"></div><p class="k9-note k9-board-note" hidden></p><div class="k9-tray" hidden></div>'
+  outer.innerHTML = '<div class="k9-bar" role="toolbar" aria-label="Bento layout"></div><p class="k9-note k9-board-note" hidden></p><div class="k9-tray" hidden></div>'
     + '<section class="k9-add" aria-labelledby="k9-add-title" hidden></section>'
     + '<section class="k9-omakase" aria-labelledby="k9-omk-title" hidden></section>'
     + (folders.refused.length ? `<p class="k9-note k9-refused-note">${folders.refused.length === 1 ? 'One widget was' : folders.refused.length + ' widgets were'} not loaded. Edit layout says why.</p>` : '')
@@ -288,7 +294,7 @@ export async function mountK9(outer, opts = {}) {
     // The space was deleted since this board was drawn: a space made again under its name is a new one, read afresh.
     if ((deletes.get(space ?? '') ?? 0) !== born) { edited = false; drawNote(null, null, true); return void remount(); }
     if (sending) { again = confirm || again === true; return; }
-    const board = structuredClone(st), text = boardText(board);
+    const board = structuredClone(fileForm()), text = boardText(board);
     if (text === boardSeen) { drawNote(null); return; }
     sending += 1; saves += 1;
     let landed; lastSave = new Promise((resolve) => { landed = resolve; });
@@ -299,12 +305,13 @@ export async function mountK9(outer, opts = {}) {
     sending -= 1;
     const error = r?.body?.error, next = again; again = null;
     if (r?.status === 200) {
-      boardSeen = text;
+      boardSeen = text; viewsInFile ||= hasBoardViews(board);
       if (r.body && Object.hasOwn(r.body, 'spaceId')) fileNow = r.body.spaceId; // a first save makes Main's file: the next one names it
       if (fromLegacy) { setLegacyDone(); fromLegacy = false; }
+      if (!viewsMoved()) { try { storage.setItem(viewsMovedKey, '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
     }
     const h = stopped ? held.get(mine) : null; // redrawn meanwhile: the next mount reads what this save left
-    if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(h.st) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
+    if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(withViews(h.st, h.views, viewsInFile)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
     else if (h && error === 'board-changed') { h.why = 'changed'; h.theirs = r.body.board ?? null; }
     else if (h && r?.status === 403) h.why = 'protected';
     pendingKey = null; landed();
@@ -327,7 +334,7 @@ export async function mountK9(outer, opts = {}) {
   // What this mount found: a layout held from the last redraw (said again, or sent), or the browser's earlier layouts to offer.
   if (kept) {
     const now = boardText(data.board);
-    if (boardText(st) === now) boardSeen = now; // the file holds it already
+    if (boardText(fileForm()) === now) boardSeen = now; // the file holds it already
     else if (now !== boardSeen) { theirs = data.board ?? null; drawNote('changed'); } // the file moved meanwhile: the user picks
     else if (kept.why) drawNote(kept.why, kept.error);
     else boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
@@ -641,9 +648,9 @@ export async function mountK9(outer, opts = {}) {
         + btn('delete', 'trash', 'Delete', st.layouts.length < 2 ? ' disabled title="The last layout can\'t be deleted"' : '')
         + btn('sec-add', 'rows', 'Add section', secsNow().length >= MAX_SECTIONS ? ` disabled title="Up to ${MAX_SECTIONS} sections"` : '')
         + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
-    } else tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Omakase', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
+    } else tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Build with an agent', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top
-    bar.innerHTML = `<h1 class="k9-title">Mission Control</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
+    bar.innerHTML = `<h1 class="k9-title">Bento</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
 
     const hidden = cur.hidden.filter((k) => byKey.has(k));
     tray.hidden = !editing;
@@ -652,7 +659,7 @@ export async function mountK9(outer, opts = {}) {
       : '<p>Drag a tile to move it, pull an edge or corner to resize it. The eye button hides a widget; it waits here to come back.'
         + (secsNow().length ? ' Drag a tile onto another section to move it there.' : ' Add section splits the board into named groups.') + '</p>';
     const mine = insts.filter((i) => i.hand);
-    tray.innerHTML += `<label class="k9-agent">Omakase agent <select class="k9-input" data-k9="agent">${AGENTS.map((a) => `<option value="${esc(a.id)}"${a.id === agent ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
+    tray.innerHTML += `<label class="k9-agent">Build with an agent: <select class="k9-input" data-k9="agent">${AGENTS.map((a) => `<option value="${esc(a.id)}"${a.id === agent ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
     tray.innerHTML += (mine.length ? '<p>Made by hand:</p>' + mine.map((i) => `<button type="button" class="k9-action" data-k9="wdel" data-key="${esc(i.key)}">${icon('trash')}Delete ${esc(i.title)}</button>`).join('') : '')
       + refusedHtml(folders.refused);
     drawAdd();
@@ -674,13 +681,13 @@ export async function mountK9(outer, opts = {}) {
       const n = insts.indexOf(i), name = esc(i.title ?? i.key);
       const act = there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
         : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
-      const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Ekiben">${icon('out')}Share to Ekiben</button>` : '';
+      const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
       return `<li class="k9-add-item" data-key="${esc(i.key)}"><div class="k9-add-head"><h4>${name}</h4>${i.author ? `<span class="k9-add-by">by ${esc(i.author)}</span>` : ''}</div>`
         + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '')
         + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${n}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
         + `<div class="k9-omk-row">${act}${share}</div></li>`;
     };
-    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Make one with Omakase (outside Edit layout).', ekiben: 'No community widgets came with this P9.' };
+    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets came with this P9.' };
     const lists = GROUPS.map((g) => {
       const mine = insts.filter((i) => groupOf(i) === g.id && (g.id !== 'makunouchi' || !there(i)));
       return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>`
@@ -690,8 +697,8 @@ export async function mountK9(outer, opts = {}) {
     if (shared) {
       const what = esc(titleOf(shared.key));
       note = shared.where
-        ? `<p class="k9-omk-text k9-add-shared" role="status" tabindex="-1">The Ekiben draft for ${what} is saved in <code>${esc(shared.where)}</code>: the two files and the PR text. Nothing was sent; open a pull request on P9 from it when you're ready.</p>`
-        : `<div class="k9-add-shared" tabindex="-1"><p class="k9-omk-text" id="k9-share-how">${shared.error ? `The draft could not be saved here (${esc(shared.error)}). ` : ''}The Ekiben draft for ${what}: copy it into a pull request on P9. Nothing was sent.</p>`
+        ? `<p class="k9-omk-text k9-add-shared" role="status" tabindex="-1">The Community draft for ${what} is saved in <code>${esc(shared.where)}</code>: the two files and the PR text. Nothing was sent; open a pull request on P9 from it when you're ready.</p>`
+        : `<div class="k9-add-shared" tabindex="-1"><p class="k9-omk-text" id="k9-share-how">${shared.error ? `The draft could not be saved here (${esc(shared.error)}). ` : ''}The Community draft for ${what}: copy it into a pull request on P9. Nothing was sent.</p>`
           + `<textarea id="k9-share-text" class="k9-input k9-omk-prompt" rows="8" readonly aria-describedby="k9-share-how">${esc(shared.text)}</textarea>`
           + `<div class="k9-omk-row"><button type="button" class="k9-action is-primary" data-k9="share-copy">${icon('copy')}Copy draft</button></div></div>`;
     }
@@ -728,7 +735,7 @@ export async function mountK9(outer, opts = {}) {
   const drawOmakase = () => {
     omkEl.hidden = !omk;
     if (!omk) { omkEl.innerHTML = ''; return; }
-    const top = '<h2 id="k9-omk-title" class="k9-omk-title">Omakase <small>an agent makes a widget for you</small></h2>';
+    const top = '<h2 id="k9-omk-title" class="k9-omk-title">Build with an agent <small>say what it should show; an agent makes it</small></h2>';
     const close = (label = 'Cancel') => `<button type="button" class="k9-action" data-k9="omakase-close">${label}</button>`;
     let body;
     if (omk.step === 'ask' || omk.step === 'wait') {
@@ -738,11 +745,11 @@ export async function mountK9(outer, opts = {}) {
         + `<button type="submit" class="k9-action is-primary"${omk.step === 'wait' ? ' disabled' : ''}>${icon('sparkles')}${omk.step === 'wait' ? 'Starting the agent…' : 'Ask an agent'}</button>`
         + `<button type="button" class="k9-action" data-k9="omakase-hand">${icon('pencil')}Make it by hand</button>${close()}</div></form>`;
     } else if (omk.step === 'sent') {
-      body = `<p class="k9-omk-text">${esc(agentName(omk.agent))} is making it in the P9 chat “${esc(omk.title)}”. When it says done, reload Mission Control to see the widget.</p>`
+      body = `<p class="k9-omk-text">${esc(agentName(omk.agent))} is making it in the P9 chat “${esc(omk.title)}”. When it says done, reload Bento to see the widget.</p>`
         + `<div class="k9-omk-row">${openChat ? `<button type="button" class="k9-action is-primary" data-k9="omakase-open">${icon('out')}Open the chat</button>` : ''}${close('Done')}</div>`;
     } else if (omk.step === 'copy') {
       body = `<p class="k9-omk-text" id="k9-omk-how">${omk.chat ? `P9 made the chat “${esc(omk.title)}” but did not send the prompt. Copy it, paste it into that chat and send it.`
-        : 'P9 could not start the chat from here. Copy this prompt, paste it into a new P9 chat and send it.'} When the agent says done, reload Mission Control.</p>`
+        : 'P9 could not start the chat from here. Copy this prompt, paste it into a new P9 chat and send it.'} When the agent says done, reload Bento.</p>`
         + `<textarea id="k9-omk-prompt" class="k9-input k9-omk-prompt" rows="8" readonly aria-describedby="k9-omk-how">${esc(omk.prompt)}</textarea>`
         + `<div class="k9-omk-row"><button type="button" class="k9-action is-primary" data-k9="omakase-copy">${icon('copy')}Copy prompt</button>${close('Done')}</div>`;
     } else {
@@ -769,7 +776,7 @@ export async function mountK9(outer, opts = {}) {
     stopped = true; clearTimeout(pollT); outer.removeEventListener('k9:refresh', onAsk); outer.removeEventListener('k9:stop', teardown);
     if (boardT && !redrawing) { clearTimeout(boardT); void sendBoard(); } // Bento switched off: a change waiting for its write goes now
     clearTimeout(boardT); boardT = null;
-    if (fileBoard && (sending || (edited && boardText(st) !== boardSeen))) held.set(heldKey(space, fileNow), { born, st: structuredClone(st), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
+    if (fileBoard && (sending || (edited && boardText(fileForm()) !== boardSeen))) held.set(heldKey(space, fileNow), { born, st: structuredClone(st), views: structuredClone(views), seen: boardSeen, why: noteEl.dataset.why === 'legacy' ? null : noteEl.dataset.why ?? null, error: noteEl.dataset.error, theirs, legacy: fromLegacy });
     for (const k of [...stops.keys()]) unmount(k);
     for (const stop of previews) stop();
     for (const b of grids()) b.grid.destroy(true);
@@ -1203,12 +1210,12 @@ export async function mountK9(outer, opts = {}) {
         if (!inst || groupOf(inst) !== 'tezukuri') return;
         const d = shareDraft(inst);
         const show = (s) => { shared = s; drawAdd(); addEl.querySelector('.k9-add-shared')?.focus(); };
-        if (typeof saveDraft !== 'function') { show({ key: inst.key, text: draftText(d) }); return say(`The Ekiben draft for ${inst.title} is ready to copy.`); }
+        if (typeof saveDraft !== 'function') { show({ key: inst.key, text: draftText(d) }); return say(`The Community draft for ${inst.title} is ready to copy.`); }
         b.disabled = true;
         return Promise.resolve().then(() => saveDraft(d)).then(
           (r) => (typeof r?.where === 'string' ? show({ key: inst.key, where: r.where }) : show({ key: inst.key, text: draftText(d), error: String(r?.error ?? 'no answer') })),
           (e) => show({ key: inst.key, text: draftText(d), error: String(e?.message ?? e) }),
-        ).then(() => say(shared?.where ? `Ekiben draft for ${inst.title} saved. Nothing was sent.` : `The Ekiben draft for ${inst.title} is ready to copy.`));
+        ).then(() => say(shared?.where ? `Community draft for ${inst.title} saved. Nothing was sent.` : `The Community draft for ${inst.title} is ready to copy.`));
       }
       case 'share-copy': {
         const ta = addEl.querySelector('#k9-share-text');
@@ -1274,7 +1281,7 @@ export async function mountK9(outer, opts = {}) {
     if (e.target.dataset?.k9 !== 'agent') return;
     if (!saveAgent(storage, e.target.value)) return say('The agent choice could not be kept in this browser.');
     agent = e.target.value;
-    say(`Omakase will ask ${agentName(agent)}.`);
+    say(`${agentName(agent)} will build new widgets.`);
   };
   outer.onsubmit = (e) => {
     const run = e.target.closest?.('[data-k9-run]');
@@ -1439,7 +1446,7 @@ export async function mountK9(outer, opts = {}) {
     next = null;
     const moved = !ownBoard(body);
     const at = moved ? null : document.activeElement?.closest?.('.grid-stack-item')?.gridstackNode?.id ?? null;
-    return remount(moved ? (body.spaceName !== space ? `Mission Control now shows ${body.spaceName ?? 'another space'}.` : 'Mission Control now shows another space file.') : null, body, at);
+    return remount(moved ? (body.spaceName !== space ? `Bento now shows ${body.spaceName ?? 'another space'}.` : 'Bento now shows another space file.') : null, body, at);
   };
   async function refresh() {
     if (stopped || reading) return;

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { BOARD, BOARD_EXAMPLE, boardProblem, placeProblem } from '../apps/server/mission-fields.mjs';
 import { parseSpace } from '../apps/server/mission.mjs';
 import { boardOf, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey } from '../apps/web/src/k9/layout.mjs';
-import { viewsKey } from '../apps/web/src/k9/views.mjs';
+import * as views from '../apps/web/src/k9/views.mjs';
+const { viewsKey } = views;
 import { wsetKey } from '../apps/web/src/k9/settings.mjs';
 
 const one = (items, more = {}) => ({ active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [], ...more }] });
@@ -35,6 +36,35 @@ test('#661 board: a usable board passes, each wrong one is named in words', { ti
   ]) assert.match(boardProblem(board) ?? 'passed', words, JSON.stringify(board));
   assert.equal(placeProblem({ x: 0, y: 0, w: 1, h: 1, s: 'main' }), undefined);
   assert.match(placeProblem('0,0,1,1'), /a place is an object/);
+});
+
+test('board views: a layout\'s optional views field is checked, Bento reads it by layout name and writes it back only where there are views', { timeout: 5000 }, () => {
+  const v = { tiles: { 'p9:waiting': 'min' }, secs: { s1: 'exp' }, mins: { 'p9:waiting': { w: 10 } } };
+  assert.equal(boardProblem(one({}, { views: v })), undefined);
+  assert.equal(boardProblem(one({}, { views: {} })), undefined, 'every part is optional');
+  for (const [bad, words] of [
+    [[], /views is an object/],
+    [{ tiles: {}, foo: {} }, /views holds only tiles, secs and mins, not foo/],
+    [{ tiles: { 'p9:usage': 'big' } }, /views\.tiles maps a tile key to min, norm or exp/],
+    [{ tiles: [] }, /views\.tiles is an object/],
+    [{ secs: { x1: 'min' } }, /views\.secs maps a section id/],
+    [{ mins: { 'p9:usage': { w: 25 } } }, /views\.mins maps a tile key to \{ w \}, w 1 to 24/],
+    [{ mins: { 'p9:usage': 10 } }, /views\.mins/],
+  ]) assert.match(boardProblem(one({}, { views: bad })) ?? 'passed', words, JSON.stringify(bad));
+  // Bento: the file's views by layout name (spacing folded as Bento names layouts); unknown values dropped.
+  const file = { active: 'Main', layouts: [{ name: ' Main ', items: {}, views: { ...v, tiles: { ...v.tiles, junk: 'huge' } } }, { name: 'School', items: {} }] };
+  assert.deepEqual(views.boardViews(file), { Main: v });
+  assert.equal(views.hasBoardViews(file), true);
+  assert.equal(views.hasBoardViews(one({})), false, 'a board with no views field');
+  // Written back: each layout with its own, none where it has none, so a board with no views is saved exactly as it was.
+  const drawn = boardOf(one({ 'p9:usage': { x: 0, y: 0, w: 4, h: 4 } }));
+  assert.deepEqual(views.withViews(drawn, {}), drawn);
+  assert.deepEqual(views.withViews(drawn, { Main: { tiles: {}, secs: {}, mins: {} } }), drawn, 'empty views are no field');
+  assert.deepEqual(views.withViews(drawn, { Main: { tiles: { 'p9:usage': 'exp' }, secs: {}, mins: {} } }).layouts[0].views, { tiles: { 'p9:usage': 'exp' } });
+  assert.deepEqual(views.withViews({ ...drawn, layouts: [{ ...drawn.layouts[0], views: v }] }, {}), drawn, 'views dropped in Bento are dropped from the file');
+  assert.deepEqual(views.withViews(drawn, {}, true).layouts[0].views, {}, 'a file that had views keeps an empty one when every view is cleared');
+  assert.deepEqual(views.withViews(drawn, { Main: { tiles: { 'p9:usage': 'min' } } }, true).layouts[0].views, { tiles: { 'p9:usage': 'min' } }, 'no marker beside real views');
+  assert.equal(boardProblem(views.withViews(drawn, views.boardViews(BOARD_EXAMPLE))), undefined, 'what Bento writes, the server takes');
 });
 
 test('#661 board: parseSpace keeps a usable board, names a bad one and still draws the sections', { timeout: 5000 }, () => {

@@ -3,10 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
-import { root } from './helpers.mjs';
+import { chromium, _electron } from '@playwright/test';
+import { daemon, root, versionSeen } from './helpers.mjs';
+import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
+import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
+import { tileMenu } from '../apps/web/src/k9/menu.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
 const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
@@ -256,18 +260,110 @@ test('board: once the user chose, a file whose board is gone draws the default, 
   await page.close();
 });
 
+// Bento's names a user reads are plain English: the Add panel's groups are Built in, Yours and Community, one of your
+// widgets has Share to Community, and the agent button is Build with an agent.
+const namesOverview = overview(null);
+// One of yours, one an agent made before the rename (its stored author is the old name), and the real community clock.
+const community = path.join(root, 'community/widgets');
+const widgets = [
+  { from: 'mine', json: { name: 'Mine', about: 'One of my widgets.', size: { w: 2, h: 2 } }, html: '<p>mine</p>' },
+  { from: 'older', json: { name: 'Older', about: 'Made by an agent earlier.', author: 'Omakase', size: { w: 2, h: 2 } }, html: '<p>older</p>' },
+  { from: 'clock', json: await readFile(path.join(community, 'clock/widget.json'), 'utf8'), html: await readFile(path.join(community, 'clock/card.html'), 'utf8'), group: 'ekiben' },
+];
+
+test('Bento names: the Add panel says Built in, Yours and Community; Share to Community; Build with an agent', { timeout: 120000 }, async (t) => {
+  // Every quoted string under the board's source, so states the screen check never draws are covered too.
+  // Comments and ids stay as they are; the one literal allowed is the stored author the Add panel maps to "an agent".
+  const OLD = /Mission Control|Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b/;
+  const dir = path.join(root, 'apps/web/src/k9');
+  const found = [];
+  for (const name of (await readdir(dir, { recursive: true })).filter((n) => n.endsWith('.mjs'))) {
+    const code = (await readFile(path.join(dir, name), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+    for (const lit of code.match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g) ?? []) {
+      if (OLD.test(lit) && lit !== "'Omakase'") found.push(name + ': ' + lit.slice(0, 80));
+    }
+  }
+  assert.deepEqual(found, []);
+  const readme = await readFile(path.join(root, 'community/widgets/README.md'), 'utf8');
+  assert.doesNotMatch(readme, OLD);
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url);
+  await page.evaluate(async ({ overview, widgets }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action) => (action === 'overview' ? { status: 200, body: structuredClone(overview) } : { status: 200, body: {} }) };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+  }, { overview: namesOverview, widgets });
+
+  assert.equal(await page.locator('.k9-bar .k9-title').innerText(), 'Bento', 'the board is Bento\'s');
+  const agentButton = page.locator('.k9-bar [data-k9="omakase"]');
+  assert.equal((await agentButton.innerText()).trim(), 'Build with an agent');
+  await agentButton.click();
+  assert.match(await page.locator('#k9-omk-title').innerText(), /^Build with an agent/);
+  await page.locator('[data-k9="omakase-close"]').click();
+
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  assert.match(await page.locator('.k9-agent').innerText(), /^Build with an agent/);
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  const heads = await page.locator('.k9-add-group h3').evaluateAll((hs) => hs.map((h) => h.firstChild.textContent.trim()));
+  assert.deepEqual(heads, ['Built in', 'Yours', 'Community']);
+  const by = (key) => page.locator(`.k9-add-item[data-key="${key}"] .k9-add-by`).innerText();
+  assert.equal(await by('folder:tezukuri:older'), 'by an agent', 'an agent-made widget from before the rename');
+  assert.equal(await by('folder:ekiben:clock'), 'by P9', 'a widget that comes with P9');
+  const share = page.locator('.k9-add-item[data-key="folder:tezukuri:mine"] [data-k9="share"]');
+  assert.equal((await share.innerText()).trim(), 'Share to Community');
+  assert.equal(await share.getAttribute('aria-label'), 'Share Mine to Community');
+  const panel = await page.locator('#o').innerText();
+  assert.doesNotMatch(panel, /Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b|Mission Control/, 'no old name on screen');
+
+  // The same names off the board: the tile menu, the draft's PR text and the agent's chat title.
+  const labels = tileMenu({ own: true, wide: true }).map((i) => i.label);
+  assert.ok(labels.includes('Share to Community'), labels.join(', '));
+  const d = shareDraft({ title: 'Mine', text: 'One of my widgets.', html: '<p>mine</p>' });
+  assert.doesNotMatch(d.title + d.body, /Ekiben/);
+  assert.match(chatTitle('show the moon'), /^Build with an agent: /);
+
+  // The real app's status bar: with Bento on it says "Bento live"; turned off, it keeps "Mission Control live".
+  const instance = await daemon(t);
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-names-')), 'profile');
+  await mkdir(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
+  const win = await app.firstWindow();
+  const note = win.locator('#dataNote');
+  await win.locator('#rChat').waitFor();
+  await win.keyboard.press('Escape');
+  const bento = async (on) => {
+    await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
+    await win.locator('#setF-bento').evaluate((e, on) => { e.checked = on; e.dispatchEvent(new Event('change', { bubbles: true })); }, on);
+    await win.click('#setClose');
+  };
+  await bento(true);
+  await note.filter({ hasText: /^Bento live/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  assert.match(await note.textContent(), /^Bento live/, 'Bento on: the status bar says Bento');
+  await bento(false);
+  await note.filter({ hasText: /^Mission Control live/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  assert.match(await note.textContent(), /^Mission Control live/, 'Bento off: the status bar keeps Mission Control');
+});
+
 // A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it
 // comes back after a reload, and the board's saved Normal size does not change. Styled as P9 draws it, so the handle is real.
-test('Minimal tile resizes in Edit layout and keeps its own size; the Normal size is untouched', { timeout: 60000 }, async (t) => {
+test('Minimal tile resizes in Edit layout and keeps its own size in the space file; the browser\'s views move there on the first save', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const KEY = 'section:ops', board = layout(12), store = { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: { [KEY]: 'min' }, secs: {} } }) };
-  const styled = async (page, store) => {
-    await mount(page, url, { overviews: [overview(board)], store, answers: [{ status: 200, body: { action: 'board' } }] });
+  const styled = async (page, store, file = board) => {
+    await mount(page, url, { overviews: [overview(file)], store, answers: [{ status: 200, body: { action: 'board' } }] });
     for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
   };
   const size = (page) => page.evaluate((key) => { const n = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key)?.gridstackNode; return n && { w: n.w, h: n.h, view: n.el.dataset.view }; }, KEY);
-  const mins = (page) => page.evaluate((key) => JSON.parse(window.mem['k9.views.v1.main'] ?? '{}').Main?.mins?.[key] ?? null, KEY);
+  // The Minimal width as the space file gets it: the last board saved (a save goes a second after a change).
+  const mins = async (page, w) => { await until(page, ([key, w]) => window.sent.at(-1)?.board.layouts[0].views?.mins?.[key]?.w === w, [KEY, w]); return page.evaluate((key) => window.sent.at(-1)?.board.layouts[0].views?.mins?.[key] ?? null, KEY); };
   const tile = (page) => page.locator('.grid-stack-item').filter({ has: page.locator('.k9-min') }).first();
 
   let page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -283,11 +379,12 @@ test('Minimal tile resizes in Edit layout and keeps its own size; the Normal siz
   for (let i = 1; i <= 10; i++) await page.mouse.move(b.x + b.width / 2 + 20 * i, b.y + b.height / 2);
   await page.mouse.up();
   assert.deepEqual(await size(page), { w: 12, h: 1, view: 'min' }, 'the drag made it 12 columns wide, still Minimal');
-  assert.deepEqual(await mins(page), { w: 12 }, 'kept as its own Minimal width');
+  assert.deepEqual(await mins(page, 12), { w: 12 }, 'kept as its own Minimal width, in the space file');
+  assert.equal(await page.evaluate((key) => window.sent[0].board.layouts[0].views.tiles[key], KEY), 'min', 'the first save takes in the view this browser had');
   // Shift and an arrow key resize it too.
   await el.focus();
   await page.keyboard.press('Shift+ArrowRight');
-  assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }]);
+  assert.deepEqual([await size(page), await mins(page, 13)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }]);
   // Its bottom edge dragged 2 rows down: it goes back to one line, its width kept.
   await el.hover();
   const s = await el.locator('.ui-resizable-s').boundingBox();
@@ -296,28 +393,36 @@ test('Minimal tile resizes in Edit layout and keeps its own size; the Normal siz
   for (let i = 1; i <= 10; i++) await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2 + 10 * i);
   await page.mouse.up();
   await page.waitForFunction((key) => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key)?.gridstackNode.h === 1, KEY);
-  assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }], 'a taller drag is put back to one line');
+  assert.deepEqual([await size(page), await mins(page, 13)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }], 'a taller drag is put back to one line');
   await el.focus();
   // A Minimal tile stays one line: Shift and down, and Bigger in the tile menu, change its width only.
   await page.keyboard.press('Shift+ArrowDown');
   await page.keyboard.press('Shift+F10'); // the tile menu, from the keyboard
   await page.getByRole('menuitem', { name: /Bigger/ }).click();
-  assert.deepEqual([await size(page), await mins(page)], [{ w: 14, h: 1, view: 'min' }, { w: 14 }], 'one row tall after Shift+Down and Bigger');
+  assert.deepEqual([await size(page), await mins(page, 14)], [{ w: 14, h: 1, view: 'min' }, { w: 14 }], 'one row tall after Shift+Down and Bigger');
   await page.getByRole('button', { name: 'Done' }).click();
   assert.deepEqual(await size(page), { w: 14, h: 1, view: 'min' }, 'Done keeps it');
   // The file's board holds only Normal sizes: it has nothing new to save (a save, if one went, keeps 12 by 6).
   await page.waitForTimeout(1500);
   const sent = await page.evaluate((key) => window.sent.map((x) => x.board.layouts[0].items[key]).map(({ w, h }) => [w, h]), KEY);
   assert.ok(sent.every(([w, h]) => w === 12 && h === 6), 'the Normal size is not changed: ' + JSON.stringify(sent));
-  const kept = await page.evaluate(() => window.mem);
+  const kept = await page.evaluate(() => window.mem), saved = await page.evaluate(() => window.sent.at(-1).board);
+  assert.deepEqual([kept['k9.views.v1.main'], kept['k9.views.moved.v1.main']], [store['k9.views.v1.main'], '1'], 'the browser\'s views are left as they were, and no longer read');
   await page.close();
 
+  // A reload draws the space file's board: the Minimal width comes from there.
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await styled(page, kept);
+  await styled(page, kept, saved);
   assert.deepEqual(await size(page), { w: 14, h: 1, view: 'min' }, 'the Minimal width comes back after a reload');
   await page.getByRole('button', { name: 'Edit layout' }).click();
   await tile(page).hover();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-minimal-resized ' + (await page.locator('#o').screenshot({ type: 'png' })).toString('base64'));
+  await page.close();
+
+  // The file is the only source now: an agent took the views out of it, so the tile is Normal, whatever the browser kept.
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await styled(page, kept, { ...saved, layouts: saved.layouts.map((l) => { const c = { ...l }; delete c.views; return c; }) });
+  assert.deepEqual(await size(page), { w: 12, h: 6, view: 'norm' }, 'the browser\'s old views are not read again');
   await page.close();
 });
 
@@ -334,6 +439,7 @@ test('Minimal tile shown again from Hidden widgets is one line at its default wi
   await page.getByRole('button', { name: 'Hide Ops' }).click();
   await page.locator('[data-k9="show"]').click();
   assert.deepEqual(await size(), { w: 8, h: 1, view: 'min' });
-  assert.equal(await page.evaluate((key) => JSON.parse(window.mem['k9.views.v1.main']).Main.mins?.[key] ?? null, KEY), null, 'no Minimal width saved');
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate((key) => window.sent.some((x) => x.board.layouts[0].views?.mins?.[key]), KEY), false, 'no Minimal width saved');
   await page.close();
 });

@@ -39,7 +39,7 @@ export function tileMenu(ctx) {
   if (ctx.settings) out.push({ id: 'wset', label: 'Settings…', icon: 'sliders' }); // a widget folder's own settings (settings.mjs)
   if (ctx.about) out.push({ id: 'about', label: 'What this tile is for', icon: 'info' });
   if (ctx.own || ctx.hand) out.push({ sep: true });
-  if (ctx.own) out.push(wideOnly({ id: 'share', label: 'Share to Ekiben', icon: 'out' }));
+  if (ctx.own) out.push(wideOnly({ id: 'share', label: 'Share to Community', icon: 'out' }));
   if (ctx.hand) out.push({ id: 'delete', label: 'Delete widget…', icon: 'trash', danger: true });
   return out;
 }
