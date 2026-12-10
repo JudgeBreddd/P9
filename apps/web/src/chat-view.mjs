@@ -765,13 +765,13 @@ function paint(root, ss, only) {
       // Tab with an empty box still moves focus on.
       const key = busy(s) && !s.readonly && turnKey(e);
       // A popup is the slash list, a menu, or a dialog over the box (not the dialog this chat sits in).
-      const esc = key === 'cancel' && escapeDoes(e, { popup: !slash.hidden || !!document.querySelector('.pop:not([hidden])') || [...document.querySelectorAll('dialog[open]')].some(d => !d.contains(ta)), acted: lastActed, now: Date.now() });
-      if (esc && esc !== 'pass') {
+      const escDoes = key === 'cancel' && escapeDoes(e, { popup: !slash.hidden || !!document.querySelector('.pop:not([hidden])') || [...document.querySelectorAll('dialog[open]')].some(d => !d.contains(ta)), acted: lastActed, now: Date.now() });
+      if (escDoes && escDoes !== 'pass') {
         e.preventDefault(); e.stopPropagation();
-        if (esc === 'stop') { if (s.boxSay === ESC_AGAIN) s.boxSay = null; return stopTurn('escape-key'); }
+        if (escDoes === 'stop') { if (s.boxSay === ESC_AGAIN) s.boxSay = null; return stopTurn('escape-key'); }
         lastActed = Date.now(); s.boxSay = ESC_AGAIN; renderChats(); return; // this press is the act, so a second one stops
       }
-      if (esc) return;
+      if (escDoes) return;
       if (key === 'steer' || key === 'queue' && (ta.value.trim() || s.quotes?.length)) { e.preventDefault(); return go(false, key); }
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(e.ctrlKey || e.metaKey); }
     };

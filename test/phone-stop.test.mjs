@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { remoteDaemon } from './helpers.mjs';
 import { phone, CHAT, seedChat, openChat } from './phone-c16-helpers.mjs';
 
@@ -92,4 +94,24 @@ test('O405: a tap on Stop just after Send turned into it does not stop the turn;
   assert.deepEqual(bodies, [{ reason: 'phone-stop' }], 'a tap on Stop well after the swap did not stop the turn, or did not say it came from the phone');
   assert.equal(await page.locator('#composerNote', { hasText: 'Tap Stop again' }).isVisible(), false, 'the note to tap again stayed after the stop');
   console.log('PASS O405: a tap in the guard after the swap was ignored; a later Stop sent reason phone-stop');
+});
+
+test('O405: the note to tap Stop again goes when the turn then ends on its own', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  seedChat(server, { running: true });
+  const { page } = await phone(t, server);
+  await page.route('**/chat/*/cancel', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await openChat(page, server);
+  const stop = (on) => page.waitForFunction((v) => document.querySelector('#send')?.dataset.stop === v, String(on), { timeout: 10000 });
+  await page.fill('#prompt', 'x'); await stop(false);
+  await page.fill('#prompt', ''); await stop(true);
+  await page.click('#send', { force: true });
+  const again = page.locator('#composerNote', { hasText: 'Tap Stop again to stop this turn.' });
+  await again.waitFor({ timeout: 5000 });
+  const db = new DatabaseSync(path.join(server.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
+  db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(CHAT, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), Date.now());
+  db.close();
+  await stop(false); // the turn ended: Send is back
+  await again.waitFor({ state: 'hidden', timeout: 10000 });
+  console.log('PASS O405: the tap-again note went with the turn');
 });

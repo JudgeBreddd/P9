@@ -210,7 +210,7 @@ async function mutate(path: string, body: Json, deadline = 0, op = '') {
 }
 let openId = ''; // the chat on the chat screen; '' is the Chats list
 // When the composer's button last turned from Send into Stop: a tap within STOP_GUARD ms of that was meant for Send.
-let stopSince = 0; const STOP_GUARD = 700;
+let stopSince = 0; const STOP_GUARD = 700; const STOP_AGAIN = 'Tap Stop again to stop this turn.';
 // O269: an automatic read waits while the page is hidden or offline, as the live poll does; a chat's, while Chat is not on screen.
 const awake = (view?: string) => !document.hidden && navigator.onLine && (!view || document.body.dataset.view === view);
 // #618 CI: a link to a chat not listed yet (made a moment ago elsewhere) waits, and opens when the list next has it. show()
@@ -1431,6 +1431,7 @@ function label() {
   // O262 round 3: Stop stays while a send has no answer (the agent may be working on it); its card's Send again is the retry.
   if (busy && empty && send.dataset.stop !== 'true') stopSince = Date.now();
   send.dataset.stop = String(busy && empty);
+  if (!busy && one('#composerNote').textContent === STOP_AGAIN) note(); // the turn ended: nothing left to stop
   one('#send .vh').textContent = busy && empty ? 'Stop' : again ? 'Send again' : busy ? 'Steer' : local ? 'Queue message' : 'Send message';
   // P18: the slim card over the box says a send goes into a running turn, and how (Steer is the arrow's default).
   one<HTMLElement>('#midTurn').hidden = !busy || empty || again;
@@ -1546,7 +1547,7 @@ async function submitFromBox(event: Event) {
   // no input event (a keyboard's own insert, dictation): that tap then stopped the turn, or did nothing, and sent nothing.
   if (id && stop && art === null && !input.value.trim() && !images.length && !qs.length) {
     // The button turned from Send into Stop under the finger (a second tap on Send, or a run that just started): not a stop.
-    if (Date.now() - stopSince < STOP_GUARD) { note('Tap Stop again to stop this turn.'); return; }
+    if (Date.now() - stopSince < STOP_GUARD) { note(STOP_AGAIN); return; }
     note();
     const result = await mutate('/chat/' + encodeURIComponent(id) + '/cancel', { reason: 'phone-stop' }, SEND_DEADLINE);
     if (result.body.error === 'no-turn') note('Nothing to stop: the turn had already ended.');
