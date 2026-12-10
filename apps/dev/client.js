@@ -4,6 +4,7 @@
 import { initialize, getService, IFileService, IThemeService, IExtensionService, ITextFileService, IFileDialogService, IStorageService, IWorkbenchLayoutService } from '@codingame/monaco-vscode-api';
 import getWorkbench from '@codingame/monaco-vscode-workbench-service-override';
 import { folderError } from '../desktop/dev-folder.mjs';
+import { MAX_BYTES } from '../../packages/protocol/index.mjs';
 import getModel from '@codingame/monaco-vscode-model-service-override';
 import getAuthentication from '@codingame/monaco-vscode-authentication-service-override';
 import getTesting from '@codingame/monaco-vscode-testing-service-override';
@@ -104,8 +105,9 @@ const pending = new Map(), loaded = new Map();
 const lines = text => text.replace(/\r\n?/g, '\n');
 const guarded = RemoteFileSystemProviderClient.prototype, base = Object.getPrototypeOf(guarded);
 const baseCapabilities = Object.getOwnPropertyDescriptor(base, 'capabilities').get;
-// No open/read/write handles (4), folder copy (8), read streams (16) or clones (131072): every workspace read and write uses readFile/writeFile below.
-Object.defineProperty(guarded, 'capabilities', { get() { return baseCapabilities.call(this) & ~4 & ~8 & ~16 & ~131072; }, configurable: true });
+// No open/read/write handles (4), folder copy (8), read streams (16), trash (4096) or clones (131072): every workspace read and
+// write uses readFile/writeFile below, and with no trash a delete is permanent, so VS Code always asks first.
+Object.defineProperty(guarded, 'capabilities', { get() { return baseCapabilities.call(this) & ~4 & ~8 & ~16 & ~4096 & ~131072; }, configurable: true });
 for (const op of ['open', 'write', 'readFileStream', 'copy', 'cloneFile']) guarded[op] = () => { throw new Error('P9 turned off ' + op + ' for editor files.'); };
 guarded.readFile = async function (uri, ...rest) {
   const bytes = await base.readFile.call(this, uri, ...rest), name = relative(uri);
@@ -140,13 +142,43 @@ guarded.writeFile = async function (uri, bytes, options) {
   if (result.kind === 'conflict') throw new Error(`P9 refused the save: the file changed on disk (${result.reason}). Your edit is kept here and in the recovery folder (${result.conflict}).`);
   throw new Error('P9 could not save: ' + (result.error ?? result.code ?? result.reason ?? 'daemon unavailable'));
 };
-// ponytail: explorer rename/delete/new folder inside the workspace fail closed (new files go through writeFile above); packages/files has no guarded rename yet. Use the terminal.
+// The file explorer's New Folder, rename (or move) and delete inside the workspace go to the daemon's guarded routes
+// (packages/files: locked names refused, no link followed, the real folder inside the root, never over a name that exists).
+// Delete asks first (Trash is off above, so VS Code always confirms a permanent delete) and the daemon keeps a copy in the
+// recovery folder. ponytail: a rename or delete acts on one file; a folder is refused (use the terminal), as packages/files
+// has no guarded folder walk for it.
+const why = { 'request-refused': 'a locked name, a link, or a folder outside this one', 'unsafe-file': 'it is a link or has another name (a hard link)',
+  gone: 'it is no longer there', changed: 'it changed on disk since the editor read it', 'private-folder': "it is in P9's own folders",
+  'file-exists': 'that name is taken', 'registry-read-only': 'File protection keeps it read-only', 'too-big': 'it is over 2 MB; use the terminal' };
+const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + (why[code] ?? code));
 for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (uri, ...rest) {
-  const paths = op === 'rename' ? [uri, rest[0]] : [uri];
-  if (!paths.every(passThrough)) throw new Error(`P9 does not ${op} workspace files from the editor yet; use the terminal.`);
-  // These act on the last name itself (a link is renamed or deleted, never followed), so only its real folder is checked.
-  for (const { path } of paths) if (!(await window.p9dev.hostPath(hostFile(path), 'name'))) throw new Error('P9 refused ' + path + ': its real folder is outside the editor host folder.');
-  return base[op].call(this, uri, ...rest);
+  const paths = op === 'rename' ? [uri, rest[0]] : [uri], host = paths.map(passThrough);
+  if (host.every(Boolean)) {
+    // The editor host's data folder: these act on the last name itself (a link is renamed or deleted, never followed), so only its real folder is checked.
+    for (const { path } of paths) if (!(await window.p9dev.hostPath(hostFile(path), 'name'))) throw new Error('P9 refused ' + path + ': its real folder is outside the editor host folder.');
+    return base[op].call(this, uri, ...rest);
+  }
+  if (host.some(Boolean)) throw new Error('P9 moves files only within the workspace.');
+  const name = relative(uri);
+  if (op === 'mkdir') {
+    const made = await window.p9dev.mkdir(name);
+    if (made.kind !== 'created') throw failed('make the folder', made);
+    return;
+  }
+  const { type, size } = await base.stat.call(this, uri);
+  if (type & 2) throw new Error(`P9 does not ${op} folders from the editor yet; use the terminal.`);
+  // Delete reads the file to hash it and keeps a recovery copy: the editor's own file limit, as the daemon refuses past it.
+  if (op === 'delete' && size > MAX_BYTES) throw failed('delete', { kind: 'too-big' });
+  if (op === 'rename') {
+    const to = relative(rest[0]), moved = await window.p9dev.rename(name, to);
+    if (moved.kind !== 'moved') throw failed('rename', moved);
+    if (loaded.has(name)) { loaded.set(to, loaded.get(name)); loaded.delete(name); }
+    return;
+  }
+  // The hash of the bytes on disk now: a file changed between this read and the delete is refused, not lost.
+  const removed = await window.p9dev.remove(name, await sha256(await base.readFile.call(this, uri)));
+  if (removed.kind !== 'removed') throw failed('delete', removed);
+  loaded.delete(name);
 };
 
 // Open Folder: main's picker (and its confirm for a folder outside the workspace); main loads this page again on the folder it took.
