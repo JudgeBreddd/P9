@@ -505,7 +505,16 @@ saves like any opened file. A name that already exists is replaced the way a fil
 Replace or Cancel (Cancel picks another name), then the editor reads the file and sends a guarded save on those bytes,
 so a change on disk in between is a conflict, not a lost edit. An extension writing an existing name gets the same
 replace without a prompt.
-New folders, renames and deletes from the editor are still refused; use the terminal.
+The file explorer's New Folder, rename (or move) and delete reach the daemon's desktop-only `POST /files`
+(`folder: true`), `PATCH /files` and `POST /files/remove`, which use packages/files' guarded walk: while File protection is on,
+locked names are refused (a `.git` or `.env` name anywhere on either path) and the registry and space files cannot be
+renamed, be renamed onto, or be deleted; no link is followed (a link at the name is refused,
+not acted through), the real folder must be inside the workspace or Dev Focus's open folder, and a rename never
+replaces a name that exists. A rename or move stays inside that one folder tree; one between it and anywhere else is
+refused. A delete asks first (the editor has no trash, so it always confirms), sends the hash of the bytes it just read
+(a file changed in between is refused), and the daemon keeps a copy under the recovery folder's `replaced/` before it
+removes the name. A file over 2 MB (the editor's own file limit) is refused for delete, by the editor and the
+daemon, before it is read: nothing prunes `replaced/`, so each copy stays that small. Renaming or deleting a whole folder from the editor is still refused; use the terminal.
 
 The editor host is VSCodium's server (REH, commit 824c4c46), started per user by the
 desktop in a systemd user scope, bound to 127.0.0.1 only (any other address is refused
@@ -860,6 +869,13 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     whether the agent read it: a note put into a running turn whose answer was lost, or a prompt
     that carried the note and failed. After a second such failure the note is dropped from the
     waiting list; it stays in the chat's history.
+- **Asks.** `ask_user` keeps an agent's question (at most 10 open per chat, with short limits on each field) in P9's
+  database and returns at once; nothing is stored while Settings > Chats > "Agents can ask without stopping" is off
+  (the default), and no tool turns it on. `withdraw_ask` touches only the caller's own. The answer comes from the user
+  over the same authenticated routes as the chat (`/asks`, the phone included; only the desktop changes the switch)
+  and goes to the asking chat as the user's own message, the way Send does, so it carries the agent's question text
+  inside a user message to the same chat that wrote it. An archived, gone or moved asker gets a new chat in its folder
+  (else its project, else none), in the agent's default mode, carrying the question, the answer and the old chat's id.
 - **Scheduled prompts (O140).** `schedule_prompt` keeps a prompt in P9's database and sends it at its time,
   once or every 1 to 10,080 minutes, at most 20 per chat; `list_schedules` and `remove_schedule` see and touch only
   the caller's own. One to another chat goes as the caller's `send_chat` with `when: queue` and is checked as that

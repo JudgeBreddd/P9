@@ -284,8 +284,8 @@ export async function createFile(root, relative, content, { privateRoot = false 
 
 // A new folder only (the setup wizard's starter files, threat model row 17): the same no-symlink walk as createFile,
 // then mkdir (Linux) or FILE_CREATE (Windows), so an existing name fails with EEXIST and is never replaced or followed.
-export async function createDirectory(root, relative) {
-  const parts = partsFor(relative, root), canonicalRoot = path.resolve(root);
+export async function createDirectory(root, relative, { privateRoot = false } = {}) {
+  const parts = partsFor(relative, root, locked, privateRoot), canonicalRoot = path.resolve(root);
   if (win) return win.createDirectory(canonicalRoot, parts);
   const handles = [];
   try {
@@ -352,11 +352,11 @@ export function movedBackName(name) {
 // root and to have moved the file checked, so a file swapped in at the old name is moved, never deleted, and a crash
 // leaves one name. Windows renames into that folder's handle. A move undone under a fresh name throws path-changed with
 // movedBack (that name).
-export async function moveFile(root, relative, to) {
-  const parts = partsFor(relative, root), toParts = partsFor(to, root), canonicalRoot = path.resolve(root);
+export async function moveFile(root, relative, to, { privateRoot = false } = {}) {
+  const parts = partsFor(relative, root, locked, privateRoot), toParts = partsFor(to, root, locked, privateRoot), canonicalRoot = path.resolve(root);
   if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), toParts.slice(0, -1));
   // A move reads no bytes, so any size moves (Windows' renameNamed has no limit either); the link and nlink checks stay.
-  const safe = await resolveSafe(root, relative, Infinity), handles = [];
+  const safe = await resolveSafe(root, relative, Infinity, locked, privateRoot), handles = [];
   try {
     let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     handles.push(parent);
@@ -505,8 +505,8 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
 // made since the plan. The walk is resolveSafe's, creating missing folders on the way; the current file must hash to
 // `expect` (null: must not exist). The old copy goes to <recovery>/replaced/<tag>/<path> (0600, fsynced) first.
 // Windows (win32.mjs anchored): the same walk on NT handles, the file held without write sharing until the rename or delete.
-async function anchored(root, relative, create) {
-  const parts = partsFor(relative, root), canonicalRoot = path.resolve(root), handles = [];
+async function anchored(root, relative, create, privateRoot = false) {
+  const parts = partsFor(relative, root, locked, privateRoot), canonicalRoot = path.resolve(root), handles = [];
   if (win) return win.anchored(canonicalRoot, parts, create);
   try {
     let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
@@ -623,13 +623,15 @@ export async function replaceFile(root, relative, staged, expect, recovery, tag)
   }
 }
 
-export async function removeFile(root, relative, expect, recovery, tag) {
-  const safe = await anchored(root, relative, false).catch((error) => {
+// maxBytes: a bigger file is refused (too-big) before it is read, so the recovery copy stays small (Dev Focus's delete).
+export async function removeFile(root, relative, expect, recovery, tag, { privateRoot = false, maxBytes = Infinity } = {}) {
+  const safe = await anchored(root, relative, false, privateRoot).catch((error) => {
     if (error.code === 'ENOENT') return null; // a parent folder is gone, so the file is too
     throw error;
   });
   if (!safe?.file) { await safe?.close(); return { kind: 'gone' }; }
   try {
+    if (safe.stat.size > maxBytes) return { kind: 'too-big' };
     if (await handleHash(safe.file) !== expect) return { kind: 'changed' };
     const kept = await keepCopy(recovery, tag, relative, safe.file);
     if (!await unchanged(safe)) return { kind: 'changed', recovery: kept };
