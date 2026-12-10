@@ -1159,6 +1159,29 @@ test('Delegate: an agent\'s archive_chat stops a worker its background command k
   console.log('PASS O350 r1: archive_chat stopped the worker its background command held, and archived it');
 });
 
+test('Delegate: archive_chat refuses a worker whose own worker is still in a turn, and names that chat; once it is idle both are stopped and archived', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
+  const a = await agent(t, instance, { project });
+  const mid = (await a.tool('open_chat', { text: 'mcp', title: 'Mid' })).chat, m = await connect(t, instance, mid);
+  await a.done(mid);
+  const deep = (await m.tool('open_chat', { text: 'slow', title: 'Deep' })).chat;
+  for (let i = 0; i < 100 && (await rows(instance)).find((c) => c.id === deep)?.state !== 'turn'; i += 1) await pause(100);
+  const busy = await a.tool('archive_chat', { chat: mid });
+  assert.equal(busy.error, 'chat-working', JSON.stringify(busy));
+  assert.equal(busy.chat, deep, 'the refusal did not name the busy chat');
+  const live = await rows(instance);
+  assert.equal(live.find((c) => c.id === deep).state, 'turn', 'the busy worker was stopped');
+  assert.ok(!live.find((c) => c.id === mid).archived, 'the refused chat was archived');
+  // Its turn ended (interrupted), the worker under it is idle: the archive takes both and says so.
+  assert.equal((await m.tool('stop_chat', { chat: deep })).action, 'interrupted');
+  await a.done(deep);
+  const done = await a.tool('archive_chat', { chat: mid });
+  assert.deepEqual(done, { chat: mid, action: 'archived', stopped: [deep], archived: [deep] });
+  console.log('PASS O350 r2: a busy worker under the archived one refused the archive by name; once idle, both were stopped and archived, and the reply listed it');
+});
+
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.
 const sevenSetup = async (t) => {
   const instance = await start(t);
