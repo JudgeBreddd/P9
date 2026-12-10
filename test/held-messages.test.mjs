@@ -206,6 +206,19 @@ const once_ = (got, trail, what) => {
   assert.ok(got.length === 1 || (got.length === 2 && got[1].includes(REPEAT)), `${what}: the agent got it ${got.length} times: ` + JSON.stringify(got) + ' ' + trail);
 };
 
+test('O310 restart: a /goal resent after a restart opens its prompt, with no restart label in front', { timeout: 240000 }, async (t) => {
+  const { got, trail, instance, chat } = await crashCase(t, 'user-event', '/goal ship R', async (instance, chat) => {
+    await gated(instance, chat);
+    await queue(instance, chat, { text: '/goal ship R' });
+    fs.writeFileSync(path.join(instance.workspace, 'go'), '');
+  });
+  once_(got, trail, 'the /goal');
+  for (const line of got) assert.equal(JSON.parse(line)[0], '/goal ship R', 'a block went in front of the /goal: ' + line);
+  const goal = async () => (await rows(instance)).find((c) => c.id === chat).goal;
+  for (let i = 0; i < 100 && (await goal())?.objective !== 'ship R'; i += 1) await pause(100);
+  assert.equal((await goal())?.objective, 'ship R', 'the resent goal did not reach the line: ' + trail);
+});
+
 test('O109 crash points: killed just after its held event, a queued message still reaches the agent once', { timeout: 240000 }, async (t) => {
   const { got, trail } = await crashCase(t, 'held-event', 'kept past the held event', async (instance, chat) => { await gated(instance, chat); await queue(instance, chat, { text: 'kept past the held event' }); });
   once_(got, trail, 'held event');
