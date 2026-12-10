@@ -280,3 +280,21 @@ test('p9answer is sent from a widget that uses asks, as that widget, and refused
     assert.match(idle.note.textContent, /only right after you click or type/);
   } finally { idle.done(); }
 });
+
+test('an Ask being answered is not offered again, and a second answer to it says so instead of "Try again"', async () => {
+  const b = board({ asks: 'Asks inbox', chat: (action) => (action === 'asks' ? { status: 200, body: { on: true, asks: [ASK, { ...ASK, id: 'b2', state: 'delivering' }] } }
+    : { status: 409, body: { error: 'ask-delivering', detail: 'An answer to this Ask is being delivered.' } }) });
+  try {
+    await tick();
+    assert.deepEqual(b.posted.filter((m) => m.p9 === 'data').at(-1).json.asks.map((x) => x.id), [ASK.id]);
+    b.send({ kind: 'answer', askId: ASK.id, text: 'Yes' });
+    await tick(250);
+    assert.equal(b.note.textContent, 'That Ask is already being answered.');
+  } finally { b.done(); }
+});
+
+test('the live push and the Settings switch both tell Asks widgets to read again', () => {
+  const src = (f) => readFileSync(path.join(root, 'apps/web/src', f), 'utf8');
+  assert.match(src('chat-view.mjs'), /if \(ev\.type === 'ask'\) dispatchEvent\(new Event\('p9:asks'\)\)/);
+  assert.match(src('settings-view.mjs'), /asksOn = r\.body\.on;[^\n]*dispatchEvent\(new Event\('p9:asks'\)\)/);
+});

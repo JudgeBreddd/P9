@@ -95,7 +95,7 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
     byUser(async () => {
       const r = await Promise.resolve().then(() => bridge.chat('answerAsk', { id: askId, text, via: 'widget:' + asks.replace(/\s+/g, ' ') })).catch(() => null);
       if (gone) return;
-      const said = r?.status === 200 ? standing : r?.body?.error === 'ask-closed' ? 'That Ask was already answered or withdrawn.' : `Your answer did not go (${r?.body?.detail || r?.body?.error || r?.status || 'no answer from P9'}). Try again.`;
+      const said = r?.status === 200 ? standing : r?.body?.error === 'ask-closed' ? 'That Ask was already answered or withdrawn.' : r?.body?.error === 'ask-delivering' ? 'That Ask is already being answered.' : `Your answer did not go (${r?.body?.detail || r?.body?.error || r?.status || 'no answer from P9'}). Try again.`;
       flash(said); askNow();
     }, () => flash('Bento sends an answer only right after you click or type in the widget.'));
   };
@@ -120,7 +120,7 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
   const startAsks = () => typeof bridge?.chat !== 'function' ? (stand('Your Asks show on the desktop board.'), () => {}) : poll(el, () => bridge.chat('asks', {}), (a) => {
     if (a.error) return stand(a.error === 'asks-unavailable' ? 'Asks are not available on this P9.' : 'Your Asks did not load: ' + a.error);
     stand(a.on === true ? '' : 'Asks are off. Turn on "Agents can ask without stopping" in Settings, Chats.');
-    card.data({ asks: a.on === true ? list(a.asks).map(askOf) : [] });
+    card.data({ asks: a.on === true ? list(a.asks).filter((x) => x.state !== 'delivering').map(askOf) : [] }); // one being answered is not offered again
   });
   const startData = () => asks ? startAsks() : dataId ? poll(el, () => bridge.mission('data', { id: dataId }), (a) => {
     if (a.json !== undefined) card.data(a.json);

@@ -306,7 +306,7 @@ function bindArchive(ask = true) {
   };
   el.querySelector('#setAsks').onchange = async e => {
     const r = await window.p9.chat('asksSetting', { on: e.target.checked }).catch(none);
-    if (r?.status === 200) { asksOn = r.body.on; asksNote = ''; } else asksNote = CHATS.notSaved;
+    if (r?.status === 200) { asksOn = r.body.on; asksNote = ''; dispatchEvent(new Event('p9:asks')); } else asksNote = CHATS.notSaved; // Bento's Asks widgets read again (k9/widgets/card.mjs)
     drawArchive();
   };
   el.querySelector('[data-stop-after]').onchange = async e => {
