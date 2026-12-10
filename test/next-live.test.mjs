@@ -8663,7 +8663,7 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   assert.deepEqual(errors, []);
 });
 
-// Review #1009 r1 #1-#4: the Asks list read is tried again after a failure; an own answer that was not sent keeps its
+// The Asks list read is tried again after a failure; an own answer that was not sent keeps its
 // note when the reopen push lands first; a 404 that is not ask-not-found does not mark the Ask withdrawn; outcome-unknown waits.
 test('live store Asks: a failed list read is tried again, and a failed answer keeps its note through the reopen push', { timeout: 20000 }, async (t) => {
   const ASK1 = { id: 'k1', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
