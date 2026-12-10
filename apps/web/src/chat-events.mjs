@@ -118,6 +118,9 @@ export const toBox = (d) => BACK.includes(d?.why) && !d.from;
 // remove no chat (on.turn, on.lists, on.deleted), while the macro, mode, command, usage and queue hooks still run.
 // The user's own message: not one an agent or P9 sent (from), a note (info) or a command (the goal buttons). As chat.mjs list's said.
 const mine = d => !d.from && !d.info && !d.command;
+// The chat list's order, the old panel's and /next's: pinned first, then the chat the user wrote in last (said),
+// or one never written in from when it was made. An agent's output never moves a row.
+export const said = s => s.said || s.created || 0, recent = (a, b) => !!b.pinned - !!a.pinned || said(b) - said(a);
 export function applyEvent(s, ev, into, on = {}) {
   const d = ev.data;
   // Last used, as the daemon's list counts it (History's order); a stub's older history can load after newer events.

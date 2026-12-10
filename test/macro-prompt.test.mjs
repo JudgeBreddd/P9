@@ -35,11 +35,13 @@ test('#645 prompt macros on the real daemon: revision checks, a turn of their ow
     dirs = [instance.workspace, ...fs.readdirSync(instance.directory, { recursive: true }).filter((f) => f.endsWith(path.join('projects', project, 'files'))).map((f) => path.join(instance.directory, f))];
     return from; };
   const go = () => { for (const dir of dirs) fs.writeFileSync(path.join(dir, 'go'), ''); };
-  // The user events after from (the gate's own left out), once n are in and every turn has ended, as [text, macro].
+  // The user events after from (the gate's own and P9's own turns left out), once n are in and every turn has ended, as
+  // [text, macro]. P9's own: the context turn a /goal gets first when P9 has something due (the gates' go file is in the
+  // project's files, so its note is due after a gate).
   const users = async (from, n) => { let got = [];
     for (const end = Date.now() + 15000; Date.now() < end; await pause(200)) {
       const all = (await call(instance, `/chat/events?after=${from}&wait=0&only=${chat}`)).body.events;
-      got = all.filter((e) => e.type === 'user' && e.data.text !== 'gate');
+      got = all.filter((e) => e.type === 'user' && e.data.text !== 'gate' && e.data.from !== 'p9');
       if (got.length >= n && all.filter((e) => e.type === 'turn-end').length > got.length) break;
     }
     return got.map((e) => [e.data.text, e.data.macro]); };
@@ -96,6 +98,9 @@ test('#645 prompt macros on the real daemon: revision checks, a turn of their ow
     const from = await now(), sent = await send('e');
     assert.ok(sent.status < 300, 'the macro was refused: ' + JSON.stringify(sent.body));
     assert.deepEqual([(await users(from, 1)), (await list()).last], [[['/goal', ids.e]], ids.e]);
+    // Anything else sent then is P9's context turn ahead of the /goal, never a second copy of the macro.
+    const own = (await call(instance, `/chat/events?after=${from}&wait=0&only=${chat}`)).body.events.filter((e) => e.type === 'user' && e.data.from === 'p9');
+    assert.deepEqual(own.map((e) => [e.data.text.startsWith('[P9: context for the user'), e.data.macro]), own.length ? [[true, undefined]] : [], JSON.stringify(own.map((e) => e.data)));
   });
 
   // #645 Redesign B: checked once, when it arrives; from then on it goes as the text that was clicked, like a typed queued message.

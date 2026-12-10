@@ -14,7 +14,7 @@ import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs
 import { serviceNote } from "../wiz-err.mjs"
 import { DELEGATION, SPRINTS } from "../delegation.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
-import { runnerChoices, profileModel } from "../helpers.mjs"
+import { runnerChoices, profileModel, PING_NOTE } from "../helpers.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
 const ChatFocusPage = React.lazy(() => import("./settings-chat"))
@@ -65,7 +65,7 @@ export function Row({ title, note, children }: { title: string; note?: string; c
     </div>
   )
 }
-function Box({ title, note, on, busy, change }: { title: string; note: string; on: boolean; busy: boolean; change: (v: boolean) => void }) {
+export function Box({ title, note, on, busy, change }: { title: string; note: string; on: boolean; busy: boolean; change: (v: boolean) => void }) {
   return (
     <label className="flex items-center gap-3 py-2">
       <span className="flex min-w-0 flex-1 flex-col">
@@ -140,6 +140,7 @@ function General({ back, follow, runners, close }: { back: React.ReactNode; foll
       <Delegation runners={runners} />
       <Sprints />
       <Security follow={follow} />
+      <Privacy />
       <Maintenance />
       {back}
     </div>
@@ -294,6 +295,19 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
         <Box title={SECURITY.unrestricted[0]} on={unrestricted(lock ?? null, protect ?? null, START)} busy={busy || freeLocked(lock ?? null, protect ?? null)}
           change={free} note={(known ? SECURITY.unrestricted[1] : modesNote()) + OPEN_TOO} />
       )}
+    </div>
+  )
+}
+
+// The old screen's Privacy group: the usage ping's switch, only in a build with an address (SECURITY.md § Usage ping).
+function Privacy() {
+  const [ping, setPing] = React.useState<{ address: boolean; on: boolean } | null>(null)
+  React.useEffect(() => { p9()?.ping?.().then(setPing, () => {}) }, [])
+  if (!ping?.address) return null
+  return (
+    <div data-slot="settings-privacy" className="flex flex-col divide-y divide-border">
+      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Privacy</span>
+      <Box title="Send a usage ping" on={ping.on} busy={false} note={PING_NOTE} change={(on) => p9().ping(on).then(setPing, () => {})} />
     </div>
   )
 }

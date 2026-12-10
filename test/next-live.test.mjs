@@ -381,6 +381,28 @@ test('live store: live events apply to the open chat, new chats come in, a delet
   assert.equal(store.getState().chats.find(c => c.id === 'new-chat').loading, false, 'a chat made here has no history to load');
 });
 
+// MIGRATION-PLAN Part 2 chat order: the list sorts as the old screen's panel does (pinned first, then said, the time the
+// user last sent, or when the chat was made). Two running chats' output never swaps them; a send or a new chat goes on top.
+test('live store: two running chats emitting output keep their order; a send moves that chat to the top; a new chat is on top', async (t) => {
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555', P = '66666666-6666-4666-8666-666666666666';
+  const list = [...LIST, { id: D, provider: 'claude', title: 'Said last', folder: '/w', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'turn' },
+    { id: E, provider: 'codex', title: 'Said before', folder: '/w', created: T0 - 9000, used: T0 - 3000, said: T0 - 3000, state: 'turn' },
+    { id: P, provider: 'claude', title: 'Pinned', folder: '/w', created: T0 - 9e6, used: T0 - 9e6, said: T0 - 9e6, state: 'idle', pinned: true }];
+  const b = bridge({ list }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const ids = () => store.getState().chats.map(c => c.id).filter(id => [D, E, 'new-one'].includes(id));
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  assert.deepEqual(ids(), [D, E], 'the chat the user wrote in last first');
+  b.push(chunk(9, E, 'working'), chunk(10, D, 'working'), chunk(11, E, 'still working')); await b.polled(11);
+  assert.deepEqual(ids(), [D, E], 'agent output moves no row');
+  b.push(ev(12, E, 'user', { text: 'and this' })); await b.polled(12);
+  assert.deepEqual(ids(), [E, D], 'the chat the user just wrote to goes to the top');
+  b.push(chunk(13, D, 'more')); await b.polled(13);
+  assert.deepEqual(ids(), [E, D], 'output after it still moves nothing');
+  b.push(ev(14, 'new-one', 'created', { provider: 'codex', title: 'Fresh', folder: '/w' })); await b.polled(14);
+  assert.deepEqual(store.getState().chats.slice(0, 3).map(c => c.id), [P, 'new-one', E], 'a new chat is on top, under the pinned one');
+});
+
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
 // the current state (head, list, the open chat's tail) instead of every page of the gap, as the old phone page's jump does.
 // Reload chats reads it again on demand; the page shown again asks a new poll at once instead of waiting on one a sleep cut.
@@ -3625,6 +3647,98 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
   assert.deepEqual(errors, []);
 });
 
+test('/next live: the clock beside the paperclip schedules the box\'s text with the old card\'s checks and calls, and lists, pauses and removes the chat\'s schedules', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const AG = '55555555-5555-4555-8555-555555555555', MINE = '66666666-6666-4666-8666-666666666666', soon = new Date(Date.now() + 7200000).toISOString();
+  const SCHEDS = [{ id: AG, text: 'Check the deploy log', by: 'agent', paused: false, chat: A, nextRun: soon, everyMinutes: 60 },
+    { id: MINE, text: 'Summarise the day', by: 'you', paused: true, chat: A, nextRun: soon }];
+  await page.addInitScript(({ LIST, HISTORY, SCHEDS }) => {
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
+      if (action === 'saveSchedule' || action === 'removeSchedule') return { status: 200, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, SCHEDS });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  // op: liveCall's one operation ID per write, not part of what the old card sends.
+  const calls = a => page.evaluate(x => window.__calls.filter(c => c[0] === x).map(({ 1: { op, ...b } }) => b), a);
+  const box = page.getByLabel('Message composer'), dlg = page.locator('[data-slot="schedule-dialog"]'), alert = dlg.locator('form [role="alert"]');
+  // The clock sits in the box's own row; nothing above the box (Steer, Queue, Interrupt) is part of it.
+  await box.fill('Check the deploy again');
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.waitFor();
+  assert.equal(await dlg.locator('textarea[name="text"]').inputValue(), 'Check the deploy again', 'the form starts from the box');
+  await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
+  assert.match(await dlg.locator('[data-slot="schedule-row"]').nth(0).innerText(), /every hour · next .* · set by its agent/);
+  assert.match(await dlg.locator('[data-slot="schedule-row"]').nth(1).innerText(), /Paused/);
+  assert.equal(await dlg.locator('[data-slot="schedule-row"]').nth(0).getByRole('button', { name: 'Edit' }).count(), 0, 'an agent\'s schedule is not edited, only paused or removed');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-desktop ' + (await page.screenshot()).toString('base64'));
+  // The old card's checks, nothing sent while one refuses.
+  const pad = n => String(n).padStart(2, '0'), at = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  await dlg.locator('input[name="at"]').fill(at(new Date(Date.now() - 3600000)));
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Pick a time still to come.');
+  await dlg.locator('textarea[name="text"]').fill('  ');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Write the prompt it sends.');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.locator('textarea[name="text"]').fill('Check the deploy again');
+  await dlg.locator('input[name="every"]').fill('0');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Every: whole minutes, 1 to 10080.');
+  assert.deepEqual(await calls('saveSchedule'), [], 'a refused form sent nothing');
+  // Once at a time to come: the old card's body; the box is emptied.
+  await dlg.getByRole('button', { name: 'Once' }).click();
+  const later = new Date(Date.now() + 3 * 3600000); later.setSeconds(0, 0);
+  await dlg.locator('input[name="at"]').fill(at(later));
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual(await calls('saveSchedule'), [{ id: A, schedule: { text: 'Check the deploy again', at: later.toISOString() } }]);
+  assert.equal(await box.inputValue(), '', 'the scheduled text left the box');
+  await page.getByText(/^Scheduled: once · /).first().waitFor(); // the dialog closed, so a notice says it went in
+  // The list's Pause and Remove are the old card's calls.
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  const first = dlg.locator('[data-slot="schedule-row"]').nth(0);
+  await first.getByRole('button', { name: 'Pause' }).click();
+  await first.getByRole('button', { name: 'Remove' }).click();
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'removeSchedule'));
+  assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { id: AG, by: 'agent', paused: true } });
+  assert.deepEqual(await calls('removeSchedule'), [{ id: A, schedule: AG, by: 'agent' }]);
+  // Removing the row being edited drops its Edit form, so Save cannot aim at a schedule that is gone.
+  const mine = dlg.locator('[data-slot="schedule-row"]').nth(1);
+  await mine.getByRole('button', { name: 'Edit' }).click();
+  await dlg.getByText('Edit scheduled prompt').waitFor();
+  await mine.getByRole('button', { name: 'Remove' }).click();
+  await dlg.getByText('Schedule a prompt', { exact: true }).waitFor();
+  // Repeat: every N minutes, no time.
+  await dlg.locator('textarea[name="text"]').fill('Ping');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.locator('input[name="every"]').fill('30');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { text: 'Ping', every: 30 } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-phone ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
 test('/next live: the chat row menu pins, renames, moves with Undo, archives with Undo, opens to questions and deletes after its confirm', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -5481,7 +5595,7 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
 // /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
 // view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
 // view aside while a dialog is open, says the old refusal words, and ends the view when closed.
-test('/next: the Preview panel places the desktop view over its area, hides it under a dialog, says why it was refused, ends it on close', { timeout: 60000 }, async (t) => {
+test('/next: the Preview panel places the desktop view over its area, hides it under a dialog or a toast that slides in, says why it was refused, ends it on close', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -5531,6 +5645,24 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
   assert.equal((await last()).reload, undefined, 'coming back only places the view');
+  // A toast that slides in over the view changes nothing on the page as it lands, so the view steps aside when its
+  // animation or transition ends, and comes back once the toast goes.
+  for (const how of ['animation', 'transition']) {
+    await page.evaluate(({ how, b }) => {
+      const s = document.createElement('style'); s.id = 'slide-css';
+      s.textContent = '@keyframes slide-in { from { transform: translateY(2000px) } to { transform: none } }';
+      const t = document.createElement('div'); t.dataset.slot = 'toast'; t.id = 'slider';
+      t.style.cssText = `position:fixed;left:${b.x + 20}px;top:${b.y + 20}px;width:120px;height:40px;transform:translateY(2000px)`;
+      if (how === 'animation') t.style.animation = 'slide-in 300ms 150ms both';
+      else t.style.transition = 'transform 300ms';
+      document.head.append(s); document.body.append(t);
+      if (how === 'transition') setTimeout(() => { t.style.transform = 'none'; }, 150);
+      else t.style.transform = 'none';
+    }, { how, b: box });
+    await page.waitForFunction(() => window.asks.at(-1)?.visible === false, null, { timeout: 4000 }).catch(() => assert.fail(how + ': the view steps aside once the toast lands over it'));
+    await page.evaluate(() => { document.getElementById('slider').remove(); document.getElementById('slide-css').remove(); });
+    await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  }
   const loads = () => page.evaluate(() => window.asks.filter(a => a.url === 'http://127.0.0.1:5173/' && a.reload).length);
   assert.equal(await loads(), 1);
   await page.locator('[data-macro-id="m-serve"] [data-slot="macro-preview"]').click();
@@ -7825,6 +7957,8 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
       getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', nextChat: true }),
       setSettings: async s => { const f = st(); f.saved.push(s.name); put(f); return s; },
       getStatus: async () => ({ mode: '', status: 'ok' }),
+      // The usage ping in a build with an address: each call kept (a read is 'read'), the answer saved.
+      ping: async (...on) => { const f = st(); f.pings = [...(f.pings || []), on.length ? on[0] : 'read']; if (on.length) f.pingOn = on[0]; put(f); return { address: true, on: !!f.pingOn }; },
       // The agent's sign-in: Claude's takes a pasted code, Codex's shows a one-time code; Cancel ends it unsigned.
       agentLogin: async (action, agent, code) => { const f = st(); f.asked.push([action, agent, code].filter(x => x !== undefined).join(' '));
         if (action === 'start') f.login[agent] = { running: true, url: true, code: agent === 'codex' ? 'ABCD-12345' : null, exit: null };
@@ -7929,6 +8063,13 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   // Your name, saved as it is left; then done lists each check.
   await wiz.getByRole('button', { name: 'Next' }).click();
   await wiz.getByLabel('Your name').fill('  Ada\u200b ');
+  // The usage ping is asked here once, saved as No the moment it is asked; ticking it saves yes.
+  const pingBox = wiz.getByRole('checkbox', { name: 'Send a usage ping' });
+  assert.equal(await pingBox.getAttribute('aria-checked'), 'false');
+  await page.waitForFunction(() => window.fake.get().pings?.includes(false));
+  await pingBox.click();
+  await page.waitForFunction(() => window.fake.get().pingOn === true);
+  assert.equal(await pingBox.getAttribute('aria-checked'), 'true');
   await wiz.getByRole('button', { name: 'Next' }).click();
   await wiz.and(page.locator('[data-step="done"]')).waitFor();
   await page.waitForFunction(() => window.fake.get().saved.at(-1) === 'Ada');

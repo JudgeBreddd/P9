@@ -1,5 +1,5 @@
 import { mkdtemp, mkdir, open, readFile, writeFile } from 'node:fs/promises';
-import { constants as fsConstants, readdirSync } from 'node:fs';
+import { constants as fsConstants, readdirSync, rmSync, statSync } from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
@@ -25,8 +25,27 @@ export const shellReady = (page, opts) => page.waitForFunction(shellReadyCheck, 
 // D13: a profile seeded with a desktop's files (p9-settings.json) looks updated from an older P9, and the what's-new popup
 // would cover the window. Tests that seed one mark this version as already run.
 export const versionSeen = async (profile) => writeFile(path.join(profile, 'p9-version.txt'), JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version);
+// The daemon's socket is state/daemon.sock under this folder, and Linux takes 107 bytes at most. A long TMPDIR (a P9 chat's
+// is about 63 characters, plus the runner's per-file folder) goes past that, so the folder moves to a short base then.
+const moved = new Set();
 export async function fixture() {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-test-'));
+  let base = os.tmpdir();
+  if (process.platform !== 'win32' && Buffer.byteLength(path.join(base, 'p9-test-XXXXXX', 'state', 'daemon.sock')) > 107) {
+    base = process.env.XDG_RUNTIME_DIR || '/tmp';
+  }
+  const directory = await mkdtemp(path.join(base, 'p9-test-'));
+  // Outside TMPDIR the runner's per-file sweep misses it, and some tests leave their fixture to that sweep: remove it at exit.
+  if (base !== os.tmpdir()) {
+    if (!moved.size) {
+      process.once('exit', () => { for (const d of moved) try { rmSync(d, { recursive: true, force: true }); } catch {} });
+      // A killed run skips that, and the base may be RAM (/run/user): a fixture folder over a week old there is a leftover.
+      for (const name of readdirSync(base)) {
+        const old = path.join(base, name);
+        if (name.startsWith('p9-test-')) try { if (statSync(old).mtimeMs < Date.now() - 7 * 86400000) rmSync(old, { recursive: true, force: true }); } catch {}
+      }
+    }
+    moved.add(directory);
+  }
   const workspace = path.join(directory, 'workspace');
   const state = path.join(directory, 'state');
   const recovery = path.join(directory, 'recovery');

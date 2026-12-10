@@ -6,11 +6,12 @@ import { remoteDaemon } from './helpers.mjs';
 import { phone } from './phone-c16-helpers.mjs';
 
 // Bento on the phone: with Bento turned on in the phone's Settings, Mission shows the desktop's widget board, read-only
-// (no Edit layout, no Omakase, no tile menu, nothing written); off, Mission is the phone's own list and none of the board loads.
+// (no Edit layout, no Build with an agent, no tile menu, nothing written); off, Mission is the phone's own list and none of the board loads.
 const node = process.execPath;
 const print = (value) => [node, '-e', `process.stdout.write(${JSON.stringify(JSON.stringify(value))})`];
+let wsDir = null;
 async function setup(paths) {
-  const ws = paths.workspace;
+  const ws = wsDir = paths.workspace;
   for (const dir of ['hub', 'projects', '_waiting']) await mkdir(path.join(ws, dir), { recursive: true });
   await writeFile(path.join(ws, 'hub/registry.json'), JSON.stringify({ scripts: [
     { id: 'count', title: 'Count', cmd: print({ type: 'stat', value: 12, label: 'Inbox', unit: 'notes' }) },
@@ -64,8 +65,8 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   assert.match(text, /Say hello/, 'the space\'s section and its button are on the board');
   const png = await page.screenshot({ type: 'png', fullPage: true });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-phone-board ' + png.toString('base64'));
-  // Read-only: no Edit layout, no Omakase, and a long press opens no tile menu.
-  assert.equal(await page.locator('#missionBoard [data-k9="edit"], #missionBoard [data-k9="omakase"]').count(), 0, 'no Edit layout or Omakase');
+  // Read-only: no Edit layout, no Build with an agent, and a long press opens no tile menu.
+  assert.equal(await page.locator('#missionBoard [data-k9="edit"], #missionBoard [data-k9="omakase"]').count(), 0, 'no Edit layout or Build with an agent');
   const tile = page.locator('#missionBoard .grid-stack-item').first();
   await tile.click({ button: 'right' });
   assert.equal(await page.locator('.k9-menu:not([hidden]), [role="menu"]:not([hidden])').count(), 0, 'no tile menu');
@@ -103,6 +104,22 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   assert.match(await page.locator('#missionBoard').innerText(), /Say hello/, 'the board is drawn again after coming back');
   await page.waitForTimeout(1500);
   assert.deepEqual(writes, [], 'the read-only board wrote nothing');
+
+  // A layout picked on the phone stays picked when the overview changes (a new waiting item redraws the board), and is
+  // never written. The desktop gives the board a second layout first.
+  const twoLayouts = { active: 'Main', layouts: ['Main', 'Wide'].map((name) => ({ name, items: {}, hidden: [], sections: [] })) };
+  assert.equal((await server.desk('/mission/board', 'POST', { space: null, board: twoLayouts, confirm: true })).status, 200);
+  const away = async () => { await page.click('[data-nav="chat"]'); await page.click('[data-nav="mission"]'); };
+  const wide = page.locator('#missionBoard [data-k9="switch"]', { hasText: 'Wide' });
+  await away(); await wide.waitFor({ timeout: 20000 });
+  await wide.click();
+  await page.waitForFunction(() => document.querySelector('#missionBoard [data-k9="switch"][aria-pressed="true"]')?.textContent === 'Wide', null, { timeout: 10000 });
+  await writeFile(path.join(wsDir, '_waiting/zebra-crossing.md'), '# Zebra crossing\n\nQ. Yes or no?\n\nA.\n');
+  await away();
+  await page.waitForFunction(() => /zebra/.test(document.querySelector('#missionBoard')?.innerText ?? ''), null, { timeout: 20000 });
+  assert.equal(await page.locator('#missionBoard [data-k9="switch"][aria-pressed="true"]').textContent(), 'Wide', 'the layout picked on the phone survives the redraw');
+  await page.waitForTimeout(1500);
+  assert.deepEqual(writes, [], 'the pick wrote nothing');
 
   // Off again: the board ends and the phone's list is back.
   await setBento(page, false);

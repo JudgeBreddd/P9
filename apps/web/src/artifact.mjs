@@ -75,11 +75,11 @@ const runtime = (base, name) => {
   return runtimes.get(name);
 };
 // what: the word in the navigation message (a Mission card, row M5, says "card").
-export function mountFrame(box, a, { page: src, base, onSelection, onState, onHeight, onOpen, what = 'artifact' }) {
+export function mountFrame(box, a, { page: src, base, onSelection, onState, onHeight, onOpen, what = 'artifact', after = '' }) {
   const frame = document.createElement('iframe'), { html, runtimes: need } = frameDoc(a);
   frame.setAttribute('sandbox', 'allow-scripts'); // no allow-same-origin, allow-forms, allow-popups or allow-top-navigation
   frame.className = 'art-frame'; frame.title = a.title; frame.src = src;
-  const scripts = Promise.all(need.map(name => runtime(base, name)));
+  const scripts = Promise.all([Promise.all(need.map(name => runtime(base, name))), after]); // after: HTML put after the artifact's (a promise)
   let loads = 0, left = false;
   frame.addEventListener('load', () => {
     if (++loads < 2 || left) return;
@@ -91,7 +91,7 @@ export function mountFrame(box, a, { page: src, base, onSelection, onState, onHe
     const m = event.data;
     if (left || event.source !== frame.contentWindow || !m || m.p9 !== 'frame' || typeof m.kind !== 'string') return;
     const text = typeof m.text === 'string' ? m.text : '';
-    if (m.kind === 'ready') scripts.then(list => frame.contentWindow?.postMessage({ p9: 'render', html, scripts: list }, '*'), error => onState?.('error', error.message));
+    if (m.kind === 'ready') scripts.then(([list, more]) => frame.contentWindow?.postMessage({ p9: 'render', html: html + more, scripts: list }, '*'), error => onState?.('error', error.message));
     else if (m.kind === 'selection') onSelection?.(text.slice(0, 4000));
     else if (m.kind === 'rendered' || m.kind === 'error') onState?.(m.kind, text.slice(0, 500));
     else if (m.kind === 'height' && Number.isFinite(m.h)) onHeight?.(m.h);
@@ -101,14 +101,15 @@ export function mountFrame(box, a, { page: src, base, onSelection, onState, onHe
   box.append(frame);
   return frame;
 }
-// A Mission card (threat model row M5): a space file's HTML in this same frame. The appended rule gives it P9's light or
-// dark theme (html.dark; the host's CSS sets the same color-scheme on the frame, so it stays see-through); :where keeps
-// any color-scheme of the card's own ahead. A theme change shows on the card's next draw.
+// A Mission card (threat model row M5): a space file's HTML in this same frame, with the style kit (k9/kit.mjs) after it:
+// P9's light or dark scheme (the host's CSS sets the same color-scheme on the frame, so it stays see-through), the theme
+// colours and the ready parts, as in Bento. A theme switch re-themes the drawn card in place.
 // Wall 3: the frame's box takes the card's content height, between 60 and 720 px (ponytail: a card sized to 100vh grows to
 // the cap, since its height follows the box).
-export const mountCard = (box, title, html, opts) => { const frame = mountFrame(box, { kind: 'html', title,
-  src: html + `<style>:where(:root){color-scheme:${document.documentElement.classList.contains('dark') ? 'dark' : 'light'}}</style>` },
-  { ...opts, what: 'card', onHeight: h => { frame.style.height = Math.min(720, Math.max(60, h)) + 'px'; } }); return frame; };
+export const mountCard = (box, title, html, opts) => { const kit = import('./k9/kit.mjs'); // loaded with the first card, not at startup
+  const frame = mountFrame(box, { kind: 'html', title, src: html }, { ...opts, what: 'card', after: kit.then(k => k.kitTag()),
+    onHeight: h => { frame.style.height = Math.min(720, Math.max(60, h)) + 'px'; } });
+  kit.then(k => k.kitFollow(frame), () => {}); return frame; };
 
 // modes (desktop): [{ label, on, go }], the panel's Pin and Full screen toggles.
 // Highlight and comment: select text in the frame, write a comment, Add; collect several; Send comments sends them as
