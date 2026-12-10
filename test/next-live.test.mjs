@@ -5457,7 +5457,7 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
 // /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
 // view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
 // view aside while a dialog is open, says the old refusal words, and ends the view when closed.
-test('/next: the Preview panel places the desktop view over its area, hides it under a dialog, says why it was refused, ends it on close', { timeout: 60000 }, async (t) => {
+test('/next: the Preview panel places the desktop view over its area, hides it under a dialog or a toast that slides in, says why it was refused, ends it on close', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -5507,6 +5507,24 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
   assert.equal((await last()).reload, undefined, 'coming back only places the view');
+  // A toast that slides in over the view changes nothing on the page as it lands, so the view steps aside when its
+  // animation or transition ends, and comes back once the toast goes.
+  for (const how of ['animation', 'transition']) {
+    await page.evaluate(({ how, b }) => {
+      const s = document.createElement('style'); s.id = 'slide-css';
+      s.textContent = '@keyframes slide-in { from { transform: translateY(2000px) } to { transform: none } }';
+      const t = document.createElement('div'); t.dataset.slot = 'toast'; t.id = 'slider';
+      t.style.cssText = `position:fixed;left:${b.x + 20}px;top:${b.y + 20}px;width:120px;height:40px;transform:translateY(2000px)`;
+      if (how === 'animation') t.style.animation = 'slide-in 300ms 150ms both';
+      else t.style.transition = 'transform 300ms';
+      document.head.append(s); document.body.append(t);
+      if (how === 'transition') setTimeout(() => { t.style.transform = 'none'; }, 150);
+      else t.style.transform = 'none';
+    }, { how, b: box });
+    await page.waitForFunction(() => window.asks.at(-1)?.visible === false, null, { timeout: 4000 }).catch(() => assert.fail(how + ': the view steps aside once the toast lands over it'));
+    await page.evaluate(() => { document.getElementById('slider').remove(); document.getElementById('slide-css').remove(); });
+    await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  }
   const loads = () => page.evaluate(() => window.asks.filter(a => a.url === 'http://127.0.0.1:5173/' && a.reload).length);
   assert.equal(await loads(), 1);
   await page.locator('[data-macro-id="m-serve"] [data-slot="macro-preview"]').click();

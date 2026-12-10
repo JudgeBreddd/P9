@@ -333,8 +333,13 @@ test('Hold one worker: a held worker starts no turn for the lead\'s message, lis
   await until(instance, (e) => e.conversation === id.w2 && e.data?.content?.text?.includes('free-one'));
   await pause(1500);
   assert.deepEqual(await turns(id.w1, 'hold-one'), [], 'a held worker started a turn');
+  // O310: the owner's typed /goal goes at once, with the note due; P9's context turn for it is not kept for release.
+  const at = await cursor(instance);
+  assert.ok((await call(instance, `/chat/${id.w1}/prompt`, 'POST', { text: '/goal ship P' })).status < 300);
+  await until(instance, (e) => e.conversation === id.w1 && e.type === 'turn-end', (await until(instance, (e) => e.conversation === id.w1 && e.type === 'user' && e.data?.text === '/goal ship P', at)).cursor);
+  assert.deepEqual(await turns(id.w1, 'context for the user'), [], 'a context turn went into the held worker');
 
-  // Release: what was kept goes out with its sender, and the flag goes.
+  // Release:what was kept goes out with its sender, and the flag goes.
   assert.deepEqual(await lead.tool('resume_sprint', { chat: id.w1 }), { held: false, sent: 1 });
   await until(instance, (e) => e.conversation === id.w1 && e.data?.content?.text?.includes('hold-one'));
   assert.deepEqual((await turns(id.w1, 'hold-one')).map((e) => e.data.from), [sprint]);
