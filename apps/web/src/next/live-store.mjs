@@ -86,7 +86,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   const out = [], author = NAMES[s.agent] ?? s.agent;
   // An Ask (apply's 'ask', above): one block, where it was first asked, in its newest state (Show earlier can put an older
   // copy of it in front).
-  const asks = new Map();
+  const asks = new Map(), open = [];
   for (const e of s.events) if (e.t === 'userAsk') asks.set(e.ask.id, e.ask);
   let steps = null;
   s.events.forEach(e => {
@@ -124,12 +124,15 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
-    else if (e.t === 'approval' || e.t === 'question') out.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) } });
+    // Only open asks are in s.events (answered drops them), drawn last: a subagent's ask leaves the parent working, and
+    // later work would push it out of sight (the old screen pins it under the transcript).
+    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) } });
   });
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
   for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from } }); // back: the daemon hands it to the box (toBox)
+  out.push(...open);
   return out;
 }
 
