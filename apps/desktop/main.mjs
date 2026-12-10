@@ -648,6 +648,7 @@ export async function createDesktop({ state, open } = {}) {
     // Data tiles (threat model row 70): one tile's last answer, and the user's Allow for it.
     data: ({ id: tile }) => id(tile) && ['GET', '/mission/data?' + new URLSearchParams({ id: tile })],
     card: ({ id: card }) => id(card) && ['GET', '/mission/card?' + new URLSearchParams({ id: card })], // a card's HTML (row M5)
+    community: () => ['GET', '/mission/community'], // Bento's community catalog, read from GitHub when its Add panel opens
     dataAllow: ({ id: tile }) => id(tile) && ['POST', '/mission/data/allow', { id: tile }],
     spaceLog: ({ name }) => typeof name === 'string' && ['GET', '/mission/space-log?' + new URLSearchParams({ name })],
     fix: ({ id: item, path: file, mode }) => id(item) && typeof file === 'string' && ['POST', '/mission/fix', { id: item, path: file, ...(typeof mode === 'string' ? { mode } : {}) }], // MC-1: the pill's mode; the daemon checks it

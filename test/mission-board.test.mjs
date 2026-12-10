@@ -8,6 +8,9 @@ import { boardOf, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey } fro
 import * as views from '../apps/web/src/k9/views.mjs';
 const { viewsKey } = views;
 import { wsetKey } from '../apps/web/src/k9/settings.mjs';
+import { createServer } from 'node:http';
+import { createCommunity } from '../apps/server/community.mjs';
+import { REPO } from '../apps/server/anymouse.mjs';
 
 const one = (items, more = {}) => ({ active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [], ...more }] });
 
@@ -97,4 +100,53 @@ test('board: names that differ only in spacing are one name to the server and to
     assert.notEqual(key('main'), key(null), 'a scratch space named main shares nothing with Main');
     assert.match(key('ops'), /\.ops$/, 'other spaces keep theirs');
   }
+});
+
+// A stand-in for GitHub (API and raw files on one loopback port): main's commit, the community/widgets folder list at a
+// commit, and each widget's two files at that commit. gh.mode switches it to the rate limit or a 404.
+async function fakeGitHub(t) {
+  const gh = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), mode: 'ok', seen: [] };
+  const server = createServer((req, res) => {
+    gh.seen.push(req.url);
+    const send = (status, body, headers = {}) => { res.writeHead(status, headers); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
+    if (gh.mode === 'limit') return send(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1900000000' });
+    if (gh.mode === '404') return send(404, { message: 'Not Found' });
+    if (req.url === `/repos/${REPO}/git/ref/heads/main`) return send(200, { object: { sha: gh.commit } });
+    if (req.url === `/repos/${REPO}/contents/community/widgets?ref=${gh.commit}`) return send(200, [{ name: 'README.md', type: 'file', sha: 'c'.repeat(40) }, { name: 'tide', type: 'dir', sha: gh.tree }]);
+    if (req.url === `/${REPO}/${gh.commit}/community/widgets/tide/widget.json`) return send(200, JSON.stringify({ name: 'Tide', about: 'High and low tide today' }));
+    if (req.url === `/${REPO}/${gh.commit}/community/widgets/tide/card.html`) return send(200, '<p>tide</p>');
+    send(404, {});
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  gh.base = 'http://127.0.0.1:' + server.address().port;
+  return gh;
+}
+
+test('community catalog: read from main only when asked, each widget pinned to the commit sha; rate limit, 404 and offline are named', { timeout: 10000 }, async (t) => {
+  const gh = await fakeGitHub(t);
+  let clock = 0;
+  const read = createCommunity({ api: gh.base, raw: gh.base, now: () => clock });
+  assert.equal(gh.seen.length, 0, 'nothing is fetched until the Add panel asks');
+  const first = await read();
+  assert.deepEqual(first, { status: 200, commit: gh.commit, widgets: [{ slug: 'tide', tree: gh.tree, json: '{"name":"Tide","about":"High and low tide today"}', html: '<p>tide</p>' }] });
+  assert.ok(gh.seen.every((u) => !u.includes('/main/') && !u.endsWith('ref=main')), 'files are read at the commit sha, never at the branch: ' + gh.seen.join(' '));
+  assert.equal(gh.seen.filter((u) => u.startsWith('/repos/')).length, 2, 'two API calls a read (60 an hour without a token)');
+  const calls = gh.seen.length;
+  clock += 60_000;
+  assert.deepEqual(await read(), first, 'a good answer is kept a few minutes');
+  assert.equal(gh.seen.length, calls, 'and costs no GitHub call');
+
+  gh.mode = 'limit';
+  assert.deepEqual(await createCommunity({ api: gh.base, raw: gh.base })(), { status: 503, error: 'rate-limit', reset: 1900000000 });
+  gh.mode = '404';
+  assert.deepEqual(await createCommunity({ api: gh.base, raw: gh.base })(), { status: 502, error: 'not-found' });
+  const gone = createServer(); await new Promise((r) => gone.listen(0, '127.0.0.1', r));
+  const dead = 'http://127.0.0.1:' + gone.address().port; await new Promise((r) => gone.close(r));
+  assert.deepEqual(await createCommunity({ api: dead, raw: dead })(), { status: 503, error: 'offline' });
+  gh.mode = 'ok'; gh.commit = 'd'.repeat(40); gh.tree = 'e'.repeat(40);
+  clock += 10 * 60_000;
+  const later = await read();
+  assert.equal(later.commit, gh.commit, 'once the kept answer is old, main\'s new commit is read');
+  assert.equal(later.widgets[0].tree, gh.tree);
 });
