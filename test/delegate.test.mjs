@@ -1182,7 +1182,7 @@ test('Delegate: archive_chat refuses a worker whose own worker is still in a tur
   console.log('PASS O350 r2: a busy worker under the archived one refused the archive by name; once idle, both were stopped and archived, and the reply listed it');
 });
 
-// O350 r3 (review-852-r3 6 to 9): archive_chat's close over a worker (mid) with two workers of its own (d1, d2; d2 stops
+// archive_chat's close over a worker (mid) with two workers of its own (d1, d2; d2 stops
 // first). A stand-in chat: states are set by hand, and one stop can be held to open the gap between two stops.
 const archiveFamily = (states, { fail, hold } = {}) => {
   const [lead, mid, d1, d2] = ['b1', 'b2', 'b3', 'b4'].map((n) => `00000000-0000-0000-0000-0000000000${n}`);
