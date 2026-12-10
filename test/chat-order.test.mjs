@@ -1,8 +1,14 @@
 // O304: the chat list's `said` is when the owner last wrote in a chat. A message an agent sent (a worker's task, a notice
-// from P9) and the agent's own work do not count; the desktop's list orders by it (panel.mjs), so only the owner moves a row.
+// from P9) and the agent's own work do not count; the desktop's list orders by it (panel.mjs) and by raised, below.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
+import { createChat } from '../apps/server/chat.mjs';
+import { createLifecycle } from '../apps/server/lifecycle.mjs';
 
 test('O304: said is the owner\'s newest message; an agent\'s message to a worker and the agent\'s work do not set it', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
@@ -41,4 +47,25 @@ test('O304: a message queued behind a running turn counts from when it was sent,
   assert.ok(taken && taken.at > held.at, 'the agent took it later, in a user event that names it');
   assert.equal((await row(id)).said, held.at, 'and its delivery did not move said');
   console.log('PASS O304: a queued message counts from its send (1 chat)');
+});
+
+// raised: when the chat last ended a turn or asked the user something (a question or an approval), for every agent; the
+// list moves a chat up by it as by said. The agent's output, a stop or a note never sets it.
+test('raised is the newest turn end, question or approval; output and the other events do not set it', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-chat-raised-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ledger = openLedger(path.join(dir, 'ledger.db')), db = ledger.db;
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), instance: 'raised-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  const id = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const add = (c, type, data, at) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(c, type, JSON.stringify(data), at);
+  for (const [n, provider] of [[1, 'claude'], [2, 'codex'], [3, 'claude'], [4, 'codex']]) db.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(id(n), provider, 'Chat ' + n, 'idle', 100);
+  add(id(1), 'user', { text: 'go' }, 200); add(id(1), 'turn-end', { stopReason: 'end_turn' }, 300);
+  add(id(1), 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } }, 400); add(id(1), 'stopped', {}, 500);
+  add(id(2), 'user', { text: 'go' }, 200); add(id(2), 'question', { request: 'q', message: 'Where?', form: null }, 350); add(id(2), 'note', { text: 'hi', from: 'p9' }, 450);
+  add(id(3), 'user', { text: 'go' }, 200); add(id(3), 'approval', { request: 'r', toolCall: { title: 'Write' }, options: [] }, 360); add(id(3), 'answered', { request: 'r', answer: { outcome: { outcome: 'cancelled' } } }, 370);
+  add(id(4), 'user', { text: 'go' }, 200); add(id(4), 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working' } }, 600);
+  const raised = Object.fromEntries(chat.list().map((c) => [c.id, c.raised]));
+  assert.deepEqual([raised[id(1)], raised[id(2)], raised[id(3)], raised[id(4)]], [300, 350, 360, null], 'a turn end, a question, an approval; output alone sets nothing');
+  console.log('PASS raised: turn end, question and approval only (4 chats, claude and codex)');
 });

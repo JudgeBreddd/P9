@@ -1280,7 +1280,7 @@ async function loadChat() {
   // The sessions from the list, once caught up: a chat not held here comes as a stub, and each one's archive, project and
   // sprint fields come from the list. After the launch's replay, and after a jump (O251), whose skipped events made chats too.
   // A chat from the daemon's list, not loaded yet (its events read when opened). O251: the launch and jump() both make them.
-  const stubOf = (c) => ({ ...liveSession(c.id, c.provider, c.title, c.folder, c.created, c.project, c.profile), state: c.state, stub: true, sent: c.sent, used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, pinned: !!c.pinned, parent: c.parent ?? null, archived: !!c.archived, askable: !!c.askable, goal: c.goal });
+  const stubOf = (c) => ({ ...liveSession(c.id, c.provider, c.title, c.folder, c.created, c.project, c.profile), state: c.state, stub: true, sent: c.sent, used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, parent: c.parent ?? null, archived: !!c.archived, askable: !!c.askable, goal: c.goal });
   const lastTwo = () => { if (!outer.S.open.length) outer.S.open = outer.S.sessions.filter(s => !s.hidden).slice(-2).reverse().map(s => s.id); };
   const caughtUp = (listed) => {
     // Tabs keep the order the chats were made in; History sorts by last used.
@@ -1289,7 +1289,7 @@ async function loadChat() {
     outer.S.sessions = [...all.map(c => { const h = have.get(c.id); if (h && c.profile) h.profile = c.profile; return h || { ...stubOf(c), ...sprintFields({}, c) }; }), ...outer.S.sessions.filter(s => !all.some(c => c.id === s.id))];
     // N1: a chat's project and archive come from the list too (a tailed replay can leave their events out). So does its goal (A2). O126: so does a
     // name the user gave (its renamed event may be out of the tail, and the agent's title in it), through sprintFields.
-    for (const c of all) { const s = have.get(c.id); if (s) { s.project = c.project ?? null; s.archived = !!c.archived; s.askable = !!c.askable; s.pinned = !!c.pinned; if (c.said) s.said = Math.max(s.said || 0, c.said); s.parent = c.parent ?? null; if (Object.hasOwn(c, 'goal')) s.goal = c.goal; sprintFields(s, c); } }
+    for (const c of all) { const s = have.get(c.id); if (s) { s.project = c.project ?? null; s.archived = !!c.archived; s.askable = !!c.askable; s.pinned = !!c.pinned; if (c.said) s.said = Math.max(s.said || 0, c.said); if (c.raised) s.raised = Math.max(s.raised || 0, c.raised); s.parent = c.parent ?? null; if (Object.hasOwn(c, 'goal')) s.goal = c.goal; sprintFields(s, c); } }
     outer.loadProjects?.();
     // N1: a result not seen yet (unread or failed) stays unseen over a restart; renderChats saves the list from now on.
     try { const u = JSON.parse(localStorage.getItem('p9-unseen') || '{}'); for (const x of outer.S.sessions) if (u[x.id]) x[u[x.id]] = true; } catch {}

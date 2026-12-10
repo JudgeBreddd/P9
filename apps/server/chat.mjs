@@ -29,7 +29,7 @@ import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfil
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE, PROGRAM, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
+import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { readPiece } from './pieces.mjs';
 import { counted, eachImage, openAsk, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
@@ -2373,6 +2373,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // of its delivery: a message held for a running turn counts from its held event (which says who sent it; again: a restart's
     // second hold of one already counted), and the user event that later carries it (held: [ids]) does not. Not counted: what an
     // agent or P9 sent (from), a note (info), a command (the goal buttons). It reads the events_user and events_held indexes.
+    // raised: when the chat last ended a turn or asked the user something (RAISE, protocol), or null; the list moves a chat
+    // up by the later of it and said, so a chat that needs a look comes up once while its output never moves it.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     writeOnce, ownWriter,
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
@@ -2385,6 +2387,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
           COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
+        (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) ORDER BY cursor DESC LIMIT 1) AS raised,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
         EXISTS (SELECT 1 FROM events a WHERE ${openAsk('c.id')}) AS waiting
       FROM conversations c ORDER BY used DESC, created DESC`).all()
