@@ -3735,10 +3735,10 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     const env = { ...process.env, P9_NEXT: '1', ...extra }; delete env.ELECTRON_RUN_AS_NODE;
     if (!extra.P9_NEXT) delete env.P9_NEXT;
     app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
-    proc = app.process(); launched.push(proc);
+    proc = app.process(); launched.push(proc); apps.push(app);
     return app.firstWindow();
   };
-  const opened = [], launched = [];
+  const opened = [], launched = [], apps = [];
   const page = await open({ P9_NEXT: '1', P9_OPEN_URL: 'true' });
   await page.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 }).catch(async e => { throw new Error(`${e.message}\nurl: ${page.url()}\ntext: ${(await page.locator('body').innerText().catch(x => x.message)).slice(0, 600)}`); });
   assert.equal(page.url(), 'p9://app/next/index.html');
@@ -3806,12 +3806,12 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await said(() => window.p9.mission('run', { id: 'doctor' })), 'refused');
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
   // Settings on /next: the saved settings (read, and saved back whole), the terminal welcome message and the Usage tabs
-  // switch reach main; the terminals themselves do not.
+  // switch reach main; so do the terminals, for Dev Focus's terminal drawer.
   const kept = await said(() => window.p9.getSettings());
   assert.equal(typeof kept.zoom, 'number', 'the saved settings reach /next');
   assert.deepEqual(await page.evaluate(s => window.p9.setSettings(s), kept), kept, 'and save back whole');
   assert.equal(typeof (await said(() => window.p9.terminal('greeting', {}).then(r => r.status))), 'number', 'the welcome message setting reaches main');
-  assert.equal(await said(() => window.p9.terminal('list')), 'refused');
+  assert.equal(typeof (await said(() => window.p9.terminal('list').then(r => r.status))), 'number', 'Dev Focus\'s terminal drawer lists the shells through main');
   assert.equal(typeof (await said(() => window.p9.telemetryTab(true).then(r => r.status))), 'number', 'so does the Usage tabs switch');
   assert.equal(typeof (await said(() => window.p9.updates().then(r => r.state))), 'string', 'the Updates row reads the updater');
   // Security settings: the agent lock (read, and a write that changes nothing) and File protection reach main from /next.
@@ -3819,6 +3819,25 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(typeof (await said(() => window.p9.chat('setLock', { on: false }).then(r => r.status))), 'number', 'and set it');
   assert.equal(typeof (await said(() => window.p9.fileProtection().then(r => r.status))), 'number', 'and read File protection');
   assert.equal(typeof (await said(() => window.p9.chat('delegation', {}).then(r => r.status))), 'number', 'Delegation reads the workers\' settings');
+  // Dev Focus: main lays the editor view over the pane's area (kept clear of the floating cards); with no editor here, the
+  // view shows main's editor-failed page. The still answers /next, and leaving Dev takes the view down.
+  await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
+  await page.locator('[data-slot="dev-area"]').waitFor();
+  const devView = () => apps[0].evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], v = w.contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/'));
+    return v ? { ...v.getBounds(), visible: v.getVisible(), zoom: w.webContents.getZoomFactor() } : null; });
+  let view = null;
+  for (const end = Date.now() + 15000; !(view = await devView())?.visible; ) { assert.ok(Date.now() < end, 'the Dev view is shown: ' + JSON.stringify(view)); await new Promise(r => setTimeout(r, 200)); }
+  const want = await page.evaluate(() => {
+    const r = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), cards = document.querySelector('[data-slot="right-panel-column"]')?.getBoundingClientRect();
+    const right = cards?.width && cards.left < r.right ? Math.min(r.right, cards.left - 8) : r.right;
+    return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(right - r.x), height: Math.round(r.height) };
+  });
+  for (const k of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(view[k] - Math.round(want[k] * view.zoom)) <= 1, `the view lies over the pane (${k}): ${JSON.stringify({ view, want })}`);
+  const viewText = () => apps[0].evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/')).webContents.executeJavaScript('document.body?.innerText ?? ""'));
+  for (let text = '', end = Date.now() + 15000; !/Dev Focus/.test(text = await viewText()); ) { assert.ok(Date.now() < end, 'the editor-failed page is drawn in the view: ' + text.slice(0, 300)); await new Promise(r => setTimeout(r, 200)); }
+  assert.equal(await said(() => window.p9.devStill().then(r => r === null || r.startsWith('data:image/jpeg') ? 'answered' : r)), 'answered', 'the still answers /next');
+  await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Chat' }).click();
+  for (const end = Date.now() + 5000; (view = await devView())?.visible; ) { assert.ok(Date.now() < end, 'leaving Dev takes the view down'); await new Promise(r => setTimeout(r, 100)); }
   const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
   await packaged.waitForLoadState();
   assert.equal(packaged.url(), 'p9://app/');
@@ -5503,6 +5522,249 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   await panel.getByRole('button', { name: 'Close Preview · Docs' }).click();
   await panel.waitFor({ state: 'detached' });
   await page.waitForFunction(() => window.asks.at(-1)?.url === null);
+  assert.deepEqual(errors, []);
+});
+
+// A reply long enough to scroll the thread.
+const LONG = HISTORY.map(e => e.cursor === 7 ? ev(7, A, 'update', { ...e.data, content: { type: 'text', text: 'Live commit is 4b33af2a.' + '\n\nThe deploy log says so.'.repeat(60) } }) : e);
+test('/next: Dev Focus lays the editor view over its area, steps aside under a dialog, stills it under a menu, goes files-only beside the chat, docks a terminal', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.asks = []; window.term = []; window.files = { tabs: 1, list: 260, rest: 48 };
+    const still = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="gray"/></svg>');
+    window.p9 = {
+      devView: async (a) => { window.asks.push(a); return { ok: true, files: window.files }; },
+      devStill: async () => { window.stills = (window.stills || 0) + 1; return still; },
+      onDevFiles: (cb) => { window.sayFiles = (f) => { window.files = f; cb(f); }; },
+      onFocus: (cb) => { window.focusKey = cb; },
+      onToChat: (cb) => { window.toChat = cb; },
+      openLink: async () => true,
+      terminal: async (action) => { window.term.push(action); return action === 'list' ? { status: 200, body: { terminals: [{ id: 'old', state: 'exited' }] } } : { status: 201, body: { terminal: 'tm1' } }; },
+      terminalOpen: async (id) => { window.term.push('open ' + id); setTimeout(() => { window.relay('s1', { open: true }); window.relay('s1', { text: '{"lease":"0123456789abcdef"}' }); }, 50); return 's1'; },
+      terminalSend: () => {}, terminalClose: (serial) => window.term.push('close ' + serial),
+      onTerminal: (cb) => { window.relay = cb; },
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: [] } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+        if (action === 'gitStatus') return { status: 200, body: { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main', ahead: 0, behind: 1, stamp: 's1', files: [] } };
+        if (action === 'archiveChat' || action === 'deleteChat') return { status: 200, body: {} };
+        if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
+        return new Promise(() => {});
+      } };
+  }, { LIST, HISTORY: LONG });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).waitFor({ timeout: 15000 });
+  const pane = page.locator('[data-slot="dev-focus"]'), area = page.locator('[data-slot="dev-area"]');
+  const last = () => page.evaluate(() => window.asks.at(-1));
+  // Where the view should be: over the area.
+  const want = () => page.evaluate(() => {
+    const r = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+  });
+  await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
+  await pane.waitFor();
+  await page.waitForFunction(() => window.asks.some(a => a.visible));
+  // The side cards float beside the editor, as in Chat, and the view keeps clear of their column.
+  const column = page.locator('[data-slot="right-panel-column"]');
+  if (!(await column.count())) await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await column.waitFor();
+  assert.equal(await page.locator('[data-slot="chat-main"]').isVisible(), false, 'the chat is off beside the editor until turned on');
+  assert.equal(await page.locator('[data-slot="chat-dock"]').count(), 0);
+  const placed = await want();
+  assert.ok(placed.width > 600 && placed.height > 600, 'the editor gets the stage: ' + JSON.stringify(placed));
+  await page.waitForFunction((w) => { const a = window.asks.at(-1); return a.visible && a.x === w.x && a.y === w.y && a.width === w.width && a.height === w.height; }, placed);
+  assert.equal((await last()).only, false, 'a tab is open: the whole editor');
+  // The cards float over the stage's right edge; the pane (its buttons, the view) keeps clear of them.
+  const card = await column.locator('[data-slot="panel-header"]').first().boundingBox();
+  assert.ok(placed.x + placed.width <= card.x - 8, 'the view ends left of the cards: ' + JSON.stringify([placed, card]));
+  const buttons = await pane.getByRole('button', { name: 'Terminal' }).boundingBox();
+  assert.ok(buttons.x + buttons.width <= card.x, 'the pane\'s buttons are not under the cards');
+  // A notice is not a dialog: the editor stays, or a still takes its place where the notice reaches over it; never a blank.
+  const asked = await page.evaluate(() => window.asks.length);
+  await column.locator('[data-slot="git-go"]').filter({ hasText: 'Pull' }).click();
+  await page.locator('[data-slot="toast"]').waitFor();
+  await page.waitForTimeout(700); // its entry animation
+  const reachesIt = await page.evaluate(() => { const a = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), p = document.querySelector('[data-slot="toast"]').getBoundingClientRect(); return p.right > a.left && p.left < a.right && p.bottom > a.top && p.top < a.bottom; });
+  if (reachesIt) await page.locator('[data-slot="dev-still"]').waitFor();
+  else assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => a.visible), asked), 'a notice beside the editor leaves it up');
+  await page.locator('[data-slot="toast-close"]').click();
+  await page.locator('[data-slot="toast"]').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true && !document.querySelector('[data-slot="dev-still"]'));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-focus ' + (await page.screenshot()).toString('base64'));
+  // A dialog over the page: the view steps aside, and comes back once it closes.
+  await page.keyboard.press('Control+k');
+  await page.locator('[role="dialog"]').first().waitFor();
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === false);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  // A menu reaching over it: a still of the editor takes the view's place while it is open.
+  const thread = page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' });
+  await thread.hover();
+  await page.getByRole('button', { name: 'More for Deploy check' }).click();
+  const menu = page.getByRole('menu');
+  await menu.waitFor();
+  const menuBox = await menu.boundingBox();
+  if (menuBox.x + menuBox.width > placed.x) {
+    await page.locator('[data-slot="dev-still"]').waitFor();
+    await page.waitForFunction(() => window.asks.at(-1)?.visible === false);
+    const stillBox = await page.locator('[data-slot="dev-still"]').boundingBox();
+    assert.deepEqual([stillBox.x, stillBox.y, stillBox.width, stillBox.height].map(Math.round), [placed.x, placed.y, placed.width, placed.height], 'the still lies where the view was');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+    await page.locator('[data-slot="dev-still"]').waitFor({ state: 'detached' });
+    assert.equal((await last()).focus, false, 'shown again, the view leaves the keys with the page');
+    assert.equal((await page.evaluate(() => window.asks.find(a => a.visible))).focus, undefined, 'shown first, the editor takes the keys');
+  } else assert.fail('the row menu should reach over the editor: ' + JSON.stringify(menuBox));
+  // A dialog opened from that menu: the menu goes as the dialog comes, and the view stays aside under it.
+  await thread.hover();
+  await page.getByRole('button', { name: 'More for Deploy check' }).click();
+  await page.locator('[data-slot="dev-still"]').waitFor();
+  const renaming = await page.evaluate(() => window.asks.length);
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await page.getByRole('dialog', { name: 'Rename chat' }).waitFor();
+  await page.waitForTimeout(300);
+  assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => !a.visible), renaming), 'the editor never comes up over the dialog');
+  assert.equal((await last()).visible, false);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  // A still that comes back after its menu closed is dropped: the editor is shown, not a stale picture.
+  await page.evaluate(() => { const was = window.p9.devStill; window.p9.devStill = () => new Promise(r => setTimeout(() => r(was()), 300)); });
+  await thread.hover();
+  await page.getByRole('button', { name: 'More for Deploy check' }).click();
+  await menu.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  const closed = await page.evaluate(() => window.asks.length);
+  await page.waitForTimeout(600);
+  assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => a.visible), closed), 'the late still does not take the editor down');
+  assert.equal(await page.locator('[data-slot="dev-still"]').count(), 0);
+  // A chat's row note (Archived, with its Undo) reaching over the editor takes the still, as a notice does. The cards are
+  // closed here, so the editor reaches the stage's right edge, where the note is.
+  await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await column.waitFor({ state: 'detached' });
+  const oldRow = page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' });
+  await oldRow.hover();
+  await page.getByRole('button', { name: 'More for Old chat' }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  const note = page.locator('[data-slot="row-note"]');
+  await note.waitFor();
+  await menu.waitFor({ state: 'detached' });
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.ok(await page.evaluate(() => { const a = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), p = document.querySelector('[data-slot="row-note"]').getBoundingClientRect(); return p.right > a.left && p.left < a.right && p.bottom > a.top && p.top < a.bottom; }), 'the note reaches over the editor');
+  await page.locator('[data-slot="dev-still"]').waitFor({ timeout: 3000 });
+  assert.equal((await last()).visible, false, 'the editor steps aside for the note');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-row-note ' + (await page.screenshot()).toString('base64'));
+  await note.getByRole('button', { name: 'Undo' }).click();
+  await note.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true && !document.querySelector('[data-slot="dev-still"]'));
+  // With the chat off, whatever goes to the chat column turns Chat beside on, so it is seen: the editor's Send to chat
+  // (a file chip in the box; the thread at its newest line, as it was left in Chat), a footer page, a chat picked.
+  const chatMain = page.locator('[data-slot="chat-main"]'), chatOff = async () => { await pane.getByRole('button', { name: 'Chat beside the editor' }).click(); await chatMain.waitFor({ state: 'hidden' }); };
+  await page.evaluate(() => window.toChat({ path: '/w/src/a.ts', lines: '2-3', text: 'const a = 1\nconst b = 2' }));
+  await chatMain.waitFor();
+  const chip = page.locator('[data-slot="quote-chip"]');
+  await chip.waitFor();
+  assert.match(await chip.innerText(), /a\.ts:2-3/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-to-chat ' + (await page.screenshot()).toString('base64'));
+  assert.ok(await page.evaluate(() => { const s = document.querySelector('[data-slot="thread-scroll"]'); return s.scrollHeight > s.clientHeight + 200; }), 'the thread is long enough to scroll');
+  await page.waitForFunction(() => { const s = document.querySelector('[data-slot="thread-scroll"]'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4; }, null, { timeout: 3000 });
+  await chip.getByRole('button', { name: 'Remove quote' }).click();
+  await chatOff();
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.locator('[data-page="usage"]').waitFor({ timeout: 3000 });
+  assert.ok(await chatMain.isVisible(), 'Usage beside the editor');
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  await chatOff();
+  await oldRow.click();
+  await chatMain.waitFor({ timeout: 3000 });
+  await chatOff();
+  // The open chat deleted: the store opens another, but nobody asked for the chat, so it stays off.
+  await oldRow.hover();
+  await page.getByRole('button', { name: 'More for Old chat' }).click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await page.getByRole('button', { name: 'Delete chat' }).click();
+  await note.waitFor();
+  await oldRow.waitFor({ state: 'detached' });
+  await page.waitForTimeout(300);
+  assert.equal(await chatMain.isVisible(), false, 'deleting the open chat leaves the chat off');
+  await thread.click();
+  await chatMain.waitFor({ timeout: 3000 });
+  await chatOff();
+  // Chat beside, no tab open: files-only, as wide as the icon strip and the file list; the chat takes the rest.
+  await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
+  await page.locator('[data-slot="chat-main"]').waitFor();
+  await page.locator('[data-slot="chat-dock"]').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('eh-dan-chat:dev')), 'on', 'the switch is kept where the old screen kept it');
+  // Beside the chat the cards are the drawer again, closed until asked for: they never float over the chat.
+  assert.equal(await column.count(), 0, 'chat beside: no floating cards column');
+  await page.evaluate(() => window.sayFiles({ tabs: 0, list: 260, rest: 48 }));
+  await page.waitForFunction(() => window.asks.at(-1)?.only === true);
+  assert.equal(Math.round((await pane.boundingBox()).width), 308, 'files-only is the icon strip plus the file list');
+  await pane.locator('[data-slot="dev-tab"]', { hasText: 'Files' }).waitFor();
+  // The file list hidden leaves the strip; shown again, its width comes back.
+  await page.evaluate(() => window.sayFiles({ tabs: 0, list: 0, rest: 48 }));
+  await page.waitForFunction(() => Math.round(document.querySelector('[data-slot="dev-focus"]').getBoundingClientRect().width) === 48);
+  await page.evaluate(() => window.sayFiles({ tabs: 0, list: 260, rest: 48 }));
+  await page.waitForFunction(() => Math.round(document.querySelector('[data-slot="dev-focus"]').getBoundingClientRect().width) === 308);
+  // The grip widens the file list, never under its narrowest.
+  const grip = await pane.locator('[data-slot="dev-grip"]').boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 200); await page.mouse.down(); await page.mouse.move(grip.x + 100, grip.y + 200, { steps: 4 }); await page.mouse.up();
+  assert.ok(Math.abs((await pane.boundingBox()).width - 404) <= 6, 'dragged wider: ' + (await pane.boundingBox()).width);
+  const grip2 = await pane.locator('[data-slot="dev-grip"]').boundingBox();
+  await page.mouse.move(grip2.x + grip2.width / 2, grip2.y + 200); await page.mouse.down(); await page.mouse.move(grip2.x - 400, grip2.y + 200, { steps: 4 }); await page.mouse.up();
+  assert.equal(Math.round((await pane.boundingBox()).width), 48 + 170, 'the file list keeps its narrowest width');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-files-only ' + (await page.screenshot()).toString('base64'));
+  // A tab opened: the split, half the stage each.
+  const hides = () => page.evaluate(() => window.asks.filter(a => !a.visible).length), hid = await hides();
+  await page.evaluate(() => window.sayFiles({ tabs: 1, list: 260, rest: 48 }));
+  await page.waitForFunction(() => window.asks.at(-1)?.only === false);
+  assert.equal(await hides(), hid, 'leaving files-only moves the view without taking it down');
+  await pane.locator('[data-slot="dev-tab"]', { hasText: 'Editor' }).waitFor();
+  // The chat's Model menu is a popover, not a dialog: the editor stays, or a still where it reaches over it; never a blank.
+  const shownNow = await page.evaluate(() => window.asks.length);
+  await page.locator('[data-slot="model-menu-trigger"]').click();
+  const pop = page.locator('[data-slot="model-menu-popover"]');
+  await pop.waitFor();
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const reaches = await page.evaluate(() => { const a = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), p = document.querySelector('[data-slot="model-menu-popover"]').getBoundingClientRect(); return p.right > a.left && p.left < a.right && p.bottom > a.top && p.top < a.bottom; });
+  if (reaches) await page.locator('[data-slot="dev-still"]').waitFor();
+  else assert.ok(await page.evaluate((n) => window.asks.slice(n).every(a => a.visible), shownNow), 'a popover beside the editor leaves it up');
+  await page.keyboard.press('Escape');
+  await pop.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true && !document.querySelector('[data-slot="dev-still"]'));
+  // The terminal docks under the editor: the newest running shell, or a new one; the view moves up for it.
+  const before = (await last()).height;
+  await pane.getByRole('button', { name: 'Terminal' }).click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'open tm1'], 'no running shell: a new one is made and opened');
+  await page.waitForFunction((h) => window.asks.at(-1)?.visible && window.asks.at(-1).height < h - 150, before);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-terminal ' + (await page.screenshot()).toString('base64'));
+  // The chat off again: the cards float beside the editor once more, and the view keeps clear of them.
+  await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
+  await page.locator('[data-slot="chat-main"]').waitFor({ state: 'hidden' });
+  if (!(await column.count())) await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await column.waitFor();
+  const alone = await want(), card2 = await column.locator('[data-slot="panel-header"]').first().boundingBox();
+  assert.ok(alone.x + alone.width <= card2.x - 8, 'chat off: the editor ends left of the cards: ' + JSON.stringify([alone, card2]));
+  // Ctrl or Alt 1 typed inside the editor comes back as a focus: Chat, and the view goes.
+  await page.evaluate(() => window.focusKey('chat'));
+  await pane.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === false);
+  assert.ok((await page.evaluate(() => window.term)).includes('close s1'), 'leaving Dev closes the terminal socket');
   assert.deepEqual(errors, []);
 });
 
