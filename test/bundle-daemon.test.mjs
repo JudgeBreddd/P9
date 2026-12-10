@@ -25,7 +25,7 @@ test('B10: the bundled daemon is a few dozen files, starts, and its agents answe
   const notices = await bundleDaemon(root, out, `${process.platform}-${process.arch}`);
   const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
   // 0.1.3 shipped 26,028 files in daemon/node_modules; codex's binary package alone is about 46 of these.
-  assert.ok(files.length < 120, files.length + ' files in the bundled daemon'); // about 90, and the community widgets that come with P9
+  assert.ok(files.length < 100, files.length + ' files in the bundled daemon');
 
   const instance = await daemon(t, path.join(out, 'apps', 'server', 'main.mjs'));
   assert.ok(files.some((entry) => entry.name === 'mcp-relay.mjs'), 'the MCP relay is beside main.mjs');
