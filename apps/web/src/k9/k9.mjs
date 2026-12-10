@@ -113,7 +113,7 @@ export async function mountK9(outer, opts = {}) {
   const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
-  // readOnly: a board to look at (the phone): no layout saves, Edit layout, Omakase or tile menus; the host's bridge refuses writes.
+  // readOnly: a board to look at (the phone): no layout saves, Edit layout, Build with an agent or tile menus; the host's bridge refuses writes.
   const readOnly = opts.readOnly === true;
   if (readOnly) lockReadOnly(outer);
   // The host ends the board (k9:stop on outer) while this first load or Try again still waits on P9: it stops at its next
@@ -165,7 +165,8 @@ export async function mountK9(outer, opts = {}) {
   const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
   const born = deletes.get(space ?? '') ?? 0;
   const found = fileBoard ? held.get(heldKey(space, data.spaceId ?? null)) ?? null : null;
-  const kept = found?.born === born ? found : null;
+  // Read-only keeps what was picked only while the file's board is the one it was picked on: a moved file is drawn as it is.
+  const kept = found?.born === born && !(readOnly && found.seen !== boardText(data.board)) ? found : null;
   if (found) held.delete(heldKey(space, data.spaceId ?? null));
   const fromFile = fileBoard ? boardOf(data.board, sq()) : null;
   let boardSeen = kept ? kept.seen : boardText(data.board), boardT = null, sending = 0, saves = 0, again = null, theirs = kept?.theirs ?? null;
@@ -183,10 +184,12 @@ export async function mountK9(outer, opts = {}) {
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
   // Tile views (views.mjs): per layout, saved with the layouts (in the file, each layout's views field). A view never changes
-  // the saved (Normal) size. A file whose board has no views yet takes this browser's earlier ones on its first save; from
-  // then on the browser's are never read, so the file (and an agent's or another machine's change to it) is the only source.
-  const viewsMovedKey = 'k9.views.moved.v1.' + spaceKey(space);
-  const viewsMoved = () => { try { return Boolean(storage.getItem(viewsMovedKey)); } catch { return true; } };
+  // the saved (Normal) size. A space file with no views yet, that this browser has not saved to, takes this browser's earlier
+  // views on its first save; from then on the browser's are never read for that file, so the file (and an agent's or another
+  // machine's change to it) is the only source. A file that has views is never merged with them: a view set back to Normal is
+  // no entry, so a merge would bring it back. The mark is per space file (fileNow), so another file of the space can take them.
+  const viewsMovedKey = () => 'k9.views.moved.v1.' + spaceKey(space) + (fileNow ? '.' + fileNow : '');
+  const viewsMoved = () => { try { return Boolean(storage.getItem(viewsMovedKey())); } catch { return true; } };
   let views = kept ? kept.views : fileBoard && (hasBoardViews(data.board) || viewsMoved()) ? boardViews(data.board) : loadViews(storage, space);
   const setViews = (v) => { views = v; if (fileBoard) persist(); else saveViews(storage, space, views); };
   let viewsInFile = hasBoardViews(data.board); // the file has had views: it keeps an empty one once all are cleared
@@ -308,7 +311,7 @@ export async function mountK9(outer, opts = {}) {
       boardSeen = text; viewsInFile ||= hasBoardViews(board);
       if (r.body && Object.hasOwn(r.body, 'spaceId')) fileNow = r.body.spaceId; // a first save makes Main's file: the next one names it
       if (fromLegacy) { setLegacyDone(); fromLegacy = false; }
-      if (!viewsMoved()) { try { storage.setItem(viewsMovedKey, '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
+      if (!viewsMoved()) { try { storage.setItem(viewsMovedKey(), '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
     }
     const h = stopped ? held.get(mine) : null; // redrawn meanwhile: the next mount reads what this save left
     if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(withViews(h.st, h.views, viewsInFile)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
@@ -326,8 +329,8 @@ export async function mountK9(outer, opts = {}) {
     if (next !== null && r?.status === 200) void sendBoard(next);
   };
   const persist = () => {
+    edited = true; // read-only too: a layout picked or a section folded there is held across a redraw, never sent
     if (readOnly) return;
-    edited = true;
     if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } return; }
     clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   };
@@ -337,7 +340,7 @@ export async function mountK9(outer, opts = {}) {
     if (boardText(fileForm()) === now) boardSeen = now; // the file holds it already
     else if (now !== boardSeen) { theirs = data.board ?? null; drawNote('changed'); } // the file moved meanwhile: the user picks
     else if (kept.why) drawNote(kept.why, kept.error);
-    else boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
+    else if (!readOnly) boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   } else if (fromFile && hasLegacy() && !legacyDone() && boardText(loadLayouts(storage, space, sq())) !== boardText(fromFile)) drawNote('legacy');
   const marks = () => { for (const b of grids()) b.el.classList.toggle('is-empty', !b.grid.getGridItems().length); };
   // Only the full-width layout is saved: the phone's one-column view is gridstack's own reflow of it, not a choice to keep.

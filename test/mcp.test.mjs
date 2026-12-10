@@ -75,7 +75,7 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   assert.deepEqual(entry.env.map(({ name }) => name), ['P9_MCP_SOCKET', 'P9_MCP_TOKEN']);
   assert.match(entry.env[1].value, /^[0-9a-f]{64}$/);
   assert.equal(client.getServerVersion().name, 'p9');
-  assert.equal((await client.listTools()).tools.length, 67); // + add_macro, run_macro (U11 PR6b), + place_tile (#661), + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
+  assert.equal((await client.listTools()).tools.length, 68); // every tool the p9 server lists; a new tool raises it
   const schema = JSON.parse((await client.readResource({ uri: 'p9://schema/registry' })).contents[0].text);
   assert.ok(schema.properties.scripts.items.properties.cmd.description);
   const registry = JSON.parse((await client.readResource({ uri: 'p9://registry' })).contents[0].text);
@@ -769,7 +769,7 @@ test('#661 Bento board: kept in the space; the desktop saves it, place_tile plac
 
 // Tile views live in the space file too (each layout's optional views field), so the p9 tools and other machines see what
 // Bento shows: the board save keeps them, place_tile sets and returns one tile's view and Minimal width, a bad one is named.
-test('Bento views: the board save keeps a layout\'s views, place_tile sets and returns a tile\'s view and Minimal width, bad views are named', { timeout: 60000 }, async (t) => {
+test('Bento views: the board save keeps a layout\'s views, place_tile sets and returns a tile\'s view and Minimal width, set_section_view a section\'s, bad views are named', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
   const { tool } = await agent(t, instance);
   const space = async () => JSON.parse(await file(instance, SETTINGS.space));
@@ -803,7 +803,29 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
   assert.equal((await save({ space: null, board: { ...board, layouts: [{ ...board.layouts[0], views: undefined }] } })).status, 200);
   await tool('place_tile', { tile: 'p9:usage', view: null });
   assert.equal(Object.hasOwn((await space()).board.layouts[0], 'views'), false, 'a board that never had views is not marked cleared');
-  const schema = (await tool('describe_mission', {})).schema.properties.board;
+  // set_section_view: a board section's view, as the board's fold and section view set it; norm is the default, kept as no entry.
+  const folded = await tool('set_section_view', { section: 'main', view: 'min' });
+  assert.deepEqual([folded.isError, folded.view, (await space()).board.layouts[0].views], [false, 'min', { secs: { main: 'min' } }]);
+  await tool('place_tile', { tile: 'p9:usage', layout: 'School', hidden: true }); // place_tile starts a layout; set_section_view only names one
+  assert.deepEqual((await tool('set_section_view', { section: 'main', view: 'exp', layout: 'School' })).layout, 'School');
+  assert.deepEqual((await space()).board.layouts[1].views, { secs: { main: 'exp' } }, 'on the layout named');
+  assert.deepEqual([(await tool('set_section_view', { section: 'main', view: 'norm' })).view, Object.hasOwn((await space()).board.layouts[0], 'views')], ['norm', false], 'norm drops it');
+  for (const args of [{ section: 's1', view: 'min' }, { section: 'x1', view: 'min' }, { section: 'main', view: 'big' }, { section: 'main' }]) assert.equal((await tool('set_section_view', args)).error, 'request-refused', JSON.stringify(args));
+  // A layout name not on the board is refused, naming the ones that are, and the file is left as it was.
+  const before = await file(instance, SETTINGS.space), typo = await tool('set_section_view', { section: 'main', view: null, layout: 'Schol' });
+  assert.deepEqual([typo.error, /Main, School/.test(typo.detail), await file(instance, SETTINGS.space)], ['request-refused', true, before], 'a mistyped layout makes no layout');
+  assert.equal((await tool('set_section_view', { section: 'main', folded: true })).error, 'request-refused', 'no sections on the layout: nothing to fold');
+  // folded: the board's own fold (sections[].folded), alone or with a view.
+  const sectioned = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6, section: 's1' } }, hidden: [], sections: [{ id: 's1', name: 'Top', folded: false }, { id: 'main', name: 'Rest', folded: false }] }] };
+  assert.equal((await save({ space: null, board: sectioned })).status, 200);
+  const fold = await tool('set_section_view', { section: 's1', folded: true });
+  assert.deepEqual([fold.isError, fold.folded, fold.view, (await space()).board.layouts[0].sections[0].folded, Object.hasOwn((await space()).board.layouts[0], 'views')], [false, true, 'norm', true, false], 'folded alone writes no views');
+  const open = await tool('set_section_view', { section: 's1', folded: false, view: 'min' });
+  assert.deepEqual([open.folded, open.view, (await space()).board.layouts[0].sections[0].folded, (await space()).board.layouts[0].views], [false, 'min', false, { secs: { s1: 'min' } }]);
+  assert.equal((await tool('set_section_view', { section: 's1', folded: 'yes' })).error, 'request-refused');
+  const mission = await tool('describe_mission', {}), schema = mission.schema.properties.board;
+  assert.match(JSON.stringify(mission), /set_section_view/, 'describe_mission names it');
+  assert.match(JSON.stringify(mission), /fold, open or size/, 'and that it folds');
   assert.deepEqual(Object.keys(schema.properties.layouts.items.properties.views.properties), ['tiles', 'secs', 'mins']);
   assert.ok(schema.example.layouts[0].views, 'the example shows one');
 });
