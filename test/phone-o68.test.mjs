@@ -53,7 +53,7 @@ test('O68 b: one tap to attach, any file can be picked, and a file that cannot b
   assert.equal(await page.$eval('#attachInput', (input) => input.accept), '');
   await chooser.setFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') }, { name: 'big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(6 * 1024 * 1024 + 1) }]);
   await page.waitForSelector('#attached .chip-file >> text=notes.txt', { timeout: 10000 });
-  await page.waitForFunction(() => document.querySelector('#composerNote')?.textContent.includes('Not attached: big.bin: over 6 MiB, the most a file can be.'), null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#composerNote')?.textContent.includes('Not attached: big.bin: over 6 MiB, the most this page can send; the P9 desktop app sends files up to 512 MiB.'), null, { timeout: 10000 });
   await shot(page, 'phone-o68-attach-reason');
   console.log('PASS O68 b: + opened the chooser with no sheet and no filter; notes.txt attached; big.bin refused with its reason');
 });

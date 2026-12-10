@@ -28,8 +28,8 @@ import usage from './widgets/usage.mjs';
 import primary from './widgets/primary.mjs';
 import apps from './widgets/apps.mjs';
 import { frameWithData } from './widgets/card.mjs';
-import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml } from './folder.mjs';
-import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad, pinsTooBig } from './ekiben.mjs';
+import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml, communityKeyOf } from './folder.mjs';
+import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad, pinsTooBig, needsOf } from './ekiben.mjs';
 import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
@@ -110,7 +110,9 @@ export async function mountK9(outer, opts = {}) {
   // startChat({ agent, title, text }): the host's way to start a chat and send it a prompt (P9's New chat path, k9-board.mjs);
   // without one, Omakase uses P9's chat calls (omakase.mjs askAgent).
   // saveDraft(draft) -> { where }: the host keeps a Share to Ekiben draft (files + PR text); without one, K9 shows it to copy.
-  const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null } = opts;
+  // openSetup(): the host's way to show P9's own setup for an empty space (templates or blank): true once it is open, else the
+  // words saying why not. Without one, the board only says the space is empty.
+  const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null, openSetup = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
   // readOnly: a board to look at (the phone): no layout saves, Edit layout, Build with an agent or tile menus; the host's bridge refuses writes.
@@ -147,8 +149,14 @@ export async function mountK9(outer, opts = {}) {
   const pinsMovedKey = () => 'k9.pins.moved.v1.' + spaceKey(space) + (fileNow ? '.' + fileNow : ''); // per space file, as the views mark
   const pinsMoved = () => { try { return Boolean(storage.getItem(pinsMovedKey())); } catch { return true; } };
   const filePins = pinsInFile && data.board.pins && typeof data.board.pins === 'object' ? data.board.pins : {};
+  // Only a widget the file's board still places (on a layout or taken off one) comes from this browser, so one removed in the
+  // file (its tile goes with it) is not brought back (a file with no board yet removed nothing, so all of them come); a merge
+  // too big for the file keeps the file's pins alone.
+  const holds = (layouts, slug) => (Array.isArray(layouts) ? layouts : []).some((l) => Object.hasOwn(l?.items ?? {}, communityKeyOf(slug)) || (Array.isArray(l?.hidden) && l.hidden.includes(communityKeyOf(slug))));
+  const placed = (slug) => !data.board || typeof data.board !== 'object' || holds(data.board.layouts, slug);
+  const merged = () => { const own = Object.fromEntries(Object.entries(pinLoad(storage)).filter(([slug]) => placed(slug))), all = { ...own, ...filePins }; return pinsTooBig(all) ? filePins : all; };
   let pins = early?.born === (deletes.get(space ?? '') ?? 0) && early.pins ? early.pins
-    : !Object.hasOwn(data, 'board') || typeof bridge.mission !== 'function' ? pinLoad(storage) : pinsMoved() ? filePins : { ...pinLoad(storage), ...filePins };
+    : !Object.hasOwn(data, 'board') || typeof bridge.mission !== 'function' ? pinLoad(storage) : pinsMoved() ? filePins : merged();
   const folders = loadFolders([...withPins(Array.isArray(widgets) ? widgets : [], pins), ...handList(storage, space)]);
   data[FOLDERS] = folders.ok;
   data[WAIT_LIMIT] = loadLimit(storage, space); // Waiting on you: decide after N days (round 5a), per space
@@ -203,6 +211,8 @@ export async function mountK9(outer, opts = {}) {
   let views = kept ? kept.views : fileBoard && (hasBoardViews(data.board) || viewsMoved()) ? boardViews(data.board) : loadViews(storage, space);
   const setViews = (v) => { views = v; if (fileBoard) persist(); else saveViews(storage, space, views); };
   let viewsInFile = hasBoardViews(data.board); // the file has had views: it keeps an empty one once all are cleared
+  // A file that has views is the only source from now on, even if it loses them later, so this browser's are never read for it again.
+  if (fileBoard && viewsInFile && !viewsMoved()) { try { storage.setItem(viewsMovedKey(), '1'); } catch { /* storage blocked: the file's views are read anyway while it has some */ } }
   const formOf = (s, v, p) => { const b = withViews(s, v, viewsInFile); return pinsInFile || Object.keys(p).length ? { ...b, pins: p } : b; };
   const fileForm = () => formOf(st, views, pins); // the board as the file should hold it
   // Widget settings and memory (settings.mjs), per space and widget key; folder widgets read them through ctx.mem.
@@ -231,12 +241,15 @@ export async function mountK9(outer, opts = {}) {
     + '<section class="k9-add" aria-labelledby="k9-add-title" hidden></section>'
     + '<section class="k9-omakase" aria-labelledby="k9-omk-title" hidden></section>'
     + (folders.refused.length ? `<p class="k9-note k9-refused-note">${folders.refused.length === 1 ? 'One widget was' : folders.refused.length + ' widgets were'} not loaded. Edit layout says why.</p>` : '')
-    + (insts.length ? '' : '<p class="k9-note">This space has no sections yet. Add one in P9: it shows here within half a minute.</p>')
+    // Built-in widgets come from the space's sections; the bundled community ones are only in Add, so they never fill an empty board.
+    + (data.empty ? `<p class="k9-note k9-empty-note">This space is empty. Set it up from a template or start blank, and its sections show here as widgets.${openSetup && !readOnly ? ` <button type="button" class="k9-action is-primary" data-k9="setup">${icon('out')}Set up this space</button>` : ''}</p>`
+      : insts.some((i) => groupOf(i) === 'makunouchi') ? '' : '<p class="k9-note k9-empty-note">This space has no sections yet. Add one in P9: it shows here within half a minute.</p>')
     + '<p class="k9-sr" aria-live="polite"></p><div class="k9-bands"></div>';
   const bar = outer.querySelector('.k9-bar'), tray = outer.querySelector('.k9-tray'), omkEl = outer.querySelector('.k9-omakase');
   const addEl = outer.querySelector('.k9-add');
   const live = outer.querySelector('[aria-live]'), bandsEl = outer.querySelector('.k9-bands');
   const say = (t) => { live.textContent = t; };
+  const NO_SETUP = 'P9 could not open the setup. Open the space in P9 to set it up.';
   // A short line on screen for a few seconds (a pop-up that closed on save says where it went).
   let toastEl = null, toastTimer = 0;
   const toast = (t) => {
@@ -295,7 +308,10 @@ export async function mountK9(outer, opts = {}) {
     if (act === 'skip') { setLegacyDone(); drawNote(null, null, true); return; }
     if (act === 'legacy') { // drawn, then saved over the file's board like any change
       drawNote(null, null, true); fromLegacy = true; edited = true; st = loadLayouts(storage, space, sq());
-      remount('Bento now shows this browser’s earlier layouts.'); return;
+      // This browser's widgets those layouts place come with them (the file's board may not have had them), if the file has room.
+      const more = { ...Object.fromEntries(Object.entries(pinLoad(storage)).filter(([slug]) => holds(st.layouts, slug))), ...pins };
+      const fits = !pinsTooBig(more); if (fits) pins = more;
+      remount('Bento now shows this browser’s earlier layouts.' + (fits ? '' : ' Its community widgets would be too big for the space file together, so they stay out of it.')); return;
     }
     if (act === 'over') boardSeen = boardText(theirs); // the user's own yes over the file's board, now seen
     void sendBoard(act === 'confirm'); // confirm: the user's own yes past File protection, as the edit form sends it
@@ -308,6 +324,7 @@ export async function mountK9(outer, opts = {}) {
     // The space was deleted since this board was drawn: a space made again under its name is a new one, read afresh.
     if ((deletes.get(space ?? '') ?? 0) !== born) { edited = false; drawNote(null, null, true); return void remount(); }
     if (sending) { again = confirm || again === true; return; }
+    const said = loud || confirm; loud = false; // a quiet change alone (a fold outside Edit layout) is not reported as not saved
     const board = structuredClone(fileForm()), text = boardText(board);
     if (text === boardSeen) { drawNote(null); return; }
     sending += 1; saves += 1;
@@ -325,22 +342,26 @@ export async function mountK9(outer, opts = {}) {
       if (!viewsMoved()) { try { storage.setItem(viewsMovedKey(), '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
       if (!pinsMoved()) { try { storage.setItem(pinsMovedKey(), '1'); } catch { /* storage blocked: this browser's pins are read again, the file's still win */ } }
     }
-    const h = stopped ? held.get(mine) : null; // redrawn meanwhile: the next mount reads what this save left
+    const h = stopped ? held.get(mine) : null, shout = said || loud; // loud: a change made in Edit layout while this one was on its way
     if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(formOf(h.st, h.views, h.pins)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
     else if (h && error === 'board-changed') { h.why = 'changed'; h.theirs = r.body.board ?? null; }
-    else if (h && r?.status === 403) h.why = 'protected';
+    else if (h && r?.status === 403 && shout) h.why = 'protected';
     pendingKey = null; landed();
     if (stopped) return;
     for (const b of noteEl.querySelectorAll('button')) b.disabled = false;
     if (r?.status === 200) drawNote(null);
     else if (error === 'board-changed') { theirs = r.body.board ?? null; drawNote('changed'); }
-    else if (r?.status === 403) drawNote('protected');
+    else if (r?.status === 403) { if (shout || noteEl.dataset.why) drawNote('protected'); }
     else if (error === 'no-space') drawNote('no-space');
     else if (error === 'space-changed') void refresh(); // Mission shows another space or file now: draw it
     else drawNote('failed', error ?? 'no answer');
     if (next !== null && r?.status === 200) void sendBoard(next);
   };
-  const persist = () => {
+  // quiet: a change the user makes in passing, outside Edit layout (a fold): saved when the file takes it, kept on screen
+  // until reload when File protection refuses it, without the Not saved note; the next change in Edit layout brings the note.
+  let loud = false;
+  const persist = (quiet = false) => {
+    if (!quiet) loud = true;
     edited = true; // read-only too: a layout picked or a section folded there is held across a redraw, never sent
     if (readOnly) return;
     if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } return; }
@@ -439,7 +460,7 @@ export async function mountK9(outer, opts = {}) {
   // Measures an Expanded tile's content (its box let free of the tile's height for a moment) and re-places its section.
   const fitSoon = (key) => { clearTimeout(fitTimers.get(key)); fitTimers.set(key, setTimeout(() => fitExp(key), 80)); };
   // A tile sized by its content: Expanded, or Normal on the phone column (phone tiles kept desktop heights before,
-  // so a card's last line, like Moon's caption, was cut).
+  // so a card's last line, like Moon's caption, was cut, and a short one, like Clock, stood tall and empty).
   const fitting = (el, v = el?.dataset.view) => v === 'exp' || (v === 'norm' && colsNow() === 1);
   // The window crossed the phone width: Normal cards take their reported height on the phone, and fill the tile again
   // (no fixed height) on the full grid.
@@ -458,6 +479,7 @@ export async function mountK9(outer, opts = {}) {
     box.style.height = 'auto'; box.style.bottom = 'auto';
     const px = box.offsetHeight;
     box.style.cssText = was;
+    if (!px) return; // the board is out of sight (another focus or tab): nothing to measure, the tile keeps its size
     if (Math.abs((fitPx.get(key) ?? -99) - px) < 4) return;
     fitPx.set(key, px);
     place(b, target(b));
@@ -478,7 +500,7 @@ export async function mountK9(outer, opts = {}) {
       const rows = defaults(ROW_PX);
       for (const k of Object.keys(pos)) {
         const h = rows[k]?.h ?? pos[k].h, fit = fitPx.get(k);
-        pos[k] = { ...pos[k], h: fit === undefined || viewNow(k) !== 'norm' ? h : Math.max(h, Math.min(PHONE_FIT_MAX, Math.ceil((fit + 10) / cell))) };
+        pos[k] = { ...pos[k], h: fit === undefined || viewNow(k) !== 'norm' ? h : Math.min(PHONE_FIT_MAX, Math.ceil((fit + 10) / cell)) };
       }
     }
     // Minimal and Expanded sizes; a section holding any is packed again in reading order (three Minimal tiles to a row).
@@ -713,17 +735,21 @@ export async function mountK9(outer, opts = {}) {
         : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
         : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
       const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
+      // One that comes with P9 uses its own copy; Install from Community takes main's copy into the space instead (as Update does).
+      const install = n >= 0 && !i.pin && c?.inst && !moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Install ${name} from Community">${icon('out')}Install from Community</button>` : '';
+      const from = groupOf(i) !== 'ekiben' ? '' : i.pin ? `Installed from Community at ${esc(String(i.pin.commit ?? '').slice(0, 7))}.` : n >= 0 ? 'Comes with P9.' : '';
       const remove = i.pin && Object.hasOwn(pins, i.pin.slug) && byKey.get(i.key) === i ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
-      const gone = i.pin && cat?.items && !cat.items.some((x) => x.key === i.key) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
+      const gone = i.pin && cat?.items && !cat.items.some((x) => x.slug === i.pin.slug) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
       const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
-      const needs = [i.settings?.length ? 'Settings: ' + i.settings.map((x) => x.label).join(', ') : '', i.data ? `Needs the data tile or card "${i.data}" in your space` : ''].filter(Boolean).join(' · ');
+      const needs = needsOf(i);
       if (i.type === 'folder') prevs.push(i);
       return `<li class="k9-add-item" data-key="${esc(i.key)}"><div class="k9-add-head"><h4>${name}</h4>${i.author ? `<span class="k9-add-by">by ${esc(i.author)}</span>` : ''}</div>`
-        + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '') + (groupOf(i) === 'ekiben' && needs ? `<p class="k9-add-about">${esc(needs)}</p>` : '')
+        + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '') + (needs ? `<p class="k9-add-about">${esc(needs)}</p>` : '')
         + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${prevs.length - 1}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
-        + gone + `<div class="k9-omk-row">${act}${update}${remove}${share}</div></li>`;
+        + (from ? `<p class="k9-add-about k9-add-from">${from}</p>` : '') + gone + `<div class="k9-omk-row">${act}${update}${install}${remove}${share}</div></li>`;
     };
-    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets yet.' };
+    const builtIn = insts.some((i) => groupOf(i) === 'makunouchi');
+    const EMPTY = { makunouchi: builtIn ? 'Everything built in is on the board.' : 'None in this space yet: built-in widgets come from its sections. Add a section in P9 and it shows here.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets yet.' };
     const catOf = (i) => found.find((c) => c.key === i.key) ?? null;
     const newOnes = found.filter((c) => c.inst && !byKey.has(c.key)), broken = found.filter((c) => !c.inst).length;
     // An installed copy that no longer loads (withPins left it out): listed so it can still be removed from the file.
@@ -785,7 +811,7 @@ export async function mountK9(outer, opts = {}) {
     let body;
     if (omk.step === 'ask' || omk.step === 'wait') {
       body = '<form class="k9-omk-form" data-k9="omakase-form" novalidate><label for="k9-ask">What should the widget show?</label>'
-        + `<textarea id="k9-ask" class="k9-input" rows="2" maxlength="${ASK_MAX}" placeholder="Show my Perkhound credits this month" aria-describedby="k9-ask-err">${esc(omk.ask ?? '')}</textarea>`
+        + `<textarea id="k9-ask" class="k9-input" rows="2" maxlength="${ASK_MAX}" placeholder="Show my open pull requests" aria-describedby="k9-ask-err">${esc(omk.ask ?? '')}</textarea>`
         + `<span id="k9-ask-err" class="k9-err" role="alert"></span><p class="k9-omk-agent">Goes straight to <b>${esc(agentName(agent))}</b> in a new P9 chat. Pick the agent in Edit layout.</p><div class="k9-omk-row">`
         + `<button type="submit" class="k9-action is-primary"${omk.step === 'wait' ? ' disabled' : ''}>${icon('sparkles')}${omk.step === 'wait' ? 'Starting the agent…' : 'Ask an agent'}</button>`
         + `<button type="button" class="k9-action" data-k9="omakase-hand">${icon('pencil')}Make it by hand</button>${close()}</div></form>`;
@@ -863,6 +889,8 @@ export async function mountK9(outer, opts = {}) {
       from.grid.removeWidget(el);
       const moved = add(to, inst, pos);
       keep(); placeAll();
+      // add() drew it with the old section's view; a section shown Minimal or Expanded draws it again in its own.
+      if (moved && moved.dataset.view !== viewNow(key)) repaint(key);
       say(`${titleOf(key)} moved to ${to.name}.`);
       return moved;
     }
@@ -1186,7 +1214,7 @@ export async function mountK9(outer, opts = {}) {
         if (!sec) return;
         if (mode) { mode = null; modeSec = null; drawBar(); } // an open rename or remove form would point at a stale section
         Object.assign(cur, foldSection(cur, sec.id, !sec.folded));
-        persist(); build(); refocus('fold', sec.id);
+        persist(!editing); build(); refocus('fold', sec.id);
         return say(`${sec.name} ${sec.folded ? 'opened' : 'folded'}.`);
       }
       case 'sec-up': case 'sec-down': {
@@ -1260,7 +1288,14 @@ export async function mountK9(outer, opts = {}) {
         if (!fileBoard && !pinSave(storage, c)) return say('This browser would not store the widget (storage full or blocked).');
         pins = more;
         const old = byKey.get(c.key);
-        if (old) { for (const k of Object.keys(old)) if (!Object.hasOwn(c.inst, k)) delete old[k]; Object.assign(old, c.inst); repaint(old.key); drawAdd(); if (fileBoard) persist(); return say(`${old.title} is updated to the newest copy.`); }
+        if (old) {
+          const was = Boolean(old.pin), cur = current(st), off = !onBoard(cur, old) || cur.hidden.includes(old.key);
+          for (const k of Object.keys(old)) if (!Object.hasOwn(c.inst, k)) delete old[k];
+          Object.assign(old, c.inst); repaint(old.key); drawAdd();
+          if (off) { const el = putOn(old); drawBar(); el?.focus?.(); return say(`${old.title} is installed from Community and on the board.`); } // putOn saves the board
+          if (fileBoard) persist();
+          return say(was ? `${old.title} is updated to the newest copy.` : `${old.title} now uses the copy installed from Community.`);
+        }
         insts.push(c.inst); byKey.set(c.key, c.inst); data[FOLDERS].push(c.inst);
         const el = putOn(c.inst);
         drawBar();
@@ -1268,13 +1303,21 @@ export async function mountK9(outer, opts = {}) {
         return say(`${c.inst.title} is on the board.`);
       }
       case 'cat-again': loadCat(); return drawAdd();
-      // Removes an installed community widget: its kept copy and its spot on every layout (one that came with P9 goes back to the panel).
-      // A copy that does not load has no tile: only its kept copy goes.
+      // openSetup answers true once the setup is open, or what to tell the user when it cannot be opened: that takes the
+      // button's place in the note, so it is seen as well as read out.
+      case 'setup': { const why = (r) => { const text = typeof r === 'string' ? r : NO_SETUP; say(text); const note = Object.assign(document.createElement('span'), { textContent: text, tabIndex: -1 }); b.replaceWith(note); note.focus(); };
+        return void Promise.resolve().then(() => openSetup?.()).then((r) => r === true || why(r), why); }
+      // Removes an installed community widget: its kept copy and its spot on every layout. One that comes with P9 keeps its
+      // spot and goes back to P9's own copy, loaded or not. Any other copy that does not load has no tile: only its kept copy goes.
       case 'unpin': {
         const name = b.dataset.slug, gone = b.dataset.key ? byKey.get(b.dataset.key) : null;
         if (!Object.hasOwn(pins, name) || (gone && gone.pin?.slug !== name)) return;
         pins = { ...pins }; delete pins[name];
         if (!fileBoard) pinSave(storage, name); // a file's pins are its own; this browser's copy stays for the spaces still reading it
+        if ((Array.isArray(widgets) ? widgets : []).some((w) => w?.group === 'ekiben' && w.from === name)) {
+          if (fileBoard) persist();
+          return remount(`${gone?.title ?? name} uses the copy that comes with P9 again.`);
+        }
         if (gone) {
           st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; delete items[gone.key]; return { ...l, items, hidden: l.hidden.filter((k) => k !== gone.key) }; }) };
           setViews(dropTile(views, gone.key)); // saves the board (or the browser's views) with it

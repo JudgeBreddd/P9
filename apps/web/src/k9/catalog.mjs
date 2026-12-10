@@ -9,7 +9,7 @@ const time = (reset) => new Date(reset * 1000).toLocaleTimeString([], { hour: 'n
 // One plain line for each way the read can fail.
 export function catalogProblem(body) {
   const e = body?.error;
-  if (e === 'offline') return `P9 could not reach GitHub, so the community list is not shown. ${KEEP}`;
+  if (e === 'offline') return `P9 could not reach GitHub, so only the widgets that come with P9 are listed. ${KEEP}`;
   if (e === 'rate-limit') return `GitHub's hourly limit for P9 is used up${Number.isFinite(body.reset) ? `; try again after ${time(body.reset)}` : '; try again later'}. ${KEEP}`;
   if (e === 'not-found') return `The community folder was not found on GitHub. ${KEEP}`;
   return `GitHub did not give the community list${Number.isInteger(body?.code) ? ` (${body.code})` : ''}; try again later. ${KEEP}`;
@@ -33,4 +33,4 @@ export async function readCatalog(bridge) {
 // An installed copy that came with P9 (no pin) is the same as main's when every field the board shows matches.
 const lf = (s) => String(s ?? '').replace(/\r\n/g, '\n'); // a Windows checkout may turn a bundled card.html's line ends to CRLF
 export const sameWidget = (a, b) => ['title', 'text', 'author'].every((k) => a[k] === b[k]) && lf(a.html) === lf(b.html)
-  && JSON.stringify([a.size, a.data, a.settings]) === JSON.stringify([b.size, b.data, b.settings]);
+  && JSON.stringify([a.size, a.data, a.settings, a.uses]) === JSON.stringify([b.size, b.data, b.settings, b.uses]);

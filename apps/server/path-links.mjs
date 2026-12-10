@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
 import { pathAllowed, isGuarded, lockedName } from '../../packages/files/index.mjs';
+import { DEVICE, portableName } from './mission-fields.mjs';
 
 export const MAX_PATHS = 100;
 // Documents and media a default app only shows or plays: the only kinds a click hands to another app. Formats that can
@@ -18,6 +19,13 @@ export function kindOf(file, isDirectory) {
   if (isDirectory) return 'dir';
   const name = path.basename(file).toLowerCase(), ext = name.includes('.') ? name.split('.').pop() : name;
   return IMAGE.has(ext) ? 'image' : ext === 'svg' ? 'svg' : ext === 'pdf' ? 'pdf' : DOCUMENT.test(ext) ? 'other' : 'text';
+}
+// The name desktop main saves a server file's copy under (main.mjs fromServer), or null: the server's name and kind are
+// only its word, so the kind is worked out here again from the name, and a name Windows cannot hold (report 10:30.pdf,
+// what?.docx) is saved with _ for each such character and a leading dot, and with _ in front of a device name (con.pdf).
+export function copyName(name, type) {
+  const clean = typeof name === 'string' ? path.basename(name).replace(/[\x00-\x1f\x7f\\/:*?"<>|]/g, '_').replace(/^\./, '_').replace(DEVICE, '_$&') : '';
+  return (type === 'pdf' || type === 'other') && portableName(clean) && kindOf(clean) === type ? clean : null;
 }
 // "src/a.mjs:12:3" -> the path and its line and column; a web link, an empty or over-long string, or a NUL is no path.
 export function parsePath(text) {

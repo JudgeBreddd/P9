@@ -115,7 +115,7 @@ export const DELEGATE_TOOLS = (input) => {
     input({ chat, after: { type: 'integer', minimum: 0 }, view: { type: 'string', enum: ['messages', 'activity'] } }, ['chat'])],
     ['stop_chat', 'Interrupt the running turn of a chat you started, and of the chats it started. With close: true they are stopped altogether, which frees their places, and archived (archive_chat with archived: false brings one back). A chat the user stops takes the chats it started with it.',
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
-    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted: the user can open or unarchive it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working.',
+    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted: the user can open or unarchive it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
     ['compact_chat', 'Compact a chat you started once its work is finished, so restarting it later is cheap when its cache has gone cold. P9 sends that agent its own /compact as the whole message, with nothing in front. Only while it is idle: a chat in a turn or waiting on an answer is refused (turn-running).',
       input({ chat }, ['chat'])],
@@ -1263,13 +1263,24 @@ export function createDelegate({ chat, allowed, usage }) {
     }
     return { archived, ...(kept.length && { kept }) };
   };
-  async function stopChat(caller, args) {
+  // archive_chat's busy check for each chat its close takes. A chat whose stop P9 could not confirm (cleanup-failed) does
+  // not block it: the close stops that chat again, and only a confirmed stop is archived. null when the close may go on.
+  const blocks = (id) => {
+    const info = chat.info(id), no = info && unsettled(info);
+    return no && !(no.error === 'chat-not-settled' && stateOf(info) === 'failed') ? { ...no, chat: id } : null;
+  };
+  // settled (archive_chat only): every chat in the list is checked again before each stop, as chat.stop(id) also stops the
+  // chats below id; one that started a turn while an earlier stop was awaited (even one already stopped) is refused, not
+  // cut off. The chats already stopped are listed, stopped and not archived.
+  async function stopChat(caller, args, settled = false) {
     const found = reach(caller, args.chat, true);
     if (!found) return { error: reach(caller, args.chat) ? 'not-a-descendant' : 'chat-not-found' };
     if (args.close !== undefined && typeof args.close !== 'boolean') return { error: 'request-refused' };
     // The chats it started first, deepest last in the list, so they end before the one that would restart them.
     const all = [...below(found.family, args.chat).reverse(), args.chat], stopped = [];
     for (const id of all) {
+      const no = settled && all.map(blocks).find(Boolean);
+      if (no) return { ...no, stopped };
       const result = args.close ? await chat.stop(id) : await chat.cancel(id, `stop_chat from another chat's agent, "${String(chat.info(caller)?.title ?? 'a chat').replace(/[\[\]"\n\r]/g, ' ').slice(0, 80)}" (chat ${caller})`);
       if (result.status === 200) stopped.push(id);
       else if (args.close) return { error: 'stop-failed', chat: id, stopped };
@@ -1291,12 +1302,15 @@ export function createDelegate({ chat, allowed, usage }) {
     // An archived worker holds no place, so it must not run on: one still running is stopped first, as stop_chat close does.
     // That stop takes the chats it started too, so each of them gets the same busy check first.
     if (archived && !['stopped', 'moved'].includes(chat.info(args.chat)?.state)) {
-      for (const id of below(chat.family(), args.chat)) { const busy = chat.info(id) && unsettled(chat.info(id)); if (busy) return { ...busy, chat: id }; }
-      const done = await stopChat(caller, { chat: args.chat, close: true });
-      if (!done.archived?.includes(args.chat)) return { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? done.error ?? 'archive-failed' };
+      for (const id of below(chat.family(), args.chat)) { const no = blocks(id); if (no) return no; }
+      const done = await stopChat(caller, { chat: args.chat, close: true }, true);
+      // stop-failed, or a chat that started a turn meanwhile: the reply names it (chat) and what was already stopped.
+      if (done.error) return done;
       const others = (list) => (list ?? []).filter((c) => (c.chat ?? c) !== args.chat);
       const stopped = others(done.chats), also = others(done.archived), kept = others(done.kept);
-      return { chat: args.chat, action: 'archived', ...(stopped.length && { stopped }), ...(also.length && { archived: also }), ...(kept.length && { kept }) };
+      const lists = { ...(stopped.length && { stopped }), ...(also.length && { archived: also }), ...(kept.length && { kept }) };
+      if (!done.archived?.includes(args.chat)) return { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? 'archive-failed', chat: args.chat, ...lists };
+      return { chat: args.chat, action: 'archived', ...lists };
     }
     // An archived worker that is not stopped takes its place back, so it passes the cap check a new worker does.
     const back = !archived && shelved(args.chat) ? chat.family().find((c) => c.id === args.chat) : null;

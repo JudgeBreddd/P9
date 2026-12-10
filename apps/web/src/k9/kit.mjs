@@ -37,20 +37,25 @@ export function kitCss(dark, read = (v) => getComputedStyle(document.documentEle
 // Every card frame (Bento's frameCard, Mission's mountCard) adds kitTag() after the card's HTML, then kitFollow(frame)
 // once the frame is in the page: on a theme switch (html's class, data-theme) each drawn frame gets the new kit in place;
 // the frame page puts it in the last style[data-p9-kit]. One observer serves every frame; a frame no longer in the page is
-// dropped when the next one is followed or on the next switch (one not yet in the page is kept until it has been). kitFollow returns stop().
+// dropped when the next one is followed or on the next theme switch. One not yet in the page is kept until the next switch, so a
+// frame followed just before its box is attached still hears it, and one already taken out cannot hold the observer forever.
+// kitFollow returns stop().
 const isDark = () => !!globalThis.document?.documentElement.classList.contains('dark');
 export const kitTag = () => `<style data-p9-kit>${kitCss(isDark())}</style>`;
 const frames = new Set();
+const theme = () => { const d = document.documentElement; return [isDark(), d.dataset?.theme, d.hasAttribute?.('data-amoled')].join(); };
 let look = null;
 const inPage = new WeakSet(); // frames seen in the page: only those count as taken out when they are not (one followed before its box is attached stays)
-const prune = () => { for (const f of frames) if (f.isConnected) inPage.add(f); else if (inPage.has(f)) frames.delete(f); if (!frames.size) { look?.disconnect(); look = null; } };
+const prune = (switched = false) => { for (const f of frames) if (f.isConnected) inPage.add(f); else if (switched || inPage.has(f)) frames.delete(f); if (!frames.size) { look?.disconnect(); look = null; } };
 export function kitFollow(frame) {
   if (typeof MutationObserver !== 'function') return () => {};
   prune();
   frames.add(frame); if (frame.isConnected) inPage.add(frame);
   if (!look) {
+    let was = theme();
     look = new MutationObserver(() => {
-      prune();
+      const now = theme();
+      prune(now !== was); was = now; // another class on html (a pop-up opening) is no switch
       const css = kitCss(isDark());
       for (const f of frames) f.contentWindow?.postMessage({ p9: 'theme', css }, '*');
     });
