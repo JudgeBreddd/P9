@@ -3,7 +3,7 @@ import { mountShell } from './controller.mjs';
 import { REMOTE_WHY, daemonLabel, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, agentsLine, elapsed } from './daemon-label.mjs';
 
 declare global {
-  interface Window { p9?: { getStatus(): Promise<{ status: 'ok' | 'unavailable'; reason?: 'task-missing' | 'task-stale' | 'not-answering' | 'missing-library'; library?: string; savedWorkspace?: string; workspace?: string; mode?: 'server'; host?: string; error?: string; knownHosts?: { file: string; line: number }; install?: RemoteInstall; sshAsk?: SshAsk; keyOffer?: { id: number }; background?: boolean; slim?: boolean; ask?: boolean; keeping?: Keeping; agentsAsk?: Agent[]; agents?: Agents }>; remoteKeep?(yes: boolean, remember: boolean): Promise<unknown>; remoteAgents?(names: Agent[] | null): Promise<unknown>; sshAnswer?(answer: string | null): Promise<unknown>; sshKey?(yes: boolean, never: boolean): Promise<{ ok?: boolean; error?: string }>; sshKeySetting?(host: string): Promise<unknown>; remoteAdmin?(password: string): Promise<{ ok?: boolean; error?: string }>; remoteDepsCheck?(): Promise<{ command?: string; error?: string }>; remoteDeps?(password: string): Promise<{ ok?: boolean; error?: string }>; usage(): Promise<unknown>; serverOff?(): Promise<{ ok: boolean; stopped?: 'ok' | 'none' | 'failed' | 'kept' }>; server?(...host: (string | null)[]): Promise<{ host?: string | null; last?: string | null }> } }
+  interface Window { p9?: { getStatus(): Promise<{ status: 'ok' | 'unavailable'; reason?: 'task-missing' | 'task-stale' | 'not-answering' | 'missing-library'; library?: string; savedWorkspace?: string; workspace?: string; mode?: 'server'; host?: string; error?: string; knownHosts?: { file: string; line: number }; install?: RemoteInstall; sshAsk?: SshAsk; keyOffer?: { id: number }; background?: boolean; slim?: boolean; ask?: boolean; keeping?: Keeping; agentsAsk?: Agent[]; agentsCan?: { id: Agent; name: string }[]; agents?: Agents }>; remoteKeep?(yes: boolean, remember: boolean): Promise<unknown>; remoteAgents?(names: Agent[] | null): Promise<unknown>; sshAnswer?(answer: string | null): Promise<unknown>; sshKey?(yes: boolean, never: boolean): Promise<{ ok?: boolean; error?: string }>; sshKeySetting?(host: string): Promise<unknown>; remoteAdmin?(password: string): Promise<{ ok?: boolean; error?: string }>; remoteDepsCheck?(): Promise<{ command?: string; error?: string }>; remoteDeps?(password: string): Promise<{ ok?: boolean; error?: string }>; usage(): Promise<unknown>; serverOff?(): Promise<{ ok: boolean; stopped?: 'ok' | 'none' | 'failed' | 'kept' }>; server?(...host: (string | null)[]): Promise<{ host?: string | null; last?: string | null }> } }
 }
 
 // Row 78 (desktop/ssh-login.mjs): the password the waiting ssh login asks for. A new host key is never asked (accept-new).
@@ -49,7 +49,7 @@ type RemoteInstall = { phase: 'starting' | 'running' | 'done' | 'failed' | 'alre
 // full (U8): Always on asked on the slim Temporary P9, so main installs the full one (the connecting screen shows it).
 type Keeping = { action: 'keep' | 'release'; phase: 'running' | 'ok' | 'refused' | 'no-start' | 'failed' | 'wrong-password' | 'not-allowed' | 'full'; command?: string };
 // The agents downloading on the slim Temporary P9 there after connecting (desktop main.mjs fetchAgents).
-type Agent = 'claude' | 'codex';
+type Agent = string; // a catalog agent id (apps/server/agents.mjs)
 type Agents = { phase: 'running' | 'done' | 'failed'; names: Agent[]; error?: string };
 // Row I2: the password window for one admin step on host. need: "name: reason" lines; command: exactly what runs as admin.
 // The password goes to main once (p9:remote-admin) and the field is emptied whenever the window closes.
@@ -96,7 +96,7 @@ export function startShell() {
   // Asks again every 5 s until the daemon answers: asked once, the label said unavailable forever (issue #6 B3).
   const ask = () => void (window.p9?.getStatus() ?? Promise.resolve({ status: 'unavailable' as const }))
     .catch(() => ({ status: 'unavailable' as const }))
-    .then((result: { status: string; reason?: string; savedWorkspace?: string; workspace?: string; note?: [string, string]; mode?: string; host?: string; error?: string; install?: RemoteInstall; sshAsk?: SshAsk; keyOffer?: { id: number }; background?: boolean; slim?: boolean; ask?: boolean; keeping?: Keeping; agentsAsk?: Agent[]; agents?: Agents; knownHosts?: { file: string; line: number }; library?: string }) => {
+    .then((result: { status: string; reason?: string; savedWorkspace?: string; workspace?: string; note?: [string, string]; mode?: string; host?: string; error?: string; install?: RemoteInstall; sshAsk?: SshAsk; keyOffer?: { id: number }; background?: boolean; slim?: boolean; ask?: boolean; keeping?: Keeping; agentsAsk?: Agent[]; agentsCan?: { id: Agent; name: string }[]; agents?: Agents; knownHosts?: { file: string; line: number }; library?: string }) => {
       const label = document.getElementById('daemonStatus'), disconnect = document.getElementById('disconnectBtn');
       // Remote mode asks every 5 s even when connected: a lost tunnel shows here, and main connects again on its own.
       if (result.mode === 'server') {
@@ -180,8 +180,13 @@ export function startShell() {
           if (askKeep) keepAsked = true;
           if (offer) keyAsked = result.keyOffer!.id;
           if (askAgents) agentsAsked = true;
-          const claude = document.getElementById('keepClaude') as HTMLInputElement, codex = document.getElementById('keepCodex') as HTMLInputElement;
-          claude.checked = !!result.agentsAsk?.includes('claude'); codex.checked = !!result.agentsAsk?.includes('codex');
+          // One box per agent main says can be downloaded there (the catalog's, agentsCan), ticked when picked before.
+          const list = document.getElementById('keepAgentList')!;
+          if (askAgents) list.replaceChildren(...(result.agentsCan ?? []).map(a => {
+            const label = document.createElement('label'), box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!result.agentsAsk?.includes(a.id) });
+            box.dataset.agent = a.id; label.append(box, ' ' + a.name); return label;
+          }));
+          const boxes = [...list.querySelectorAll<HTMLInputElement>('input[data-agent]')];
           document.getElementById('keepAgentsRow')!.style.display = askAgents ? '' : 'none';
           document.getElementById('keepT')!.textContent = askKeep ? 'How should P9 run on ' + host + '?' : 'Connected to ' + host;
           // style, not hidden: .keep-ways and .keep-again set their own display.
@@ -192,7 +197,7 @@ export function startShell() {
           dialog.onclose = () => {
             const v = dialog.returnValue;
             // Esc stores nothing: the next connect asks again. Any button stores the boxes, none ticked included.
-            if (askAgents && v) void window.p9?.remoteAgents?.([...(claude.checked ? ['claude' as const] : []), ...(codex.checked ? ['codex' as const] : [])]).finally(ask);
+            if (askAgents && v) void window.p9?.remoteAgents?.(boxes.filter(b => b.checked).map(b => b.dataset.agent!)).finally(ask);
             if (askKeep && (v === 'yes' || v === 'no')) void window.p9?.remoteKeep?.(v === 'yes', remember.checked).finally(ask);
             if (!offer) return;
             // Unticked, or Esc: adds nothing, and the no is remembered (Settings > Remote Connect offers it again).

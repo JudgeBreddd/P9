@@ -4,7 +4,7 @@
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, recent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
-import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot } from '../helpers.mjs';
+import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
@@ -12,6 +12,7 @@ import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
+// Names until GET /agents answers; loadAgents adds every catalog agent's short name.
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
 const hhmm = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -82,7 +83,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (e.t === 'tool') {
-      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
+      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
       if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
       // A tool's pictures (a data: address, or shot:<place> fetched by imageOf) show under its group of steps.
       if (e.images?.length) steps.images = [...steps.images ?? [], ...e.images];
@@ -506,7 +507,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped || me !== agentsAsk) return;
       if (r?.status === 200 && Array.isArray(r.body?.agents)) {
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
-        agentList = ok.map(a => ({ id: a.id, name: a.short || a.name })); fillAgents(ok);
+        agentList = ok.map(a => ({ id: a.id, name: NAMES[a.id] = a.short || a.name })); fillAgents(ok);
         seed(ok);
         emit(); flushNew(); return;
       }

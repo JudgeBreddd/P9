@@ -29,7 +29,7 @@ import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfil
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE, TAIL_MAX } from '../../packages/protocol/index.mjs';
+import { NOT_USE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
@@ -285,13 +285,25 @@ function agentImages(update) {
 }
 
 // Event payloads are stored as sent by the adapter, minus oversized tool output. The text made to measure one is kept
-// (measured) for the ledger to store, so a streamed update is serialized once (finding 16).
+// (measured) for the ledger to store, so a streamed update is serialized once (finding 16). An oversized one keeps the
+// call's input: whole up to MAX_INPUT as JSON, else its command (a Codex list as its shell line) as { command } (or the JSON as text), cut to fit MAX_INPUT.
 const measured = new WeakMap();
+const MAX_INPUT = 16 * 1024;
+export const inputKept = (raw) => {
+  const json = JSON.stringify(raw) ?? '';
+  if (json.length <= MAX_INPUT) return raw;
+  const c = raw?.command, list = Array.isArray(c) && c.every((x) => typeof x === 'string'), text = typeof c === 'string' ? c : list ? shellLine(c) : typeof raw === 'string' ? raw : json;
+  // Cut by stored (escaped) size, a whole character at a time, so the kept text stays under MAX_INPUT and no emoji is split.
+  let size = 0, end = 0;
+  for (const ch of text) { size += JSON.stringify(ch).length - 2; if (size > MAX_INPUT - 32) break; end += ch.length; }
+  const cut = end < text.length ? text.slice(0, end) + '…' : text;
+  return typeof c === 'string' || list ? { command: cut } : cut; // { command }: where memory.mjs and inputText read a command
+};
 function trim(update) {
   const text = JSON.stringify(update);
   if (text.length <= MAX_EVENT) { if (update && typeof update === 'object') measured.set(update, text); return update; }
   const { _meta, rawOutput, rawInput, ...rest } = update;
-  return { ...rest, truncated: text.length };
+  return { ...rest, ...(rawInput !== undefined && { rawInput: inputKept(rawInput) }), truncated: text.length };
 }
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.

@@ -579,6 +579,18 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
 });
 
+// A chat by an agent the catalog added (not one of the two built in) shows the catalog's short name as its agent and as
+// its replies' author, not its id.
+test('live store: a chat by a catalog agent shows its short name, not its id', async (t) => {
+  const list = [{ ...LIST[0], provider: 'extra' }];
+  const b = bridge({ list, act: (action) => action === 'agents' ? { status: 200, body: { agents: [{ id: 'extra', name: 'Extra Agent CLI', short: 'Extra', modes: [] }] } } : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const s = await until(store, s => s.chats.find(c => c.id === A)?.agent === 'Extra' && s.chats.find(c => c.id === A).messages.some(m => m.role === 'assistant'));
+  const a = s.chats.find(c => c.id === A);
+  const replies = a.messages.filter(m => m.role === 'assistant');
+  assert.ok(replies.length && replies.every(m => m.author === 'Extra'), JSON.stringify(a.messages.map(m => [m.role, m.author])));
+});
 test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
   let names = 'first', count = 3;
   const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }], seen: () => count });
@@ -1233,6 +1245,51 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   const label = page.getByText(long, { exact: true });
   await label.waitFor();
   assert.ok(await label.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'the whole step is readable');
+  assert.deepEqual(errors, []);
+});
+
+// A long call opens to its whole command and its output's first and last lines, the cut said, as on the old screen.
+test('/next opens a long call to its whole command and its output\'s first and last lines, the cut said', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const command = ('grep -rn "needle" ' + 'src/'.repeat(80)).slice(0, 300) + ' # end';
+  const output = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')} ` + 'x'.repeat(40)).join('\n');
+  const HISTORY = [ev(1, A, 'user', { text: 'Find the needle' }),
+    ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'L1', title: 'Terminal', kind: 'execute', status: 'pending', rawInput: {} }),
+    ev(3, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'L1', status: 'in_progress', rawInput: { command, description: 'Find the needle' } }),
+    ev(4, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'L1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: output } }] }),
+    ev(5, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Found it.' }, messageId: 'm9' }),
+    ev(6, A, 'turn-end', { stopReason: 'end_turn' })];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Found it.', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('Terminal', { exact: true }).click();
+  const blocks = page.locator('[data-slot="output-block"]');
+  await blocks.first().waitFor({ timeout: 5000 });
+  assert.equal(await blocks.count(), 2, 'the input and the output');
+  assert.equal(await blocks.nth(0).locator('pre').textContent(), command, 'the whole command');
+  assert.ok(await blocks.nth(0).locator('pre').evaluate((el) => el.scrollWidth <= el.clientWidth), 'a long word wraps, no sideways scroll');
+  const shown = await blocks.nth(1).locator('pre').textContent();
+  assert.ok(shown.startsWith('line 000 '), 'the first line');
+  assert.ok(shown.endsWith('line 399 ' + 'x'.repeat(40)), 'the last line');
+  assert.match(shown, /\n… 13,999 characters cut …\n/, 'the cut, said');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o336-next ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   assert.deepEqual(errors, []);
 });
 
@@ -4792,13 +4849,16 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
 
   // Connected after a password login, first time on a slim Temporary P9: one window asks all three.
   await page.evaluate(() => { window.__key = { error: 'key-not-accepted' }; });
-  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'] });
+  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'],
+    agentsCan: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'later', name: 'Later' }] });
   await layer.waitFor({ state: 'detached' });
   const keep = page.locator('[data-slot="keep-ask"]');
   await keep.getByText('How should P9 run on box?', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.__up), 1, 'p9:remote-up once, on the first answer');
   assert.equal(await keep.getByRole('checkbox', { name: 'Claude' }).isChecked(), true);
   assert.equal(await keep.getByRole('checkbox', { name: 'Codex' }).isChecked(), false);
+  // Every downloadable agent main names gets a box, a third catalog agent included.
+  assert.equal(await keep.getByRole('checkbox', { name: 'Later' }).isChecked(), false);
   assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), true);
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-keep ' + (await page.screenshot()).toString('base64')); }
   await keep.getByRole('button', { name: 'Always on' }).click();

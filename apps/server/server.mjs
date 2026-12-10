@@ -11,7 +11,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
-import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, setProtection, protection, pathAllowed, guardFolders, isGuarded, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, setProtection, protection, pathAllowed, guardFolders, isGuarded, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
@@ -874,11 +874,37 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
     const body = await c.req.json(), target = await devTarget(body), input = withoutRoot(body);
-    if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== 'content,path' || typeof input.path !== 'string' || typeof input.content !== 'string') return c.json({ error: 'request-refused' }, 400);
+    // { path, folder: true }: the file explorer's New Folder, createDirectory's no-link walk; never replaces a name.
+    const folder = Object.keys(input ?? {}).sort().join() === 'folder,path' && input.folder === true;
+    if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
     if (target.error) return reply(c, target);
     if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    try { return c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot }), 201); }
+    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot }), 201); }
     catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
+  });
+  // The file explorer's rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through
+  // packages/files' guarded walk: locked names refused, no link followed, the real folder inside the root. A rename never
+  // replaces a name; a delete needs the bytes the editor read (hash) and keeps a copy in the recovery folder first.
+  const explorer = async (c, keys) => {
+    const body = await json(c), target = await devTarget(body), input = withoutRoot(body);
+    if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== keys || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
+    if (target.error) return target;
+    if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
+    return { root: target.root, input, options: { privateRoot: target.privateRoot } };
+  };
+  app.patch('/files', async (c) => {
+    const asked = await explorer(c, 'path,to');
+    if (asked.error) return reply(c, asked);
+    try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); return c.json({ kind: 'moved' }); }
+    catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
+  });
+  app.post('/files/remove', async (c) => {
+    const asked = await explorer(c, 'hash,path');
+    if (asked.error) return reply(c, asked);
+    const tag = 'dev-delete-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
+    // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (never pruned) stays small.
+    const result = await removeFile(asked.root, asked.input.path, asked.input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES });
+    return c.json(result, { removed: 200, gone: 404, 'too-big': 413 }[result.kind] ?? 409);
   });
   // Dev Focus's Open Folder outside the workspace (threat model row 41): main sends it after the native picker and confirm;
   // null goes back to the workspace. A refused folder leaves the root unset.

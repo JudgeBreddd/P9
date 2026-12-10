@@ -59,7 +59,7 @@ const $ = s => document.querySelector(s);
   // outer: mountShell's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const lastCommands = {};
   const outer = { get $() { return $; }, get CTP() { return CTP; }, get FRAME() { return FRAME; }, get FX() { return FX; }, get IND() { return IND; },
-    get M() { return M; }, get PET_ROLES() { return PET_ROLES; }, get S() { return S; }, get cmds() { return cmds; },
+    get M() { return M; }, get S() { return S; }, get cmds() { return cmds; },
     get SP() { return SP; }, get WIZ_ERR() { return WIZ_ERR; }, get XFER_SETTINGS() { return XFER_SETTINGS; },
     get addHalos() { return addHalos; }, get adminAsk() { return adminAsk; }, autoArchived, readArchived, get agentLock() { return agentLock; }, set agentLock(v) { agentLock = v; setEdits++; }, get attrs() { return attrs; },
     get bottoms() { return bottoms; }, get busy() { return busy; }, get applyMode() { return applyMode; }, get modeShown() { return modeShown; }, cardList, get chatImgs() { return chatImgs; },
@@ -117,7 +117,7 @@ const $ = s => document.querySelector(s);
   // are what the shell and outer's getters still use (WIZ_ERR: mission restarts;
   // wizPicked: Mission's build; loadSetup: chat-view's workspace read; welcome: the bell and chat sign-in).
   const { zoomTo, zoomBy, applySettings, settingsAt, renderSettings, refreshDefaults, loadSetup, setupDone, wizPicked, STEP_NAMES, checkSetup, firstRun, welcome, WIZ_ERR } = installSettings(outer);
-  const { PET_ROLES, petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts } = installCards(outer);
+  const { petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts } = installCards(outer);
   const { renderTree, XFER_SETTINGS, bytes, xfer, xferRefused, sendFiles, xferAsk, doc, dirty, editorHtml, wireEditor, saveWhy, saveDoc, saveBtn, renderModalFoot } = installFiles(outer);
   // O249: the send-to-server move loads on its first use (the startup JS budget); its calls wait for it, in order. A click
   // freezes the chat at once, as the move itself does (s.leaving), so nothing is sent while it loads. A failed load says so
@@ -534,8 +534,8 @@ document.addEventListener('keydown', e => {
   if (!host.checkVisibility() || (at && at !== document.body && !host.contains(at))) return; // a closed modal never saves
   e.preventDefault(); edSave.save(); edSave.after();
 }, { signal: lifetime.signal });
-// a _tyler item's file as read-only text: the question line and the empty A. line are already in the review
-const fileView = name => doc(name).text.split('\n').filter(l => l.trim() && !/^# |^A\.|^<!--/.test(l)).map(l => `<p>${esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`).join('');
+// a _tyler item's file as read-only text: the question line and the empty answer line (A. or Answer:) are already in the review
+const fileView = name => doc(name).text.split('\n').filter(l => l.trim() && !/^# |^A\.|^Answer:|^<!--/.test(l)).map(l => `<p>${esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`).join('');
 
 /* ---------- Mission Control ---------- */
 // workspace-hub's sections from fixtures. Only change from the hub: script buttons are grouped into
