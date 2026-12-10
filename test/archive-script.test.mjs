@@ -68,7 +68,7 @@ test('archive: a sprint script\'s message to a chat archived after it was sent n
   const archive = async (archived) => assert.equal((await call(instance, `/chat/${worker}/archive`, 'POST', { archived })).status, 200);
 
   const state = async () => (await call(instance, '/chat')).body.conversations.find((c) => c.id === worker)?.state;
-  const settle = () => wait(async () => ['idle', 'running'].includes(await state()), 'the worker idle');
+  const settle = () => wait(async () => ['idle', 'running', 'stopped'].includes(await state()), 'the worker idle'); // archived and quiet, it is stopped (the idle stop)
   const echoed = async (text) => (await events(worker)).some((e) => e.data?.content?.text?.startsWith('echo:') && e.data.content.text.includes(text));
   const userEvent = async (text) => (await events(worker)).some((e) => e.type === 'user' && JSON.stringify(e.data).includes(text));
   const refusedLater = (text) => wait(async () => (await events(worker)).some((e) => e.type === 'unheld' && e.data.why === 'chat-archived' && e.data.text?.includes(text)), 'handed back as chat-archived: ' + text);
