@@ -118,3 +118,97 @@ test('O152 (e) the macro card drawn above a chat already shown keeps the chat\'s
   }, [pre + chat, pre + card + 'Macros</aside>' + chat]);
   assert.deepEqual(kept, [true, 'hist', 'answer 300.', true], 'the chat and its composer stay the same nodes under the card');
 });
+
+// Children with no data-key pair by position among their own tag, so a status line of another tag drawn above a list does
+// not shift every row onto the next item (keyed rows pair by key whatever is drawn above them).
+test('O357 (f) a status line drawn above unkeyed rows: the press and focus stay on their item', { timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  const row = (id) => `<div class="sprint-row"><button id="run-${id}" style="width:120px;height:30px">Run ${id}</button></div>`;
+  await page.patch(row('a') + row('b') + row('c'));
+  await page.evaluate(() => { window.was = document.getElementById('run-b'); window.was.focus(); });
+  await page.patch('<p class="said" role="status">Saved.</p>' + row('a') + row('b') + row('c'));
+  const kept = await page.evaluate(() => [document.getElementById('run-b') === window.was, document.activeElement === window.was, window.was.textContent]);
+  assert.deepEqual(kept, [true, true, 'Run b'], 'b keeps its node and focus under the status line');
+});
+
+test('O357 (h) the real checklist: a file reviewed above leaves the next file\'s node and its focused mark in place', { timeout: 30000 }, async (t) => {
+  const { checklistHtml } = await import('../apps/web/src/checklist.mjs');
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const file = (name) => ({ name, path: 'lists/' + name, rows: [], review: null });
+  const html = (names) => checklistHtml('ck', { files: names.map(file), marks: { done: 'Done' }, review: ['ok'] }, esc);
+  const page = await open(t);
+  const kept = await page.evaluate(([before, after]) => {
+    const box = document.getElementById('box');
+    window.setHTML(box, before);
+    const was = box.querySelectorAll('.ck-file')[1], btn = was.querySelector('button'); btn?.focus();
+    window.setHTML(box, after);
+    return [box.querySelector('.ck-file') === was, !!btn && document.activeElement === btn];
+  }, [html(['one.md', 'two.md']), html(['two.md'])]);
+  assert.deepEqual(kept, [true, true], 'two.md keeps its node (and focus) when one.md above it goes');
+});
+
+test('O357 (j) the real Sprint View: an item drawn above and another closed leave the focused Close on its own item', { timeout: 30000 }, async (t) => {
+  const { statusHtml } = await import('../apps/web/src/sprint-view.mjs');
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const html = (items) => statusHtml({ done: { merged: 0, total: 0, ticked: 0 }, items: [], workers: [], scripts: { running: 0 }, running_ms: null,
+    sprint: { id: 'L', title: 'T' }, owner: { total: items.length, done: 0, items } }, esc);
+  const item = (id, done = false) => ({ id, text: 'item ' + id, done });
+  const page = await open(t);
+  await page.evaluate(() => document.addEventListener('click', (e) => window.items.push(e.target.closest('[data-item]')?.dataset.item)));
+  await page.patch(html([item('o1'), item('o2')]));
+  await page.evaluate(() => { window.was = document.querySelector('[data-item="o2"]'); window.was.focus(); window.items = []; });
+  await page.patch(html([item('o0'), item('o1', true), item('o2')]));
+  await page.keyboard.press('Enter');
+  const kept = await page.evaluate(() => [document.querySelector('[data-item="o2"]') === window.was, document.activeElement === window.was, window.items]);
+  assert.deepEqual(kept, [true, true, ['o2']], 'o2\'s Close keeps its node and focus, and Enter closes o2');
+});
+
+// morph pairs a list's direct children, so the key must sit on the <li>, not the button inside it. The sprint card's row
+// markup is read from the shipped source (sprintSection lives inside installCard's closure); only the id is filled in.
+test('O357 (l) the sprint card: a worker archived above leaves the focused worker row\'s node and focus in place', { timeout: 30000 }, async (t) => {
+  const [, li, btn] = /html: `(<li[^>]*>)(<button type="button" class="sp-row"[^>]*>)/.exec(await readFile(path.join(root, 'apps/web/src/macro-card.mjs'), 'utf8'));
+  const fill = (s, id) => s.replaceAll('${esc(k.id)}', id).replace(/\$\{[^}]*\}/g, 'x');
+  const list = (ids) => `<ul class="sp-rows">${ids.map(id => `${fill(li, id)}${fill(btn, id)}${id}</button></li>`).join('')}</ul>`;
+  const page = await open(t);
+  await page.patch(list(['w1', 'w2', 'w3']));
+  await page.evaluate(() => { window.was = document.querySelector('[data-sprint-open="w3"]'); window.was.focus(); });
+  await page.patch(list(['w2', 'w3']));
+  const kept = await page.evaluate(() => [document.querySelector('[data-sprint-open="w3"]') === window.was, document.activeElement === window.was]);
+  assert.deepEqual(kept, [true, true], 'w3\'s row keeps its node and focus when w1 above it is archived');
+});
+
+// Mission's Usage panel: the page redraws each panel with an empty .pscroll, then fills it with setHTML. Once morph keeps
+// that .pscroll (now that unkeyed children pair by tag), its fill is emptied while written still holds it, so the fill was
+// skipped and Usage showed only its head (CI linux 3, phone.test.mjs Phase 11). A node morph rewrites forgets its last fill.
+test('O357 (m) an inner box morph empties is filled again by the same setHTML', { timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  const panel = (tag) => `<${tag} class="lead"></${tag}><section><h4>Usage</h4><div class="pscroll"></div></section>`;
+  const shown = await page.evaluate(([a, b]) => {
+    const box = document.getElementById('box'), fill = () => window.setHTML(box.querySelector('.pscroll'), '<p>Session 58% left</p>');
+    window.setHTML(box, a); fill();
+    window.setHTML(box, b); fill();
+    return box.querySelector('.pscroll').textContent;
+  }, [panel('p'), panel('div')]);
+  assert.equal(shown, 'Session 58% left');
+});
+
+// Every list that redraws on events keys its rows (repo AGENTS.md). Most of these renderers live inside install closures that
+// need the whole app, so the row's opening markup is read from the shipped source; (h) and (j) show what the key buys.
+test('O357 (k) every redrawn list row carries its item\'s data-key', async () => {
+  const rows = {
+    'panel.mjs': ['<div class="rowwrap" data-key="${id}"', '<button class="bot" data-key="${esc(s.id)}"'],
+    'phone.ts': ['<button type="button" class="row" data-key="${escape(id)}"', '<div class="sprint-row macro-row" data-key="m:${escape(m.id)}"'],
+    'chat-view.mjs': ['" data-id="${esc(s.id)}" data-key="${esc(s.id)}"'],
+    'projects-view.mjs': ['<button class="crow" data-key="${esc(s.id)}"', '<div class="crow file" data-key="${esc(x.name)}"', '<div class="crow arch" data-key="${key}"',
+      '<button class="crow" data-key="sp:${esc(sp.lead)}"', '<button class="crow file" data-key="f:${esc(f.name)}"'],
+    'schedule-card.mjs': ['<li class="pc-run pc-sch" data-key="${esc(x.id)}"'],
+    'macro-card.mjs': ['<li class="pc-run" data-key="${esc(r.id)}"', '<li data-key="${esc(k.id)}"><button type="button" class="sp-row"', '<li data-key="${esc(a.k.id)}"><button type="button" data-sprint-ask'],
+    'sprint-view.mjs': ['<li data-key="${esc(w.chat)}">', '<li data-key="${esc(i.id)}" ${a}=', '<li data-key="${esc(i.id)}" data-sv-item='],
+    'mission-view.mjs': ['<li data-key="${esc(r.file || r.txt)}">', '<li data-key="${esc(a.kind + a.at + a.txt)}">'],
+    'checklist.mjs': ['<div class="ck-file" data-key="${esc(f.path)}"'],
+  };
+  for (const [file, keys] of Object.entries(rows)) {
+    const src = await readFile(path.join(root, 'apps/web/src', file), 'utf8');
+    for (const k of keys) assert.ok(src.includes(k), `${file}: a row drawn as ${k}`);
+  }
+});
