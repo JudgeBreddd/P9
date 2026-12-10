@@ -20,3 +20,26 @@ test('O405: Escape with no recent act asks again; the second stops the turn and 
   assert.equal(await pane.locator('[data-box-say]', { hasText: 'Press Esc again' }).count(), 0, 'the ask for a second Escape stayed after the stop');
   console.log('PASS O405: a lone stale Escape asked again; the second stopped the turn and the chat said Stopped by Escape');
 });
+
+// A chat opened as a dialog (Chat focus off) sits in an open <dialog>: that dialog is not a popup over the box, so a meant
+// Escape still stops. The ask for a second Escape goes when the turn ends any other way.
+test('O405: in a chat opened as a dialog, a meant Escape stops the turn, and a Stop button clears the ask', { timeout: 120000 }, async (t) => {
+  const { instance, id, page, pane, send } = await setup(t, 'o405-esc-modal', { settings: { zoom: 1, closeOnSend: false, focus: { chat: false, dev: false, mission: true }, name: '' } });
+  await page.locator('dialog[open] .pane[data-id="' + id + '"]').waitFor({ timeout: 10000 });
+  const stops = async () => (await said(instance, id, 'turn-end')).filter((e) => e.data.stopReason === 'cancelled').map((e) => e.data.reason);
+  await send('slow');
+  await pane.locator('.working').waitFor({ timeout: 10000 });
+  await page.waitForTimeout(ESC_FRESH + 500);
+  await page.keyboard.press('Escape');
+  await pane.locator('[data-box-say]', { hasText: 'Press Esc again' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('dialog[open] .pane[data-id="' + id + '"]').count(), 1, 'the stale Escape closed the chat dialog');
+  await pane.locator('[data-cancel]').click();
+  await until(async () => (await stops()).includes('stop-button'), 'the Stop button cancel ended the turn', 10000);
+  await pane.getByText('Stopped with the Stop button.').waitFor({ timeout: 10000 });
+  await until(async () => !(await pane.locator('[data-box-say]', { hasText: 'Press Esc again' }).count()), 'the ask for a second Escape went when the turn ended', 5000);
+  await send('slow');
+  await pane.locator('.working').waitFor({ timeout: 10000 });
+  await page.keyboard.press('Escape'); // the typing and Enter just before are the recent act
+  await until(async () => (await stops()).includes('escape-key'), 'a meant Escape in the chat dialog stopped the turn', 10000);
+  console.log('PASS O405: in a dialog chat the Stop button cleared the Escape ask, and a meant Escape stopped the turn');
+});

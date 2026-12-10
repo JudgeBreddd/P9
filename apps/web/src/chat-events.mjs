@@ -3,7 +3,7 @@
 // turn(s) a user turn counted, macroList(s, project) the macro card's list, modes(s, modes) the agent's mode list,
 // lists(agent, at, model, pickers) the newest model lists, commands(agent, list) its slash commands, usage() and
 // queue() after a turn, deleted(s) the chat removed.
-import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cutText, grow, inputText, textIn } from './helpers.mjs';
+import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cutText, grow, inputText, textIn, stopSaid } from './helpers.mjs';
 import { applyCard, isReport } from './pinned.mjs';
 import { diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
 import { NOT_USE, TAIL_MAX } from '../../../packages/protocol/index.mjs';
@@ -210,7 +210,7 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'auto-allowed': case 'lock-rejected': notice((ev.type === 'auto-allowed' ? `P9 answered Yes (${d.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files"}): ` : d.ask ? 'Answering another chat (read-only): rejected ' : 'Agent lock: rejected ') + (d.toolCall?.title || 'a tool call')); break;
     case 'restart-request': s.events.push({ t: 'notice', text: 'The agent asks you to restart P9: ' + d.reason, restart: true }); break; // with a Restart button
     case 'steer-lost': notice('This message may not have reached the agent: ' + d.text); break;
-    case 'turn-end': settle(); s.lastEnd = ev.at; on.usage?.(); on.queue?.(); if (d.stopReason !== 'end_turn') notice(d.reason === 'escape-key' ? 'Stopped by Escape.' : 'Turn ended: ' + d.stopReason + (d.reason ? ' (' + d.reason + ')' : '')); return s;
+    case 'turn-end': settle(); s.lastEnd = ev.at; on.usage?.(); on.queue?.(); if (d.stopReason !== 'end_turn') notice(stopSaid(d, ': ')); return s;
     // An error that ends a prompt (ends: the daemon's prompt-error and refused-setting paths, which send no
     // turn-end) closes the turn the same way. Any other (a refused hand-off mid-turn) keeps the turn and its ask; it clears
     // Working as before, which the agent's next output sets again, and an older ledger's errors (no ends) still clear it.

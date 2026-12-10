@@ -1,7 +1,7 @@
 import './phone-errors';  // O128: first, so it hears errors from everything after it
 import { morph } from './morph.mjs'; // O152's patch-in-place writer: the open Plan sheet follows updates, keeping scroll and focus (O311)
 import type { EditorView } from 'codemirror';
-import { pathAsk, pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag, mergeRun } from './helpers.mjs';
+import { pathAsk, pastedFiles, quoted, quoteFate, quoteNow, limitLines, profileLines, paceRow, planWindows, esc, FILE_IMAGE, fileImageError, fileImageSrc, sprintTimes, md, mdReply, agentWarning, warnHtml, copy, copyCode, imgSrc, toolImages, agentImgs, chatFailed, modes, LOOSE, ageOf, exitTag, mergeRun, stopSaid } from './helpers.mjs';
 import { attachFull, readAttachment, attachBody } from './attach.mjs';
 import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } from './pinned.mjs'; import { loadPhoneProjects, phoneSections, projectName, projectActive, sprintAsk, askText, askingChat } from './phone-projects.mjs';
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
@@ -550,7 +550,7 @@ function foldBlocks(now: Folded, events: Json[]) {
     }
     else if (kind === 'question') add('ask', data.message, { id: data.request, form: ((data.form as Json | null)?.fields as Json[] | undefined) ?? null });
     else if (kind === 'resumed' && Array.isArray(data.restoreNotice) && data.restoreNotice.length) add('note', 'Could not restore ' + data.restoreNotice.join(', '));
-    else if (kind === 'turn-end') { settle(); if (data.stopReason !== 'end_turn') add('note', data.reason === 'escape-key' ? 'Stopped by Escape.' : 'Turn ended · ' + data.stopReason + (data.reason ? ' (' + data.reason + ')' : '')); }
+    else if (kind === 'turn-end') { settle(); if (data.stopReason !== 'end_turn') add('note', stopSaid(data, ' · ')); }
     else if (kind === 'error') add('error', data.message);
     else if (kind === 'auto-allowed') add('note', 'P9 answered Yes · ' + (data.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files") + ' · ' + ((data.toolCall as Json | undefined)?.title || 'a tool call'));
     else if (kind === 'steer-lost') add('note', 'This message may not have reached the agent · ' + data.text);
@@ -1546,7 +1546,8 @@ async function submitFromBox(event: Event) {
   // no input event (a keyboard's own insert, dictation): that tap then stopped the turn, or did nothing, and sent nothing.
   if (id && stop && art === null && !input.value.trim() && !images.length && !qs.length) {
     // The button turned from Send into Stop under the finger (a second tap on Send, or a run that just started): not a stop.
-    if (Date.now() - stopSince < STOP_GUARD) return;
+    if (Date.now() - stopSince < STOP_GUARD) { note('Tap Stop again to stop this turn.'); return; }
+    note();
     const result = await mutate('/chat/' + encodeURIComponent(id) + '/cancel', { reason: 'phone-stop' }, SEND_DEADLINE);
     if (result.body.error === 'no-turn') note('Nothing to stop: the turn had already ended.');
     else if (result.status !== 200) note(`Not stopped: ${result.body.error ?? result.status}`);

@@ -3,7 +3,7 @@ import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from '.
 import { shownInput, pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
-import { strip, chip, turnKey, escapeMeant } from './composer.mjs';
+import { strip, chip, turnKey, escapeDoes } from './composer.mjs';
 import { applyEvent, toBox, mergeRun, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from './chat-events.mjs';
 import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
@@ -764,13 +764,14 @@ function paint(root, ss, only) {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyS') { e.preventDefault(); return ta.value.trim() || s.quotes?.length ? putAside(s, ta) : draftsOf(s, p); }
       // Tab with an empty box still moves focus on.
       const key = busy(s) && !s.readonly && turnKey(e);
-      if (key === 'cancel') {
+      // A popup is the slash list, a menu, or a dialog over the box (not the dialog this chat sits in).
+      const esc = key === 'cancel' && escapeDoes(e, { popup: !slash.hidden || !!document.querySelector('.pop:not([hidden])') || [...document.querySelectorAll('dialog[open]')].some(d => !d.contains(ta)), acted: lastActed, now: Date.now() });
+      if (esc && esc !== 'pass') {
         e.preventDefault(); e.stopPropagation();
-        if (escapeMeant(e, { focused: document.hasFocus(), popup: !slash.hidden || !!document.querySelector('dialog[open], .pop:not([hidden])'), acted: lastActed, now: Date.now() })) { if (s.boxSay === ESC_AGAIN) s.boxSay = null; return stopTurn('escape-key'); }
-        // Not surely meant: this press counts as the user's act, so a second Escape now stops the turn.
-        if (!e.isComposing) { lastActed = Date.now(); s.boxSay = ESC_AGAIN; renderChats(); }
-        return;
+        if (esc === 'stop') { if (s.boxSay === ESC_AGAIN) s.boxSay = null; return stopTurn('escape-key'); }
+        lastActed = Date.now(); s.boxSay = ESC_AGAIN; renderChats(); return; // this press is the act, so a second one stops
       }
+      if (esc) return;
       if (key === 'steer' || key === 'queue' && (ta.value.trim() || s.quotes?.length)) { e.preventDefault(); return go(false, key); }
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(e.ctrlKey || e.metaKey); }
     };
@@ -1085,7 +1086,7 @@ function finished(s) {
 // run's end never reaches it, a refused prompt leaves Working on): the send goes as when 'queue', so the daemon holds it
 // for a turn running there and sends it at that turn's end, and starts it when none runs.
 let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 step 1)
-// escapeMeant's last act: any key but Escape, or a pointer press, in this window.
+// escapeDoes's last act: any key but Escape, or a pointer press, in this window.
 let lastActed = 0; const ESC_AGAIN = 'Press Esc again to stop this turn.';
 addEventListener('keydown', e => { if (e.key !== 'Escape') lastActed = Date.now(); }, true);
 addEventListener('pointerdown', () => { lastActed = Date.now(); }, true);
@@ -1102,6 +1103,7 @@ const turnsOf = new Map(), sentImgs = new Map(), takenBack = new Map(); // chat 
 const free = (s) => !['stopped', 'stopping', 'moved', 'moving'].includes(s.state);
 // send false: the turn's artifact and mode change still happen, but no queued message goes (free()).
 function turnEnd(s, send = true) {
+  if (s.boxSay === ESC_AGAIN) s.boxSay = null; // the turn the hint was about is over
   autoArtifact(s);
   if (s.modeNext) { setMode(s, s.modeNext); s.modeNext = null; s.events.push({t:'notice', text:'Mode is now ' + modeNow(s) + '.'}); }
   if (send && s.queue.length) outer.startTurn(s, s.queue.shift().t, 'queue'); else { outer.renderTabs(); renderChats(new Set([s.id])); } // an interrupt may queue '' (images only)

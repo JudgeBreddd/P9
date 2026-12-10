@@ -84,10 +84,12 @@ test('O405: a tap on Stop just after Send turned into it does not stop the turn;
   await page.fill('#prompt', 'x'); await stop(false);
   await page.fill('#prompt', ''); await stop(true); // Send turns into Stop under the finger
   await page.click('#send', { force: true });
+  await page.locator('#composerNote', { hasText: 'Tap Stop again to stop this turn.' }).waitFor({ timeout: 5000 }); // the swallowed tap says why
   await page.waitForTimeout(1000);
   assert.deepEqual(bodies, [], 'a tap as Send turned into Stop stopped the turn');
   await page.click('#send', { force: true });
   for (let i = 0; i < 50 && !bodies.length; i++) await page.waitForTimeout(100);
   assert.deepEqual(bodies, [{ reason: 'phone-stop' }], 'a tap on Stop well after the swap did not stop the turn, or did not say it came from the phone');
+  assert.equal(await page.locator('#composerNote', { hasText: 'Tap Stop again' }).isVisible(), false, 'the note to tap again stayed after the stop');
   console.log('PASS O405: a tap in the guard after the swap was ignored; a later Stop sent reason phone-stop');
 });
