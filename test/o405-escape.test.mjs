@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setup, said, until } from './composer-setup.mjs';
 import { ESC_FRESH } from '../apps/web/src/composer.mjs';
 
-// O405: Escape in the chat box stopped turns with nobody at the window. Escape with no key or pointer press in the last
+// Escape in the chat box stopped turns with nobody at the window. Escape with no key or pointer press in the last
 // few seconds now asks for a second one, and a stop by Escape says so in the chat and on its turn-end.
 test('O405: Escape with no recent act asks again; the second stops the turn and says Stopped by Escape', { timeout: 120000 }, async (t) => {
   const { instance, id, page, pane, send } = await setup(t, 'o405-esc');

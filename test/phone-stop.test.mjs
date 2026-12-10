@@ -71,7 +71,7 @@ for (const target of ['stopTurn', 'modelBtn']) {
   });
 }
 
-// O405: the composer's Send turns into Stop when the box empties mid-turn, so a second tap meant for Send landed on Stop and
+// The composer's Send turns into Stop when the box empties mid-turn, so a second tap meant for Send landed on Stop and
 // stopped the turn. A tap within the guard after the swap is not a stop; a later one is, and says it came from the phone.
 test('O405: a tap on Stop just after Send turned into it does not stop the turn; a later tap does', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, {});
