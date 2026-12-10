@@ -1,5 +1,5 @@
 // New project on live /next: the old screen's dialog (projects-view.mjs newProject) on the same daemon routes. NextApp
-// loads it lazily, on the first Add project. The words and checks are project-rules.mjs's, shared with the old dialog;
+// loads it lazily, on the first Add project. The words and checks are project-rules.mjs's, the same as the old dialog's;
 // the daemon checks again on create.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
@@ -68,7 +68,7 @@ export default function NewProject({ store, projects, chats, made, close }: {
   const submit = async () => {
     if (done) return made(done)
     const n = name.trim(), x = newProjectWork({ name: n, where: w, linked, parent })
-    if (x.why) { setErr(x.why); return (x.focus === "name" ? nameRef : browseRef).current?.focus() }
+    if (x.why) { setErr(x.why); return (n ? browseRef : nameRef).current?.focus() }
     setBusy(true)
     try {
       const r = await store.createProject({ name: n, about: about.trim(), work: x.work })

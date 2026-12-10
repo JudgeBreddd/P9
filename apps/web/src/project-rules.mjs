@@ -1,5 +1,6 @@
-// The New project dialog's words and checks, shared by the old screen (projects-view.mjs) and /next (next/new-project.tsx).
-// The daemon checks again on create (apps/server/projects.mjs); these say why first.
+// /next's New project dialog's words and checks (next/new-project.tsx), the same as the old screen's (projects-view.mjs).
+// The old screen keeps its own copy: importing this from there makes a shared chunk whose entry in the startup preload
+// list costs startup bytes. Change a word in both. The daemon checks again on create (apps/server/projects.mjs); these say why first.
 // daemon-outdated: a remote P9 older than this app answered a route it does not have (scripts/teh.mjs failedReply: its plain-text 404).
 export const ERR = { 'daemon-outdated': 'The P9 on this server is older than this app and cannot do that yet. Update P9 on the server, then try again.', 'folder-exists': 'A folder with that name is already there. Change the name or the parent.', 'folder-refused': 'P9 can\'t use that folder. Pick another.',
   'file-exists': 'A file with that name is already added.', 'source-refused': 'P9 clones only from an https:// or ssh:// address, or user@host:path. Check the address.', 'too-many-files': 'This project has the most files it can hold (200).', 'request-refused': 'P9 refused that. Check the name and try again.', 'unknown-conversation': 'That chat is no longer there.',
@@ -7,10 +8,10 @@ export const ERR = { 'daemon-outdated': 'The P9 on this server is older than thi
 export const where = f => f === '' ? 'Workspace' : f;
 export const slug = s => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'project';
 
-// What to send for the dialog's choice: { work } or { why, focus } (the field to go back to).
+// What to send for the dialog's choice: { work } or { why } (no name: back to the name, else to the folder pick).
 export function newProjectWork({ name, where: w, linked, parent }) {
-  if (!name) return { why: 'Give the project a name.', focus: 'name' };
-  if (w === 'linked' && linked === undefined) return { why: 'Pick the folder first.', focus: 'linked' };
+  if (!name) return { why: 'Give the project a name.' };
+  if (w === 'linked' && linked === undefined) return { why: 'Pick the folder first.' };
   return { work: w === 'p9' ? { kind: 'p9' } : w === 'linked' ? { kind: 'linked', folder: linked } : { kind: 'new', parent, name: slug(name) } };
 }
 // The offer to add the chats already started in the picked folder, named newest first: up to 3, then "and N more".
