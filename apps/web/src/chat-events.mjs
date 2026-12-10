@@ -6,7 +6,7 @@
 import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cutText, grow, inputText, textIn } from './helpers.mjs';
 import { applyCard, isReport } from './pinned.mjs';
 import { diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
-import { NOT_USE, RAISE, TAIL_MAX } from '../../../packages/protocol/index.mjs';
+import { NOT_USE, raises, TAIL_MAX } from '../../../packages/protocol/index.mjs';
 
 // P20: a chat loads its newest TAIL events, and each Show earlier reads the TAIL before the oldest one loaded: one read
 // each, the most the daemon gives (TAIL_MAX). Every screen pages a chat with these, so the old Chat screen and /next agree.
@@ -126,7 +126,7 @@ export function applyEvent(s, ev, into, on = {}) {
   const d = ev.data;
   // Last used, as the daemon's list counts it (History's order); a stub's older history can load after newer events.
   if (!NOT_USE.includes(ev.type)) s.used = Math.max(s.used || 0, ev.at);
-  if (RAISE.includes(ev.type)) s.raised = Math.max(s.raised || 0, ev.at);
+  if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
   const settle = () => { s.working = s.prompted = false; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   switch (ev.type) {

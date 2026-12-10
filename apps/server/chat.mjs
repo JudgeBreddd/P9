@@ -1076,7 +1076,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: a tool call that never completes keeps the run open; a run that pauses longer than the quiet time ends twice.
   const UNPROMPTED_QUIET_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_QUIET_MS) > 0 ? Number(process.env.P9_UNPROMPTED_QUIET_MS) : 60000;
   const unpromptedOn = (id) => { const session = live.get(id); return !!session && !session.turn && !!(session.quiet || session.ghost); };
-  const unpromptedEnd = (session, id) => {
+  // ended: the run ended by its quiet time or its end mark, so its turn-end (unprompted, as a ghost turn's) is written here; a
+  // Stop writes its own. Not while an ask is open or a compaction holds the run: their own ends come.
+  const unpromptedEnd = (session, id, ended = false) => {
+    if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.compacting && !session.pending.size) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
   };
   // O194 FIX1: a marked run whose end mark never comes (the adapter crashed mid-run, a lost update) falls back to the
@@ -1096,7 +1099,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (session.tools.size) { session.quiet = setTimeout(end, ms()); session.quiet.unref?.(); return; }
       session.quiet = null;
       session.marked = null;
-      unpromptedEnd(session, id);
+      unpromptedEnd(session, id, true);
     }, ms());
     session.quiet.unref?.();
   };
@@ -1123,7 +1126,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } else if (update?.sessionUpdate === 'async_task_state_update' && update.asyncTaskId === session.marked && ['completed', 'failed', 'stopped'].includes(update.state)) {
       clearTimeout(session.quiet); session.quiet = null;
       session.marked = null;
-      unpromptedEnd(session, id);
+      unpromptedEnd(session, id, true);
     }
   };
   const compacting = (session, id) => {
@@ -2387,7 +2390,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
           COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
-        (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) ORDER BY cursor DESC LIMIT 1) AS raised,
+        (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) ORDER BY cursor DESC LIMIT 1) AS raised,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
         EXISTS (SELECT 1 FROM events a WHERE ${openAsk('c.id')}) AS waiting
       FROM conversations c ORDER BY used DESC, created DESC`).all()

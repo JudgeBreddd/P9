@@ -423,6 +423,10 @@ test('live store: a turn end or a question moves its chat up once, output does n
   assert.deepEqual(ids(), [E, D], 'a question moves its chat to the top');
   b.push(ev(15, D, 'approval', { request: 'r1', toolCall: { title: 'Run rm' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }), chunk(16, E, 'waiting')); await b.polled(16);
   assert.deepEqual(ids(), [D, E], 'an approval moves its chat to the top, and output after it does not move the other back');
+  b.push(ev(17, E, 'error', { message: 'Usage limit reached', ends: true })); await b.polled(17);
+  assert.deepEqual(ids(), [E, D], 'an error that ended the turn moves its chat to the top');
+  b.push(ev(18, D, 'error', { message: 'A warning mid-turn' })); await b.polled(18);
+  assert.deepEqual(ids(), [E, D], 'an error the turn goes on after moves nothing');
 });
 
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads

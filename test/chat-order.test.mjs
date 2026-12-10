@@ -51,7 +51,7 @@ test('O304: a message queued behind a running turn counts from when it was sent,
 
 // raised: when the chat last ended a turn or asked the user something (a question or an approval), for every agent; the
 // list moves a chat up by it as by said. The agent's output, a stop or a note never sets it.
-test('raised is the newest turn end, question or approval; output and the other events do not set it', async (t) => {
+test('raised is the newest turn end, question, approval or turn-ending error; output and the other events do not set it', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-chat-raised-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const ledger = openLedger(path.join(dir, 'ledger.db')), db = ledger.db;
@@ -59,13 +59,30 @@ test('raised is the newest turn end, question or approval; output and the other 
   t.after(() => chat.shutdown());
   const id = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
   const add = (c, type, data, at) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(c, type, JSON.stringify(data), at);
-  for (const [n, provider] of [[1, 'claude'], [2, 'codex'], [3, 'claude'], [4, 'codex']]) db.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(id(n), provider, 'Chat ' + n, 'idle', 100);
+  for (const [n, provider] of [[1, 'claude'], [2, 'codex'], [3, 'claude'], [4, 'codex'], [5, 'claude'], [6, 'codex']]) db.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(id(n), provider, 'Chat ' + n, 'idle', 100);
   add(id(1), 'user', { text: 'go' }, 200); add(id(1), 'turn-end', { stopReason: 'end_turn' }, 300);
   add(id(1), 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } }, 400); add(id(1), 'stopped', {}, 500);
   add(id(2), 'user', { text: 'go' }, 200); add(id(2), 'question', { request: 'q', message: 'Where?', form: null }, 350); add(id(2), 'note', { text: 'hi', from: 'p9' }, 450);
   add(id(3), 'user', { text: 'go' }, 200); add(id(3), 'approval', { request: 'r', toolCall: { title: 'Write' }, options: [] }, 360); add(id(3), 'answered', { request: 'r', answer: { outcome: { outcome: 'cancelled' } } }, 370);
   add(id(4), 'user', { text: 'go' }, 200); add(id(4), 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working' } }, 600);
+  add(id(5), 'user', { text: 'go' }, 200); add(id(5), 'error', { message: 'Usage limit reached', ends: true }, 380); // the turn died: it needs the user
+  add(id(6), 'user', { text: 'go' }, 200); add(id(6), 'error', { message: 'A warning mid-turn' }, 390); // the turn goes on
   const raised = Object.fromEntries(chat.list().map((c) => [c.id, c.raised]));
-  assert.deepEqual([raised[id(1)], raised[id(2)], raised[id(3)], raised[id(4)]], [300, 350, 360, null], 'a turn end, a question, an approval; output alone sets nothing');
-  console.log('PASS raised: turn end, question and approval only (4 chats, claude and codex)');
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => raised[id(n)]), [300, 350, 360, null, 380, null], 'a turn end, a question, an approval, an error that ended the turn; output and an error mid-turn set nothing');
+  console.log('PASS raised: turn end, question, approval and a turn-ending error only (6 chats, claude and codex)');
+});
+
+// A run nobody prompted (the agent woke on its own when a background task finished) that goes quiet has ended: it leaves
+// an unprompted turn-end, so the list lifts the chat as for any turn end.
+test('raised: a run the agent started on its own lifts the chat when it ends', { timeout: 120000 }, async (t) => {
+  const instance = await start(t, { P9_UNPROMPTED_QUIET_MS: '1000' });
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'bg-run' });
+  let ends = [];
+  for (let i = 0; i < 150 && ends.length < 2; i += 1) { await pause(100); ends = (await events(instance, id)).filter((e) => e.type === 'turn-end'); }
+  assert.ok((await events(instance, id)).some((e) => e.type === 'update' && e.data?.toolCallId === 'resume-1'), 'the agent woke on its own');
+  assert.equal(ends.length, 2, 'the prompted turn ended, then the run it started on its own');
+  assert.equal(ends[1].data.unprompted, true);
+  assert.equal((await rows(instance)).find((c) => c.id === id).raised, ends[1].at, 'raised is the self-started run\'s end');
+  console.log('PASS raised: a self-started run ends with a turn-end that lifts the chat (1 chat)');
 });
