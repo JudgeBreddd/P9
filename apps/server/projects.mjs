@@ -56,7 +56,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, changed = () => {} }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, crashAt, changed = () => {} }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -400,8 +400,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     archive(id, body, auto) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
-      db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id);
-      emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
+      // The flag and its event in one write, so a crash leaves both or neither (never an archive with no history).
+      emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); crashAt?.('archive-flag'); });
       if (body.archived) settled?.(id);
       return { status: 200, archived: body.archived };
     },
