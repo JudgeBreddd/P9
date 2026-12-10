@@ -59,7 +59,7 @@ const input = (properties, required = []) => ({ type: 'object', properties, requ
 const spaceField = { type: 'string', description: 'Optional. Without it a tool reads and writes the space Mission shows (the main space, or the scratch space '
   + 'picked in Mission\'s space picker); every reply names the file. A name (' + SPACE_NAME_RULE + ') writes that scratch space instead, made on the first write; '
   + '"" writes the main space while a scratch space is shown.' };
-const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile']);
+const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile', 'set_section_view']);
 const setField = { type: 'object', description: 'The fields to write, by name, each to its new value; null removes one. Checked by the same tables as the file (describe_mission).' };
 // A save racing another edit (the desktop form, or an agent that read the file a while ago): with base, a changed file is no reason to refuse.
 const baseField = { type: 'object', description: 'Optional, with hash: each field of set as it was when you read the record (null or left out: it had none). If the file changed since hash, '
@@ -128,6 +128,10 @@ export const TOOLS = [
       section: { type: ['string', 'null'], description: 'The board section it sits in: main or s1, s2, ... of this layout; null takes it out of one.' },
       view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null], description: 'The tile\'s own view on this layout; null drops it, so the tile follows its section\'s view.' },
       min_w: { type: ['integer', 'null'], minimum: 1, maximum: BOARD.columns, description: 'The tile\'s width while its view is min; null goes back to the default width.' }, space: spaceField, hash: hashField }, ['tile'])],
+  ['set_section_view', 'Set how one board section\'s tiles show on a layout of the Bento board, as folding or sizing a section on the board does: min one line each, norm their place\'s size, '
+    + 'exp wide and as tall as their content. norm or null goes back to the default. A tile\'s own view (place_tile view) wins over its section\'s. Kept in the layout\'s views field (views.secs).',
+    input({ section: { type: 'string', description: 'The board section: main or s1, s2, ... of this layout.' }, view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null] },
+      layout: { type: 'string', description: 'The layout\'s name. Default: the one shown.' }, space: spaceField, hash: hashField }, ['section', 'view'])],
   ['run_script', 'Run a Mission Control script or space button by ID, after the user allows it in this chat. Waits up to 45 s; follow a longer run with status.',
     input({ id: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'The values for the script\'s args, in order.' } }, ['id'])],
   ['list_needs_you', 'The needs-you items waiting for the user, with each one\'s hash and whether it has an empty answer line.', input({})],
@@ -296,18 +300,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       return { error: 'request-refused', detail: 'tile: a tile key; layout: a name; x, y, w, h: whole numbers; hidden: true or false; section: main, s1, s2, ... or null; view: min, norm, exp or null; min_w: 1 to ' + BOARD.columns + ' or null' };
     }
     return edit('space', hash, (data) => {
-      if (data.board !== undefined && data.board !== null) {
-        const wrong = boardProblem(data.board);
-        if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
-      }
-      const board = data.board ?? { active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] };
-      const name = boardNameKey(layout ?? board.active ?? board.layouts[0].name);
-      let at = board.layouts.find((entry) => boardNameKey(entry.name) === name);
-      if (!at) {
-        if (board.layouts.length >= BOARD.layouts) return { error: 'too-many-layouts', detail: 'A board holds at most ' + BOARD.layouts + ' layouts.' };
-        at = { name, items: {}, hidden: [], sections: [] };
-        board.layouts.push(at);
-      }
+      const got = boardLayout(data, layout);
+      if (got.error) return got;
+      const { board, at, name } = got;
       const old = Object.hasOwn(at.items, tile) ? at.items[tile] : undefined;
       if (Object.values(box).some((n) => n !== undefined) || section !== undefined) {
         if (!old && Object.values(box).some((n) => n === undefined)) return { error: 'request-refused', detail: tile + ' has no place on ' + name + ' yet: give x, y, w and h.' };
@@ -320,22 +315,57 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         at.items[tile] = place;
       }
       if (hidden !== undefined) at.hidden = hidden ? [...new Set([...(at.hidden ?? []), tile])] : (at.hidden ?? []).filter((key) => key !== tile);
-      // The layout's views (optional): a part left empty is dropped, and so is views itself, so a board never given one stays as it was;
-      // the last views on the board stays, even empty, as the file's sign that its views were cleared, not never set.
-      const hadViews = board.layouts.some((l) => l.views !== undefined);
-      for (const [part, value] of [['tiles', view], ['mins', minW === undefined || minW === null ? minW : { w: minW }]]) {
-        if (value === undefined) continue;
-        const views = at.views ?? {}, entries = { ...views[part] };
-        if (value === null) delete entries[tile]; else entries[tile] = value;
-        at.views = { ...views, [part]: entries };
-        if (!Object.keys(entries).length) delete at.views[part];
-        if (!Object.keys(at.views).length && (!hadViews || board.layouts.some((l) => l !== at && l.views !== undefined))) delete at.views;
-      }
+      for (const [part, value] of [['tiles', view], ['mins', minW === undefined || minW === null ? minW : { w: minW }]]) if (value !== undefined) putView(board, at, part, tile, value);
       const wrong = boardProblem(board);
       if (wrong) return { error: 'request-refused', detail: wrong };
       data.board = board;
       return { changed: { action: 'placed', tile, layout: name, place: at.items[tile] ?? null, hidden: (at.hidden ?? []).includes(tile),
         view: at.views?.tiles?.[tile] ?? null, min_w: at.views?.mins?.[tile]?.w ?? null }, accepted: (all) => all.board !== null };
+    });
+  }
+  // The space's board and its layout named (default: the one shown), each made when missing; a board that is there but bad is named.
+  function boardLayout(data, layout) {
+    if (data.board !== undefined && data.board !== null) {
+      const wrong = boardProblem(data.board);
+      if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
+    }
+    const board = data.board ?? { active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] };
+    const name = boardNameKey(layout ?? board.active ?? board.layouts[0].name);
+    let at = board.layouts.find((entry) => boardNameKey(entry.name) === name);
+    if (!at) {
+      if (board.layouts.length >= BOARD.layouts) return { error: 'too-many-layouts', detail: 'A board holds at most ' + BOARD.layouts + ' layouts.' };
+      at = { name, items: {}, hidden: [], sections: [] };
+      board.layouts.push(at);
+    }
+    return { board, at, name };
+  }
+  // One entry of a layout's views (optional), set or (null) dropped: a part left empty is dropped, and so is views itself, so a
+  // board never given one stays as it was; the last views on the board stays, even empty, as the file's sign that its views were
+  // cleared, not never set.
+  function putView(board, at, part, key, value) {
+    const hadViews = board.layouts.some((l) => l.views !== undefined);
+    const views = at.views ?? {}, entries = { ...views[part] };
+    if (value === null) delete entries[key]; else entries[key] = value;
+    at.views = { ...views, [part]: entries };
+    if (!Object.keys(entries).length) delete at.views[part];
+    if (!Object.keys(at.views).length && (!hadViews || board.layouts.some((l) => l !== at && l.views !== undefined))) delete at.views;
+  }
+  // A board section's view on one layout (views.secs), as the board's own fold and section view set it. norm is the default, so
+  // it is kept as no entry, the way Bento writes it.
+  function setSectionView({ section, view, layout, hash }) {
+    if (typeof section !== 'string' || !BOARD_SECTION.test(section) || !(view === null || BOARD_VIEWS.includes(view)) || (layout !== undefined && !words(layout))) {
+      return { error: 'request-refused', detail: 'section: main, s1, s2, ...; view: min, norm, exp or null; layout: a name' };
+    }
+    return edit('space', hash, (data) => {
+      const got = boardLayout(data, layout);
+      if (got.error) return got;
+      const { board, at, name } = got;
+      if (section !== 'main' && !(at.sections ?? []).some((entry) => entry.id === section)) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
+      putView(board, at, 'secs', section, view === 'norm' ? null : view);
+      const wrong = boardProblem(board);
+      if (wrong) return { error: 'request-refused', detail: wrong };
+      data.board = board;
+      return { changed: { action: 'section-view', section, layout: name, view: at.views?.secs?.[section] ?? 'norm' }, accepted: (all) => all.board !== null };
     });
   }
   // Bento saves the user's own board (the desktop's board action): the whole board, or null to drop it, into the space it was drawn
@@ -770,6 +800,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     move_section: ({ section: key, index, hash }) => (index === undefined ? { error: 'request-refused', detail: 'index: 0 is first' } : move({ section: key, index, hash })),
     move_button: ({ id, section: key, to, index, hash }) => (id === undefined ? { error: 'request-refused' } : move({ section: key, id, to, index, hash })),
     place_tile: (args) => placeTile(args),
+    set_section_view: (args) => setSectionView(args),
     run_script: (args, conversation, signal) => runScript(conversation, args, signal),
     allow_folder: (args, conversation, signal) => allowFolder(conversation, args, signal),
     list_needs_you: async () => { need(); return { items: (await currentMission().overview()).queue.map(({ name, title, age, hash, answerable, content }) => ({ name, title, age, hash, answerable, content })) }; },

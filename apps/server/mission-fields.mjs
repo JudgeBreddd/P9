@@ -134,7 +134,7 @@ export const CHECKLIST = {
   newest: { type: 'boolean', check: (value) => typeof value === 'boolean', doc: 'Only the newest dated subfolder: the last by name of those starting YYYY-MM-DD (other folders are skipped). Default false.' },
   heading: { type: 'string', check: (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 200 && !/[\r\n]/.test(value),
     doc: 'Only rows under the heading with this text, up to the next heading.' },
-  marks: { type: 'object', check: (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length >= 1
+  marks: { type: 'object', check: (value) => object(value) && Object.keys(value).length >= 1
     && Object.keys(value).length <= 8 && Object.entries(value).every(([mark, name]) => MARK.test(mark) && label(name)),
     doc: 'The marks a row may take, each mark (what goes between [ and ], 1 to 32 characters, no brackets or line breaks) to its button label, 1 to 8: '
       + '{"x": "Approve", "parked": "Park", " ": "Deny"}. Rows show only when marks are set.' },
@@ -174,7 +174,7 @@ export const CARD = {
   buttons: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= 4 && value.every((item) => typeof item === 'string' && ID.test(item)),
     doc: 'Up to 4 IDs of registry scripts or space buttons, drawn as small buttons in the card\'s title bar instead of as rows. A press opens the button\'s run window, '
     + 'which still asks before a confirm button runs. An ID nothing has shows "not found".', example: ['sprint-start', 'sprint-close'] },
-  folder: { type: 'object', check: (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  folder: { type: 'object', check: (value) => object(value)
     && Object.entries(value).every(([key, item]) => ['root', 'path', 'pattern', 'recursive', 'match', 'fix'].includes(key) && FOLDER[key].check(item)),
     doc: 'Files the card may open in P9\'s text viewer: root, path, pattern, recursive, match and fix as in a folder list, drawn as no row. The card calls '
     + 'p9open(path) from a click (a call with no click is ignored), path as the folder list gives it (from the root or the workspace). A file outside the list does not open.',
@@ -230,7 +230,7 @@ export const SECTION = {
   notes: { type: 'string', check: (value) => typeof value === 'string' && ID.test(value),
     doc: 'A key of settings.notes_roots: the section shows that folder\'s .md notes (threat model row 34). Never a path.', example: 'vault' },
   // Threat model row 76: a create-only form for one folder; no example, so the build guide's item list leaves it out.
-  quick_note: { type: 'object', check: (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  quick_note: { type: 'object', check: (value) => object(value)
     && Object.keys(value).every((key) => key === 'root' || key === 'path') && typeof value.root === 'string' && ID.test(value.root) && relativePath(value.path),
     doc: 'A Quick note form: {root, path}. Save writes one new .md (title as file name, at most 64 KiB) into that folder of the settings.notes_roots key; an existing name is refused, never replaced. POST /mission/notes/attach (desktop only) adds one file of any type, as its bytes, at most 8 MiB, to the same folder the same way: no type or byte check, the name must be one every system can open (not hidden, no device names such as CON), and the file is never made executable.' },
   folders: { type: 'array', check: Array.isArray, fields: FOLDER, doc: 'Folder lists: files in a folder, newest first, with a count. Each opens read-only; with archive, a file can be moved into a subfolder and back. A folder outside the workspace needs a notes_roots key (allow_folder asks the user).',
@@ -291,19 +291,18 @@ const boardKey = (value) => typeof value === 'string' && value.length >= 1 && va
 const nat = (value) => Number.isSafeInteger(value) && value >= 0;
 // A tile's view on the board: min (one line), norm (its saved size) or exp (wide, as tall as its content).
 export const BOARD_VIEWS = ['min', 'norm', 'exp'];
-const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 // What is wrong with a layout's views, in words, or undefined. Each part is optional.
 function viewsProblem(v) {
-  if (!isObject(v)) return 'views is an object { tiles, secs, mins }';
+  if (!object(v)) return 'views is an object { tiles, secs, mins }';
   const extra = Object.keys(v).find((part) => !['tiles', 'secs', 'mins'].includes(part));
   if (extra !== undefined) return 'views holds only tiles, secs and mins, not ' + extra;
   for (const part of ['tiles', 'secs', 'mins']) {
-    if (v[part] !== undefined && (!isObject(v[part]) || Object.keys(v[part]).length > BOARD.tiles)) return 'views.' + part + ' is an object of at most ' + BOARD.tiles + ' entries';
+    if (v[part] !== undefined && (!object(v[part]) || Object.keys(v[part]).length > BOARD.tiles)) return 'views.' + part + ' is an object of at most ' + BOARD.tiles + ' entries';
   }
   for (const [key, view] of Object.entries(v.tiles ?? {})) if (!boardKey(key) || !BOARD_VIEWS.includes(view)) return 'views.tiles maps a tile key to min, norm or exp';
   for (const [id, view] of Object.entries(v.secs ?? {})) if (!BOARD_SECTION.test(id) || !BOARD_VIEWS.includes(view)) return 'views.secs maps a section id (main or s1, s2, ...) to min, norm or exp';
   for (const [key, size] of Object.entries(v.mins ?? {})) {
-    if (!boardKey(key) || !isObject(size) || !Number.isSafeInteger(size.w) || size.w < 1 || size.w > BOARD.columns) return 'views.mins maps a tile key to { w }, w 1 to ' + BOARD.columns;
+    if (!boardKey(key) || !object(size) || !Number.isSafeInteger(size.w) || size.w < 1 || size.w > BOARD.columns) return 'views.mins maps a tile key to { w }, w 1 to ' + BOARD.columns;
   }
   return undefined;
 }
@@ -376,7 +375,7 @@ export const SETTINGS = {
   page_schemes: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 16 && value.every((scheme) => typeof scheme === 'string' && SCHEME.test(scheme)),
     doc: 'Extra link schemes pages may use (e.g. obsidian), 1 to 16 lowercase schemes of 2 to 32 characters. javascript, file, data, vbscript and blob never open.' },
   server_host: { type: 'string', check: (value) => typeof value === 'string' && /^[\w.-]{1,64}$/.test(value), doc: 'Ignored: the server\'s host name the old built-in hub read, letters, digits, _ . and -, at most 64.' },
-  notes_roots: { type: 'object', check: (value) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length >= 1
+  notes_roots: { type: 'object', check: (value) => object(value) && Object.keys(value).length >= 1
     && Object.keys(value).length <= 16 && Object.entries(value).every(([name, folder]) => ID.test(name) && typeof folder === 'string' && path.isAbsolute(folder) && !folder.includes('\0')),
     doc: 'Notes folders a space section may show, by name (threat model row 34): 1 to 16 entries, each an ID mapped to an absolute folder, e.g. {"vault": "/srv/notes/Vault"}. A folder holding the workspace, the home folder or P9\'s recovery folder is refused.' },
 };
@@ -443,7 +442,7 @@ const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Opti
         items: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: BOARD_SECTION.source }, name: { type: 'string', maxLength: BOARD.name }, folded: { type: 'boolean' } } } },
       views: { type: 'object', description: 'Optional. How tiles show on this layout: min is one line (icon, title, the key number), norm is the tile at its place\'s size, exp is at least 12 columns wide and as tall as its content. '
         + 'A tile takes its own view (tiles), else its section\'s (secs), else norm. mins is a Minimal tile\'s own width; it stays one row. A view never changes the place in items, which always holds the norm size. '
-        + 'Left out, every tile is norm. Bento, place_tile (view, min_w) and the file all use this field.',
+        + 'Left out, every tile is norm. Bento, place_tile (view, min_w), set_section_view (secs) and the file all use this field.',
         properties: { tiles: { type: 'object', description: 'Tile key to its own view.', additionalProperties: { type: 'string', enum: BOARD_VIEWS } },
           secs: { type: 'object', description: 'Section id (main or s1, s2, ...) to the view its tiles take.', additionalProperties: { type: 'string', enum: BOARD_VIEWS } },
           mins: { type: 'object', description: 'Tile key to its Minimal width.', additionalProperties: { type: 'object', required: ['w'], properties: { w: { type: 'integer', minimum: 1, maximum: BOARD.columns } } } } } } } } } },
@@ -480,7 +479,7 @@ export function describeMission() {
       + 'and make the tile\'s script print that file (MC-8). A button with terminal true opens konsole on Linux and a console window on Windows; without konsole the button says it did not start (MC-10). '
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
       + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
-      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile; the user\'s own drags and views save there too. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
+      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile, and fold or size a whole board section (its tiles\' view) with set_section_view; the user\'s own drags and views save there too. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
     file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };

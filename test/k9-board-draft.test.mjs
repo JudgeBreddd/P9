@@ -11,6 +11,7 @@ import { daemon, root, versionSeen } from './helpers.mjs';
 import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
 import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
 import { tileMenu } from '../apps/web/src/k9/menu.mjs';
+import { claudePrompt } from '../apps/web/src/k9/waiting-items.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
 const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
@@ -275,15 +276,22 @@ test('Bento names: the Add panel says Built in, Yours and Community; Share to Co
   // Every quoted string under the board's source, so states the screen check never draws are covered too.
   // Comments and ids stay as they are; the one literal allowed is the stored author the Add panel maps to "an agent".
   const OLD = /Mission Control|Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b/;
-  const dir = path.join(root, 'apps/web/src/k9');
+  // Outside the board (its loader and the Settings page) Mission Control is still a focus's own name: only Bento's old names count.
+  const BENTO_OLD = /Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b/;
+  const dir = path.join(root, 'apps/web/src/k9'), web = path.join(root, 'apps/web/src');
+  const files = [...(await readdir(dir, { recursive: true })).filter((n) => n.endsWith('.mjs')).map((n) => [path.join(dir, n), OLD]),
+    ...['k9-mount.mjs', 'k9-board.mjs', 'settings-view.mjs'].map((n) => [path.join(web, n), BENTO_OLD])];
   const found = [];
-  for (const name of (await readdir(dir, { recursive: true })).filter((n) => n.endsWith('.mjs'))) {
-    const code = (await readFile(path.join(dir, name), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+  for (const [file, old] of files) {
+    const code = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
     for (const lit of code.match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g) ?? []) {
-      if (OLD.test(lit) && lit !== "'Omakase'") found.push(name + ': ' + lit.slice(0, 80));
+      if (old.test(lit) && lit !== "'Omakase'") found.push(path.relative(web, file) + ': ' + lit.slice(0, 80));
     }
   }
   assert.deepEqual(found, []);
+  // The chat Waiting's Send starts says where the answers were given.
+  assert.match(claudePrompt(null, []), /^I just answered waiting items from several projects in P9's Bento board\./);
+  assert.match(claudePrompt('Trip', []), /^I just answered waiting items for the project "Trip" in P9's Bento board\./);
   const readme = await readFile(path.join(root, 'community/widgets/README.md'), 'utf8');
   assert.doesNotMatch(readme, OLD);
   const url = await serve(t);
@@ -424,6 +432,31 @@ test('Minimal tile resizes in Edit layout and keeps its own size in the space fi
   await styled(page, kept, { ...saved, layouts: saved.layouts.map((l) => { const c = { ...l }; delete c.views; return c; }) });
   assert.deepEqual(await size(page), { w: 12, h: 6, view: 'norm' }, 'the browser\'s old views are not read again');
   await page.close();
+});
+
+// A browser's own earlier views are taken into a space file that already got views elsewhere: they show, and its first
+// save writes them under the file's own (the file's value wins where both set one).
+const mineViews = { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: { 'section:ops': 'min' }, secs: { main: 'min' } } }) };
+const firstSave = async (page) => { await resize(page, 10); await until(page, () => window.sent.length > 0); return page.evaluate(() => ({ views: window.sent[0].board.layouts[0].views, mem: window.mem })); };
+test('Bento views: a file that got views before this browser\'s first save takes the browser\'s too, the file winning on a conflict', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview({ ...layout(12), layouts: [{ ...layout(12).layouts[0], views: { tiles: { 'section:ops': 'exp' } } }] })], store: mineViews, answers: [{ status: 200, body: { action: 'board' } }] });
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.dataset.view), 'exp', 'the file\'s view wins');
+  const { views, mem } = await firstSave(page);
+  assert.deepEqual([views.tiles, views.secs], [{ 'section:ops': 'exp' }, { main: 'min' }], 'the browser\'s section view is added; the tile keeps the file\'s view');
+  assert.equal(mem['k9.views.moved.v1.main'], '1', 'and the browser\'s are not read again for this file');
+});
+test('Bento views: the views-moved mark is per space file, so another file of the same space still takes the browser\'s views', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  // Main's views moved into the file the space had before (no file id); Settings now points Main at another file.
+  await mount(page, url, { overviews: [overview(layout(12), null, { spaceId: 'f2' })], store: { ...mineViews, 'k9.views.moved.v1.main': '1' }, answers: [{ status: 200, body: { action: 'board' } }] });
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.dataset.view), 'min', 'the new file takes the browser\'s views');
+  const { mem } = await firstSave(page);
+  assert.equal(mem['k9.views.moved.v1.main.f2'], '1', 'marked for that file');
 });
 
 // A Minimal tile put back at its Normal size by the board itself (shown again from Hidden widgets; Move to section and a

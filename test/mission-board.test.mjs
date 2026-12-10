@@ -68,6 +68,10 @@ test('board views: a layout\'s optional views field is checked, Bento reads it b
   assert.deepEqual(views.withViews(drawn, {}, true).layouts[0].views, {}, 'a file that had views keeps an empty one when every view is cleared');
   assert.deepEqual(views.withViews(drawn, { Main: { tiles: { 'p9:usage': 'min' } } }, true).layouts[0].views, { tiles: { 'p9:usage': 'min' } }, 'no marker beside real views');
   assert.equal(boardProblem(views.withViews(drawn, views.boardViews(BOARD_EXAMPLE))), undefined, 'what Bento writes, the server takes');
+  // A browser's own earlier views go under the file's: the file's value wins where both set one.
+  const mine = { Main: { tiles: { 'p9:waiting': 'exp', 'p9:usage': 'min' }, secs: { s2: 'min' }, mins: {} }, School: { tiles: { 'p9:usage': 'exp' }, secs: {}, mins: {} } };
+  assert.deepEqual(views.mergeViews(mine, views.boardViews(file)), { Main: { tiles: { 'p9:waiting': 'min', 'p9:usage': 'min' }, secs: { s1: 'exp', s2: 'min' }, mins: { 'p9:waiting': { w: 10 } } },
+    School: { tiles: { 'p9:usage': 'exp' }, secs: {}, mins: {} } });
 });
 
 test('#661 board: parseSpace keeps a usable board, names a bad one and still draws the sections', { timeout: 5000 }, () => {

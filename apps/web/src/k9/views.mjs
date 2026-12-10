@@ -39,6 +39,9 @@ export const saveViews = (storage, space, vs) => { try { storage.setItem(viewsKe
 // The views a space file's board holds, by layout name (as Bento names layouts: spacing folded).
 export const boardViews = (board) => cleanViews(Object.fromEntries((Array.isArray(board?.layouts) ? board.layouts : [])
   .filter((l) => l && typeof l === 'object' && Object.hasOwn(l, 'views') && typeof l.name === 'string').map((l) => [cleanName(l.name), l.views])));
+// A browser's own earlier views under the file's: the file's value wins wherever both set one.
+export const mergeViews = (mine, file) => cleanViews(Object.fromEntries([...new Set([...Object.keys(mine), ...Object.keys(file)])].map((name) => [name,
+  Object.fromEntries(['tiles', 'secs', 'mins'].map((k) => [k, { ...plain(mine[name]?.[k]), ...plain(file[name]?.[k]) }]))])));
 // Does the file's board say anything about views? (Then it is the only source, even when every view is gone.)
 export const hasBoardViews = (board) => (Array.isArray(board?.layouts) ? board.layouts : []).some((l) => l && typeof l === 'object' && Object.hasOwn(l, 'views'));
 // The board to save: each layout with its views, and none where it has none, so a board with no views is saved as it was.
