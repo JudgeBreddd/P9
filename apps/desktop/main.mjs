@@ -16,7 +16,7 @@ import { connectServer, forwardPath, restartServer, startServer, stopServer, ssh
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
-import { AGENT_IDS, ADAPTER, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
+import { AGENT_IDS, ADAPTER, SHORT, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
 import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
 import { createKeeper } from './keep.mjs';
 import { sendToServer } from './move.mjs';
@@ -554,11 +554,12 @@ export async function createDesktop({ state, open } = {}) {
       // The agents: asked when this remote has no choice yet (or the machine menu asked again); a stored choice is fetched once per
       // connection (an update there may have brought new versions; ones already there are skipped); a finished job shows 30 s.
       if (h?.status === 'ok' && server?.slim) {
-        if (!Object.hasOwn(agentsFor, serverHost) || agentsAgain.has(serverHost)) there.agentsAsk = agentsFor[serverHost] ?? [];
+        // agentsCan: the catalog's agents that have a package to download there (an adapter), each with its short name.
+        if (!Object.hasOwn(agentsFor, serverHost) || agentsAgain.has(serverHost)) Object.assign(there, { agentsAsk: agentsFor[serverHost] ?? [], agentsCan: AGENT_IDS.filter(a => ADAPTER[a]).map(id => ({ id, name: SHORT[id] })) });
         else if (!agentsTried.has(server)) { agentsTried.add(server); fetchAgents(serverHost, agentsFor[serverHost]); }
       }
       const job = agentsJob?.host === serverHost && (agentsJob.phase !== 'done' || Date.now() - agentsJob.at < 30000) ? agentsJob : null;
-      if (job) there.agents = { phase: job.phase, names: job.names, ...(job.error && { error: job.error }) };
+      if (job) there.agents = { phase: job.phase, names: job.names, said: job.names.map(id => SHORT[id] ?? id), ...(job.error && { error: job.error }) };
       return h?.status === 'ok' ? { status: 'ok', mode: 'server', host: serverHost, ...there } : { status: 'unavailable', mode: 'server', host: serverHost, error: serverError ?? (server ? 'server-not-answering' : 'server-connecting'), ...(serverError === 'ssh-host-key-changed' && knownHosts && { knownHosts }), ...(remoteInstall && { install: remoteInstall }), ...(sshAsk && { sshAsk: { id: sshAsk.id, prompt: sshAsk.prompt, again: sshAsk.again, dropped: sshAsk.dropped } }) };
     }
     try {

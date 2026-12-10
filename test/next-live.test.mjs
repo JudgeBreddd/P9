@@ -4553,13 +4553,16 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
 
   // Connected after a password login, first time on a slim Temporary P9: one window asks all three.
   await page.evaluate(() => { window.__key = { error: 'key-not-accepted' }; });
-  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'] });
+  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'],
+    agentsCan: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'later', name: 'Later' }] });
   await layer.waitFor({ state: 'detached' });
   const keep = page.locator('[data-slot="keep-ask"]');
   await keep.getByText('How should P9 run on box?', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.__up), 1, 'p9:remote-up once, on the first answer');
   assert.equal(await keep.getByRole('checkbox', { name: 'Claude' }).isChecked(), true);
   assert.equal(await keep.getByRole('checkbox', { name: 'Codex' }).isChecked(), false);
+  // Every downloadable agent main names gets a box, a third catalog agent included.
+  assert.equal(await keep.getByRole('checkbox', { name: 'Later' }).isChecked(), false);
   assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), true);
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-keep ' + (await page.screenshot()).toString('base64')); }
   await keep.getByRole('button', { name: 'Always on' }).click();

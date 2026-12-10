@@ -135,6 +135,7 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   await page.selectOption('#setPet-agy', 'good-pet');
   await page.waitForFunction(() => window.p9.getSettings().then(s => s.pet.chat.agy === 'good-pet'), null, { timeout: 5000 }).catch(() => null);
   assert.equal((await settingsNow()).pet.chat.agy, 'good-pet', 'the AGY pet is saved under its own key');
+  await page.locator('#setPet-agy').scrollIntoViewIfNeeded(); await shot('pets-agent-picks.png');
   await page.selectOption('#setPet-agy', '');
   await page.click('#setClose');
   // Claude waits with only a Codex pet, then with its own pet: the spinner either way.
