@@ -123,3 +123,84 @@ test('idle stop at Never reads no chat list unless an archived chat is running',
   idleStop({ chat: chat(['open', 'done']), db });
   assert.equal(lists, 1, 'an archived chat running: the list is read');
 });
+
+test('archives in one turn share one idle-stop pass, and that pass stops only the archived families named', async () => {
+  const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
+  const chats = [
+    { id: 'a', archived: true }, { id: 'b', archived: true }, { id: 'd', archived: true }, { id: 'c', archived: false },
+  ].map((c) => ({ ...c, provider: 'claude', used: 0, state: 'idle' }));
+  let lists = 0;
+  const stopped = [];
+  const chat = {
+    stopAfter: () => 0, idleLive: () => chats.map((c) => c.id), list: () => { lists += 1; return chats; },
+    isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; },
+  };
+  const db = { prepare: () => { throw new Error('no schedules table'); } };
+  assert.deepEqual(idleStop({ chat, db, only: ['a', 'b'] }).sort(), ['a', 'b'], 'd was archived but not named, c is open');
+  assert.equal(lists, 1, 'one chat list read for both');
+  assert.deepEqual(idleStop({ chat, db, only: 'd' }), ['d']);
+  assert.deepEqual(idleStop({ chat, db, only: ['gone'] }), [], 'an id no longer listed stops nothing');
+  assert.deepEqual(stopped.sort(), ['a', 'b', 'd']);
+});
+
+test('an archived worker stops once quiet while its lead is in use, and its lead keeps running', async () => {
+  const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
+  const now = Date.now();
+  const chats = [
+    { id: 'lead', used: now }, { id: 'done', parent: 'lead', archived: true, used: now }, { id: 'open', parent: 'lead', used: 0 },
+  ].map((c) => ({ ...c, provider: 'claude', state: 'idle' }));
+  const stopped = [];
+  const chat = {
+    stopAfter: () => 61, idleLive: () => chats.map((c) => c.id), list: () => chats,
+    isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; },
+  };
+  const db = { prepare: () => { throw new Error('no schedules table'); } };
+  assert.deepEqual(idleStop({ chat, db, now }), ['done'], 'the archived worker stops; the open worker keeps its place by its lead in use');
+  assert.deepEqual(idleStop({ chat, db, now, only: 'done' }), ['done'], 'its own archive stops it');
+  assert.deepEqual(stopped, ['done', 'done']);
+});
+
+test('an archived worker mid-turn still counts as use of its lead, so the lead is not stopped', async () => {
+  const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
+  const chats = [{ id: 'lead', used: 0, state: 'idle' }, { id: 'busy', parent: 'lead', archived: true, used: 0, state: 'turn' }].map((c) => ({ ...c, provider: 'claude' }));
+  const chat = {
+    stopAfter: () => 61, idleLive: () => ['lead'], list: () => chats,
+    isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: () => true,
+  };
+  const db = { prepare: () => { throw new Error('no schedules table'); } };
+  assert.deepEqual(idleStop({ chat, db }), [], 'the lead of a worker mid-turn keeps running');
+  chats[1].state = 'idle';
+  assert.deepEqual(idleStop({ chat, db }), ['lead'], 'its turn over, the lead stops at its own idle time');
+});
+
+test('a stop that throws for one family still stops the other families of the pass', async () => {
+  const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
+  const chats = [{ id: 'a', archived: true }, { id: 'b', archived: true }].map((c) => ({ ...c, provider: 'claude', used: 0, state: 'idle' }));
+  const chat = {
+    stopAfter: () => 0, idleLive: () => ['a', 'b'], list: () => chats,
+    isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: (id) => { if (id === 'a') throw new Error('stop failed'); return true; },
+  };
+  const db = { prepare: () => { throw new Error('no schedules table'); } };
+  assert.deepEqual(idleStop({ chat, db, only: ['a', 'b'] }), ['b']);
+});
+
+test('two unused chats archived by one unused-chats check at Never both stop', { timeout: 120000 }, async (t) => {
+  const instance = await start(t, { P9_IDLE_CHECK_MS: '3600000' }); // the 5-minute check never runs here: only the archive's own pass can stop them
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
+  const state = async (id) => (await rows(instance)).find((c) => c.id === id).state;
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 0 })).status, 200);
+  const ids = [];
+  for (let k = 0; k < 2; k += 1) {
+    const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
+    for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100);
+    assert.ok(await has(id, 'turn-end'), 'no turn-end');
+    db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(100 * 3600_000, id);
+    db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(100 * 3600_000, id);
+    ids.push(id);
+  }
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).body.archived, 2);
+  for (let i = 0; i < 100 && (await Promise.all(ids.map(state))).some((s) => s !== 'stopped'); i += 1) await pause(100);
+  assert.deepEqual(await Promise.all(ids.map(state)), ['stopped', 'stopped']);
+});

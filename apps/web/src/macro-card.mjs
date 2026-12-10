@@ -261,17 +261,12 @@ const ROOM = new WeakMap(); // pane: the room its folded card last needed above 
 let spObs; // made on first use: the controller's observe() is not there yet when this module loads
 function placeSprints() {
   spObs ||= outer.observe(() => placeSprints());
-  const cards = outer.$('#cards'), cr = cards?.querySelector('.card') && getComputedStyle(cards).visibility !== 'hidden' ? cards.getBoundingClientRect() : null;
-  if (cards) spObs.observe(cards);
   for (const p of document.querySelectorAll('.pane')) {
     const sp = p.querySelector(':scope > .pcard'); if (!sp) continue;
     // Hidden (another page shown), it measures 0: keep the room it had, so the text does not move when it shows again.
     if (!p.getClientRects().length) { p.style.setProperty('--pc-room', ROOM.get(p) ?? '0px'); continue; }
     spObs.observe(p);
-    const pr = p.getBoundingClientRect(), over = cr && cr.left < pr.right && cr.right > pr.left;
-    let right = over ? Math.round(pr.right - cr.left + 10) : 18, top = 46;
-    // Where the cards leave this pane under 220 px beside them (a 720 px Split, an uneven one), the card goes below the stack instead.
-    if (over && pr.width - right - 10 < 220) { right = 18; top = Math.max(46, Math.round(cr.bottom - pr.top + 10)); }
+    const pr = p.getBoundingClientRect(), right = 18, top = 46;
     const w = Math.max(120, Math.min(296, Math.floor(pr.width - right - 10)));
     sp.style.setProperty('--sp-top', top + 'px'); sp.style.setProperty('--sp-room', Math.max(120, Math.floor(pr.height - top - 10)) + 'px');
     sp.style.setProperty('--sp-right', right + 'px'); sp.style.setProperty('--sp-w', w + 'px');
@@ -282,8 +277,15 @@ function placeSprints() {
     const open = sp.dataset.folded === 'false';
     // A folded card over the text column moves the column's start below it, so it never hides the chat's first lines.
     const c = sp.getBoundingClientRect(), h = p.querySelector('.hist'), col = h?.querySelector('.col')?.getBoundingClientRect();
+    const was = parseFloat(ROOM.get(p)) || 0; // the last room set (a paint's morph clears the style, not this)
     ROOM.set(p, !open && col && c.left < col.right && c.right > col.left ? Math.max(0, Math.ceil(c.bottom - h.getBoundingClientRect().top - 10)) + 'px' : '0px');
+    const st = h?.scrollTop; // read before the room changes: a shrink makes the browser clamp it to the new bottom
     p.style.setProperty('--pc-room', ROOM.get(p));
+    // The room is padding at the column's top, which the browser's scroll anchoring ignores: a reader scrolled into the chat
+    // keeps the same text on screen when it changes outside a paint (a pane resized as a focus comes back). At the very top
+    // the text moves with it, so the first lines stay clear of the card. Instant: the history scrolls smoothly otherwise.
+    const grew = parseFloat(ROOM.get(p)) - was, v = outer.view[p.parentElement?.id + ':' + p.dataset.id];
+    if (grew && st > 0) { h.scrollTo({ top: st + grew, behavior: 'instant' }); if (v) v.at = h.scrollTop; } // our scroll, not the reader's
     sp.querySelector('[data-sprint-fold]')?.setAttribute('aria-expanded', String(open));
   }
 }

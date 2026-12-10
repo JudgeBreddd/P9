@@ -31,11 +31,9 @@ import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, star
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
 import { updatedFrom } from './whats-new.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, openFolder } from './dev-folder.mjs';
-import { CARDS_URL, cardsSite } from './cards-page.mjs';
 import { PET_NAME, addPet } from './pet-files.mjs';
 import { devErrorPage, inlineHashes, assets } from './served-pages.mjs';
 import { sendIpc } from './send-ipc.mjs';
-import { cardsIpc } from './cards-ipc.mjs';
 import { previewIpc } from './preview-ipc.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
@@ -126,9 +124,8 @@ const isDevPage = url => url.split(/[?#]/)[0] === DEV_URL;
 
 export async function createDesktop({ state, open } = {}) {
   // outer: createDesktop's names that the modules split out of it (F9) read and set; getters and setters keep them live.
-  const outer = { devFiles: null, devOnly: false, get APP_URL() { return APP_URL; }, get cardsHide() { return cardsHide; }, set cardsHide(v) { cardsHide = v; },
-    get cardsItems() { return cardsItems; }, set cardsItems(v) { cardsItems = v; },
-    get cardsView() { return cardsView; }, set cardsView(v) { cardsView = v; }, get devFolder() { return devFolder; },
+  const outer = { devFiles: null, devOnly: false, get APP_URL() { return APP_URL; },
+    get devFolder() { return devFolder; },
     get devReady() { return devReady; }, set devReady(v) { devReady = v; }, get devServing() { return devServing; }, get devRoot() { return devRoot; },
     get devToWorkspace() { return devToWorkspace; }, get devView() { return devView; }, get editorHost() { return editorHost; },
     get fromApp() { return fromApp; }, get fromPage() { return fromPage; }, get fromDev() { return fromDev; }, get localState() { return localState; }, get look() { return look; },
@@ -1053,7 +1050,6 @@ export async function createDesktop({ state, open } = {}) {
   // A failed start or a crashed page is rebuilt on the next open; the editor host, once up, is kept.
   // devFolder: Open Folder's choice ({ path, outside }), null for the workspace; kept until restart or Back to the workspace.
   // devServing: the folder the loaded page was given (its saves go there).
-  let cardsView = null, cardsItems = [], cardsHide = null;
   let devToken = null, devFailed = false, devGen = 0, devOpening = new Set(), dev = null, devView = null, editorHost = null, look = null, devReady = false, queued = [], devFolder = null, devServing = null, devRoot = null;
   // The editor page's build (about 18 MB; review item 22), kept while its index.html keeps the same mtime: every Dev Focus open
   // and reopen used to read it all again. Any build (Rebuild or a hand-run pnpm build:dev, which empties and rewrites dist)
@@ -1166,7 +1162,6 @@ export async function createDesktop({ state, open } = {}) {
       }
     });
     window.contentView.addChildView(devView);
-    if (cardsView) window.contentView.addChildView(cardsView); // the cards stay above the editor
     let config;
     try {
       if (!state) throw new Error('daemon-unavailable');
@@ -1337,7 +1332,6 @@ export async function createDesktop({ state, open } = {}) {
     const { width, height } = devView.getBounds(), size = image.getSize();
     return 'data:image/jpeg;base64,' + (size.width > width ? image.resize({ width, height, quality: 'good' }) : image).toJPEG(80).toString('base64');
   });
-  cardsIpc(outer);
   previewIpc(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
@@ -1589,7 +1583,6 @@ export async function createDesktop({ state, open } = {}) {
     look = { dark: input.dark, theme: input.theme ?? '', colors: Object.fromEntries(LOOK_TOKENS.map(token => [token, input.colors[token]])) };
     if (overlay) window.setTitleBarOverlay({ ...overlay, symbolColor: look.colors.foreground.slice(0, 7) });
     devView?.webContents.send('p9dev:look', look);
-    cardsView?.webContents.send('p9cards:look', look);
     return { ok: true };
   });
   const { request } = devIpc(outer);
