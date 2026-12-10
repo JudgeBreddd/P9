@@ -567,7 +567,7 @@ test('agent lock: no-write mode for new and running sessions, permission request
 
 // Bypass permissions still drew a card for a Monitor call Claude Code asked about with no reason given; a reason (a hook's,
 // a safety check's) still asks.
-test('in Claude bypass an ask with no reason is answered Yes; one with a reason, Codex full access or any lower mode still asks', async (t) => {
+test('in Claude bypass a safety check with no reason is answered Yes; a rule, a reason, Codex full access or any lower mode still asks', async (t) => {
   const instance = await start(t);
   const claude = await create(instance), codex = await create(instance, 'codex');
   const reason = { jetbrains: { air: { permission: { description: 'Reason: the hook asks before a force push' } } } };
@@ -583,18 +583,29 @@ test('in Claude bypass an ask with no reason is answered Yes; one with a reason,
     return hit.hit.type === 'approval' ? 'asked' : 'auto';
   };
   const monitor = { title: 'Monitor', kind: 'other', rawInput: { description: 'CI done-states', command: 'gh pr checks 1' } };
-  assert.equal(await perm(claude, 'Bypass permissions', monitor), 'auto', 'no reason in bypass: answered Yes');
+  assert.equal(await perm(claude, 'Bypass permissions', monitor), 'asked', 'no _meta.claudeCode (the patch gone): asks');
   assert.equal(await perm(claude, 'Bypass permissions', { ...monitor, requestMeta: reason }), 'asked', 'a reason still asks');
+  // Why Claude Code asked, from the patched adapter (_meta.claudeCode). A real Monitor ask in Bypass carries
+  // decisionReasonType 'safetyCheck' and no reason text, and is answered; a user's own ask rule or a hook's ask never is.
+  const why = (claudeCode, extra) => ({ ...monitor, requestMeta: { claudeCode, ...extra } });
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' })), 'auto', "Monitor's real ask: answered Yes");
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'rule' })), 'asked', 'an ask rule still asks');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'hook' })), 'asked', "a hook's ask still asks");
+  // The installed adapter really carries the patch: without it every ask above would come with no _meta.
+  const adapter = readFileSync(new URL('./v1/acp-agent.js', import.meta.resolve('@agentclientprotocol/claude-agent-acp')), 'utf8');
+  assert.ok(adapter.includes('claudeCode: { decisionReasonType, matchedAskRule }'), 'claude-agent-acp is installed with patches/ applied');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck', matchedAskRule: { source: 'userSettings', toolName: 'Bash', ruleContent: 'rm:*' } })), 'asked', 'a matched ask rule still asks');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' }, reason)), 'asked', 'a safety check with a reason still asks');
   // Codex's Full access asks nothing of its own (approval 'never'); what still arrives is an MCP server's question with no
   // reason (codex-acp's URL elicitation), which the user must see.
   assert.equal(await perm(codex, 'Full access', { title: 'Open a sign-in page for the docs server', kind: 'other', rawInput: { url: 'https://example.test/login' } }), 'asked', "Codex full access still shows an MCP server's question");
   for (const [id, mode] of [[claude, 'Auto'], [claude, 'Accept edits'], [claude, 'Manual'], [codex, 'Auto review'], [codex, 'Workspace access']])
-    assert.equal(await perm(id, mode, monitor), 'asked', mode + ' still asks');
+    assert.equal(await perm(id, mode, why({ decisionReasonType: 'safetyCheck' })), 'asked', mode + ' still asks');
   assert.deepEqual((await json(call(instance, '/agent-lock', 'POST', { on: true }))).body.on, true);
-  assert.equal((await call(instance, `/chat/${claude}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify(monitor), mode: 'Bypass permissions' })).status, 202);
+  assert.equal((await call(instance, `/chat/${claude}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify(why({ decisionReasonType: 'safetyCheck' })), mode: 'Bypass permissions' })).status, 202);
   const locked = await until(instance, (e) => e.conversation === claude && ['approval', 'auto-allowed', 'lock-rejected'].includes(e.type), at);
   assert.equal(locked.hit.type, 'lock-rejected', 'the lock wins over bypass');
-  console.log('PASS bypass: no-reason asks answered Yes in Claude bypass only; reasons, Codex full access, 5 lower modes and the lock still ask or refuse');
+  console.log('PASS bypass: safety checks with no reason answered Yes in Claude bypass only; rules, hooks, no _meta, reasons, Codex full access, 5 lower modes and the lock still ask or refuse');
 });
 
 // The chat said Auto but Claude asked before every command; the picker never reached the agent.
