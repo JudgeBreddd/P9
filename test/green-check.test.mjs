@@ -175,7 +175,7 @@ test('green check: any red or cancelled run on the commit refuses, even a differ
   refused(run({ runs: [green, { ...green, id: 2 }], jobsOf, logs: { 11: LOG, 21: other } }), 'beta works matches 2 passed tests');
 });
 
-// O398 r1 (#994): the retry reruns a failed test's whole file, so a sibling that passed first passes again in the same job.
+// The retry reruns a failed test's whole file, so a sibling that passed first passes again in the same job.
 // One place (`file:line:col`) passing twice is one test; two places with one title in one job are still ambiguous.
 test('green check counts places per job: one place passing twice is green, two places with one title are refused', () => {
   const green = { id: 1, name: 'Tests', workflow_id: 7, event: 'pull_request', status: 'completed', conclusion: 'success' };
