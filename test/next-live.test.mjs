@@ -1936,7 +1936,7 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   assert.match(await card.innerText(), /Sending a message declines this question and sends the message instead\./);
   await page.getByText('Old chat', { exact: true }).click();
   await card.waitFor({ state: 'detached' });
-  await page.getByText('Deploy check', { exact: true }).first().click();
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
   await card.waitFor();
   assert.equal(await card.getByRole('textbox', { name: 'Note' }).inputValue(), 'after lunch', 'typed text kept across a chat switch');
   assert.equal(await card.getByRole('button', { name: 'Dev' }).getAttribute('aria-pressed'), 'true', 'a pick kept across a chat switch');
@@ -1961,7 +1961,7 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   await page.getByText('Old chat', { exact: true }).click();
   await card.waitFor({ state: 'detached' });
   await page.evaluate(() => window.release({ status: 500, body: { error: 'boom' } }));
-  await page.getByText('Deploy check', { exact: true }).first().click();
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
   await card.getByRole('button', { name: 'Submit answer' }).and(page.locator(':enabled')).waitFor();
   assert.equal(await card.getByRole('textbox', { name: 'Note' }).inputValue(), 'after lunch', 'a failed answer\'s text is there to send again');
   assert.equal(await card.getByRole('textbox', { name: 'How many' }).inputValue(), '3');
@@ -5707,7 +5707,7 @@ test('/next: a project with no macros adds its first from the card, and a chat o
   // A chat outside any project: macros belong to a project, so there is no New to press.
   await page.getByText('Old chat', { exact: true }).click();
   await newBtn.waitFor({ state: 'detached', timeout: 10000 });
-  await page.getByText('Deploy check', { exact: true }).first().click();
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
   await newBtn.waitFor();
   assert.deepEqual(errors, []);
 });
@@ -7963,6 +7963,131 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await foot.getByRole('button', { name: 'Save' }).click({ trial: true, timeout: 3000 });
   await foot.getByRole('button', { name: 'Discard' }).click({ trial: true, timeout: 3000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-editor-phone ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
+// The Files panel's own Send files (the old screen's #xferBtn): the shown folder goes to the same folder on the remote, through
+// move.tsx's files ask (with the Syncthing warning), the send's bar, and Sent / Nothing to send / a refusal's words. Only on
+// the desktop's local window, never for a project's own files; the move chunk loads on the first press.
+test('/next Files panel: Send files asks, sends with its bar, says what was sent, and is shown only for a local desktop folder', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const P3 = '44444444-4444-4444-8444-444444444444';
+  const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
+  const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
+    syncthing: { laptop: [], server: ['docs'] }, summary: { laptopNewer: 1, serverNewer: 1 }, list: [{ path: 'a.txt', text: 'newer here' }], deleteList: ['gone.txt'] };
+  const open = async (xfer) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const scripts = [];
+    page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
+    page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    await page.addInitScript(({ list, history, P3, plan, xfer }) => {
+      window.__calls = []; window.__plan = plan; window.__run = 'hold'; window.__xfer = null;
+      const keep = (name, answer) => async (...args) => { window.__calls.push([name, ...args]); return answer(...args); };
+      window.p9 = {
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', work: { kind: 'linked', folder: 'proj' } }, { id: P3, name: 'Plans', work: { kind: 'p9', folder: null } }] } };
+          if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+          return new Promise(() => {});
+        },
+        mission: keep('mission', (action, body) => action === 'list' ? { status: 200, body: { entries: [{ name: 'README.md', dir: false }] } } : action === 'projectList' ? { status: 200, body: { entries: [] } } : { status: 400, body: { error: 'request-refused' } }),
+        server: keep('server', (...a) => a.length ? { ok: true } : { host: null, last: 'box' }),
+        sendToServer: keep('sendToServer', () => ({ status: 200, body: {} })), cancelMove: async () => ({ ok: true }), onMove: () => {},
+      };
+      if (xfer) Object.assign(window.p9, {
+        xferPlan: keep('xferPlan', () => window.__plan),
+        xferRun: keep('xferRun', () => window.__run === 'hold' ? new Promise(r => { window.__done = r; }) : window.__run),
+        onXfer: (fn) => { window.__xfer = fn; },
+      });
+    }, { list, history: HISTORY, P3, plan, xfer });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
+    await page.click('[data-slot="workspace-folder-btn"]');
+    await page.locator('[data-slot="files-panel"] [data-slot="files-where"]').getByText('proj', { exact: true }).waitFor();
+    return { page, scripts };
+  };
+  const calls = (page, name) => page.evaluate(n => window.__calls.filter(c => c[0] === n).map(c => c.slice(1)), name);
+  const chunk = scripts => scripts.filter(u => /\/move\.[^/]*\.js$/.test(u)).length;
+
+  const { page, scripts } = await open(true);
+  const panel = page.locator('[data-slot="files-panel"]'), btn = panel.locator('[data-slot="files-send"]'), ask = page.locator('[data-slot="xfer-ask"]');
+  await btn.waitFor();
+  assert.equal(await btn.textContent(), 'Send files');
+  assert.match(await btn.getAttribute('title'), /^Copy proj to the same folder on box over P9's own tunnel/);
+  assert.equal(chunk(scripts), 0, 'the move chunk waits for the first press');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-button ' + (await page.screenshot()).toString('base64'));
+
+  // A plan that asks: the files that differ, the delete and the Syncthing warning; no "the chat moves".
+  await btn.click();
+  await ask.getByText('Files changed on both sides', { exact: true }).waitFor();
+  assert.equal(chunk(scripts), 1);
+  assert.deepEqual(await calls(page, 'xferPlan'), [['proj']]);
+  assert.ok(await ask.getByText('proj on box: 3 files to send (3.0 MiB).', { exact: true }).isVisible());
+  assert.match(await ask.locator('[data-xfer-syncthing]').innerText(), /Syncthing already syncs this folder.*docs \(server\)/s);
+  assert.equal(await btn.isDisabled(), true, 'one send at a time from the panel');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-ask ' + (await page.screenshot()).toString('base64'));
+  await ask.getByRole('checkbox', { name: /Delete on the remote too/ }).click();
+  await ask.getByRole('button', { name: 'Keep the remote\'s' }).click();
+  // The send: its bar from main's p9:xfer events (another send's are not drawn), then what was done.
+  await ask.getByText('Sending to box', { exact: true }).waitFor();
+  assert.deepEqual(await calls(page, 'xferRun'), [[plan.id, 'server', true]]);
+  assert.equal(await calls(page, 'sendToServer').then(c => c.length), 0, 'no chat moves');
+  await page.evaluate(id => { window.__xfer({ id: 'other', sent: 9, total: 10 }); window.__xfer({ id, sent: 1048576, total: 2621440 }); }, plan.id);
+  await ask.getByText('1.0 MiB of 2.5 MiB', { exact: true }).waitFor();
+  const reads = (await calls(page, 'mission')).filter(c => c[0] === 'list').length;
+  await page.evaluate(() => window.__done({ sent: 2, received: 1, deletedOnServer: 1, deletedHere: 0, kept: 1 }));
+  await ask.getByText('Sent', { exact: true }).waitFor();
+  assert.ok(await ask.getByText('2 sent, 1 taken from the remote, 1 deleted on the remote, 1 old copy kept in recovery.', { exact: true }).isVisible());
+  await page.waitForFunction(n => window.__calls.filter(c => c[0] === 'mission' && c[1] === 'list').length > n, reads);
+  assert.equal(await btn.isDisabled(), false);
+  await ask.getByRole('button', { name: 'Close' }).click();
+  await ask.waitFor({ state: 'detached' });
+
+  // Nothing to ask and nothing to send: said so, nothing run.
+  await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0, send: 0, syncthing: { laptop: [], server: [] } }; }, plan);
+  await btn.click();
+  await ask.getByText('Nothing to send', { exact: true }).waitFor();
+  assert.ok(await ask.getByText('proj on box already matches this computer (10 files the same).', { exact: true }).isVisible());
+  await ask.getByRole('button', { name: 'Close' }).click();
+  // Nothing to ask: sent at once; a limit's refusal names its Setting.
+  await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0, syncthing: { laptop: [], server: [] } }; window.__run = { error: 'limit', setting: 'fileMiB', message: 'One file is over the 512 MiB limit.' }; }, plan);
+  await btn.click();
+  await ask.getByText('One file is over the 512 MiB limit.', { exact: true }).waitFor();
+  assert.deepEqual((await calls(page, 'xferRun')).at(-1), [plan.id, null, false]);
+  assert.equal(await ask.getByRole('button', { name: 'Open Settings' }).count(), 1);
+  await ask.getByRole('button', { name: 'Close' }).click();
+  // A plan main refuses: its words.
+  await page.evaluate(() => { window.__plan = { error: 'no-server', message: 'No remote yet: add one in Settings > Remote Connect first.' }; });
+  await btn.click();
+  await ask.getByText('No remote yet: add one in Settings > Remote Connect first.', { exact: true }).waitFor();
+  await ask.getByRole('button', { name: 'Close' }).click();
+  // A P9 project's own files: no Send files.
+  await page.getByText('Old chat', { exact: true }).click();
+  await panel.locator('[data-slot="files-where"]').getByText('Plans / files', { exact: true }).waitFor();
+  assert.equal(await btn.count(), 0, 'not for a project\'s own files');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  await btn.waitFor();
+  // At phone width the panel is in the cards' drawer, as in the Files panel test.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open workspace panels' }).click();
+  await btn.waitFor();
+  await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished))); // the drawer fades in
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-phone ' + (await page.screenshot()).toString('base64'));
+  await page.close();
+  // A window with no Send files bridge (the phone's, or an old main): no button.
+  const other = await open(false);
+  await other.page.locator('[data-slot="files-panel"] [data-slot="file-tree"]').waitFor();
+  assert.equal(await other.page.locator('[data-slot="files-send"]').count(), 0);
+  await other.page.close();
   assert.deepEqual(errors, []);
 });
 

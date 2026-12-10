@@ -743,9 +743,10 @@ export default function NextApp() {
   const [lastRemote, setLastRemote] = React.useState("")
   const [MoveFx, setMoveFx] = React.useState<null | typeof import("./move").default>(null)
   const [movePress, setMovePress] = React.useState<{ id: string; n: number } | null>(null)
+  const [filesPress, setFilesPress] = React.useState<{ folder: string; done: (ran: boolean) => void } | null>(null)
   const moveLoad = React.useRef<Promise<boolean> | null>(null)
   const loadMove = () => (moveLoad.current ??= import("./move").then((m) => { setMoveFx(() => m.default); return true }, () => false))
-  type MoveBridge = { sendToServer?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
+  type MoveBridge = { sendToServer?: unknown; xferPlan?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
   const moveBridge = (window as { p9?: MoveBridge }).p9
   React.useEffect(() => {
     if (!isLive || !moveBridge?.sendToServer) return
@@ -763,6 +764,9 @@ export default function NextApp() {
     moves.setLeaving?.(id, true) // the button is off while move.tsx loads
     void loadMove().then((ok) => { if (ok) setMovePress({ id, n: Date.now() }); else { moves.setLeaving?.(id, false); moves.moveNote?.(id, NO_LOAD) } })
   }
+  // The Files panel's Send files: the local desktop window only (the old screen's #xferBtn); move.tsx asks and sends.
+  const sendFiles = moveBridge?.xferPlan && !daemon?.remote
+    ? (folder: string) => loadMove().then((ok) => ok ? new Promise<boolean>((done) => setFilesPress({ folder, done })) : null) : undefined
   const moveView = isLive && activeChat && moveBridge?.sendToServer && !remote ? moves.moveOf?.(activeChat.id) : undefined
   // A chat moving to the remote, or moved there, is frozen here with the old screen's words (chat-view.mjs): it carries on
   // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
@@ -1745,7 +1749,7 @@ export default function NextApp() {
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
             </React.Suspense>
           </div>
         )}
@@ -2675,7 +2679,7 @@ export default function NextApp() {
               close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
           </React.Suspense>
         )}
-        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
+        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} files={filesPress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
           openSetting={(k) => { setSettingsAt({ page: "Remote Connect", id: "xfer-" + k }); setSettingsOpen(true) }} />}
       </footer>
       {/* A phone's bottom nav: Chat is the chat (no page), the others are pages drawn in the reading column. Hidden while a

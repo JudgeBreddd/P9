@@ -771,6 +771,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/schedules', (c) => desktop(c, () => planned(c, mcp.ownerSchedules.list(c.req.param('id')))));
   api.post('/chat/:id/schedules', async (c) => desktop(c, async () => planned(c, mcp.ownerSchedules.save(c.req.param('id'), await json(c).catch(() => null)))));
   api.delete('/chat/:id/schedules/:sid', (c) => desktop(c, () => planned(c, mcp.ownerSchedules.remove(c.req.param('id'), c.req.param('sid'), c.req.query('by')))));
+  // Asks (asks.mjs): the open questions agents put to the user, answered or dismissed here and delivered to the chat that
+  // asked. The phone answers as the desktop does; only the desktop turns Asks on or off.
+  const asked = (c, r) => (mcp.ownerAsks ? planned(c, r) : c.json({ error: 'asks-unavailable' }, 503));
+  api.get('/asks', (c) => asked(c, mcp.ownerAsks?.list({ chat: c.req.query('chat'), all: c.req.query('state') === 'all' })));
+  api.post('/asks/setting', async (c) => desktop(c, async () => asked(c, mcp.ownerAsks?.setOn((await json(c).catch(() => null))?.on))));
+  api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
+  api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
   // Git actions (SECURITY.md § Git actions): the chat folder's status and the card's commit; desktop-only (no MCP
   // tool or phone reaches it).
   api.get('/chat/:id/git', async (c) => desktop(c, async () => reply(c, await git.status(c.req.param('id')))));
