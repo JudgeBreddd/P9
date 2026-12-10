@@ -816,6 +816,36 @@ test('big files: a piece past 512 MiB is refused with its reason and the stage r
   console.log('PASS big files: 512 MiB + 1 refused 413 with its message, stage removed, finish 409');
 });
 
+test('big files: a finish that cannot save answers 507 with its reason and removes the stage (O383 r1)', async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  const attachments = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments'), staging = path.join(attachments, '.uploading'), upload = randomUUID();
+  const up = (body) => json(call(instance, `/chat/${id}/upload`, 'POST', body));
+  assert.equal((await up({ upload, offset: 0, data: Buffer.from('whole').toString('base64') })).status, 200);
+  await writeFile(path.join(attachments, id), 'not a folder'); // the chat's folder can't be made, like a full disk: claim throws
+  const done = await up({ upload, name: 'big.bin', bytes: 5 });
+  assert.deepEqual([done.status, done.body.error, done.body.message], [507, 'file-not-saved', 'big.bin could not be saved on this computer; nothing was sent.']);
+  assert.deepEqual(await readdir(staging), [], 'the stage is removed, not left for a day');
+  console.log('PASS big files: finish that throws -> 507 file-not-saved with its message, stage removed');
+});
+
+test('big files: a stage over a day old is removed when P9 starts, not only at the next upload (O383 r1)', async (t) => {
+  const instance = await start(t);
+  const id = await create(instance), upload = randomUUID();
+  const staging = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments', '.uploading');
+  const up = (body) => json(call(instance, `/chat/${id}/upload`, 'POST', body));
+  assert.equal((await up({ upload, offset: 0, data: Buffer.from('half').toString('base64') })).status, 200);
+  const fresh = randomUUID();
+  assert.equal((await up({ upload: fresh, offset: 0, data: Buffer.from('new').toString('base64') })).status, 200);
+  const old = new Date(Date.now() - 2 * 86_400_000);
+  await utimes(path.join(staging, `${id}-${upload}`), old, old);
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  await restart(t, instance, 'state-2');
+  assert.deepEqual(await readdir(staging), [`${id}-${fresh}`], 'the old stage went at start; the fresh one stays');
+  console.log('PASS big files: a 2-day-old stage removed at start, a fresh one kept');
+});
+
 test('big files: where a hard link fails the stage is moved, or copied across file systems, never over a taken name', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'p9-link-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

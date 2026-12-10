@@ -498,11 +498,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return base.join('') + tag;
   };
   // put(target) makes the file at target and throws EEXIST when the name is taken (never overwrites, never follows a link).
+  // Out of names, the error says so (taken): filesOf's own EEXIST (the chat's folder is a file) is not a taken name.
   const claim = (id, name, put) => {
     const dir = filesOf(id), ext = path.extname(name);
     for (let n = 0, file = name; ; n += 1, file = tagged(name, ext)) {
       if (!fileName(file)) throw new Error('file-name');
-      try { put(path.join(dir, file)); return file; } catch (error) { if (error.code === 'EEXIST' && n < 8) continue; throw error; }
+      try { put(path.join(dir, file)); return file; } catch (error) { if (error.code === 'EEXIST') { if (n < 8) continue; error.taken = true; } throw error; }
     }
   };
   const save = (id, files) => files.map(({ name, data }) => {
@@ -517,7 +518,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   });
   // SECURITY.md § Files you send in a chat: a file over the message's 6 MiB comes in pieces (pieces.mjs), staged in
   // <attachments>/.uploading/<chat>-<upload> (never the agent's folder), then linked (or copied, linkOrCopy) into the chat's folder by claim. The
-  // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start.
+  // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start and at P9's start.
   const uploading = new Set();
   const upload = async (id, body) => {
     if (!(ID.test(id) && row(id))) return refused(404, 'unknown-conversation');
@@ -525,7 +526,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const stages = filesOf('.uploading'), stage = path.join(stages, id + '-' + body.upload);
     if (body.data !== undefined) {
       if (!validPiece(body.offset, body.data)) return refused(400, 'request-refused');
-      if (body.offset === 0) for (const name of readdirSync(stages)) { const at = path.join(stages, name); if (Date.now() - (lstatSync(at, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 86_400_000) rmSync(at, { force: true }); }
+      if (body.offset === 0) sweepStages();
       try {
         const r = await appendPiece(stage, body.offset, body.data, MAX_BIG, uploading, 'file-too-large');
         if (r.status === 413) { rmSync(stage, { force: true }); return { ...r, message: 'A file is over 512 MiB; nothing was sent.' }; }
@@ -535,9 +536,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!fileName(body.name) || !Number.isSafeInteger(body.bytes)) return refused(400, 'request-refused');
     const size = lstatSync(stage, { throwIfNoEntry: false })?.size;
     if (size !== body.bytes || uploading.has(stage)) return { ...refused(409, 'offset'), size: size ?? 0 };
-    const file = claim(id, body.name, (target) => linkOrCopy(stage, target));
-    rmSync(stage, { force: true });
-    return { status: 200, file, size };
+    // A finish that fails (every tagged name taken, a full disk mid-copy, no chat folder) is a refusal with its
+    // reason, and the stage goes either way: the client uploads again under a new id, so a kept stage only holds disk.
+    try { return { status: 200, file: claim(id, body.name, (target) => linkOrCopy(stage, target)), size }; } catch (error) {
+      return error.taken ? { ...refused(409, 'file-name-taken'), message: `${body.name} and 8 names like it are taken in this chat's folder; rename it and send again.` }
+        : { ...refused(507, 'file-not-saved'), message: `${body.name} could not be saved on this computer; nothing was sent.` };
+    } finally { rmSync(stage, { force: true }); }
+  };
+  // A stage over a day old (a send never finished) goes at the next upload's start and at P9's start, so a
+  // stage left before a quiet spell does not stay until the next big file.
+  const sweepStages = () => {
+    const stages = attachDir && path.join(attachDir, '.uploading');
+    if (!stages || !lstatSync(stages, { throwIfNoEntry: false })?.isDirectory()) return;
+    for (const name of readdirSync(stages)) { const at = path.join(stages, name); if (Date.now() - (lstatSync(at, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 86_400_000) rmSync(at, { force: true }); }
   };
   // What an event shows of a message's images and files: photos by hash (keep), files by name and size.
   const shown = (images) => {
@@ -3313,6 +3324,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
   };
   try { sweepTmp(); } catch {} // #633: never stops P9 starting
+  try { sweepStages(); } catch {} // never stops P9 starting either
   setInterval(() => { try { sweepTmp(); } catch {} }, process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
   return api;
 }
