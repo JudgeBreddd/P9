@@ -115,7 +115,7 @@ export async function mutationInventory(directory, files) {
   // mission-fields.mjs = "link (" in a comment and in an error message; data-tiles.mjs = "link (" in a comment.
   // what's new (D13) = apps/desktop/whats-new.mjs: p9-version.txt in the desktop's profile folder, holding P9's own package.json
   // version (nothing from the window); a lost write only shows the popup once more or not at all.
-  // usage ping (O352) = apps/desktop/ping.mjs: p9-ping.json in the desktop's profile folder ({ on, id, last }, 0600, tmp + rename,
+  // usage ping = apps/desktop/ping.mjs: p9-ping.json in the desktop's profile folder ({ on, id, last }, 0600, tmp + rename,
   // writes queued); the window sends only a boolean over a sender-checked IPC. A lost write only sends a ping a day early or asks again.
   // live Claude usage (row 42) = apps/server/claude-usage.mjs: starts one Claude Agent SDK query (the claude CLI, fixed options, cwd the
   // temp folder, no settings, hooks, plugins or MCP servers, no session kept, never a prompt) and writes nothing itself; a page's GET
