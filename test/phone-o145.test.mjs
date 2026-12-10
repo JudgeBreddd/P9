@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { remoteDaemon } from './helpers.mjs';
-import { phone } from './phone-c16-helpers.mjs';
+import { phone, CHAT, openChat } from './phone-c16-helpers.mjs';
 
 // O145: the phone keeps a block's signature while the block is unchanged, so a long chat does not stringify every block on
 // every poll. A block that changes after it was drawn (a request answered, an ask closed, a tool ended by the turn's end)
@@ -91,4 +91,29 @@ test('O145 step 2: blocks changed by a later poll are drawn again, same as a fre
   assert.equal(live.spin, 0, 'a tool still spins after its turn ended');
   assert.equal(live.html, fresh.html, 'the chat drawn poll by poll differs from a fresh read');
   console.log('PASS O145 step 2: streamed reply, group tool, unanswered request drawn again; poll by poll = fresh ' + JSON.stringify({ mid, blocks: (live.html.match(/<article/g) ?? []).length }));
+});
+
+// O404: an open approval or question is drawn after the transcript, so it stays in reach while the chat keeps working (a
+// subagent's ask with the parent still going); an answered one stays where it was asked.
+test('O404: open asks are drawn after the later blocks, an answered ask stays at its place', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  const ledger = db(server);
+  ledger.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(CHAT, 'claude', 'Asks chat', 'idle', Date.now());
+  const put = ledger.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
+  const add = (type, data) => put.run(CHAT, type, JSON.stringify(data), Date.now());
+  const options = [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }];
+  add('user', { text: 'go' });
+  add('approval', { request: 'done', toolCall: { title: 'Answered approval' }, options });
+  add('answered', { request: 'done', answer: { outcome: { outcome: 'selected', optionId: 'yes' } } });
+  add('approval', { request: 'open', toolCall: { title: 'Open approval' }, options });
+  add('question', { request: 'q', message: 'Open question', form: null });
+  add('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Still working after the ask' } });
+  add('update', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'A later tool', status: 'in_progress' });
+  ledger.close();
+  const { page } = await phone(t, server);
+  await openChat(page, server);
+  await page.waitForSelector('#events article[data-kind="tool"]', { timeout: 15000 });
+  const order = await page.$$eval('#events > article', (nodes) => nodes.map((node) => node.dataset.kind + (node.classList.contains('open') ? ':open' : '')));
+  assert.deepEqual(order, ['user', 'approval', 'answered', 'agent', 'tool', 'approval:open', 'ask:open'], 'order: ' + order.join(' '));
+  console.log('PASS O404: open asks last, the answered one at its place');
 });

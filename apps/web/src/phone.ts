@@ -603,7 +603,7 @@ function itemsOf(blocks: Block[]) {
   // O712: a closed report shows its chat row; window-3: so does one whose worker was archived (same blocks, same SHUT), so the pinned one is in the key
   const key = sentLanded + ':' + codeColoursVersion() + ':' + pathsVersion + ':' + SHUT.get().size + ':' + blocks.findLastIndex((block) => block.pinned) + ':' + blocks.map((block) => whoSent(block.who) ?? '').join(''); // F4 item 9: a poll that changed no block signs none again
   if (itemsKept?.blocks === blocks && itemsKept.key === key) return itemsKept.out;
-  const out: Entry[] = [], sigs = new Map<string, { run: Block[]; extra: string; sig: string }>();
+  const out: Entry[] = [], open: Entry[] = [], sigs = new Map<string, { run: Block[]; extra: string; sig: string }>();
   const sign = (key: string, run: Block[], extra: string, make: () => string) => {
     const was = sigsKept.get(key);
     extra += run.map((block) => block.pinned ? 1 : 0).join('');
@@ -618,9 +618,12 @@ function itemsOf(blocks: Block[]) {
       i = j;
     } else {
       const block = blocks[i], extra = (block.sent ?? []).map((hash) => sentCache.get(hash) ? 1 : 0).join('') + shotsIn([block]) + codeColoursVersion() + (block.kind === 'agent' ? ':' + pathsVersion : '') + (whoSent(block.who) ?? '');
-      out.push({ key: 'b' + block.at, sig: sign('b' + block.at, [block], extra, () => JSON.stringify(block) + extra), html: () => blockHtml(block) });
+      // An approval or question still open is drawn after the transcript, so it stays in reach while the chat works on (a
+      // subagent's ask leaves the parent going); once answered or its turn ends it goes back to where it was asked.
+      (block.request || (block.kind === 'ask' && !block.closed) ? open : out).push({ key: 'b' + block.at, sig: sign('b' + block.at, [block], extra, () => JSON.stringify(block) + extra), html: () => blockHtml(block) });
     }
   }
+  out.push(...open);
   sigsKept = sigs;
   itemsKept = { blocks, key, out };
   return out;
