@@ -5,6 +5,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChartNoAxesColumnIcon,
+  ClockIcon,
   FileTextIcon,
   FolderIcon,
   MessageCircleQuestionIcon,
@@ -108,6 +109,7 @@ import { SettingsWindow, type Runners, type SettingsAt } from "./settings"
 import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
+const ScheduleDialog = React.lazy(() => import("./schedule"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
@@ -693,6 +695,8 @@ export default function NextApp() {
   const [remote, setRemote] = React.useState<Status | null>(null)
   // The macro form open on a project (macro null: a new one).
   const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
+  // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
+  const [sched, setSched] = React.useState<{ id: string; start: string } | null>(null)
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
     if (!project) return
@@ -2325,6 +2329,12 @@ export default function NextApp() {
                   >
                     <PaperclipIcon className="size-3.5" />
                   </Button>
+                  {isLive && activeChat && (
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
+                      onClick={() => setSched({ id: activeChat.id, start: draft })} className="size-7 text-muted-foreground hover:text-foreground">
+                      <ClockIcon className="size-3.5" />
+                    </Button>
+                  )}
                   {draftsN > 0 && (
                     <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
@@ -2623,6 +2633,12 @@ export default function NextApp() {
               run={(m) => store.toggleMacro(m.id, "run")}
               close={() => setMacroEdit(null)}
             />
+          </React.Suspense>
+        )}
+        {sched && (
+          <React.Suspense fallback={null}>
+            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any}
+              close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
           </React.Suspense>
         )}
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}

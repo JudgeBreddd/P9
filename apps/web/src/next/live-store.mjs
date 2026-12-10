@@ -179,6 +179,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // good read of the saved New chats defaults.
   let newSay = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
+  const sure = p => p.then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } });
   // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes.
   const pause = ms => new Promise(res => {
     const done = () => { clearTimeout(timer); globalThis.removeEventListener?.('p9:remote-up', done); res(); };
@@ -825,6 +826,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // reads as daemon-unavailable; a 200 puts the daemon's macro in the card's list.
     saveMacro: (pid, macro, rev, fields) => macroWrite(pid, call('saveMacro', { id: pid, macro, ...(rev && { rev }), fields })),
     deleteMacro: (pid, macro, rev) => macroWrite(pid, call('deleteMacro', { id: pid, macro, rev }), macro),
+    // A chat's scheduled prompts (the old card's schedule-card.mjs calls): no answer reads as daemon-unavailable.
+    schedules: id => sure(call('schedules', { id })),
+    saveSchedule: (id, schedule) => sure(call('saveSchedule', { id, schedule })),
+    removeSchedule: (id, schedule, by) => sure(call('removeSchedule', { id, schedule, by })),
     gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
     viewPr() { const s = chats.get(active); return s?.loaded ? card.viewPr(s) : Promise.resolve({ why: 'Open a chat first.' }); },
     // want: 'run' (the row) or 'stop' (its Stop button); a row clicked as its run starts does not stop it. A run whose
