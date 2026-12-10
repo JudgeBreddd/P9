@@ -59,6 +59,7 @@
   "desktop-native.test.mjs": 1,
   "desktop.test.mjs": 151,
   "dev-build-fresh.test.mjs": 14,
+  "dev-explorer.test.mjs": 2,
   "dev-folder.test.mjs": 1,
   "dev-markdown.test.mjs": 1,
   "dev-root.test.mjs": 5,
