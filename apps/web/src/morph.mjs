@@ -4,7 +4,7 @@
 // Mission panels, restarting every halo. paint writes only when the HTML changed; callers still re-wire their handlers.
 export const written = new WeakMap();
 // Brings el's children in line with html without rebuilding them (the flashing was still there after the blink fix: every
-// event rebuilt the panes, tabs and cards, restarting halos, blinks and thumbnails). Nodes are matched by data-key, else (below) by their attributes, then position; kept
+// event rebuilt the panes, tabs and cards, restarting halos, blinks and thumbnails). Nodes are matched as sync says; kept
 // ones keep their animations, decoded images and scroll. Form values follow the new markup, as a rebuild did. Pets
 // (canvas.pet, added by tickPets) are left in place.
 export function morph(el, html) { const t = document.createElement('template'); t.innerHTML = html; sync(el, addHalos(t.content)); return el; }
@@ -15,10 +15,10 @@ export function addHalos(root) {
   return root;
 }
 // WALL-SV-MORPH-KEY: a child with data-key is matched to the old child with the same key, so a row drawn above or removed
-// above a focused row leaves the focus (and its state) on the same row; children without one are matched as below. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
-// A child with no data-key is matched first to an old one with the same tag, id and data-* attributes (a row's data-chat,
-// data-macro... names its item, so a row drawn above it does not hand its node, focus or press to the next item), then by
-// position among the old children of its tag that are left.
+// above a focused row leaves the focus (and its state) on the same row. A child with no data-key is matched first to an old
+// one with the same tag, id and data-* attributes (a row's data-chat names its item, so a row drawn above it does not hand
+// its node, focus or press to the next item), then by position among the old children of its tag that are left. A kept
+// child out of place moves with moveBefore where the browser has it (keeps focus and animations).
 const pet = n => n.nodeType === 1 && n.matches('canvas.pet'), keyOf = n => n.nodeType === 1 && n.getAttribute('data-key');
 const sig = n => n.nodeName + (n.nodeType === 1 ? [...n.attributes].filter(x => x.name === 'id' || x.name.startsWith('data-')).map(x => x.name + '=' + x.value).join() : '');
 // Queues of the unpaired old children by signature and by tag, so pairing stays linear on a long reply or list.

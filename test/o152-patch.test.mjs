@@ -119,7 +119,7 @@ test('O152 (e) the macro card drawn above a chat already shown keeps the chat\'s
   assert.deepEqual(kept, [true, 'hist', 'answer 300.', true], 'the chat and its composer stay the same nodes under the card');
 });
 
-// O357: rows with no data-key pair by their id and data-* attributes first, then by position among their own tag, so a row
+// Rows with no data-key pair by their id and data-* attributes first, then by position among their own tag, so a row
 // drawn above (or a status line of another tag) does not hand the next row's node, focus or press to another item.
 test('O357 (f) a status line and a row drawn above: the press under the finger stays on its item', { timeout: 30000 }, async (t) => {
   const page = await open(t);
