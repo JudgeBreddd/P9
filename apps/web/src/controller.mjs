@@ -534,8 +534,8 @@ document.addEventListener('keydown', e => {
   if (!host.checkVisibility() || (at && at !== document.body && !host.contains(at))) return; // a closed modal never saves
   e.preventDefault(); edSave.save(); edSave.after();
 }, { signal: lifetime.signal });
-// a _tyler item's file as read-only text: the question line and the empty A. line are already in the review
-const fileView = name => doc(name).text.split('\n').filter(l => l.trim() && !/^# |^A\.|^<!--/.test(l)).map(l => `<p>${esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`).join('');
+// a _tyler item's file as read-only text: the question line and the empty answer line (A. or Answer:) are already in the review
+const fileView = name => doc(name).text.split('\n').filter(l => l.trim() && !/^# |^A\.|^Answer:|^<!--/.test(l)).map(l => `<p>${esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`).join('');
 
 /* ---------- Mission Control ---------- */
 // workspace-hub's sections from fixtures. Only change from the hub: script buttons are grouped into
