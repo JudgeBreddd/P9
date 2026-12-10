@@ -3623,6 +3623,98 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
   assert.deepEqual(errors, []);
 });
 
+test('/next live: the clock beside the paperclip schedules the box\'s text with the old card\'s checks and calls, and lists, pauses and removes the chat\'s schedules', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const AG = '55555555-5555-4555-8555-555555555555', MINE = '66666666-6666-4666-8666-666666666666', soon = new Date(Date.now() + 7200000).toISOString();
+  const SCHEDS = [{ id: AG, text: 'Check the deploy log', by: 'agent', paused: false, chat: A, nextRun: soon, everyMinutes: 60 },
+    { id: MINE, text: 'Summarise the day', by: 'you', paused: true, chat: A, nextRun: soon }];
+  await page.addInitScript(({ LIST, HISTORY, SCHEDS }) => {
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
+      if (action === 'saveSchedule' || action === 'removeSchedule') return { status: 200, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, SCHEDS });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  // op: liveCall's one operation ID per write, not part of what the old card sends.
+  const calls = a => page.evaluate(x => window.__calls.filter(c => c[0] === x).map(({ 1: { op, ...b } }) => b), a);
+  const box = page.getByLabel('Message composer'), dlg = page.locator('[data-slot="schedule-dialog"]'), alert = dlg.locator('form [role="alert"]');
+  // The clock sits in the box's own row; nothing above the box (Steer, Queue, Interrupt) is part of it.
+  await box.fill('Check the deploy again');
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.waitFor();
+  assert.equal(await dlg.locator('textarea[name="text"]').inputValue(), 'Check the deploy again', 'the form starts from the box');
+  await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
+  assert.match(await dlg.locator('[data-slot="schedule-row"]').nth(0).innerText(), /every hour · next .* · set by its agent/);
+  assert.match(await dlg.locator('[data-slot="schedule-row"]').nth(1).innerText(), /Paused/);
+  assert.equal(await dlg.locator('[data-slot="schedule-row"]').nth(0).getByRole('button', { name: 'Edit' }).count(), 0, 'an agent\'s schedule is not edited, only paused or removed');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-desktop ' + (await page.screenshot()).toString('base64'));
+  // The old card's checks, nothing sent while one refuses.
+  const pad = n => String(n).padStart(2, '0'), at = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  await dlg.locator('input[name="at"]').fill(at(new Date(Date.now() - 3600000)));
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Pick a time still to come.');
+  await dlg.locator('textarea[name="text"]').fill('  ');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Write the prompt it sends.');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.locator('textarea[name="text"]').fill('Check the deploy again');
+  await dlg.locator('input[name="every"]').fill('0');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  assert.equal(await alert.innerText(), 'Every: whole minutes, 1 to 10080.');
+  assert.deepEqual(await calls('saveSchedule'), [], 'a refused form sent nothing');
+  // Once at a time to come: the old card's body; the box is emptied.
+  await dlg.getByRole('button', { name: 'Once' }).click();
+  const later = new Date(Date.now() + 3 * 3600000); later.setSeconds(0, 0);
+  await dlg.locator('input[name="at"]').fill(at(later));
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual(await calls('saveSchedule'), [{ id: A, schedule: { text: 'Check the deploy again', at: later.toISOString() } }]);
+  assert.equal(await box.inputValue(), '', 'the scheduled text left the box');
+  await page.getByText(/^Scheduled: once · /).first().waitFor(); // the dialog closed, so a notice says it went in
+  // The list's Pause and Remove are the old card's calls.
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  const first = dlg.locator('[data-slot="schedule-row"]').nth(0);
+  await first.getByRole('button', { name: 'Pause' }).click();
+  await first.getByRole('button', { name: 'Remove' }).click();
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'removeSchedule'));
+  assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { id: AG, by: 'agent', paused: true } });
+  assert.deepEqual(await calls('removeSchedule'), [{ id: A, schedule: AG, by: 'agent' }]);
+  // Removing the row being edited drops its Edit form, so Save cannot aim at a schedule that is gone.
+  const mine = dlg.locator('[data-slot="schedule-row"]').nth(1);
+  await mine.getByRole('button', { name: 'Edit' }).click();
+  await dlg.getByText('Edit scheduled prompt').waitFor();
+  await mine.getByRole('button', { name: 'Remove' }).click();
+  await dlg.getByText('Schedule a prompt', { exact: true }).waitFor();
+  // Repeat: every N minutes, no time.
+  await dlg.locator('textarea[name="text"]').fill('Ping');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.locator('input[name="every"]').fill('30');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { text: 'Ping', every: 30 } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-phone ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
 test('/next live: the chat row menu pins, renames, moves with Undo, archives with Undo, opens to questions and deletes after its confirm', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
