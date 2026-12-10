@@ -193,8 +193,9 @@ function settingsPages() {
   group('General', 'General', info('The docs, zoom, your name, and how P9 opens.', 'settings'), loose.filter(c => !chatRows.includes(c)));
   if (chatRows.length) group('Chat Focus', 'Chat windows', info('How a chat window opened from a card or the Notification Center behaves.', 'settings'), chatRows);
   for (const g of [...body.children]) {
-    // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip; modes on one page share one box.
-    if (legend(g) === 'Focus modes') { const boxes = new Map(); for (const row of [...g.querySelectorAll('.set-row')]) { const page = pages[outer.focusNames[row.querySelector('input').id.slice(5)]] ?? pages['Mission Control']; let one = boxes.get(page); if (!one) { boxes.set(page, one = g.cloneNode(false)); one.append(g.querySelector('legend').cloneNode(true)); page.append(one); } one.append(row); } continue; }
+    // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip. Modes on one page share
+    // one box: its rows (every child after the legend) come in focusNames order, so a new box starts only when the page changes.
+    if (legend(g) === 'Focus modes') { let last, one; for (const row of [...g.children].slice(1)) { const page = pages[outer.focusNames[row.control.id.slice(5)]] ?? pages['Mission Control']; if (page !== last) (last = page).append(one = g.cloneNode()), one.append(g.firstChild.cloneNode(true)); one.append(row); } continue; }
     pages[SET_PAGE_OF[legend(g)] ?? 'General'].append(g);
   }
   for (const p of Object.values(pages)) if (!p.children.length) p.innerHTML = '<p class="muted sm">Nothing to set here in this window.</p>';
