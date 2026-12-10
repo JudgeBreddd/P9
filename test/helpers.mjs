@@ -1,5 +1,5 @@
 import { mkdtemp, mkdir, open, readFile, writeFile } from 'node:fs/promises';
-import { constants as fsConstants, readdirSync, rmSync } from 'node:fs';
+import { constants as fsConstants, readdirSync, rmSync, statSync } from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
@@ -36,7 +36,14 @@ export async function fixture() {
   const directory = await mkdtemp(path.join(base, 'p9-test-'));
   // Outside TMPDIR the runner's per-file sweep misses it, and some tests leave their fixture to that sweep: remove it at exit.
   if (base !== os.tmpdir()) {
-    if (!moved.size) process.once('exit', () => { for (const d of moved) try { rmSync(d, { recursive: true, force: true }); } catch {} });
+    if (!moved.size) {
+      process.once('exit', () => { for (const d of moved) try { rmSync(d, { recursive: true, force: true }); } catch {} });
+      // A killed run skips that, and the base may be RAM (/run/user): a fixture folder over a day old there is a leftover.
+      for (const name of readdirSync(base)) {
+        const old = path.join(base, name);
+        if (name.startsWith('p9-test-')) try { if (statSync(old).mtimeMs < Date.now() - 86400000) rmSync(old, { recursive: true, force: true }); } catch {}
+      }
+    }
     moved.add(directory);
   }
   const workspace = path.join(directory, 'workspace');
