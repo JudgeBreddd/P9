@@ -17,6 +17,27 @@ export const groupOf = (inst) => (inst?.type === 'folder' ? (inst.group === 'eki
 // A community widget is on a layout's board only once that layout has a spot for it; everything else is on unless hidden.
 export const onBoard = (layout, inst) => groupOf(inst) !== 'ekiben' || Object.hasOwn(layout?.items ?? {}, inst.key);
 
+// Community widgets installed from the catalog (catalog.mjs), kept in this browser for every space: { slug: { commit, tree,
+// json, html } }. Each is the copy read at that commit and never changes until Update replaces it, so a widget on the board
+// keeps working offline and whatever main does next. The board's layout (where it sits) stays in the space file.
+const PINS = 'k9.community.v1';
+export function pinLoad(storage) {
+  try { const v = JSON.parse(storage.getItem(PINS) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+// The host's widgets with each installed copy in place of the one that came with P9 (same slug, same key on the board).
+export function withPins(widgets, storage) {
+  const pins = Object.entries(pinLoad(storage)).filter(([, p]) => p && typeof p === 'object');
+  const mine = new Set(pins.map(([slug]) => slug));
+  return [...widgets.filter((w) => w?.group !== 'ekiben' || !mine.has(w.from)),
+    ...pins.map(([slug, p]) => ({ from: slug, json: p.json, html: p.html, group: 'ekiben', pin: { commit: p.commit, tree: p.tree } }))];
+}
+// Keeps one catalog widget ({ slug, commit, tree, json, html }) as installed; false when this browser would not store it.
+export function pinSave(storage, w) {
+  const all = pinLoad(storage);
+  all[w.slug] = { commit: w.commit, tree: w.tree, json: w.json, html: w.html };
+  try { storage.setItem(PINS, JSON.stringify(all)); return true; } catch { return false; }
+}
+
 // Things in a card.html that P9's card frame blocks (no network, no storage, no parent page), as sentences for the
 // reviewer. Blocked anyway; the note only saves a reviewer from merging a widget that can never work.
 const BLOCKED = [

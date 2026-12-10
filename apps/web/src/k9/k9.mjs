@@ -29,7 +29,7 @@ import primary from './widgets/primary.mjs';
 import apps from './widgets/apps.mjs';
 import { frameWithData } from './widgets/card.mjs';
 import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml } from './folder.mjs';
-import { GROUPS, groupOf, onBoard, shareDraft, draftText } from './ekiben.mjs';
+import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave } from './ekiben.mjs';
 import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
@@ -114,7 +114,7 @@ export async function mountK9(outer, opts = {}) {
   if (wasStopped) return null;
   if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return fail(Number(r?.status) || 'no answer from P9');
   const data = r.body, space = data.spaceName, seen = keyOf(data);
-  const folders = loadFolders([...(Array.isArray(widgets) ? widgets : []), ...handList(storage, space)]);
+  const folders = loadFolders([...withPins(Array.isArray(widgets) ? widgets : [], storage), ...handList(storage, space)]);
   data[FOLDERS] = folders.ok;
   data[WAIT_LIMIT] = loadLimit(storage, space); // Waiting on you: decide after N days (round 5a), per space
   data[WAIT_SORT] = loadSort(storage, space); // and its order, oldest or newest first (phase 11), kept beside the limit
@@ -642,31 +642,56 @@ export async function mountK9(outer, opts = {}) {
 
   // + Add: every widget K9 knows, in its group. Redrawn only when what it shows changed (its previews are live frames).
   let adding = false, shared = null, addSig = '', previews = [];
+  // The community catalog (catalog.mjs, loaded with the panel): null, { loading }, { say } or { items, same }. Read from
+  // GitHub when the panel opens and on Try again, never otherwise; dropped when the panel closes.
+  let cat = null, catN = 0;
+  const loadCat = () => {
+    const n = ++catN;
+    cat = { loading: true };
+    import('./catalog.mjs').then((m) => m.readCatalog(bridge).then((c) => ({ ...c, same: m.sameWidget })), () => ({ say: 'The community list did not load. Try again.' }))
+      .then((c) => { if (n === catN && !stopped) { cat = c; drawAdd(); } });
+  };
+  // Main's copy differs from the one installed: by tree sha for a copy installed here, by its fields for one that came with P9.
+  const moved = (c) => { const i = byKey.get(c.key); return Boolean(i && c.inst && (i.pin ? i.pin.tree !== c.tree : !cat.same(i, c.inst))); };
   const drawAdd = () => {
     const cur = current(st), hidden = new Set(cur.hidden), open = adding && editing;
+    if (open && !cat) loadCat();
     const there = (i) => onBoard(cur, i) && !hidden.has(i.key);
-    const sig = open ? JSON.stringify([insts.map(there), shared]) : '';
+    const found = open && cat?.items ? cat.items : [];
+    const sig = open ? JSON.stringify([insts.map(there), shared, cat?.loading ?? null, cat?.say ?? null, found.map((c) => [c.key, byKey.has(c.key), moved(c)])]) : '';
     if (sig === addSig) return;
     addSig = sig;
     for (const stop of previews) stop();
     previews = [];
     addEl.hidden = !open;
-    if (!open) { addEl.innerHTML = ''; return; }
-    const item = (i) => {
-      const n = insts.indexOf(i), name = esc(i.title ?? i.key);
-      const act = there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
+    if (!open) { addEl.innerHTML = ''; cat = null; catN++; return; }
+    const prevs = [];
+    // c: the catalog entry for this widget, if any (an Add that installs it, or an Update when main has a newer copy).
+    const item = (i, c = null) => {
+      const n = insts.indexOf(i), name = esc(i.title ?? i.key), ci = c ? found.indexOf(c) : -1;
+      const act = n < 0 ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Add ${name}">${icon('plus')}Add</button>`
+        : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
         : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
+      const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
       const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
+      const needs = [i.settings?.length ? 'Settings: ' + i.settings.map((x) => x.label).join(', ') : '', i.data ? `Needs the data tile or card "${i.data}" in your space` : ''].filter(Boolean).join(' · ');
+      if (i.type === 'folder') prevs.push(i);
       return `<li class="k9-add-item" data-key="${esc(i.key)}"><div class="k9-add-head"><h4>${name}</h4>${i.author ? `<span class="k9-add-by">by ${esc(i.author)}</span>` : ''}</div>`
-        + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '')
-        + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${n}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
-        + `<div class="k9-omk-row">${act}${share}</div></li>`;
+        + (i.text ? `<p class="k9-add-about">${esc(i.text)}</p>` : '') + (groupOf(i) === 'ekiben' && needs ? `<p class="k9-add-about">${esc(needs)}</p>` : '')
+        + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${prevs.length - 1}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
+        + `<div class="k9-omk-row">${act}${update}${share}</div></li>`;
     };
-    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets came with this P9.' };
+    const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets yet.' };
+    const catOf = (i) => found.find((c) => c.key === i.key) ?? null;
+    const newOnes = found.filter((c) => c.inst && !byKey.has(c.key)), broken = found.filter((c) => !c.inst).length;
+    const catNote = cat?.loading ? '<p class="k9-note" role="status">Looking on GitHub for community widgets…</p>'
+      : cat?.say ? `<p class="k9-note" role="status">${esc(cat.say)} <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>`
+      : broken ? `<p class="k9-note">${broken === 1 ? 'One community widget' : broken + ' community widgets'} on GitHub did not load.</p>` : '';
     const lists = GROUPS.map((g) => {
       const mine = insts.filter((i) => groupOf(i) === g.id && (g.id !== 'makunouchi' || !there(i)));
-      return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>`
-        + (mine.length ? `<ul class="k9-add-list">${mine.map(item).join('')}</ul>` : `<p class="k9-note">${EMPTY[g.id]}</p>`) + '</section>';
+      const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? newOnes.map((c) => item(c.inst, c)) : [])];
+      return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>` + (g.id === 'ekiben' ? catNote : '')
+        + (rows.length ? `<ul class="k9-add-list">${rows.join('')}</ul>` : g.id === 'ekiben' && cat?.loading ? '' : `<p class="k9-note">${EMPTY[g.id]}</p>`) + '</section>';
     }).join('');
     let note = '';
     if (shared) {
@@ -680,7 +705,7 @@ export async function mountK9(outer, opts = {}) {
     addEl.innerHTML = '<div class="k9-add-top"><h2 id="k9-add-title" class="k9-omk-title">Add a widget <small>built in, yours, or from the community</small></h2>'
       + '<button type="button" class="k9-action" data-k9="add">Close</button></div>' + note + `<div id="k9-add-list" class="k9-add-groups">${lists}</div>`;
     for (const box of addEl.querySelectorAll('[data-prev]')) {
-      const i = insts[+box.dataset.prev];
+      const i = prevs[+box.dataset.prev];
       if (!framePage) { box.innerHTML = '<p class="k9-note">Previews show inside P9 only.</p>'; continue; }
       previews.push(frameWithData(box.closest('li'), box, { page: framePage, title: 'Preview of ' + (i.title ?? i.key), html: withSettings(i.html, valuesOf(i.settings, {}), null), bridge })); // no dataId: a preview never gets P9's data
     }
@@ -1179,6 +1204,21 @@ export async function mountK9(outer, opts = {}) {
         el?.focus?.();
         return say(`${inst.title ?? inst.key} is on the board.`);
       }
+      // Installs a catalog widget (its copy at that commit, kept in this browser) and puts it on the board, or replaces an
+      // installed copy with main's newer one in place (its spot and settings stay).
+      case 'get': {
+        const c = cat?.items?.[+b.dataset.c];
+        if (!c?.inst) return;
+        if (!pinSave(storage, c)) return say('This browser would not store the widget (storage full or blocked).');
+        const old = byKey.get(c.key);
+        if (old) { for (const k of Object.keys(old)) if (!Object.hasOwn(c.inst, k)) delete old[k]; Object.assign(old, c.inst); repaint(old.key); drawAdd(); return say(`${old.title} is updated to the newest copy.`); }
+        insts.push(c.inst); byKey.set(c.key, c.inst); data[FOLDERS].push(c.inst);
+        const el = putOn(c.inst);
+        drawBar();
+        el?.focus?.();
+        return say(`${c.inst.title} is on the board.`);
+      }
+      case 'cat-again': loadCat(); return drawAdd();
       case 'share': {
         const inst = insts[+b.dataset.i];
         if (!inst || groupOf(inst) !== 'tezukuri') return;
