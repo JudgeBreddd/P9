@@ -163,3 +163,40 @@ test('O357 (h) the real checklist: a file reviewed above leaves the next file\'s
   }, [html(['one.md', 'two.md']), html(['two.md'])]);
   assert.deepEqual(kept, [true, true], 'two.md keeps its node (and focus) when one.md above it goes');
 });
+
+test('O357 (j) the real Sprint View: an item drawn above and another closed leave the focused Close on its own item', { timeout: 30000 }, async (t) => {
+  const { statusHtml } = await import('../apps/web/src/sprint-view.mjs');
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const html = (items) => statusHtml({ done: { merged: 0, total: 0, ticked: 0 }, items: [], workers: [], scripts: { running: 0 }, running_ms: null,
+    sprint: { id: 'L', title: 'T' }, owner: { total: items.length, done: 0, items } }, esc);
+  const item = (id, done = false) => ({ id, text: 'item ' + id, done });
+  const page = await open(t);
+  await page.evaluate(() => document.addEventListener('click', (e) => window.hits.push(e.target.closest('[data-item]')?.dataset.item)));
+  await page.patch(html([item('o1'), item('o2')]));
+  await page.evaluate(() => { window.was = document.querySelector('[data-item="o2"]'); window.was.focus(); window.hits = []; });
+  await page.patch(html([item('o0'), item('o1', true), item('o2')]));
+  await page.keyboard.press('Enter');
+  const kept = await page.evaluate(() => [document.querySelector('[data-item="o2"]') === window.was, document.activeElement === window.was, window.hits]);
+  assert.deepEqual(kept, [true, true, ['o2']], 'o2\'s Close keeps its node and focus, and Enter closes o2');
+});
+
+// Every list that redraws on events keys its rows (repo AGENTS.md). Most of these renderers live inside install closures that
+// need the whole app, so the row's opening markup is read from the shipped source; (f) to (j) show what the key buys.
+test('O357 (k) every redrawn list row carries its item\'s data-key', async () => {
+  const rows = {
+    'panel.mjs': ['<div class="rowwrap" data-key="${id}"', '<button class="bot" data-key="${esc(s.id)}"'],
+    'phone.ts': ['<button type="button" class="row" data-key="${escape(id)}"', '<div class="sprint-row macro-row" data-key="m:${escape(m.id)}"'],
+    'chat-view.mjs': ['" data-key="${esc(s.id)}" data-id="${esc(s.id)}"'],
+    'projects-view.mjs': ['<button class="crow" data-key="${esc(s.id)}"', '<div class="crow file" data-key="${esc(x.name)}"', '<div class="crow arch" data-key="${key}"'],
+    'schedule-card.mjs': ['<li class="pc-run pc-sch" data-key="${esc(x.id)}"'],
+    'macro-card.mjs': ['<li class="pc-run" data-key="${esc(r.id)}"', 'class="sp-row" data-key="${esc(k.id)}"', '<li data-key="${esc(a.k.id)}"><button type="button" data-sprint-ask'],
+    'sprint-view.mjs': ['<li data-key="${esc(w.chat)}">', '<li data-key="${esc(i.id)}" ${a}=', '<li data-key="${esc(i.id)}" data-sv-item='],
+    'mission-view.mjs': ['<li data-key="${esc(r.file || r.txt)}">', '<li data-key="${esc(a.kind + a.at + a.txt)}">'],
+    'checklist.mjs': ['<div class="ck-file" data-key="${esc(f.path)}"'],
+    'git-card.mjs': ['<label data-key="${esc(f.path)}">'],
+  };
+  for (const [file, keys] of Object.entries(rows)) {
+    const src = await readFile(path.join(root, 'apps/web/src', file), 'utf8');
+    for (const k of keys) assert.ok(src.includes(k), `${file}: a row drawn as ${k}`);
+  }
+});

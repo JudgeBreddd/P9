@@ -21,15 +21,17 @@ export function addHalos(root) {
 // position among the old children of its tag that are left.
 const pet = n => n.nodeType === 1 && n.matches('canvas.pet'), keyOf = n => n.nodeType === 1 && n.getAttribute('data-key');
 const sig = n => n.nodeName + (n.nodeType === 1 ? [...n.attributes].filter(x => x.name === 'id' || x.name.startsWith('data-')).map(x => x.name + '=' + x.value).join() : '');
+// Queues of the unpaired old children by signature and by tag, so pairing stays linear on a long reply or list.
+const add = (m, k, o) => (m.get(k) ?? m.set(k, []).get(k)).push(o);
 export function sync(a, b) {
-  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), news = [...b.childNodes], free = [];
-  for (const o of olds) { const k = keyOf(o); k && !byKey.has(k) ? byKey.set(k, o) : free.push([o, sig(o)]); }
-  const take = f => { const i = free.findIndex(f); return i < 0 ? null : free.splice(i, 1)[0][0]; };
-  const same = news.map(n => keyOf(n) ? null : (s => take(o => o[1] === s))(sig(n)));
+  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), news = [...b.childNodes], bySig = new Map(), byTag = new Map(), used = new Set();
+  for (const o of olds) { const k = keyOf(o); if (k && !byKey.has(k)) byKey.set(k, o); else { add(bySig, sig(o), o); add(byTag, o.nodeName, o); } }
+  const take = q => { while (q?.length) { const o = q.shift(); if (!used.has(o)) return used.add(o), o; } return null; };
+  const same = news.map(n => keyOf(n) ? null : take(bySig.get(sig(n))));
   // Pair every new child first, then remove the old ones nothing kept, then place: without moveBefore, insertBefore drops
   // the focus of a kept node it moves, and a stale node still above it would make it move (#630 r2).
   const pairs = news.map((n, i) => {
-    const k = keyOf(n), m = k ? byKey.get(k) : same[i] || take(o => o[0].nodeName === n.nodeName);
+    const k = keyOf(n), m = k ? byKey.get(k) : same[i] || take(byTag.get(n.nodeName));
     if (k) byKey.delete(k);
     return [n, m?.nodeName === n.nodeName ? m : null];
   });

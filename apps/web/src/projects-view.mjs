@@ -148,7 +148,7 @@ export function installProjects(o, api) {
       <section class="sec" aria-labelledby="pjInstrH"><div class="sh2"><h2 id="pjInstrH">Instructions</h2><span class="muted">every chat in this project gets these</span><span class="saved" id="pjSaved" role="status">Saved</span><button data-slot="button" data-variant="ghost" data-size="sm" data-pj="edit">${edit ? 'Done' : 'Edit'}</button></div>
         ${own}${instr}</section>
       <section class="sec" data-drop-files aria-labelledby="pjFilesH"><div class="sh2"><h2 id="pjFilesH">${mine ? 'Files' : 'Added files'}</h2><span class="muted">${mine ? 'handed to every chat in this project' : 'kept in P9, handed to every chat in this project'}</span><button data-slot="button" data-variant="ghost" data-size="sm" data-pj="add">${svg.plus}Add files</button></div>
-        ${files.map(x => `<div class="crow file">${svg.files}<span class="t" title="${esc(x.name)}">${esc(x.name)}</span><span class="sz">${size(x.size)}</span><button class="rm" data-pj="rm" data-name="${esc(x.name)}" title="Remove ${esc(x.name)}" aria-label="Remove ${esc(x.name)}">${svg.x}</button></div>`).join('')
+        ${files.map(x => `<div class="crow file" data-key="${esc(x.name)}">${svg.files}<span class="t" title="${esc(x.name)}">${esc(x.name)}</span><span class="sz">${size(x.size)}</span><button class="rm" data-pj="rm" data-name="${esc(x.name)}" title="Remove ${esc(x.name)}" aria-label="Remove ${esc(x.name)}">${svg.x}</button></div>`).join('')
           || '<p class="hint">Drop files here, or Add files. Every chat in this project gets them.</p>'}</section>
       ${window.p9 && p.sprint ? `<section class="sec" aria-labelledby="pjSprintH"><div class="sh2"><h2 id="pjSprintH">Sprints</h2><span class="muted">each opens on its own page</span><button data-slot="button" data-variant="outline" data-size="sm" data-pj="spnew">${svg.plus}New sprint</button></div>
         ${sprintRows || '<p class="hint">No sprint yet. New sprint makes one to prepare; nothing starts until you press Start sprint on its page.</p>'}
@@ -239,10 +239,10 @@ export function installProjects(o, api) {
     failed: 'Not saved. Your text is still here. <button data-slot="button" data-variant="outline" data-size="sm" data-pj="spretry">Try again</button>' })[spNote.get(id)] ?? '';
   function archivedHtml() {
     const ps = (o.S.projects || []).filter(p => p.archived), cs = o.S.sessions.filter(s => s.archived && (s.sent || !s.hidden));
-    const row = (label, attr) => `<div class="crow arch"><span class="t">${label}</span><button data-slot="button" data-variant="ghost" data-size="sm" ${attr}>Unarchive</button></div>`;
+    const row = (label, attr, key) => `<div class="crow arch" data-key="${key}"><span class="t">${label}</span><button data-slot="button" data-variant="ghost" data-size="sm" ${attr}>Unarchive</button></div>`;
     return `<div class="wrap"><div class="ph"><div class="grow"><h1 tabindex="-1">Archived</h1><p class="lead">Archived projects and chats keep everything. Unarchive puts one back in the panel.</p></div></div>
-      <section class="sec"><div class="sh2"><h2>Projects</h2><span class="muted">${ps.length || ''}</span></div>${ps.map(p => row(`${I.folder}${esc(p.name)}`, `data-pj="unproj" data-id="${esc(p.id)}"`)).join('') || '<p class="hint">None.</p>'}</section>
-      <section class="sec"><div class="sh2"><h2>Chats</h2><span class="muted">${cs.length || ''}</span></div>${cs.map(s => row(`<span class="dot" data-agent="${esc(s.agent)}"></span>${esc(s.title)}`, `data-pj="unchat" data-id="${esc(s.id)}"`)).join('') || '<p class="hint">None.</p>'}</section></div>`;
+      <section class="sec"><div class="sh2"><h2>Projects</h2><span class="muted">${ps.length || ''}</span></div>${ps.map(p => row(`${I.folder}${esc(p.name)}`, `data-pj="unproj" data-id="${esc(p.id)}"`, 'p:' + esc(p.id))).join('') || '<p class="hint">None.</p>'}</section>
+      <section class="sec"><div class="sh2"><h2>Chats</h2><span class="muted">${cs.length || ''}</span></div>${cs.map(s => row(`<span class="dot" data-agent="${esc(s.agent)}"></span>${esc(s.title)}`, `data-pj="unchat" data-id="${esc(s.id)}"`, 'c:' + esc(s.id))).join('') || '<p class="hint">None.</p>'}</section></div>`;
   }
   // Called by renderPanel: shows the page or the chats, and keeps the page's chat list current. The name and about being
   // edited, and the instructions box, are left alone while they have the focus.
