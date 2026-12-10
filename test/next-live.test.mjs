@@ -6666,7 +6666,7 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
   const body = win.locator('section[aria-label="General"]');
   assert.deepEqual(await body.evaluate(e => [e.scrollWidth <= e.clientWidth, e.classList.contains('next-scroll'), getComputedStyle(e).overflowX, getComputedStyle(e).scrollbarGutter]), [true, true, 'hidden', 'stable']);
   // Measured once the open animation is over (CI skips the screenshot wait, so it would catch the window mid-zoom).
-  const size = async () => { await win.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished))); const b = await win.boundingBox(); return [Math.round(b.width), Math.round(b.height)]; };
+  const size = async () => { await win.evaluate(e => Promise.allSettled(e.getAnimations({ subtree: true }).map(a => a.finished))); const b = await win.boundingBox(); return [Math.round(b.width), Math.round(b.height)]; };
   const general = await size();
   assert.ok(general[0] >= 880 && general[1] >= 660, 'bigger than before (672 wide, as tall as the page): ' + general);
   await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Dev Focus' }).click();
@@ -8178,7 +8178,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open workspace panels' }).click();
   await btn.waitFor();
-  await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished))); // the drawer fades in
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished))); // the drawer fades in
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-phone ' + (await page.screenshot()).toString('base64'));
   await page.close();
   // A window with no Send files bridge (the phone's, or an old main): no button.
