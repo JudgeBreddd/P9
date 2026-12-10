@@ -133,5 +133,17 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   await page.waitForSelector('#mission .tile[data-open="queue"]', { timeout: 15000 });
   assert.equal(await page.locator('#missionBoard, .k9-root').count(), 0, 'Bento off: the board is gone');
   assert.deepEqual(await names(page), ['Mission', 'Mission'], 'Bento off again: Mission is back in the tab and top bar');
+  // Switching Bento renames the files heading in place, so a file row's refusal that arrives after the switch is kept.
+  await page.click('[data-nav="chat"]'); await page.click('#setBtn');
+  const row = page.locator('#phoneSettings [data-mission="waiting"]');
+  await page.route('**/setup/settings', async (r) => { await new Promise((done) => setTimeout(done, 500)); await r.continue(); });
+  await row.fill('../b'); await row.blur(); await page.locator('#setBento').click();
+  await page.locator('#missionFilesHead', { hasText: 'Bento files' }).waitFor({ timeout: 10000 });
+  await page.locator('#phoneSettings [data-mission-err]', { hasText: 'Not saved' }).waitFor({ timeout: 10000 });
+  assert.equal(await row.inputValue(), '../b', 'the typed path stays');
+  await page.unroute('**/setup/settings');
+  // First load with Bento already on: the tab and top bar say Bento before anything is switched.
+  await page.reload(); await page.locator('[data-nav="mission"]').waitFor();
+  assert.deepEqual(await names(page), ['Bento', 'Bento'], 'first load with Bento on: the tab and top bar say Bento');
   console.log('PASS Bento on the phone: board read-only when on, phone list when off, no writes');
 });

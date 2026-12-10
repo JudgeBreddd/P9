@@ -6,6 +6,7 @@ import { maintenanceGroup, MAINTENANCE } from './maintenance.mjs';
 import { DELEGATION, SPRINTS, NOTICES, CHATS, hoursText, minutesText } from './delegation.mjs';
 
 import { WIZ_ERR } from './wiz-err.mjs';
+import { missionName } from './onboarding.mjs';
 import { bentoOff } from './k9-mount.mjs';
 const none = () => null; // a failed call that is read as no answer
 
@@ -18,7 +19,7 @@ async function saveSettings(next) {
 // O312: a zoom step builds on the zoom last asked for, not on the saved copy still on its way (a second Ctrl = before the
 // first save was back stepped from the old zoom). Only the zoom: every other setting still builds on what was saved.
 // The newest request clears it (by number: two requests can ask for the same zoom).
-let zoomWant = null, zoomAsks = 0;
+let zoomWant = null, zoomAsks = 0, bentoWas; // bentoWas: Bento on at the last applySettings, so Mission is renamed only when it changes
 const zoomTo = z => { const mine = ++zoomAsks; zoomWant = Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10;
   return saveSettings({ ...outer.settings, zoom: zoomWant }).then(() => { if (mine === zoomAsks) zoomWant = null; }); };
 const zoomBy = step => zoomTo((zoomWant ?? outer.settings.zoom) + step);
@@ -27,9 +28,11 @@ function applySettings() {
   if (!outer.focusOn(outer.S.focus)) outer.setFocus(Object.keys(outer.settings.focus).find(outer.focusOn), true);
   if (!outer.focusOn('bento')) bentoOff(); // Bento turned off: K9's board stops (k9-mount.mjs)
   if (outer.live.on) outer.dataNote(); // the status bar names Bento while it is on
-  // Bento on or off renames Mission (missionName): the rail, the top bar and the space menu say it again.
-  const m = outer.focusNames.mission, r = outer.$('#rMission'); r.title = m + ' (Ctrl 3)'; r.lastChild.textContent = m.replace(' Control', '');
-  outer.$('#focusTitle').textContent = outer.focusNames[outer.S.focus]; outer.renderMission();
+  // Bento turned on or off renames Mission (missionName): the rail, the top bar and Mission's page say it again.
+  if (outer.focusOn('bento') !== bentoWas) {
+    const m = outer.focusNames.mission, r = outer.$('#rMission'); r.title = m + ' (Ctrl 3)'; r.lastChild.textContent = missionName(bentoWas = outer.focusOn('bento'), true, true);
+    outer.$('#focusTitle').textContent = outer.focusNames[outer.S.focus]; outer.renderMission();
+  }
   if (outer.$('#setDlg').open) renderSettings();
   outer.loadPetLook();
 }
@@ -89,7 +92,7 @@ function wirePetSettings() {
 }
 function missionGroup() {
   const s = outer.missionFiles.settings;
-  return `<fieldset class="set-group" id="setMission"><legend>${outer.missionName()} files ${info('The files and folders Mission Control reads, from its settings file (for the Mission Control focus). Each row saves when you leave it.', 'mission-control-files')}</legend>`
+  return `<fieldset class="set-group" id="setMission"><legend>${outer.missionName()} files ${info('The files and folders ' + outer.missionName() + ' reads, from its settings file (for the ' + outer.focusNames.mission + ' focus). Each row saves when you leave it.', 'mission-control-files')}</legend>`
     + missionKeys().map(([k, name, kind, tip]) => `<label class="set-row"><span><strong>${esc(name)}</strong></span><span class="spacer"></span>`
       + (k === 'notes_roots' ? `<textarea data-slot="input" class="mono" data-mission="${k}" rows="2" maxlength="8000" spellcheck="false">${esc(missionShown(k, s[k]))}</textarea>`
         : `<input data-slot="input" class="mono" data-mission="${k}" value="${esc(missionShown(k, s[k]))}" title="${esc(missionShown(k, s[k]))}" maxlength="400" autocomplete="off" spellcheck="false">`)
@@ -185,12 +188,13 @@ async function setUnrestricted(on) {
 // Attempt 2 items 6 and 7 (the owner): five pages, picked on the left; every row moves, unchanged, to the page it mainly
 // affects. The wiring below finds rows by id in #setBody, so it does not care which page holds them.
 const SET_PAGES = ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Mission Control', 'Remote Connect'];
-const SET_PAGE_OF = { 'New chats start in': 'Chat Focus', 'Provider profiles': 'Chat Focus', Chats: 'Chat Focus', Notices: 'Chat Focus', 'Mission Control files': 'Mission Control', 'Bento files': 'Mission Control', Remote: 'Remote Connect', Devices: 'Remote Connect', 'Send files': 'Remote Connect' };
+const SET_PAGE_OF = { 'New chats start in': 'Chat Focus', 'Provider profiles': 'Chat Focus', Chats: 'Chat Focus', Notices: 'Chat Focus', Remote: 'Remote Connect', Devices: 'Remote Connect', 'Send files': 'Remote Connect' };
 // Settings opened at one row (Add a machine, a send limit): show the page that holds it, then the row.
 const settingsAt = el => { if (!el) return; outer.$('[data-set-page="' + el.closest('.set-page').dataset.page + '"]').click(); el.scrollIntoView({ block: 'center' }); };
 function settingsPages() {
   const body = outer.$('#setBody'), legend = g => g.querySelector('legend')?.firstChild?.textContent.trim() || '';
-  const pages = Object.fromEntries(SET_PAGES.map(n => { const p = document.createElement('section'); p.className = 'set-page'; p.dataset.page = n; p.setAttribute('aria-label', n); return [n, p]; }));
+  const label = n => n === 'Mission Control' ? outer.missionName() : n; // Bento while it is on
+  const pages = Object.fromEntries(SET_PAGES.map(n => { const p = document.createElement('section'); p.className = 'set-page'; p.dataset.page = n; p.setAttribute('aria-label', label(n)); return [n, p]; }));
   const group = (page, title, tip, rows) => { const g = document.createElement('fieldset'); g.className = 'set-group'; g.innerHTML = '<legend>' + title + ' ' + tip + '</legend>'; g.append(...rows); pages[page].append(g); };
   const loose = [...body.children].filter(c => c.tagName !== 'FIELDSET'), chatRows = loose.filter(c => c.querySelector('#setCloseSend'));
   group('General', 'General', info('The docs, zoom, your name, and how P9 opens.', 'settings'), loose.filter(c => !chatRows.includes(c)));
@@ -199,7 +203,7 @@ function settingsPages() {
     // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip. Modes on one page share
     // one box: its rows (every child after the legend) come in focusNames order, so a new box starts only when the page changes.
     if (legend(g) === 'Focus modes') { let last, one; for (const row of [...g.children].slice(1)) { const page = pages[outer.focusNames[row.control.id.slice(5)]] ?? pages['Mission Control']; if (page !== last) (last = page).append(one = g.cloneNode()), one.append(g.firstChild.cloneNode(true)); one.append(row); } continue; }
-    pages[SET_PAGE_OF[legend(g)] ?? 'General'].append(g);
+    pages[g.id === 'setMission' ? 'Mission Control' : SET_PAGE_OF[legend(g)] ?? 'General'].append(g); // the files box by id: its legend says Bento while it is on
   }
   for (const p of Object.values(pages)) if (!p.children.length) p.innerHTML = '<p class="muted sm">Nothing to set here in this window.</p>';
   body.replaceChildren(...Object.values(pages));
@@ -207,7 +211,7 @@ function settingsPages() {
   const nav = document.createElement('nav'); nav.className = 'set-pages'; nav.setAttribute('aria-label', 'Settings pages');
   const show = () => { for (const p of Object.values(pages)) p.hidden = p.dataset.page !== outer.setPage; nav.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.setPage === outer.setPage)); };
   for (const n of SET_PAGES) {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = n === 'Mission Control' ? outer.missionName() : n; b.dataset.setPage = n; // Bento while it is on
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label(n); b.dataset.setPage = n;
     b.onclick = () => { outer.setPage = n; show(); body.scrollTop = 0; }; nav.append(b);
   }
   show(); outer.$('#setDlg .dlg-head').after(nav);
@@ -451,7 +455,7 @@ function refreshDefaults() {
 let tabFailed = false, tabSaving = null;
 const tabNote = () => tabFailed ? 'P9 did not answer; try again in a moment.' : 'Off: Usage shows Limits alone, here and on the phone. P9 still records every turn.';
 function renderSettings() {
-  const on = Object.values(outer.settings.focus).filter(Boolean).length;
+  const on = Object.values(outer.settings.focus).filter(Boolean).length, mode = outer.focusNames.mission;
   // O278: a redraw while Settings is open, as its reads land or a toggle changes, keeps the drawn device list,
   // its Try again and its 5 s loop, instead of loading it again; opening Settings, or a new host, loads it fresh.
   const host = String(outer.serverInfo?.host ?? ''), kept = outer.$('#setDlg').open ? outer.$('#setDevicesList') : null;
@@ -469,7 +473,7 @@ function renderSettings() {
     + archiveGroup()
     + profilesGroup()
     + delegationGroup() + sprintGroup() + noticesGroup()
-    + `<fieldset class="set-group"><legend>Focus modes ${info('The workspaces of P9: Chat Focus, Dev Focus and Mission Control, plus Bento, a widget board of Mission Control\'s spaces (off until you turn it on). Turn off the ones you do not use; at least one stays on.', 'focus-modes')}</legend>${Object.entries(outer.focusNames).map(([f, n]) => box('setF-' + f, n, outer.settings.focus[f], '', outer.settings.focus[f] && on === 1)).join('')}</fieldset>`
+    + `<fieldset class="set-group"><legend>Focus modes ${info('The workspaces of P9: Chat Focus, Dev Focus and ' + mode + ', plus Bento, a widget board of ' + mode + '\'s spaces (off until you turn it on). Turn off the ones you do not use; at least one stays on.', 'focus-modes')}</legend>${Object.entries(outer.focusNames).map(([f, n]) => box('setF-' + f, n, outer.settings.focus[f], '', outer.settings.focus[f] && on === 1)).join('')}</fieldset>`
     + (outer.pets ? petSettings() : '')
     + securityGroup(box)
     + (outer.missionFiles?.settings ? missionGroup() : '')
