@@ -2408,7 +2408,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) ORDER BY cursor DESC LIMIT 1) AS raised,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
         EXISTS (SELECT 1 FROM events a WHERE ${openAsk('c.id')}) AS waiting,
-        (SELECT at FROM events WHERE conversation = c.id AND type IN ('user', 'update')
+        (SELECT at FROM events WHERE conversation = c.id AND (type = 'user' OR type = 'update' AND json_valid(data)
+            AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call'))
           AND cursor > COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND type IN (${ENDS}) ORDER BY cursor DESC LIMIT 1), 0)
           ORDER BY cursor LIMIT 1) AS turnAt
       FROM conversations c ORDER BY used DESC, created DESC`).all()
@@ -2416,7 +2417,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // unprompted (O253): a run nobody prompted is open (its state stays 'idle'), so a list row not loaded yet says Working.
       // waiting: a question or approval not answered since the chat's last turn ended (the phone's own rule, digest() in
       // phone.ts), so the phone's list says Needs you for a chat whose events it has not read.
-      // turnAt: when the open turn started (its first prompt or agent update since the last end), for a running chat
+      // turnAt: when the open turn started (its first prompt or agent output since the last end: the client's start rule in
+      // chat-events.mjs; a usage or session update written after a turn ends starts nothing), for a running chat
       // only; /next's row counts from it before the chat is read, and after, when its prompt is past the page read.
       .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).

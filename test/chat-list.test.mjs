@@ -43,6 +43,9 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   // The newest chats end in the cases a list has to tell apart.
   say(id(1), 'Warning: something the agent program printed\n\n'); // a warning is not the reply (agentWarning)
   tool(id(2)); // a tool call after the reply: the reply stays the last thing said
+  // Claude writes usage and session updates after a turn ends, before the next prompt; they start no turn.
+  event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'usage_update', used: 1 }), Date.now() - 3600e3);
+  event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'session_info_update', title: 'x' }), Date.now() - 1800e3);
   add(id(3), 'user', { text: 'A prompt with no reply yet\nand a second line' }); // the prompt is the last thing said
   db.prepare("UPDATE conversations SET state = 'turn' WHERE id = ?").run(id(3)); // #978: its turn is running
   add(id(4), 'approval', { request: 'r4', toolCall: { title: 'Write' }, options: [] }); // open: waiting
