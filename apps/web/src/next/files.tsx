@@ -56,8 +56,9 @@ const indent = (depth: number, file = false) => ({ paddingLeft: `calc(var(--spac
 const Note = ({ depth, children }: { depth: number; children: React.ReactNode }) => <p data-slot="file-note" className="py-1 text-xs text-muted-foreground" style={indent(depth)}>{children}</p>
 
 // The tree under root: folders first, each read when opened. query keeps the files whose name has it (folders stay).
-// opened: a folder under root shown open, with every folder down to it (a folder linked in a reply).
-export function FileTree({ files, root, query, current, onOpen, opened }: { files: Files; root: string; query: string; current?: string | null; onOpen: (name: string) => void; opened?: string }) {
+// opened: a folder under root shown open, with every folder down to it (a folder linked in a reply). A new reread reads
+// the shown folders again, the open ones kept open.
+export function FileTree({ files, root, query, current, onOpen, opened, reread }: { files: Files; root: string; query: string; current?: string | null; onOpen: (name: string) => void; opened?: string; reread?: number }) {
   const [dirs, setDirs] = React.useState<Record<string, { entries: Entry[] } | Failed | "loading">>({})
   const down = opened ? opened.split("/").filter(Boolean).map((_, i, a) => a.slice(0, i + 1).join("/")) : []
   const [open, setOpen] = React.useState<Set<string>>(() => new Set(down))
@@ -68,6 +69,7 @@ export function FileTree({ files, root, query, current, onOpen, opened }: { file
     void files.list(dir).then((r) => setDirs((d) => ({ ...d, [dir]: r })))
   }
   React.useEffect(() => { [root, ...down].forEach(want) }, [root]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (!reread) return; asked.current.clear(); for (const d of [root, ...open]) want(d) }, [reread]) // eslint-disable-line react-hooks/exhaustive-deps
   // The linked folder scrolled into the tree's view once its row is drawn.
   const box = React.useRef<HTMLDivElement>(null), at = down[down.length - 1]
   const drawn = !!at && !!dirs[at.split("/").slice(0, -1).join("/")]
@@ -290,17 +292,35 @@ const readScope = (): Scope => localStorage.getItem(SCOPE_KEY) === "workspace" ?
 
 // The desktop panel: the scope switch, the search and the tree, and the editor for the file opened from it.
 // openAt: a workspace folder linked in a reply, shown open on the Workspace scope; n tells a second click on it from the first.
+// send: Send files (the local desktop window only; move.tsx asks and sends): whether a send ran, null when its code did not
+// load; last: the remote it goes to.
 export type OpenAt = { dir: string; n: number }
-export function LiveFiles({ at, host, onClose, className, openAt }: { at: { root: string; label: string }; host?: string; onClose: () => void; className?: string; openAt?: OpenAt | null }) {
+export function LiveFiles({ at, host, send, last, onClose, className, openAt }: {
+  at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null
+}) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => mission && desktopFiles(mission, host), [mission, host])
   const [scope, setScope] = React.useState<Scope>(() => openAt ? "workspace" : readScope())
   React.useEffect(() => { if (openAt) setScope("workspace") }, [openAt])
   const [query, setQuery] = React.useState("")
   const [openName, setOpenName] = React.useState<string | null>(null)
+  const [sending, setSending] = React.useState(false), [reads, setReads] = React.useState(0)
   const root = scope === "workspace" ? "" : at.root, label = scope === "workspace" ? "Workspace" : at.label
+  // A project's own files are not a folder on disk to send (the old screen's #xferBtn, the same).
+  const sendButton = send && files && !PROJECT.test(root) && (
+    <Button data-slot="files-send" variant="ghost" size="xs" disabled={sending} className="text-muted-foreground hover:text-foreground"
+      title={"Copy " + (root || "the workspace") + " to the same folder on " + (last || "your remote (Settings > Remote Connect)") + " over P9's own tunnel: no Syncthing. It asks before writing over anything."}
+      onClick={() => {
+        setSending(true)
+        // After a send the tree reads again: files may have come from the remote, or gone with a delete.
+        void send(root).then((ran) => {
+          if (ran === null) say({ kind: "files", txt: "Send files did not load. Reload P9 (Ctrl R) to finish loading it.", level: "warn" }, true)
+          if (ran) setReads((n) => n + 1)
+        }).finally(() => setSending(false))
+      }}>Send files</Button>
+  )
   return (
-    <Panel data-slot="files-panel" title="Files" onClose={onClose} className={className}>
+    <Panel data-slot="files-panel" title="Files" actions={sendButton} onClose={onClose} className={className}>
       <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
         <ToggleGroup aria-label="Which files" size="sm" variant="outline" value={[scope]}
           onValueChange={(v: string[]) => { const s = (v[0] as Scope) ?? scope; localStorage.setItem(SCOPE_KEY, s); setScope(s) }}>
@@ -310,7 +330,7 @@ export function LiveFiles({ at, host, onClose, className, openAt }: { at: { root
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files..." aria-label="Search files" className="h-7 rounded-lg border-border bg-card px-2 text-xs" />
         <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={label}>{label}</p>
         <div className="next-scroll next-fade-b flex max-h-64 flex-col overflow-y-auto pb-5">
-          {files ? <FileTree key={root + "\0" + (openAt?.n ?? "")} files={files} root={root} query={query} current={openName} onOpen={setOpenName} opened={scope === "workspace" ? openAt?.dir : undefined} />
+          {files ? <FileTree key={root + "\0" + (openAt?.n ?? "")} reread={reads} files={files} root={root} query={query} current={openName} onOpen={setOpenName} opened={scope === "workspace" ? openAt?.dir : undefined} />
             : <p className="text-xs text-muted-foreground">Files open in the P9 desktop app.</p>}
         </div>
       </div>

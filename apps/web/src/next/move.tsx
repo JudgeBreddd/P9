@@ -1,6 +1,7 @@
 // Send to remote on /next: the press's steps (the plan, the Send files ask, main's answer), the chat falling into the black
-// hole with its progress, "Open it on <host>?" after it lands and "Finish the move?" for a move a reload left. The old
-// screen's move-fx.mjs and files-view.mjs's ask, in its words; main moves the chat (desktop/send-ipc.mjs). Loaded on first use.
+// hole with its progress, "Open it on <host>?" after it lands and "Finish the move?" for a move a reload left; and the Files
+// panel's Send files, through the same ask. The old screen's move-fx.mjs and files-view.mjs's Send files, in its words; main
+// moves the chat and sends the files (desktop/send-ipc.mjs). Loaded on first use.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -27,8 +28,13 @@ type Plan = {
   list: { path: string; text: string }[]; deleteList: string[]
 }
 type Answer = { status?: number; body?: { error?: string; message?: string; setting?: string } }
+type Refused = { message?: string; error?: string; setting?: string }
+type Ran = Refused & { sent?: number; received?: number; deletedOnServer?: number; deletedHere?: number; kept?: number }
+type Progress = { id: string; sent: number; total: number }
 type Bridge = {
   xferPlan?: (folder: string, to?: string) => Promise<Plan>
+  xferRun?: (id: string, choice: string | null, deleteToo: boolean) => Promise<Ran>
+  onXfer?: (fn: (p: Progress) => void) => void
   xferFolders?: FolderAsk
   sendToServer: (id: string, ...files: (string | boolean | null)[]) => Promise<Answer>
   cancelMove: (id: string) => Promise<unknown>
@@ -50,16 +56,22 @@ const still = matchMedia("(prefers-reduced-motion: reduce)").matches // reduced 
 // Storage off: the answer is not kept, and the move still ends on screen.
 const keep = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* storage off */ } }
 const pane = () => document.querySelector<HTMLElement>('[data-slot="chat-main"]')
+// main's send progress (p9:xfer) goes to the mounted Move; heard once, as preload adds a listener per call.
+let xferHeard = false, onProgress: ((p: Progress) => void) | null = null
 
-export default function Move({ store, press, last, active, ids, bus, openSetting }: {
-  store: MoveStore; press: { id: string; n: number } | null; last: string; active: string | undefined; ids: string[]; bus: MoveBus; openSetting: (k: string) => void
+// files: the Files panel's Send files press, for its folder; done says whether a send ran (the panel reads its tree again).
+export default function Move({ store, press, files, last, active, ids, bus, openSetting }: {
+  store: MoveStore; press: { id: string; n: number } | null; files?: { folder: string; done: (ran: boolean) => void } | null; last: string; active: string | undefined; ids: string[]; bus: MoveBus; openSetting: (k: string) => void
 }) {
   const p9 = (window as unknown as { p9: Bridge }).p9
   const [fx, setFx] = React.useState<Fx | null>(null)
   const [ask, setAsk] = React.useState<Ask | null>(null)
   const [never, setNever] = React.useState(false)
-  // The Send files ask (one choice for the whole list; a delete is asked) and a refusal.
-  const [xfer, setXfer] = React.useState<{ p: Plan; done: (a: [string | null, boolean] | null) => void } | { refused: { message?: string; error?: string; setting?: string } } | null>(null)
+  // The Send files ask (one choice for the whole list; a delete is asked), a refusal, and a Files send's running and end words.
+  // moving: the ask is for a chat's move (it moves once the files are there). sending: the plan whose bar shows.
+  const [xfer, setXfer] = React.useState<{ p: Plan; moving: boolean; done: (a: [string | null, boolean] | null) => void } | { refused: Refused }
+    | { said: { title: string; text: string; more?: string; sending?: string } } | null>(null)
+  const [progress, setProgress] = React.useState<Progress | null>(null)
   const [deleteToo, setDeleteToo] = React.useState(false)
   const [folders, setFolders] = React.useState<FolderPick | null>(null)
   const pickRemote = (o: Omit<FolderPick, "done">) => new Promise<string | undefined>((done) => setFolders({ ...o, done: (f) => { setFolders(null); done(f) } }))
@@ -71,7 +83,7 @@ export default function Move({ store, press, last, active, ids, bus, openSetting
     live.current.asking = true; setNever(false)
     setAsk({ ...a, done: (r) => { live.current.asking = false; setAsk(null); done(r) } })
   })
-  const xferAsk = (p: Plan) => new Promise<[string | null, boolean] | null>((done) => { setDeleteToo(false); setXfer({ p, done: (a) => { setXfer(null); done(a) } }) })
+  const xferAsk = (p: Plan, moving = true) => new Promise<[string | null, boolean] | null>((done) => { setDeleteToo(false); setXfer({ p, moving, done: (a) => { setXfer(null); done(a) } }) })
 
   // From the press until main answers (the plan alone can take half a minute): one notice says what is happening and the
   // button stays off, so a second press cannot start a second send.
@@ -104,6 +116,25 @@ export default function Move({ store, press, last, active, ids, bus, openSetting
     if (r.body?.error === "limit") return setXfer({ refused: r.body })
     // busy: main is moving it already (a window reloaded mid-move); its events draw it.
     if (r.status !== 200 && !["move-failed", "busy"].includes(r.body?.error ?? "")) store.moveNote(id, "Not sent to the remote: " + (r.body?.message || r.body?.error || "no answer"))
+  }
+
+  // The Files panel's Send files (files-view.mjs sendFiles): a plan with nothing to ask sends at once, one press.
+  const sendFiles = async (folder: string): Promise<boolean> => {
+    const p = await p9.xferPlan!(folder).catch(failed)
+    if (p.error) return setXfer({ refused: p }), false
+    const where = (p.folder || "The workspace") + " on " + p.host
+    let answer: [string | null, boolean] | null = [null, false]
+    if (p.asked || p.deletes || p.syncthing.laptop.length || p.syncthing.server.length) answer = await xferAsk(p, false)
+    else if (!p.send) return setXfer({ said: { title: "Nothing to send", text: where + " already matches this computer (" + n(p.same) + " files the same)." } }), false
+    if (!answer) return false // Cancel
+    setProgress(null)
+    setXfer({ said: { title: "Sending to " + p.host, text: (p.folder || "The workspace") + ". Closing this leaves the send running.", sending: p.id } })
+    const r = await p9.xferRun!(p.id, ...answer).catch((): Ran => ({ error: "no-answer", message: "P9 did not answer." }))
+    if (r.error === "limit" || r.error && !r.sent && !r.received && !r.deletedOnServer && !r.deletedHere) return setXfer({ refused: r }), false
+    const done = [r.sent && n(r.sent) + " sent", r.received && n(r.received) + " taken from the remote", r.deletedOnServer && n(r.deletedOnServer) + " deleted on the remote",
+      r.deletedHere && n(r.deletedHere) + " deleted here", r.kept && n(r.kept) + " old cop" + (r.kept === 1 ? "y" : "ies") + " kept in recovery"].filter(Boolean)
+    setXfer({ said: { title: r.error ? "Partly sent" : "Sent", text: (done.join(", ") || "Nothing needed sending") + ".", more: r.message } })
+    return true
   }
 
   const place = () => {
@@ -159,6 +190,8 @@ export default function Move({ store, press, last, active, ids, bus, openSetting
     if (root.current) sky.current = createSky(root.current.querySelector("canvas")!)
     bus.take = onMove
     for (const m of bus.q.splice(0)) onMove(m)
+    onProgress = setProgress
+    if (!xferHeard && p9.onXfer) { xferHeard = true; p9.onXfer((e) => onProgress?.(e)) }
     // Three missed heartbeats (5 s each): the move is not touched, the label says so.
     const tick = setInterval(() => {
       openAfter()
@@ -186,11 +219,12 @@ export default function Move({ store, press, last, active, ids, bus, openSetting
         text: "\"" + (store.moveOf(left)?.title || "This chat") + "\" was moving to " + (props.current.last || "the remote") + " when the window closed. It stays paused here until the move finishes; its Send to remote button finishes it later." })
       if (r.yes) void leave(left)
     }, 6000)
-    return () => { bus.take = null; clearInterval(tick); clearTimeout(wait); cancelAnimationFrame(live.current.raf) }
+    return () => { bus.take = null; onProgress = null; clearInterval(tick); clearTimeout(wait); cancelAnimationFrame(live.current.raf) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // A press: NextApp has set leaving already, so nothing is sent while this file loads.
   React.useEffect(() => { if (press) void leave(press.id, true) }, [press]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (files) void sendFiles(files.folder).catch(() => false).then(files.done) }, [files]) // eslint-disable-line react-hooks/exhaustive-deps
   // The chat shown falls into the hole while its move runs.
   const pulled = !!fx && fx.id === active
   React.useEffect(() => {
@@ -202,7 +236,8 @@ export default function Move({ store, press, last, active, ids, bus, openSetting
     return () => el?.removeAttribute("data-pulled")
   }, [pulled]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const x = xfer && "p" in xfer ? xfer.p : null
+  const x = xfer && "p" in xfer ? xfer.p : null, said = xfer && "said" in xfer ? xfer.said : null
+  const synced = x ? [...x.syncthing.laptop.map((d) => [d, "laptop"]), ...x.syncthing.server.map((d) => [d, "server"])] : []
   const choices: [string, "default" | "outline", string][] = !x?.asked ? [["go", "default", "Send"]] : x.kind === "first" ? [["laptop", "default", "Laptop wins"], ["newer", "outline", "Keep the newer of each"]]
     : [["laptop", "default", "Keep the laptop's"], ["server", "outline", "Keep the remote's"], ["newer", "outline", "Keep the newer of each"]]
   const list = (items: React.ReactNode[], more: number) => (
@@ -235,13 +270,15 @@ export default function Move({ store, press, last, active, ids, bus, openSetting
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {/* The Send files ask for the chat's folder, before the chat is frozen; or main's refusal. */}
+      {/* The Send files ask (for a chat's folder, before the chat is frozen, or the Files panel's folder); main's refusal; a Files send. */}
       <Dialog open={!!xfer} onOpenChange={(open) => { if (!open) closeXfer() }}>
         <DialogContent data-slot="xfer-ask" showCloseButton={false} className="sm:max-w-2xl">
           {x ? <>
             <DialogTitle>{x.kind === "first" ? "First send to " + x.host : x.kind === "conflict" ? "Files changed on both sides" : "Send files to " + x.host}</DialogTitle>
-            <DialogDescription>{(x.folder || "The workspace") + " on " + x.host + ": " + n(x.send) + " file" + (x.send === 1 ? "" : "s") + " to send (" + bytes(x.sendBytes) + "). The chat moves once they are there."}</DialogDescription>
+            <DialogDescription>{(x.folder || "The workspace") + " on " + x.host + ": " + n(x.send) + " file" + (x.send === 1 ? "" : "s") + " to send (" + bytes(x.sendBytes) + ")." + (xfer && "moving" in xfer && xfer.moving ? " The chat moves once they are there." : "")}</DialogDescription>
             <div className="grid gap-3 text-sm">
+              {synced.length > 0 && <p data-xfer-syncthing><strong>Syncthing already syncs this folder</strong><br />
+                <span className="text-muted-foreground">Two copiers on one folder fight: each undoes the other. Found .stfolder at {synced.map(([d, side]) => (d === ".." ? "a folder above the workspace" : d || "the workspace") + " (" + side + ")").join(", ")}. Send only if Syncthing is off for it.</span></p>}
               {!!x.asked && <div data-xfer-asked>
                 <p><strong>{x.kind === "first" ? "Nothing was sent to this folder from here before, and " + n(x.asked) + " file" + (x.asked === 1 ? " differs" : "s differ") + " between the two." : n(x.asked) + " file" + (x.asked === 1 ? "" : "s") + " changed on both sides since your last send."}</strong><br />
                   <span className="text-muted-foreground">{n(x.summary.laptopNewer)} newer on the laptop, {n(x.summary.serverNewer)} newer on the remote.</span></p>
@@ -257,6 +294,15 @@ export default function Move({ store, press, last, active, ids, bus, openSetting
               <Button type="button" variant="outline" autoFocus onClick={closeXfer}>Cancel</Button>
               {choices.map(([v, look, label]) => <Button key={v} type="button" variant={look} data-xfer-choice={v} onClick={() => xfer && "done" in xfer && xfer.done([v === "go" ? null : v, deleteToo])}>{label}</Button>)}
             </DialogFooter>
+          </> : said ? <>
+            <DialogTitle>{said.title}</DialogTitle>
+            <DialogDescription>{said.text}</DialogDescription>
+            {said.sending && <div className="grid gap-1">
+              <progress className="w-full" value={progress?.id === said.sending ? progress.sent : 0} max={progress?.id === said.sending ? progress.total || 1 : 1} />
+              {progress?.id === said.sending && <p className="font-mono text-xs text-muted-foreground">{bytes(progress.sent) + " of " + bytes(progress.total)}</p>}
+            </div>}
+            {said.more && <p className="text-sm">{said.more}</p>}
+            <DialogFooter><Button type="button" variant="outline" autoFocus onClick={closeXfer}>Close</Button></DialogFooter>
           </> : <>
             <DialogTitle>Not sent</DialogTitle>
             <DialogDescription>{xfer && "refused" in xfer ? xfer.refused.message || xfer.refused.error || "No answer." : ""}</DialogDescription>
