@@ -151,7 +151,7 @@ test('O357 (g) a reordered list keeps each row\'s node; a row whose attributes c
 test('O357 (h) the real checklist: a file reviewed above leaves the next file\'s node and its focused mark in place', { timeout: 30000 }, async (t) => {
   const { checklistHtml } = await import('../apps/web/src/checklist.mjs');
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const file = (name) => ({ name, path: 'lists/' + name });
+  const file = (name) => ({ name, path: 'lists/' + name, rows: [], review: null });
   const html = (names) => checklistHtml('ck', { files: names.map(file), marks: { done: 'Done' }, review: ['ok'] }, esc);
   const page = await open(t);
   const kept = await page.evaluate(([before, after]) => {
