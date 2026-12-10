@@ -154,7 +154,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
-  chat.archived((id) => setImmediate(() => { try { idleStop(id); } catch { /* the 5-minute check tries again */ } })); // #646: archived = done with
+  // archived = done with: stop it once idle. Archives in one turn (the unused-chats check's many) share one pass.
+  let archivedNow = null;
+  chat.archived((id) => {
+    if (archivedNow) return void archivedNow.push(id);
+    archivedNow = [id];
+    setImmediate(() => { const ids = archivedNow; archivedNow = null; try { idleStop(ids); } catch { /* the 5-minute check tries again */ } });
+  });
   const xfer = createXfer({ workspace, ownership, recovery, loose });
   const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, turnLimit: updateTurnMs });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
