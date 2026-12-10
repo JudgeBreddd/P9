@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { daemon, http, authenticated, root, ledgerPath, restart } from './helpers.mjs';
 import { start, until, events as eventsOf, pause } from './delegate-helpers.mjs';
+import { CATALOG } from '../apps/server/agents.mjs';
 
 const call = (instance, route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -46,7 +47,7 @@ test('archive: a sprint script\'s message to a chat archived after it was sent n
   const project = (await call(instance, '/projects', 'POST', { name: 'Kept', work: { kind: 'new', parent: '', name: 'kept' } })).body.project.id;
   const s = (await call(instance, '/projects/' + project + '/sprints', 'POST', { title: 'Archive' })).body, sprint = s.sprint;
   fs.writeFileSync(path.join(s.folder, 'sprint.md'), '# Plan\n\n- [ ] a1: a piece. Role: w1.\n');
-  const roles = (keys) => fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: keys.map((key) => ({ key, provider: 'claude', model: 'haiku', effort: 'low' })) }));
+  const roles = (keys) => fs.writeFileSync(path.join(s.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: keys.map((key) => ({ key, provider: 'claude', model: CATALOG[0].ladder[0], effort: 'low' })) }));
   roles(['lead']);
   fs.writeFileSync(path.join(s.folder, 'roles/lead.work.md'), 'mcp');
   fs.copyFileSync(path.join(root, 'test/fixtures/script-say-hook.mjs'), path.join(s.folder, 'say-hook.mjs'));

@@ -2646,7 +2646,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (told.length) keepWaiting(id);
       const cutLine = bare ? null : takeCut(id);
       // Built in dispatch, after its last await, so a script's note to a chat archived meanwhile is left out (archivedFor).
-      // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
+      // With notes in front, the message itself says who sent it too: the user's is not left to read as the last note's.
       const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
