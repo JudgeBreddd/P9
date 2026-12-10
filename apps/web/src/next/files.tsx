@@ -56,16 +56,22 @@ const indent = (depth: number, file = false) => ({ paddingLeft: `calc(var(--spac
 const Note = ({ depth, children }: { depth: number; children: React.ReactNode }) => <p data-slot="file-note" className="py-1 text-xs text-muted-foreground" style={indent(depth)}>{children}</p>
 
 // The tree under root: folders first, each read when opened. query keeps the files whose name has it (folders stay).
-export function FileTree({ files, root, query, current, onOpen }: { files: Files; root: string; query: string; current?: string | null; onOpen: (name: string) => void }) {
+// opened: a folder under root shown open, with every folder down to it (a folder linked in a reply).
+export function FileTree({ files, root, query, current, onOpen, opened }: { files: Files; root: string; query: string; current?: string | null; onOpen: (name: string) => void; opened?: string }) {
   const [dirs, setDirs] = React.useState<Record<string, { entries: Entry[] } | Failed | "loading">>({})
-  const [open, setOpen] = React.useState<Set<string>>(() => new Set())
+  const down = opened ? opened.split("/").filter(Boolean).map((_, i, a) => a.slice(0, i + 1).join("/")) : []
+  const [open, setOpen] = React.useState<Set<string>>(() => new Set(down))
   const asked = React.useRef(new Set<string>())
   const want = (dir: string) => {
     if (asked.current.has(dir)) return
     asked.current.add(dir)
     void files.list(dir).then((r) => setDirs((d) => ({ ...d, [dir]: r })))
   }
-  React.useEffect(() => { want(root) }, [root]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { [root, ...down].forEach(want) }, [root]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The linked folder scrolled into the tree's view once its row is drawn.
+  const box = React.useRef<HTMLDivElement>(null), at = down[down.length - 1]
+  const drawn = !!at && !!dirs[at.split("/").slice(0, -1).join("/")]
+  React.useEffect(() => { if (drawn) box.current?.querySelector(`[data-dir="${CSS.escape(at)}"]`)?.scrollIntoView({ block: "nearest" }) }, [drawn]) // eslint-disable-line react-hooks/exhaustive-deps
   const q = query.trim().toLowerCase()
   const level = (dir: string, depth: number): React.ReactNode => {
     const got = dirs[dir]
@@ -92,7 +98,7 @@ export function FileTree({ files, root, query, current, onOpen }: { files: Files
       )
     })
   }
-  return <div data-slot="file-tree" className="flex flex-col">{level(root, 0)}</div>
+  return <div ref={box} data-slot="file-tree" className="flex flex-col">{level(root, 0)}</div>
 }
 
 // A file's text while it is open or has a draft: kept across closing the editor, as the old screen's docs. Keyed by
@@ -255,12 +261,15 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
 // the file may have gone since the reply, then the name FileEditor opens it by. A workspace file by its path, a project's own
 // file by its project, a file outside the workspace (Unrestricted mode) by its real path; the daemon checks each read and save
 // again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. line: a `file:line`
-// path's line, where the editor opens. null: not opened.
+// path's line, where the editor opens. dir: a workspace folder, for the Files panel. A pdf or any other kind goes to main, as
+// on the old screen (NextApp links those only where window.p9.openFound is). null: nothing for NextApp to open.
 type Found = { type: string; rel?: string; real?: string; project?: boolean; line?: number }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<{ name: string; line?: number } | null> {
-  const { askAgain, missWords } = await import("../chat-paths.mjs")
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<{ name: string; line?: number } | { dir: string } | null> {
+  const { askAgain, missWords, openFound } = await import("../chat-paths.mjs")
   const f = await askAgain(chat, text) as Found | "gone" | null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
+  if (f.type === "dir") return { dir: f.rel! }
+  if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (phone && (f.rel === undefined || f.project))
     return say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true), null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
@@ -280,10 +289,13 @@ const SCOPE_KEY = "eh-file-scope"
 const readScope = (): Scope => localStorage.getItem(SCOPE_KEY) === "workspace" ? "workspace" : "project"
 
 // The desktop panel: the scope switch, the search and the tree, and the editor for the file opened from it.
-export function LiveFiles({ at, host, onClose, className }: { at: { root: string; label: string }; host?: string; onClose: () => void; className?: string }) {
+// openAt: a workspace folder linked in a reply, shown open on the Workspace scope; n tells a second click on it from the first.
+export type OpenAt = { dir: string; n: number }
+export function LiveFiles({ at, host, onClose, className, openAt }: { at: { root: string; label: string }; host?: string; onClose: () => void; className?: string; openAt?: OpenAt | null }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => mission && desktopFiles(mission, host), [mission, host])
-  const [scope, setScope] = React.useState<Scope>(readScope)
+  const [scope, setScope] = React.useState<Scope>(() => openAt ? "workspace" : readScope())
+  React.useEffect(() => { if (openAt) setScope("workspace") }, [openAt])
   const [query, setQuery] = React.useState("")
   const [openName, setOpenName] = React.useState<string | null>(null)
   const root = scope === "workspace" ? "" : at.root, label = scope === "workspace" ? "Workspace" : at.label
@@ -298,7 +310,7 @@ export function LiveFiles({ at, host, onClose, className }: { at: { root: string
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files..." aria-label="Search files" className="h-7 rounded-lg border-border bg-card px-2 text-xs" />
         <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={label}>{label}</p>
         <div className="next-scroll next-fade-b flex max-h-64 flex-col overflow-y-auto pb-5">
-          {files ? <FileTree key={root} files={files} root={root} query={query} current={openName} onOpen={setOpenName} />
+          {files ? <FileTree key={root + "\0" + (openAt?.n ?? "")} files={files} root={root} query={query} current={openName} onOpen={setOpenName} opened={scope === "workspace" ? openAt?.dir : undefined} />
             : <p className="text-xs text-muted-foreground">Files open in the P9 desktop app.</p>}
         </div>
       </div>
@@ -341,7 +353,7 @@ const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder th
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
 // and the file that was open opens again if it is in this folder.
-export function PhoneFiles({ net }: { net?: Net }) {
+export function PhoneFiles({ net, openAt }: { net?: Net; openAt?: OpenAt | null }) {
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
   const [query, setQuery] = React.useState("")
   const [openName, setOpenName] = React.useState<string | null>(null)
@@ -351,7 +363,7 @@ export function PhoneFiles({ net }: { net?: Net }) {
   React.useEffect(() => {
     void phoneRequest("GET", "/files/root", undefined, net).then((r) => {
       if (r.status === 401) return // on the way to /login: leave the kept drafts for after it
-      const at = r.status === 200 && typeof r.body?.root === "string" ? r.body.root : null, open = takeKept()
+      const at = r.status === 200 && typeof r.body?.root === "string" && !openAt ? r.body.root : null, open = takeKept()
       setPlace(at)
       if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
     })
@@ -375,7 +387,7 @@ export function PhoneFiles({ net }: { net?: Net }) {
           onClick={() => { setTyped(place ?? ""); setNote(""); setAsking(true) }}><FolderOpenIcon />Change folder</Button>
       </div>
       <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
-      {files ? <FileTree key={place ?? ""} files={files} root="" query={query} current={openName} onOpen={setOpenName} />
+      {files ? <FileTree key={(place ?? "") + "\0" + (openAt?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : openAt?.dir} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
       {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd />}
       <Dialog open={asking} onOpenChange={setAsking}>

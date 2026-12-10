@@ -1,5 +1,7 @@
 export const ORIGIN = 'http://p9.local';
 export const MAX_BYTES = 2 * 1024 * 1024;
+// A space file's installed community widget copies together (its board's pins, as JSON text): half the file's limit, so they never fill it.
+export const PINS_BYTES = MAX_BYTES / 2;
 // Remote listener only (phase 10): the login page and passkey ceremonies. Everything else needs a device session.
 export const PUBLIC_ROUTES = Object.freeze(['/login', '/login.js', '/auth']);
 export const ROUTES = Object.freeze(['/health', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/duwop-boot.js', '/rebuild', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints']);
@@ -90,3 +92,9 @@ export function previewUrl(u) {
 // A program's file kind. Desktop main refuses to hand one to a default app, which would run it, as a second check behind the
 // daemon's own rule (only listed document and media kinds go to a default app); the executable bit is checked there too.
 export const PROGRAM = /\.(exe|com|scr|msi|msix|msp|appx|appxbundle|lnk|url|pif|hta|cpl|msc|jar|vbs|vbe|vb|jse|ws|wsf|wsh|wsc|sct|chm|hlp|application|appref-ms|gadget|xll|ppkg|settingcontent-ms|msu|mst|cab|diagcab|reg|inf|scf|app|command|pkg|dmg|appimage|desktop|deb|rpm|run|bin|flatpak|snap|apk|elf|so|dll|dylib|o|out|iso|img)$/i;
+
+// A command list (Codex's) as the shell line that ran: a part made only of safe characters stays bare, any other
+// (spaces, quotes, globs, pipes, redirects, ~, # and the rest) is single-quoted, empty as ''.
+// The chat row shows it and the daemon keeps a too-big call's command as it (chat.mjs inputKept).
+const shellWord = (x) => /^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`;
+export const shellLine = (list) => list.map(shellWord).join(' ');
