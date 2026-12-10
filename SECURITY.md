@@ -1644,8 +1644,11 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
 - A listed document or media file opens in this computer's default app. Desktop main asks the daemon again for the chat's path (the page
   sends only the chat and the words), then refuses anything that is not a regular file, has a program's name or has an
   execute bit (outside Windows).
-- A chat running on a remote daemon has the file on that server, so a pdf or another kind is refused there, with a
-  message that says why.
+- A chat running on a remote daemon has the file on that server. Desktop main fetches it over the SSH tunnel in pieces
+  (`POST /chat/:id/found-piece`, desktop only, never the phone), copies it into a private folder in its own data
+  folder (cleared at the next start, 1 GiB at most), and opens the copy with the checks above. The server finds the file
+  again for every piece, opens it without following a link, and refuses a program's name or an execute bit there, since
+  the copy has no execute bit. A file whose size changes during the copy is not opened.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its

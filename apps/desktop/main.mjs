@@ -1529,14 +1529,39 @@ export async function createDesktop({ state, open } = {}) {
   // words as written; the daemon finds the file again now (POST /chat/:id/paths, its access rules), never a path the page
   // gives. A pdf shows in its own window (the built-in viewer: no preload, its own session, no navigation, no new windows);
   // the rest opens in this computer's default app. Programs never run on a click: an executable file or a program's kind is
-  // refused here even when the daemon calls it 'other'. A chat on a remote has the file there, not here: refused, named.
+  // refused here even when the daemon calls it 'other'. A chat on a remote has the file there: it comes over the tunnel first
+  // (fromServer), then opens as a file here does.
+  // The copies: in this app's own folder, kept while P9 runs (the default app may read its file late), cleared at the next start.
+  const opened = path.join(app.getPath('userData'), 'opened');
+  rm(opened, { recursive: true, force: true }).catch(() => {});
+  const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file is refused rather than copied; raise when someone links one
+  async function fromServer(chat, text) {
+    let out, size = 0, type, offset = 0;
+    do {
+      const r = await daemonRequest(state, 'POST', `/chat/${chat}/found-piece`, { text, offset }, undefined, 120_000).catch(() => null), b = r?.body;
+      if (r?.status === 403) return { why: 'program' };
+      if (r?.status !== 200) return { why: r ? 'gone' : 'daemon-unavailable' };
+      const bytes = typeof b?.data === 'string' ? Buffer.from(b.data, 'base64') : null, name = typeof b?.name === 'string' ? path.basename(b.name) : '';
+      if (!out) {
+        if (!bytes || !Number.isSafeInteger(b.size) || b.size < 0 || b.size > OPEN_MAX || !['pdf', 'other'].includes(b.type) || !name || name === '.' || name === '..') return { why: 'gone' };
+        await mkdir(opened, { recursive: true, mode: 0o700 });
+        out = path.join(await mkdtemp(path.join(opened, 'f-')), name); size = b.size; type = b.type;
+        await writeFile(out, '', { mode: 0o600 });
+      }
+      // The file changed on the server while it came: not opened half old, half new.
+      if (!bytes || b.size !== size || (!bytes.length && offset < size)) return { why: 'gone' };
+      await appendFile(out, bytes); offset += bytes.length;
+    } while (offset < size);
+    return { real: out, type };
+  }
   ipcMain.handle('p9:open-found', async (event, ...args) => {
     const [chat, text] = args;
     if (!fromApp(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
-    if (serverHost) return { opened: false, why: 'remote' };
-    if (!state) return { opened: false, why: 'daemon-unavailable' };
-    const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
-    const f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null;
+    if (!state || serverHost && !server) return { opened: false, why: 'daemon-unavailable' };
+    let f;
+    if (serverHost) { f = await fromServer(chat, text); if (f.why) return { opened: false, why: f.why }; }
+    else { const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
+      f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null; }
     if (!f || typeof f.real !== 'string' || !path.isAbsolute(f.real) || !['pdf', 'other'].includes(f.type)) return { opened: false, why: 'gone' };
     const info = await stat(f.real).catch(() => null);
     if (!info?.isFile() || PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return { opened: false, why: 'program' };

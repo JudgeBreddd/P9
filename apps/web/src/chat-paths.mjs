@@ -65,7 +65,8 @@ export function openFilesAt(outer, folder) {
 }
 // The desktop (chat-view.mjs set pathAsk.outer): a text file opens in P9's file window to read and edit, a picture or an svg
 // there as a picture, a workspace folder in the files pane; a pdf or any other kind goes to main (p9:open-found), which asks
-// the daemon again and shows a pdf in its own window or opens the rest in this computer's default app. A file outside the
+// the daemon again (a remote chat's file comes over the tunnel first) and shows a pdf in its own window or opens the rest in
+// this computer's default app. A file outside the
 // workspace (Unrestricted mode, no rel) opens by its real path; the daemon checks the mode again at each read and save.
 // A click asks again (the file may have gone since the reply), then opens what is there now.
 // A click on a path link asks the daemon again, since the file may have gone since the reply: the found entry while it is
@@ -83,8 +84,8 @@ async function openPath(s, text) {
   if (f.type === 'dir') return openFilesAt(outer, f.rel);
   if (f.type === 'pdf' || f.type === 'other') {
     const r = await window.p9.openFound(s.id, text).catch(() => null);
-    return r?.opened || outer.toast({ kind: 'chat', txt: text + (r?.why === 'remote' ? ' is on the server this chat runs on; P9 opens a pdf or a file of this kind only from this computer.'
-      : r?.why === 'no-app' ? ' has no app on this computer to open it.' : ' did not open.'), level: 'warn' }, true);
+    return r?.opened || outer.toast({ kind: 'chat', txt: text + (r?.why === 'no-app' ? ' has no app on this computer to open it.'
+      : r?.why === 'program' ? ' did not open: P9 never runs a program from a link.' : ' did not open.'), level: 'warn' }, true);
   }
   // A picture's window reads the image route, a text file's the file route; svg takes the image route by its name.
   const name = f.rel === undefined ? f.real : f.project ? ':project-files/' + s.project + '/' + f.rel : f.rel;

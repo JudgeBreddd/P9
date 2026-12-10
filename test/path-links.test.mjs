@@ -275,3 +275,51 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
   assert.deepEqual((await opened()).split('\n').filter(Boolean).sort(), ['other:' + path.join(pl, 'pack.zip'), 'other:' + path.join(pl, 'r.docx'), 'pdf:' + path.join(pl, 'doc.pdf')], 'a pdf and listed documents go to main by the daemon\'s path');
   console.log('PASS path links window, every kind: markdown link, svg picture, outside file read and saved, pdf and zip opened by main');
 });
+
+// O371: a chat on a remote daemon. The file is there, not here, so desktop main brings a pdf or a listed document over the
+// tunnel into its own folder and opens that copy; a file the server can run (its execute bit) is refused there, not copied.
+test('path links: in Server mode a pdf and a listed document come over the tunnel and open here; one the server can run does not', { skip: process.platform === 'win32' ? 'Unix sockets and sh' : false, timeout: 150000 }, async (t) => {
+  const local = await daemon(t);
+  const remote = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(remote.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(remote.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    .then((r) => ({ ...r, body: JSON.parse(r.text) }));
+  const pl = path.join(remote.workspace, 'pl'); await mkdir(pl, { recursive: true });
+  // Bigger than one 4 MiB piece, so the copy takes more than one.
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(5 * 1024 * 1024, 7)]);
+  await writeFile(path.join(pl, 'doc.pdf'), pdf); await writeFile(path.join(pl, 'r.docx'), 'PK docx');
+  await writeFile(path.join(pl, 'run.zip'), 'PK'); await chmod(path.join(pl, 'run.zip'), 0o755);
+  const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'pl' })).body.conversation;
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'see doc.pdf, r.docx and run.zip' });
+  for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
+  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-o371-')), server = path.join(top, 'server'), runtime = path.join(top, 'local');
+  await mkdir(server); await mkdir(runtime, { mode: 0o700 }); await symlink(remote.state, path.join(server, 'p9-foundation'));
+  const ssh = path.join(top, 'ssh'), opener = path.join(top, 'open'), q = s => "'" + s + "'";
+  await writeFile(ssh, '#!/bin/sh\nFAKE_RUNTIME=' + q(server) + ' FAKE_SSH_LOG=' + q(path.join(top, 'ssh.log')) + ' exec ' + q(process.execPath) + ' ' + q(path.join(root, 'test/fake-ssh.mjs')) + ' "$@"\n');
+  await writeFile(opener, `#!/bin/sh\necho "$1" >> "${top}/opened"\n`); await chmod(ssh, 0o755); await chmod(opener, 0o755);
+  const profile = path.join(top, 'profile'); await mkdir(profile);
+  await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
+  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: runtime, P9_OPEN_URL: opener }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#serverBadge', { hasText: 'test-host' }).waitFor({ timeout: 20000 });
+  await page.locator('#nav .row[data-chat="' + id + '"]').click({ timeout: 15000 });
+  const pane = page.locator('.pane[data-id="' + id + '"]'), link = (p) => pane.locator(`.msg.agent [data-path="${p}"][data-path-link]`).first();
+  for (const p of ['doc.pdf', 'r.docx', 'run.zip']) await link(p).waitFor({ timeout: 10000 });
+  const opened = async () => (await readFile(path.join(top, 'opened'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
+  await link('doc.pdf').click(); await link('r.docx').click();
+  for (let i = 0; i < 150 && (await opened()).length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+  const got = Object.fromEntries((await opened()).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1)]));
+  assert.deepEqual(Object.keys(got).sort(), ['other', 'pdf'], 'the pdf and the document opened, no refusal');
+  assert.ok(!got.pdf.startsWith(remote.workspace) && path.basename(got.pdf) === 'doc.pdf' && path.basename(got.other) === 'r.docx', 'each opens from a copy here, under its own name');
+  assert.ok((await readFile(got.pdf)).equals(pdf), 'the copy holds the server file\'s bytes, every piece');
+  assert.equal(await readFile(got.other, 'utf8'), 'PK docx');
+  await link('run.zip').click();
+  const toast = page.locator('#toasts .toast', { hasText: 'run.zip' }).first(); await toast.waitFor({ timeout: 10000 });
+  assert.match(await toast.innerText(), /run\.zip did not open/, 'a file the server can run is refused');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o371-program ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  assert.equal((await opened()).length, 2, 'and never reaches an app here');
+  console.log('PASS O371 Server mode: a pdf (two pieces) and a docx opened from copies here; an executable refused');
+});
