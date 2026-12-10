@@ -505,7 +505,16 @@ saves like any opened file. A name that already exists is replaced the way a fil
 Replace or Cancel (Cancel picks another name), then the editor reads the file and sends a guarded save on those bytes,
 so a change on disk in between is a conflict, not a lost edit. An extension writing an existing name gets the same
 replace without a prompt.
-New folders, renames and deletes from the editor are still refused; use the terminal.
+The file explorer's New Folder, rename (or move) and delete reach the daemon's desktop-only `POST /files`
+(`folder: true`), `PATCH /files` and `POST /files/remove`, which use packages/files' guarded walk: while File protection is on,
+locked names are refused (a `.git` or `.env` name anywhere on either path) and the registry and space files cannot be
+renamed, be renamed onto, or be deleted; no link is followed (a link at the name is refused,
+not acted through), the real folder must be inside the workspace or Dev Focus's open folder, and a rename never
+replaces a name that exists. A rename or move stays inside that one folder tree; one between it and anywhere else is
+refused. A delete asks first (the editor has no trash, so it always confirms), sends the hash of the bytes it just read
+(a file changed in between is refused), and the daemon keeps a copy under the recovery folder's `replaced/` before it
+removes the name. A file over 2 MB (the editor's own file limit) is refused for delete, by the editor and the
+daemon, before it is read: nothing prunes `replaced/`, so each copy stays that small. Renaming or deleting a whole folder from the editor is still refused; use the terminal.
 
 The editor host is VSCodium's server (REH, commit 824c4c46), started per user by the
 desktop in a systemd user scope, bound to 127.0.0.1 only (any other address is refused
@@ -2164,9 +2173,12 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   registry only after you confirm, at most 256 KB, and agents cannot set them.
 - **Bento's community widgets.** Opening Bento's Add panel (or its Try again) has the daemon read
   `community/widgets` on P9's GitHub main branch: main's commit and the folder list from `https://api.github.com` (no
-  token, 2 calls, kept 5 minutes), then each widget's `widget.json` and `card.html` at that commit from
+  token, 2 calls, kept 5 minutes unless a widget failed to load), then each widget's `widget.json` and `card.html` at that commit from
   `https://raw.githubusercontent.com` (16 KB and 200 KB at most). Never at startup, never on a timer; with Bento off the
-  panel never opens, so nothing is read. An installed widget is the copy read at that commit, kept in the browser until you press Update. Widget code is
+  panel never opens, so nothing is read. The daemon's route has no Bento check of its own: the Bento setting lives in the
+  browser, the route reads only public files behind the same sign-in as every Mission route, and its answer is kept. An agent's
+  `community_widget` tool reads the same list. An installed widget is the copy read at that commit, kept in the space file's
+  board (`pins`; in the browser before the file has a board) until Update replaces it or Remove drops it. Widget code is
   untrusted: it runs only in the card frame every widget uses (sandboxed, no network, no storage, no `window.p9`), and
   only widgets merged into the repo are listed, so the PR review is the approval. GitHub learns your IP address and when.
 - **Your name.** The name cards use ("needs <name>") comes from Settings (or your account's

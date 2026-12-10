@@ -404,7 +404,7 @@ details.tool summary::-webkit-details-marker{display:none}
 details.tool summary .chev{flex:none;width:14px;height:14px;transition:rotate .15s;color:var(--muted-foreground)}
 details[open].tool summary .chev{rotate:90deg}
 details.tool .ttl{font-family:"JetBrains Mono",monospace;font-size:12px;font-size-adjust:none}
-details.tool pre{margin:0;padding:8px 12px 10px;border-top:1px solid var(--border);font-size:11.5px;line-height:1.55;overflow:auto;white-space:pre-wrap}
+details.tool pre{margin:0;padding:8px 12px 10px;border-top:1px solid var(--border);font-size:11.5px;line-height:1.55;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere} /* a long word (a path) wraps too */
 .diff{font-family:"JetBrains Mono",monospace;font-size:11.5px;font-size-adjust:none;border-top:1px solid var(--border)}
 .diff div{padding:1px 12px;white-space:pre-wrap;overflow-wrap:anywhere} /* CP4: long lines wrap */
 .diff .add{background:color-mix(in oklch,var(--ok) 14%,transparent);color:var(--ok)}
@@ -603,6 +603,7 @@ details.agent-warn code{display:block;margin:4px 0 0 22px;font-size:11.5px;overf
 .keep-dlg dd{margin:0;font-size:12px;line-height:1.45;color:var(--muted-foreground)}
 .keep-dlg .keep-again{display:flex;align-items:center;gap:8px;margin-top:14px}
 .keep-dlg .keep-agents{flex-wrap:wrap}.keep-dlg .keep-agents label{display:flex;align-items:center;gap:4px}
+.keep-dlg #keepAgentList{display:contents} /* its boxes (drawn per catalog agent) sit in the row */
 .keep-dlg .keep-later{margin:4px 0 0 22px}
 @media (max-width:520px){.keep-dlg .keep-ways{grid-template-columns:1fr}}
 /* Row I2's password window. */

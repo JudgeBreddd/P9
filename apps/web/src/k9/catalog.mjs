@@ -23,7 +23,7 @@ export async function readCatalog(bridge) {
   const { commit, widgets } = r.body;
   return {
     items: widgets.filter((w) => typeof w?.slug === 'string').map((w) => {
-      const made = w.error ? null : loadFolders([{ from: w.slug, json: w.json, html: w.html, group: 'ekiben', pin: { commit, tree: w.tree } }]).ok[0];
+      const made = w.error ? null : loadFolders([{ from: w.slug, json: w.json, html: w.html, group: 'ekiben', pin: { slug: w.slug, commit, tree: w.tree } }]).ok[0];
       const inst = made ? { ...made, type: 'folder' } : null; // as the board's registry hands folder widgets out
       return { slug: w.slug, key: inst?.key, commit, tree: w.tree, json: w.json, html: w.html, inst };
     }),

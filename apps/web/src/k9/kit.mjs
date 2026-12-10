@@ -34,19 +34,29 @@ export function kitCss(dark, read = (v) => getComputedStyle(document.documentEle
   return `:where(:root){color-scheme:${dark ? 'dark' : 'light'} !important;${vars.join(';')}}${PARTS}`;
 }
 
-// Every card frame (Bento's frameCard, Mission's mountCard) adds kitTag() after the card's HTML, then kitFollow(frame):
-// on a theme switch (html's class, data-theme) the drawn frame gets the new kit in place; the frame page puts it in
-// the last style[data-p9-kit]. kitFollow returns stop(); it also stops on the first switch after the frame is gone.
+// Every card frame (Bento's frameCard, Mission's mountCard) adds kitTag() after the card's HTML, then kitFollow(frame)
+// once the frame is in the page: on a theme switch (html's class, data-theme) each drawn frame gets the new kit in place;
+// the frame page puts it in the last style[data-p9-kit]. One observer serves every frame; a frame no longer in the page is
+// dropped when the next one is followed or on the next switch (one not yet in the page is kept until it has been). kitFollow returns stop().
 const isDark = () => !!globalThis.document?.documentElement.classList.contains('dark');
 export const kitTag = () => `<style data-p9-kit>${kitCss(isDark())}</style>`;
+const frames = new Set();
+let look = null;
+const inPage = new WeakSet(); // frames seen in the page: only those count as taken out when they are not (one followed before its box is attached stays)
+const prune = () => { for (const f of frames) if (f.isConnected) inPage.add(f); else if (inPage.has(f)) frames.delete(f); if (!frames.size) { look?.disconnect(); look = null; } };
 export function kitFollow(frame) {
   if (typeof MutationObserver !== 'function') return () => {};
-  const look = new MutationObserver(() => {
-    if (!frame.isConnected) return look.disconnect();
-    frame.contentWindow?.postMessage({ p9: 'theme', css: kitCss(isDark()) }, '*');
-  });
-  look.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-amoled'] });
-  return () => look.disconnect();
+  prune();
+  frames.add(frame); if (frame.isConnected) inPage.add(frame);
+  if (!look) {
+    look = new MutationObserver(() => {
+      prune();
+      const css = kitCss(isDark());
+      for (const f of frames) f.contentWindow?.postMessage({ p9: 'theme', css }, '*');
+    });
+    look.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-amoled'] });
+  }
+  return () => { frames.delete(frame); if (!frames.size) prune(); };
 }
 
 // The one-page guide an agent gets with the user's ask (omakase.mjs); community/widgets/README.md says the same.
