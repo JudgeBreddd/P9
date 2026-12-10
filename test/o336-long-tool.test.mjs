@@ -44,6 +44,7 @@ test('O336 desktop: a long call shows its whole command and its output\'s first 
   await row.waitFor({ timeout: 15000 });
   await row.locator('summary').click();
   assert.equal(await row.locator('pre[data-input]').textContent(), command, 'the whole command');
+  assert.ok(await row.locator('pre[data-input]').evaluate((el) => el.scrollWidth <= el.clientWidth), 'a long word wraps, no sideways scroll');
   const output = await row.locator('pre:not([data-input])').textContent();
   assert.ok(output.startsWith('line 000 '), 'the first line');
   assert.ok(output.endsWith('line 399 ' + 'x'.repeat(40)), 'the last line');

@@ -349,3 +349,6 @@ body.kbd .next-phone-nav { display: none; }
 [data-page="usage"] .pbar{position:relative;height:8px;border-radius:999px;background:repeating-linear-gradient(135deg,color-mix(in oklch,var(--border) 80%,transparent) 0 3px,color-mix(in oklch,var(--border) 35%,transparent) 3px 6px)}
 [data-page="usage"] .pbar i{display:block;height:100%;border-radius:inherit;background:var(--pc);transition:width .4s ease}
 [data-page="usage"] .pbar u{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--foreground);box-shadow:0 0 0 1px var(--background)}
+
+/* A tool step's input and output blocks wrap a long word (a path) too, so a long command reads without scrolling sideways. */
+[data-slot="output-block"] pre { overflow-wrap: anywhere; }

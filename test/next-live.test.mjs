@@ -1160,6 +1160,7 @@ test('/next opens a long call to its whole command and its output\'s first and l
   await blocks.first().waitFor({ timeout: 5000 });
   assert.equal(await blocks.count(), 2, 'the input and the output');
   assert.equal(await blocks.nth(0).locator('pre').textContent(), command, 'the whole command');
+  assert.ok(await blocks.nth(0).locator('pre').evaluate((el) => el.scrollWidth <= el.clientWidth), 'a long word wraps, no sideways scroll');
   const shown = await blocks.nth(1).locator('pre').textContent();
   assert.ok(shown.startsWith('line 000 '), 'the first line');
   assert.ok(shown.endsWith('line 399 ' + 'x'.repeat(40)), 'the last line');
