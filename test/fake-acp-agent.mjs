@@ -859,6 +859,15 @@ const connection = acp.connectAgent(stream, {
       await say('permission:' + (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled'));
       return { stopReason: 'end_turn' };
     }
+    // O406 "permission fail": asks, then fails the prompt with the ask still open; the answer it gets later goes to
+    // permission-fail.log (the turn is gone, so it cannot be said).
+    if (text === 'permission fail') {
+      connection.requestPermission({ sessionId, toolCall: { toolCallId: 'call-fail', title: 'Write marker', kind: 'edit', status: 'pending' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] })
+        .then((result) => appendFileSync('permission-fail.log', (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled') + '\n'));
+      await new Promise((resolve) => setTimeout(resolve, 200)); // the ask is open in P9 before the prompt fails
+      throw new Error('prompt failed with an ask open');
+    }
     // plan decline: Claude's plan approval in its real shape (ledger, adapter 0.106.0), then the failure it gave after "No, keep
     // planning" in phone-1 (2026-11-15). It fails whatever the answer, so a test can show only the decline is turned into a cancel.
     // The turn's teardown races the decline message's steering (whichever stdio read comes first), as the real adapter's prompt
