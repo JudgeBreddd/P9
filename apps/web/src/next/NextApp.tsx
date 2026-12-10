@@ -83,6 +83,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
+import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat } from "./phone-chat.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE } from "../helpers.mjs"
@@ -230,6 +231,7 @@ type ChatMessage = {
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
   held?: { id: string; back: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box
+  userAsk?: UserAsk // an Ask an agent put without stopping (ask-block.tsx), drawn where it was asked
   ask?: {
     question: string
     detail?: string
@@ -609,6 +611,10 @@ export default function NextApp() {
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
   const [showArtifacts, setShowArtifacts] = React.useState(false)
+  const [showAsks, setShowAsks] = React.useState(false)
+  // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
+  const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
+  const answerAsk = (id: string, text: string, via: "chat" | "list") => (store as { answerAsk?: (id: string, text: string, via: string) => boolean }).answerAsk?.(id, text, via)
   const [cardHidden, setCardHidden] = React.useState<CardSection[]>(readCardHidden)
   // The Git rows (as the old screen's git-card.mjs commands()); a row opens the side cards and the Git card runs it.
   const [gitAsk, setGitAsk] = React.useState<string | null>(null)
@@ -781,7 +787,7 @@ export default function NextApp() {
   }
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
-  const anyCard = showFiles || showArtifacts || showWorkspace || !!preview
+  const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
   const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage") && !isPhone
@@ -1712,7 +1718,7 @@ export default function NextApp() {
                 }
                 className={panelClass}
               >
-                {(on("macros") || on("session") || on("artifacts")) && (
+                {(on("macros") || on("session") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
                   <MacroCard
                     className="border-t border-border pt-3"
                     macros={on("macros") ? snap.macros : undefined}
@@ -1731,6 +1737,8 @@ export default function NextApp() {
                     sessionLabel={on("session") ? `Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}` : undefined}
                     artifactCount={on("artifacts") ? snap.artifacts.length : undefined}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
+                    askCount={openAsks.filter((a) => a.state === "open").length}
+                    onOpenAsks={() => setShowAsks((v) => !v)}
                   />
                 )}
                 {showUsage && (
@@ -1775,6 +1783,26 @@ export default function NextApp() {
                 <div className="next-scroll next-fade-b flex max-h-[196px] flex-col overflow-y-auto pb-5">
                   {renderFileNodes(snap.files as FileNode[])}
                 </div>
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        {showAsks && (
+          <div className={wrapClass}>
+            <Panel data-slot="asks-panel" title="Asks" onClose={() => setShowAsks(false)} className={panelClass}>
+              <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
+                {openAsks.length ? openAsks.map((ask) => {
+                  // Its block in the chat, when the chat's loaded page holds it (Show earlier may not have reached it).
+                  const inChat = activeChat?.messages.some((m) => m.userAsk?.id === ask.id)
+                  return (
+                    <AskBlock key={ask.id} ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "list")}
+                      onJump={inChat ? () => {
+                        if (!floatStack) closeCards()
+                        document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
+                      } : undefined} />
+                  )
+                }) : <p className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
               </div>
             </Panel>
           </div>
@@ -2021,6 +2049,14 @@ export default function NextApp() {
                 )
               })()}
               {(activeChat?.messages ?? []).map((msg) => {
+                if (msg.userAsk) {
+                  const ask = msg.userAsk
+                  return (
+                    <div key={msg.id} data-ask-block={ask.id} className="min-w-0">
+                      <AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "chat")} />
+                    </div>
+                  )
+                }
                 if (msg.role === "steps") {
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">

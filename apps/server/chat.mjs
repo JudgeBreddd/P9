@@ -4,7 +4,7 @@
 // versions and the rules followed here are pinned in contracts.md.
 import { execFile } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { found } from './deps.mjs';
 import { appendPiece, linkOrCopy, validPiece } from './pieces.mjs';
@@ -29,7 +29,8 @@ import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfil
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
+import { NOT_USE, PROGRAM, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
+import { readPiece } from './pieces.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
@@ -2416,6 +2417,25 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const o = { workspace: await realpath(workspace), home: os.homedir(), loose, bases: [start, project?.root], own };
       const found = await Promise.all([...new Set(list)].map((text) => resolvePath(text, o).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };
+    },
+    // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
+    // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
+    // following a link. Size, mtime and inode come with each piece, so main sees a file swapped between two pieces.
+    // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
+    async foundPiece(id, body) {
+      const { text, offset } = body ?? {};
+      if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
+      const r = await api.paths(id, [text]), f = r.found?.[0];
+      if (r.status !== 200) return r;
+      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type)) return refused(404, 'gone');
+      const file = await open(f.real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => null);
+      if (!file) return refused(404, 'gone');
+      try {
+        const info = await file.stat();
+        if (!info.isFile()) return refused(404, 'gone');
+        if (PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return refused(403, 'program');
+        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
+      } finally { await file.close(); }
     },
     // Delegate lineage is supplied internally.
     async create(body, op, lineage) {

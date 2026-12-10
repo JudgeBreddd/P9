@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,7 +8,7 @@ import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, remoteDaemon, root, watchStartup, waitStartup } from './helpers.mjs';
 import { phone, CHAT, seedChat, openChat } from './phone-c16-helpers.mjs';
 import { guardFolders, readImage } from '../packages/files/index.mjs';
-import { kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
+import { copyName, kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
 import { mdReply, pathAsk } from '../apps/web/src/helpers.mjs';
 import { pathLike, pathLinks, pathFound, pathGone } from '../apps/web/src/chat-paths.mjs';
 
@@ -274,6 +274,78 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
   for (let i = 0; i < 100 && (await opened()).split('\n').filter(Boolean).length < 3; i++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual((await opened()).split('\n').filter(Boolean).sort(), ['other:' + path.join(pl, 'pack.zip'), 'other:' + path.join(pl, 'r.docx'), 'pdf:' + path.join(pl, 'doc.pdf')], 'a pdf and listed documents go to main by the daemon\'s path');
   console.log('PASS path links window, every kind: markdown link, svg picture, outside file read and saved, pdf and zip opened by main');
+});
+
+// A chat on a remote daemon. The file is there, not here, so desktop main brings a pdf or a listed document over the
+// tunnel into its own folder and opens that copy; a file the server can run (its execute bit) is refused there, not copied.
+test('path links: in Server mode a pdf and a listed document come over the tunnel and open here, once; one the server can run or a refused name does not', { skip: process.platform === 'win32' ? 'Unix sockets and sh' : false, timeout: 150000 }, async (t) => {
+  const local = await daemon(t);
+  const remote = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(remote.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(remote.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    .then((r) => ({ ...r, body: JSON.parse(r.text) }));
+  const pl = path.join(remote.workspace, 'pl'); await mkdir(pl, { recursive: true });
+  // Bigger than one 4 MiB piece, so the copy takes more than one.
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(5 * 1024 * 1024, 7)]);
+  await writeFile(path.join(pl, 'doc.pdf'), pdf); await writeFile(path.join(pl, 'r.docx'), 'PK docx');
+  await writeFile(path.join(pl, 'run.zip'), 'PK'); await chmod(path.join(pl, 'run.zip'), 0o755);
+  // A name Windows cannot hold (saved with _), and a device name Windows keeps (refused here, never copied).
+  await writeFile(path.join(pl, 'what?.pdf'), '%PDF question'); await writeFile(path.join(pl, 'CON.pdf'), '%PDF device');
+  const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'pl' })).body.conversation;
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'see doc.pdf, r.docx and run.zip, `what?.pdf` and `CON.pdf`' });
+  for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
+  const top = await mkdtemp(path.join(os.tmpdir(), 'p9-o371-')), server = path.join(top, 'server'), runtime = path.join(top, 'local');
+  await mkdir(server); await mkdir(runtime, { mode: 0o700 }); await symlink(remote.state, path.join(server, 'p9-foundation'));
+  const ssh = path.join(top, 'ssh'), opener = path.join(top, 'open'), q = s => "'" + s + "'";
+  await writeFile(ssh, '#!/bin/sh\nFAKE_RUNTIME=' + q(server) + ' FAKE_SSH_LOG=' + q(path.join(top, 'ssh.log')) + ' exec ' + q(process.execPath) + ' ' + q(path.join(root, 'test/fake-ssh.mjs')) + ' "$@"\n');
+  await writeFile(opener, `#!/bin/sh\necho "$1" >> "${top}/opened"\n`); await chmod(ssh, 0o755); await chmod(opener, 0o755);
+  const profile = path.join(top, 'profile'); await mkdir(profile);
+  await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
+  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: runtime, P9_OPEN_URL: opener }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('#serverBadge', { hasText: 'test-host' }).waitFor({ timeout: 20000 });
+  await page.locator('#nav .row[data-chat="' + id + '"]').click({ timeout: 15000 });
+  const pane = page.locator('.pane[data-id="' + id + '"]'), link = (p) => pane.locator(`.msg.agent [data-path="${p}"][data-path-link]`).first();
+  for (const p of ['doc.pdf', 'r.docx', 'run.zip', 'what?.pdf', 'CON.pdf']) await link(p).waitFor({ timeout: 10000 });
+  const opened = async () => (await readFile(path.join(top, 'opened'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
+  await link('doc.pdf').click(); await link('r.docx').click();
+  for (let i = 0; i < 150 && (await opened()).length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+  const got = Object.fromEntries((await opened()).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1)]));
+  assert.deepEqual(Object.keys(got).sort(), ['other', 'pdf'], 'the pdf and the document opened, no refusal');
+  const copies = path.join(profile, 'opened'), folders = async () => (await readdir(copies).catch(() => [])).length;
+  assert.ok(got.pdf.startsWith(copies + path.sep) && got.other.startsWith(copies + path.sep) && path.basename(got.pdf) === 'doc.pdf' && path.basename(got.other) === 'r.docx', 'each opens from a copy in this app\'s own folder, under its own name');
+  assert.ok((await readFile(got.pdf)).equals(pdf), 'the copy holds the server file\'s bytes, every piece');
+  assert.equal(await readFile(got.other, 'utf8'), 'PK docx');
+  await link('doc.pdf').click();
+  for (let i = 0; i < 150 && (await opened()).length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await opened())[2], 'pdf:' + got.pdf, 'a second click opens the same copy');
+  assert.equal(await folders(), 2, 'and copies nothing again');
+  await link('what?.pdf').click();
+  for (let i = 0; i < 150 && (await opened()).length < 4; i++) await new Promise((r) => setTimeout(r, 100));
+  const asked = (await opened())[3];
+  assert.ok(asked.startsWith('pdf:' + copies + path.sep) && path.basename(asked) === 'what_.pdf', 'a name Windows cannot hold is saved with _');
+  assert.equal(await readFile(asked.slice(4), 'utf8'), '%PDF question');
+  await link('CON.pdf').click();
+  await page.locator('#toasts .toast', { hasText: 'CON.pdf did not open.' }).first().waitFor({ timeout: 10000 });
+  assert.equal(await folders(), 3, 'a refused name is never copied');
+  await link('run.zip').click();
+  await page.locator('#toasts .toast', { hasText: 'run.zip did not open: P9 never runs a program' }).first().waitFor({ timeout: 10000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o371-program ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  assert.equal((await opened()).length, 4, 'neither reaches an app here');
+  assert.equal(await folders(), 3, 'nor is copied');
+  console.log('PASS O371 Server mode: a pdf (two pieces, reused on a second click), a docx and a ? name opened from copies here; an executable and a device name refused');
+});
+
+// The server's name and kind are only its word: desktop main saves a copy under copyName, which works the kind out again.
+test('path links: a server file copy name refuses a program called a document and cleans a Windows-illegal name', () => {
+  for (const [name, type] of [['x.js', 'other'], ['run.cmd', 'other'], ['a.bat', 'pdf'], ['p.ps1', 'other'], ['doc.pdf', 'other'], ['r.docx', 'pdf'], ['x.exe', 'other'], ['p.pdf', 'text'], ['CON.pdf', 'pdf'], ['', 'pdf'], [null, 'pdf'], ['x.pdf ', 'pdf']])
+    assert.equal(copyName(name, type), null, `${name} as ${type} is refused`);
+  assert.deepEqual([['report 10:30.pdf', 'pdf'], ['what?.docx', 'other'], ['a*b|c"d<e>.zip', 'other'], ['.hidden.pdf', 'pdf'], ['dir/doc.pdf', 'pdf'], ['doc.pdf', 'pdf']].map(([n, k]) => copyName(n, k)),
+    ['report 10_30.pdf', 'what_.docx', 'a_b_c_d_e_.zip', '_hidden.pdf', 'doc.pdf', 'doc.pdf'], 'a name Windows cannot hold keeps its kind, with _ for each refused character');
+  console.log('PASS O371 copy name: kind worked out here again, Windows-illegal names cleaned');
 });
 
 // /next in the app: main's p9:open-found takes the loaded page, so a pdf in a reply there opens by the daemon's path too.

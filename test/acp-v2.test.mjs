@@ -123,6 +123,7 @@ test('the agent\'s sign-in notices stop at the translator', async () => {
 // exit (terminal_update with exitStatus) carries no output when the output streamed. P9 sends each new piece once, as a
 // tool_call_update marked _meta['p9/append'] that the window and phone add to the tool's text: the first piece at once,
 // then at most once a second; a held piece shows a second on, or at the exit, the tool call's end or the turn's end.
+// A cut command ends with its whole text instead, as one replacing update.
 // A terminal_update that carries output is the whole text (unstreamed output): it replaces, unmarked, as before.
 async function v2Pipe() {
   const toAgent = new TransformStream(), fromAgent = new TransformStream();
@@ -204,15 +205,13 @@ test('O219: a character split across pieces stays whole; at most 2,000 character
   await p.step({ sessionUpdate: 'terminal_output_chunk', terminalId: 't1', data: bytes.subarray(4).toString('base64') }, exit('t1'));
   assert.equal(p.joined('t1'), 'é✓\n', 'no piece holds half a character');
   assert.ok(p.texts('t1').every(([text]) => !text.includes('�')));
-  await p.step(...run('t2'), chunk('t2', 'z'.repeat(30000)), chunk('t2', '✓'.repeat(25000)));
-  await later(1200);
-  await p.step(exit('t2'));
-  assert.deepEqual(p.texts('t2'), [['…\n' + 'z'.repeat(2000), '+'], ['…\n' + '✓'.repeat(2000), '+'], ['✓'.repeat(20000), '=']],
+  await p.step(...run('t2'), chunk('t2', 'z'.repeat(30000)), chunk('t2', '✓'.repeat(25000)), exit('t2'));
+  assert.deepEqual(p.texts('t2'), [['…\n' + 'z'.repeat(2000), '+'], ['✓'.repeat(20000), '=']],
     'more than 2,000 characters in a second: live, the last 2,000, marked as cut; at the end, the whole text\'s last 20,000');
-  await p.step(...run('t5'), chunk('t5', 'z'.repeat(5000)), chunk('t5', '😀'.repeat(1001) + 'x'));
-  await later(1200);
-  await p.step();
-  assert.deepEqual(p.texts('t5').at(-1), ['…\n' + '😀'.repeat(999) + 'x', '+'], 'the cut never leaves half an emoji');
+  // Held until the tool call is announced, so the cut piece shows at the announcement, with no timer.
+  await p.step({ sessionUpdate: 'terminal_update', terminalId: 't5', command: 'make', cwd: '/w' }, chunk('t5', 'z'.repeat(5000)), chunk('t5', '😀'.repeat(1001) + 'x'));
+  await p.step(run('t5')[1]);
+  assert.deepEqual(p.texts('t5'), [['…\n' + '😀'.repeat(999) + 'x', '+']], 'the cut never leaves half an emoji');
   await p.step({ sessionUpdate: 'terminal_update', terminalId: 't6', command: 'make', cwd: '/w' }, chunk('t6', 'early\n'));
   await p.step({ sessionUpdate: 'tool_call_update', toolCallId: 't6', kind: 'execute', title: 'make', status: 'in_progress', content: [{ type: 'terminal', terminalId: 't6' }] });
   const t6 = p.said.filter((m) => m.params?.update?.toolCallId === 't6');
@@ -237,7 +236,25 @@ test('O336 v2: a burst of 10,000 characters in under a second reaches the finish
   assert.equal(p.joined('t1'), all, 'the finished call holds every line, the middle too');
   await p.step(...run('t2'), chunk('t2', 'a\n'), chunk('t2', 'b\n'), exit('t2'));
   assert.deepEqual(p.texts('t2'), [['a\n', '+'], ['b\n', '+']], 'nothing cut: the end adds only what was held, as before');
+  const whole = (id) => p.texts(id).filter(([, how]) => how === '=');
+  await p.step(...run('t3'), chunk('t3', all), { sessionUpdate: 'tool_call_update', toolCallId: 't3', status: 'completed' }, exit('t3'));
+  assert.deepEqual(whole('t3'), [[all, '=']], 'the tool call\'s end sends the whole text once; the exit after it adds nothing');
+  await p.step(...run('t4'), chunk('t4', all), { sessionUpdate: 'state_update', state: 'idle' });
+  assert.deepEqual(whole('t4'), [[all, '=']], 'with no exit, the idle sends the whole text once');
+  // A command left running in the background across turns: the idle keeps its text, so a later cut stretch ends with both.
+  const bg = (id) => ({ sessionUpdate: 'state_update', state: 'idle', background: [{ type: 'terminal', terminalId: id }] });
+  await p.step(...run('t5'), chunk('t5', 'first turn\n'), bg('t5'));
+  await p.step(chunk('t5', all), exit('t5'));
+  assert.equal(p.joined('t5'), 'first turn\n' + all, 'the earlier turn\'s output is still in the row');
   console.log('PASS O336 v2: a fast burst ends whole');
+});
+
+test('O336 v2: a cut background command sends its whole text once, not again at an idle with no new output', async () => {
+  const p = await v2Pipe();
+  const bg = { sessionUpdate: 'state_update', state: 'idle', background: [{ type: 'terminal', terminalId: 't1' }] };
+  await p.step(...run('t1'), chunk('t1', 'y'.repeat(10000)), bg);
+  await p.step(bg);
+  assert.deepEqual(p.texts('t1').filter(([, how]) => how === '=').length, 1, 'one whole-text update for one cut');
 });
 
 // O220: codex-acp 2.6.0 ends a command with terminal_update {exitStatus: {exitCode, signal}}. A failed (non-zero) or killed
