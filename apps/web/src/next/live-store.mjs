@@ -113,7 +113,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
-    else if (e.t === 'approval' || e.t === 'question') out.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? (e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n'), ask: e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) } });
+    else if (e.t === 'approval' || e.t === 'question') out.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) } });
   });
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
@@ -739,6 +739,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.
     updateProject: (id, body) => call('updateProject', { id, ...body }).then(r => { if (r?.status === 200 && ('name' in body)) loadProjects(); return r; }),
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
+    // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.
+    createProject: body => call('createProject', body).then(r => { if (r?.status === 201) loadProjects(); return r; }),
+    startedIn: folder => call('startedIn', { folder }),
     addProjectFile: (id, name, data) => call('addProjectFile', { id, name, data }),
     removeProjectFile: (id, name) => call('removeProjectFile', { id, name }),
     addChat: newChat,
@@ -888,14 +891,20 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The page's Preview panel (next/preview.tsx), for a macro with Open preview on run once its run has started.
     onOpenPreview(fn) { previewOpen = fn; return () => { if (previewOpen === fn) previewOpen = null; }; },
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
+    // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the
+    // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx); Cancel is undefined. canPickDir:
+    // false where there is no picker (the remote page in a phone's browser), so Add project offers no folder pick there.
+    canPickDir: !!pickFolder,
+    async pickDir() {
+      const picked = await pickFolder?.().catch(() => undefined);
+      return picked?.remote ? remotePick ? await remotePick().catch(() => undefined) : undefined : picked;
+    },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
     async pickFolder(id) {
       const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
       if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
-      let picked = await pickFolder?.().catch(() => undefined);
-      // An agent on the server: the page's server folder picker (onPickRemote, next/remote-folders.tsx); Cancel is undefined.
-      if (picked?.remote) picked = remotePick ? await remotePick().catch(() => undefined) : undefined;
+      const picked = await this.pickDir();
       const note = picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
       if (note) { s.swapNote = note; return emit(); }
       if (typeof picked === 'string' && picked !== s.folder && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);

@@ -101,6 +101,7 @@ type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
+const NewProject = React.lazy(() => import("./new-project"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
@@ -651,8 +652,9 @@ export default function NextApp() {
   const liveReady = (snap as { live?: { ready?: boolean } }).live?.ready ?? true
   // Live: the daemon itself not reached (a refused New chat also fills liveError, and is not offline).
   const liveOffline = !!(snap as { live?: { offline?: boolean } }).live?.offline
-  // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
+  // Live: chats come from the daemon. Add project opens the old screen's New project dialog (next/new-project.tsx).
   const isLive = "live" in snap
+  const [newProject, setNewProject] = React.useState(false)
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: those stay text.
@@ -1514,7 +1516,7 @@ export default function NextApp() {
         onValueChange={(id) => store.setSelectedProject(id)}
         onAddProject={
           isLive
-            ? undefined
+            ? () => { setMobileDrawer(null); setNewProject(true) }
             : () => {
                 const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
                 store.setSelectedProject(created.id)
@@ -2660,6 +2662,12 @@ export default function NextApp() {
         )}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
+        {newProject && (
+          <React.Suspense fallback={null}>
+            <NewProject store={store as unknown as import("./new-project").NewProjectStore} projects={snap.projects} chats={chats}
+              made={(id) => { setNewProject(false); setPage(null); setProjectPage(id) }} close={() => setNewProject(false)} />
+          </React.Suspense>
+        )}
         {inputsAsk && <React.Suspense fallback={null}><MacroInputs macro={inputsAsk.macro} done={inputsAsk.done} /></React.Suspense>}
         {macroEdit && (
           <React.Suspense fallback={null}>

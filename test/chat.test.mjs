@@ -565,6 +565,38 @@ test('agent lock: no-write mode for new and running sessions, permission request
   console.log('PASS agent lock: bad bodies 400; running codex read-only, new claude plan, waiting and new approvals rejected unseen; kept across restart; off restores default and approvals');
 });
 
+// Bypass permissions still drew a card for a Monitor call Claude Code asked about with no reason given; a reason (a hook's,
+// a safety check's) still asks.
+test('in Claude bypass an ask with no reason is answered Yes; one with a reason, Codex full access or any lower mode still asks', async (t) => {
+  const instance = await start(t);
+  const claude = await create(instance), codex = await create(instance, 'codex');
+  const reason = { jetbrains: { air: { permission: { description: 'Reason: the hook asks before a force push' } } } };
+  let at = 0;
+  // 'auto' when P9 answered Yes alone, 'asked' when a card reached the user (answered No here).
+  const perm = async (id, mode, toolCall) => {
+    assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify(toolCall), mode })).status, 202, mode);
+    const hit = await until(instance, (e) => e.conversation === id && (e.type === 'approval' || e.type === 'auto-allowed'), at);
+    if (hit.hit.type === 'approval') assert.equal((await call(instance, `/chat/${id}/answer`, 'POST', { request: hit.hit.data.request, answer: { optionId: 'reject' } })).status, 200);
+    const said = await until(instance, (e) => e.conversation === id && e.type === 'update' && e.data.content?.text?.startsWith('permission:'), hit.cursor - 1);
+    at = (await until(instance, (e) => e.type === 'turn-end' && e.conversation === id, said.cursor - 1)).cursor;
+    assert.equal(said.hit.data.content.text, hit.hit.type === 'approval' ? 'permission:reject' : 'permission:allow-once');
+    return hit.hit.type === 'approval' ? 'asked' : 'auto';
+  };
+  const monitor = { title: 'Monitor', kind: 'other', rawInput: { description: 'CI done-states', command: 'gh pr checks 1' } };
+  assert.equal(await perm(claude, 'Bypass permissions', monitor), 'auto', 'no reason in bypass: answered Yes');
+  assert.equal(await perm(claude, 'Bypass permissions', { ...monitor, requestMeta: reason }), 'asked', 'a reason still asks');
+  // Codex's Full access asks nothing of its own (approval 'never'); what still arrives is an MCP server's question with no
+  // reason (codex-acp's URL elicitation), which the user must see.
+  assert.equal(await perm(codex, 'Full access', { title: 'Open a sign-in page for the docs server', kind: 'other', rawInput: { url: 'https://example.test/login' } }), 'asked', "Codex full access still shows an MCP server's question");
+  for (const [id, mode] of [[claude, 'Auto'], [claude, 'Accept edits'], [claude, 'Manual'], [codex, 'Auto review'], [codex, 'Workspace access']])
+    assert.equal(await perm(id, mode, monitor), 'asked', mode + ' still asks');
+  assert.deepEqual((await json(call(instance, '/agent-lock', 'POST', { on: true }))).body.on, true);
+  assert.equal((await call(instance, `/chat/${claude}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify(monitor), mode: 'Bypass permissions' })).status, 202);
+  const locked = await until(instance, (e) => e.conversation === claude && ['approval', 'auto-allowed', 'lock-rejected'].includes(e.type), at);
+  assert.equal(locked.hit.type, 'lock-rejected', 'the lock wins over bypass');
+  console.log('PASS bypass: no-reason asks answered Yes in Claude bypass only; reasons, Codex full access, 5 lower modes and the lock still ask or refuse');
+});
+
 // The chat said Auto but Claude asked before every command; the picker never reached the agent.
 test('mode picker: each prompt sets the picked mode, unknown modes refused, the lock still wins', async (t) => {
   const instance = await start(t);
