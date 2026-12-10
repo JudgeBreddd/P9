@@ -42,6 +42,8 @@ export type SidebarThread = {
   depth?: number
   /** The branch's open pull request, where the screen knows it: its number, draft, checks and hover lines. */
   pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
+  /** Its agent's open Asks, waiting on the user's answer while it works: a count beside the age. */
+  asks?: number
 }
 
 function AgentIcon({ agent }: { agent?: string }) {
@@ -86,9 +88,14 @@ function ThreadCard({
       {/* Line 1: muted project name + age on right */}
       <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-none text-muted-foreground">
         <span className="min-w-0 truncate">{thread.projectName ?? "Workspace"}</span>
-        {thread.updated && (
-          <span className="shrink-0 tabular-nums text-muted-foreground/80">{thread.updated}</span>
-        )}
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          {!!thread.asks && (
+            <span data-slot="thread-asks" className="rounded-full border border-ring/50 px-1.5 py-0.5 font-medium text-ring tabular-nums">
+              {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
+            </span>
+          )}
+          {thread.updated && <span className="tabular-nums text-muted-foreground/80">{thread.updated}</span>}
+        </span>
       </div>
 
       {/* Line 2: normal-weight chat title + agent icon or running status */}

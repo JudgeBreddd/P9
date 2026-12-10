@@ -1,0 +1,111 @@
+import { useEffect, useState } from "react"
+
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Panel } from "@/components/ui/panel"
+
+import { ago } from "./live-store.mjs"
+
+// An Ask (asks.mjs): a question an agent put to the user while it kept working, as the daemon shows it. sending: an answer
+// from this window is on its way; error: why the last one did not go.
+export type UserAsk = {
+  id: string
+  chat: string
+  question: string
+  recommended?: string
+  options?: string[]
+  why?: string
+  at: string
+  state: "open" | "delivering" | "answered" | "withdrawn"
+  answer?: string
+  sending?: boolean
+  error?: string
+}
+
+// The daemon takes an answer of up to this many characters (asks.mjs ANSWER_MAX).
+const ANSWER_MAX = 10000
+const NONE = "None of these"
+
+// One line once it is settled: the answer given (or being delivered), or that it was withdrawn; the question on hover.
+function AskLine({ ask }: { ask: UserAsk }) {
+  const text =
+    ask.state === "withdrawn" ? `Withdrawn: ${ask.question}`
+    : ask.state === "delivering" ? (ask.answer ? `Sending your answer: ${ask.answer}` : "An answer is being sent")
+    : ask.answer ? `You answered: ${ask.answer}` : "Answered"
+  return (
+    <div data-ask-state={ask.state} title={`${ask.question}\n\n${ask.answer ?? ""}`.trim()} className="min-w-0 rounded-md border border-border px-2.5 py-1.5 text-xs text-muted-foreground">
+      <p className="truncate">{text}</p>
+      {ask.error && <p role="alert" className="mt-1 whitespace-normal text-destructive">{ask.error}</p>}
+    </div>
+  )
+}
+
+// The Ask's block, under the message that asked it (place 'chat') or in the Asks list ('list', with jump to its message).
+// Open: the question, why, the recommended answer as the main button, the other options, None of these (always), and a box
+// for an answer in the user's own words; its age while it waits. Answered, being delivered or withdrawn: one line.
+export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (text: string) => void; onJump?: () => void }) {
+  const [text, setText] = useState("")
+  const [, tick] = useState(0)
+  const open = ask.state === "open"
+  useEffect(() => {
+    if (!open) return
+    const t = setInterval(() => tick((n) => n + 1), 30000)
+    return () => clearInterval(t)
+  }, [open])
+  if (!open) return <AskLine ask={ask} />
+  const age = ago(Date.parse(ask.at))
+  const others = [...new Set(ask.options ?? [])].filter((o) => o !== ask.recommended && o !== NONE)
+  const busy = !!ask.sending
+  // A long option wraps inside the block instead of widening it; on a touch screen each is a finger's height.
+  const choice = "h-auto min-h-8 max-w-full whitespace-normal py-1 text-left pointer-coarse:min-h-11"
+  return (
+    <Panel
+      title="Ask"
+      data-ask-open=""
+      className="min-w-0"
+      actions={
+        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+          {onJump && (
+            <Button type="button" variant="link" size="xs" onClick={onJump}>
+              Show in chat
+            </Button>
+          )}
+          <span title={new Date(ask.at).toLocaleString()}>{age === "now" ? "asked just now" : `asked ${age} ago`}</span>
+        </span>
+      }
+    >
+      <div className="flex min-w-0 flex-col gap-2 px-2.5 pb-2.5">
+        <p className="text-sm whitespace-pre-wrap break-words">{ask.question}</p>
+        {ask.why && <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">{ask.why}</p>}
+        <div className="flex min-w-0 flex-wrap gap-1.5">
+          {ask.recommended && (
+            <Button type="button" disabled={busy} className={choice} title="Recommended" onClick={() => onAnswer(ask.recommended!)}>
+              {ask.recommended}
+            </Button>
+          )}
+          {others.map((o) => (
+            <Button key={o} type="button" variant="outline" disabled={busy} className={choice} onClick={() => onAnswer(o)}>
+              {o}
+            </Button>
+          ))}
+          <Button type="button" variant="ghost" disabled={busy} className={choice} onClick={() => onAnswer(NONE)}>
+            {NONE}
+          </Button>
+        </div>
+        <form
+          className="flex min-w-0 gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (text.trim() && !busy) onAnswer(text.trim())
+          }}
+        >
+          <Input value={text} maxLength={ANSWER_MAX} disabled={busy} aria-label="Your answer" placeholder="Your own answer" onChange={(e) => setText(e.target.value)} className="pointer-coarse:h-11" />
+          <Button type="submit" variant="outline" disabled={busy || !text.trim()} className="pointer-coarse:h-11">
+            {busy ? "Sending…" : "Send"}
+          </Button>
+        </form>
+        {ask.error && <p role="alert" className="text-xs text-destructive">{ask.error}</p>}
+      </div>
+    </Panel>
+  )
+}

@@ -8314,7 +8314,7 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
           return new Promise(() => {});
         },
         mission: async (action, body) => action === 'list' && tree[body.path] ? { status: 200, body: { entries: tree[body.path].map(n => ({ name: n.replace('/', ''), dir: n.endsWith('/') })) } } : new Promise(() => {}),
-        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'far.zip' ? { opened: false, why: 'remote' } : { opened: true }) }),
+        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'far.zip' ? { opened: false, why: 'program' } : { opened: true }) }),
       };
     }, { list: LIST, history, main });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
@@ -8333,7 +8333,7 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   await page.waitForFunction(() => window.__opened.length === 2);
   assert.deepEqual(await page.evaluate(() => window.__opened), [[A, 'doc.pdf'], [A, 'pack.zip']], 'a pdf and another kind go to main by the chat and the words');
   await link('far.zip').click();
-  await page.locator('[data-slot="toast-title"]', { hasText: 'far.zip is on the server this chat runs on; P9 opens a pdf or a file of this kind only from this computer.' }).first().waitFor();
+  await page.locator('[data-slot="toast-title"]', { hasText: 'far.zip did not open: P9 never runs a program from a link.' }).first().waitFor();
   assert.deepEqual(errors, []);
   // No main (the phone's page, a browser): the folder is still a link, a pdf and another kind are text.
   const plain = await open(false);
@@ -8783,4 +8783,31 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   await usage.getByRole('button', { name: 'Done', exact: true }).click();
   await usage.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
+});
+
+// The Asks list read is tried again after a failure; an own answer that was not sent keeps its
+// note when the reopen push lands first; a 404 that is not ask-not-found does not mark the Ask withdrawn; outcome-unknown waits.
+test('live store Asks: a failed list read is tried again, and a failed answer keeps its note through the reopen push', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k1', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
+  let reads = 0, reply = null;
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return ++reads === 1 ? { status: 503, body: { error: 'daemon-unavailable' } } : { status: 200, body: { asks: [ASK1] } };
+    if (a === 'answerAsk') return reply();
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  assert.equal(reads, 2, 'read again after the failure');
+  reply = () => { b.push(ev(20, A, 'ask', ASK1)); return { status: 409, body: { error: 'not-delivered' } }; };
+  store.answerAsk('k1', 'Yes', 'chat');
+  await until(store, s => /Your answer was not sent \(not-delivered\)/.test(s.openAsks[0]?.error ?? ''));
+  await b.polled(20);
+  assert.match(store.getState().openAsks[0].error, /not sent/, 'the reopen push does not wipe it');
+  reply = () => ({ status: 404, body: { error: 'unknown-conversation' } });
+  store.answerAsk('k1', 'Yes', 'chat');
+  await until(store, s => /unknown-conversation/.test(s.openAsks[0]?.error ?? ''));
+  assert.equal(store.getState().openAsks[0].state, 'open', 'not shown as withdrawn');
+  // outcome-unknown is not faked here: liveCall asks again under the same ID until its 60 s deadline, so only then does the store see it.
+  b.push(ev(21, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
+  await until(store, s => !s.openAsks.length);
 });
