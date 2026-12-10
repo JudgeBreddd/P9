@@ -1449,7 +1449,6 @@ test('/next: a waiting message can be taken back into the box or dropped', { tim
   assert.equal(await page.getByRole('button', { name: 'Drop it' }).count(), 3, 'Drop on every waiting one');
   await shot('queue-takeback-1440');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByText('then fix the docs', { exact: true }).first().scrollIntoViewIfNeeded();
   await shot('queue-takeback-390');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: 'Take it back into the box' }).first().click();
