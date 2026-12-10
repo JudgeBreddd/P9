@@ -10,7 +10,7 @@ export const REMOTE_WHY = {
   'ssh-cancelled': 'Connecting stopped before the password was typed. Press Try again when you are ready.',
   'ssh-failed': 'ssh could not log in to the remote. Check its name or address, then press Try again.',
   'ssh-host-key-changed': 'The remote\'s ssh host key has changed, so P9 will not connect or ask for a password.',
-  'ssh-key-needed': 'The remote needs an ssh key from this computer: its ssh is older than OpenSSH 8.4, too old for P9 to ask for a password.',
+  'ssh-key-needed': 'The remote needs an ssh key: this computer\'s ssh is older than OpenSSH 8.4, so P9 cannot ask for a password.',
   'server-no-p9': 'P9 is not running there yet. Setting it up…',
   'server-not-answering': 'The tunnel opened, but P9 on the remote did not answer.',
   'server-host-refused': 'ssh refused that host name.',
@@ -44,7 +44,7 @@ export const keyChanged = (host, kh) => 'The ssh host key of ' + host + ' is not
 
 // Windows with an ssh older than OpenSSH 8.4 (remote.mjs asksForce; Windows 10's own is 7.7): no password window there, and
 // the remote refused every key. How to add one, so nobody has to look it up.
-export const keyNeeded = (host) => host + ' needs an ssh key from this computer: its ssh is older than OpenSSH 8.4, too old for P9 to ask for your password. To add one:';
+export const keyNeeded = (host) => host + ' needs an ssh key: this computer\'s ssh is older than OpenSSH 8.4, so P9 cannot ask for your password. To add one:';
 
 // Row 79, since U6 (threat model row 50 U6): the key offer is a checkbox on the keep window. When adding the key
 // fails, the status bar says so for 30 s; success says nothing.
