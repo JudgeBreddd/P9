@@ -311,8 +311,8 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   // Open in Dev switches focus, then back to Chat
   await page.click('[data-slot="workspace-open-dev"]');
   await page.waitForTimeout(150);
-  assert.match((await page.locator('[data-slot="thread-column"]').textContent()) || '', /Dev Focus/);
-  await page.click('button:has-text("Back to Chat")');
+  await page.locator('[data-slot="dev-focus"]').waitFor({ state: 'visible' });
+  await page.click('[data-slot="focus-switcher"] button[title^="Chat"]');
   await page.waitForTimeout(150);
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
   await page.waitForTimeout(260);

@@ -9,9 +9,9 @@ import { slug } from './folder.mjs';
 
 // The "+ Add" panel's three groups, with the plain-English subtitle the UI shows beside each name.
 export const GROUPS = [
-  { id: 'makunouchi', name: 'Makunouchi', sub: 'built in' },
-  { id: 'tezukuri', name: 'Tezukuri', sub: 'yours' },
-  { id: 'ekiben', name: 'Ekiben', sub: 'from the community' },
+  { id: 'makunouchi', name: 'Built in', sub: 'comes with P9' },
+  { id: 'tezukuri', name: 'Yours', sub: 'made by you or an agent' },
+  { id: 'ekiben', name: 'Community', sub: 'shared by others' },
 ];
 export const groupOf = (inst) => (inst?.type === 'folder' ? (inst.group === 'ekiben' ? 'ekiben' : 'tezukuri') : 'makunouchi');
 // A community widget is on a layout's board only once that layout has a spot for it; everything else is on unless hidden.
@@ -32,14 +32,14 @@ export const cardNotes = (html) => BLOCKED.filter(([re]) => re.test(String(html)
 
 // The review checklist, the same lines as community/widgets/README.md in P9's repo.
 export const CHECKLIST = [
-  'widget.json has only name, about, author, size, data and settings, and K9 loads it (no "not loaded" note)',
+  'widget.json has only name, about, author, size, data and settings, and Bento loads it (no "not loaded" note)',
   'any memory it keeps with p9keep is small (under 4 KB) and works when p9settings and p9kept are missing',
   'card.html is inline CSS and JS only: no network, no storage, no files from other sites',
   'it follows the light and dark color scheme',
   'it uses the style kit\'s colours, none of its own (no #hex, rgb() or hsl())',
   'it reads only the data it names, and that data says nothing private',
   'it looks right at its size and one step smaller',
-  'Minimal (html data-view="min") is one line about 40px tall, or the card leaves it to K9\'s title line',
+  'Minimal (html data-view="min") is one line about 40px tall, or the card leaves it to Bento\'s title line',
   'Expanded (data-view="exp") shows everything and nothing scrolls inside it',
 ];
 
@@ -52,7 +52,7 @@ export function shareDraft(inst, { author } = {}) {
   const notes = cardNotes(inst.html);
   if (inst.data) notes.push(`widget.json names the data "${inst.data}": that id is in your space; someone else's space needs a data tile or card with the same id, or the widget shows no data.`);
   const body = [
-    `Adds the community widget **${name}** (Ekiben) at \`community/widgets/${s}/\`.`,
+    `Adds the community widget **${name}** at \`community/widgets/${s}/\`.`,
     '',
     `What it shows: ${inst.text}`,
     `Size: ${json.size.w} × ${json.size.h}${inst.data ? ` · data: \`${inst.data}\`` : ' · no data'}`,
@@ -61,13 +61,13 @@ export function shareDraft(inst, { author } = {}) {
     '**Review checklist** (from `community/widgets/README.md`)',
     ...CHECKLIST.map((c) => '- [ ] ' + c),
     '',
-    'Prepared with "Share to Ekiben" in Mission Control.',
+    'Prepared with "Share to Community" in Bento.',
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
   return {
     slug: s,
     folder: `community/widgets/${s}/`,
     files: { 'widget.json': JSON.stringify(json, null, 2) + '\n', 'card.html': inst.html.endsWith('\n') ? inst.html : inst.html + '\n' },
-    title: `Ekiben: add the ${name} widget`,
+    title: `Community: add the ${name} widget`,
     body,
     notes,
   };

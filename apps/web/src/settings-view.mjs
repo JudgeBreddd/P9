@@ -26,6 +26,7 @@ function applySettings() {
   document.querySelectorAll('[data-focus-btn]').forEach(b => { b.hidden = !outer.focusOn(b.dataset.focusBtn); });
   if (!outer.focusOn(outer.S.focus)) outer.setFocus(Object.keys(outer.settings.focus).find(outer.focusOn), true);
   if (!outer.focusOn('bento')) bentoOff(); // Bento turned off: K9's board stops (k9-mount.mjs)
+  if (outer.live.on) outer.dataNote(); // the status bar names Bento while it is on
   if (outer.$('#setDlg').open) renderSettings();
   outer.loadPetLook();
 }

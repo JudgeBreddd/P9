@@ -3,10 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
-import { root } from './helpers.mjs';
+import { chromium, _electron } from '@playwright/test';
+import { daemon, root, versionSeen } from './helpers.mjs';
+import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
+import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
+import { tileMenu } from '../apps/web/src/k9/menu.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
 const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
@@ -254,6 +258,97 @@ test('board: once the user chose, a file whose board is gone draws the default, 
   await page.waitForTimeout(1500);
   assert.equal((await page.evaluate(() => window.sent)).length, 1, 'only the first, refused save was sent');
   await page.close();
+});
+
+// Bento's names a user reads are plain English: the Add panel's groups are Built in, Yours and Community, one of your
+// widgets has Share to Community, and the agent button is Build with an agent.
+const namesOverview = overview(null);
+// One of yours, one an agent made before the rename (its stored author is the old name), and the real community clock.
+const community = path.join(root, 'community/widgets');
+const widgets = [
+  { from: 'mine', json: { name: 'Mine', about: 'One of my widgets.', size: { w: 2, h: 2 } }, html: '<p>mine</p>' },
+  { from: 'older', json: { name: 'Older', about: 'Made by an agent earlier.', author: 'Omakase', size: { w: 2, h: 2 } }, html: '<p>older</p>' },
+  { from: 'clock', json: await readFile(path.join(community, 'clock/widget.json'), 'utf8'), html: await readFile(path.join(community, 'clock/card.html'), 'utf8'), group: 'ekiben' },
+];
+
+test('Bento names: the Add panel says Built in, Yours and Community; Share to Community; Build with an agent', { timeout: 120000 }, async (t) => {
+  // Every quoted string under the board's source, so states the screen check never draws are covered too.
+  // Comments and ids stay as they are; the one literal allowed is the stored author the Add panel maps to "an agent".
+  const OLD = /Mission Control|Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b/;
+  const dir = path.join(root, 'apps/web/src/k9');
+  const found = [];
+  for (const name of (await readdir(dir, { recursive: true })).filter((n) => n.endsWith('.mjs'))) {
+    const code = (await readFile(path.join(dir, name), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+    for (const lit of code.match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g) ?? []) {
+      if (OLD.test(lit) && lit !== "'Omakase'") found.push(name + ': ' + lit.slice(0, 80));
+    }
+  }
+  assert.deepEqual(found, []);
+  const readme = await readFile(path.join(root, 'community/widgets/README.md'), 'utf8');
+  assert.doesNotMatch(readme, OLD);
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url);
+  await page.evaluate(async ({ overview, widgets }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action) => (action === 'overview' ? { status: 200, body: structuredClone(overview) } : { status: 200, body: {} }) };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+  }, { overview: namesOverview, widgets });
+
+  assert.equal(await page.locator('.k9-bar .k9-title').innerText(), 'Bento', 'the board is Bento\'s');
+  const agentButton = page.locator('.k9-bar [data-k9="omakase"]');
+  assert.equal((await agentButton.innerText()).trim(), 'Build with an agent');
+  await agentButton.click();
+  assert.match(await page.locator('#k9-omk-title').innerText(), /^Build with an agent/);
+  await page.locator('[data-k9="omakase-close"]').click();
+
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  assert.match(await page.locator('.k9-agent').innerText(), /^Build with an agent/);
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  const heads = await page.locator('.k9-add-group h3').evaluateAll((hs) => hs.map((h) => h.firstChild.textContent.trim()));
+  assert.deepEqual(heads, ['Built in', 'Yours', 'Community']);
+  const by = (key) => page.locator(`.k9-add-item[data-key="${key}"] .k9-add-by`).innerText();
+  assert.equal(await by('folder:tezukuri:older'), 'by an agent', 'an agent-made widget from before the rename');
+  assert.equal(await by('folder:ekiben:clock'), 'by P9', 'a widget that comes with P9');
+  const share = page.locator('.k9-add-item[data-key="folder:tezukuri:mine"] [data-k9="share"]');
+  assert.equal((await share.innerText()).trim(), 'Share to Community');
+  assert.equal(await share.getAttribute('aria-label'), 'Share Mine to Community');
+  const panel = await page.locator('#o').innerText();
+  assert.doesNotMatch(panel, /Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b|Mission Control/, 'no old name on screen');
+
+  // The same names off the board: the tile menu, the draft's PR text and the agent's chat title.
+  const labels = tileMenu({ own: true, wide: true }).map((i) => i.label);
+  assert.ok(labels.includes('Share to Community'), labels.join(', '));
+  const d = shareDraft({ title: 'Mine', text: 'One of my widgets.', html: '<p>mine</p>' });
+  assert.doesNotMatch(d.title + d.body, /Ekiben/);
+  assert.match(chatTitle('show the moon'), /^Build with an agent: /);
+
+  // The real app's status bar: with Bento on it says "Bento live"; turned off, it keeps "Mission Control live".
+  const instance = await daemon(t);
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-names-')), 'profile');
+  await mkdir(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
+  const win = await app.firstWindow();
+  const note = win.locator('#dataNote');
+  await win.locator('#rChat').waitFor();
+  await win.keyboard.press('Escape');
+  const bento = async (on) => {
+    await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
+    await win.locator('#setF-bento').evaluate((e, on) => { e.checked = on; e.dispatchEvent(new Event('change', { bubbles: true })); }, on);
+    await win.click('#setClose');
+  };
+  await bento(true);
+  await note.filter({ hasText: /^Bento live/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  assert.match(await note.textContent(), /^Bento live/, 'Bento on: the status bar says Bento');
+  await bento(false);
+  await note.filter({ hasText: /^Mission Control live/ }).waitFor({ timeout: 20000 }).catch(() => {});
+  assert.match(await note.textContent(), /^Mission Control live/, 'Bento off: the status bar keeps Mission Control');
 });
 
 // A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it

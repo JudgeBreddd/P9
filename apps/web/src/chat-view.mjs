@@ -1095,7 +1095,7 @@ function reply(s, text) {
   outer.setTimeout(() => { if (s.turn !== turn) return; s.events.push({t:'agent', text:'', at: Date.now()}); const ev = s.events[s.events.length - 1]; let i = 0;
     const tick = () => { if (s.turn !== turn) return; i += 3; ev.text = text.slice(0, i); if (i < text.length) { renderChats(); outer.setTimeout(tick, 18); } else { s.streaming = false; turnEnd(s); } }; tick(); }, 500);
 }
-const dataNote = () => { outer.$('#dataNote').textContent = [outer.live.on && !outer.serverInfo?.slim && 'Mission Control live', outer.liveChat.on && 'Chat live', !outer.liveChat.on && (outer.sampleView ? 'Chat sample data' : 'Chat waiting for the daemon'), outer.sampleView && 'Dev sample data'].filter(Boolean).join(' · '); };
+const dataNote = () => { outer.$('#dataNote').textContent = [outer.live.on && !outer.serverInfo?.slim && (outer.focusOn('bento') ? 'Bento live' : 'Mission Control live'), outer.liveChat.on && 'Chat live', !outer.liveChat.on && (outer.sampleView ? 'Chat sample data' : 'Chat waiting for the daemon'), outer.sampleView && 'Dev sample data'].filter(Boolean).join(' · '); };
 const chatModel = { claude: 'Claude Code · ACP', codex: 'Codex · ACP' };
 // CAT-1f: GET /agents fills the agents' names and chat model (controller names, chatModel), and their modes (fillAgents,
 // CAT-2) once it answers, so the pickers offer every catalog agent; until then the modes are this computer's catalog (controller.mjs,

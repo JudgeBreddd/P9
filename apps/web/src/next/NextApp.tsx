@@ -95,6 +95,9 @@ import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
 
 // Remote mode's connecting layer and asks: loaded the first time getStatus says mode: 'server'.
+// Send to chat from the editor: main's listener is added once for the page's life, and always calls the newest handler.
+type ToChat = { path: string; lines?: string; text?: string }
+let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
 const GitActions = React.lazy(() => import("./git-actions"))
@@ -107,6 +110,8 @@ import { SetupHost, firstStart } from "./setup-open"
 const MacroForm = React.lazy(() => import("./macro-form"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
+// Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
+const DevFocus = React.lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
 const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
 const PhoneFiles = React.lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
 const Anymouse = React.lazy(() => import("./anymouse"))
@@ -569,6 +574,12 @@ export default function NextApp() {
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
+  const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
+  const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
+  // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
+  // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
+  const showChat = () => { if (store.getState().focus === "dev") setDevChat(true) }
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
@@ -576,7 +587,7 @@ export default function NextApp() {
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
-      ["Settings", () => setSettingsOpen(true)], ["Usage", () => setPage("usage")], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
+      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
     return c
   }, [])
   React.useEffect(() => {
@@ -860,6 +871,22 @@ export default function NextApp() {
     window.getSelection()?.removeAllRanges()
     return true
   }
+  // The editor's Send to chat: the file, or the lines picked with their text, goes in the box as a file chip (nothing is
+  // sent), Chat beside turned on so it is seen. Main sends it to the window's page; the old screen took it the same way.
+  toChatNow = (x) => {
+    if (!activeChat) return setRowNote({ text: "No chat yet. Start one first." })
+    showChat()
+    const file = x.lines ? `${x.path}:${x.lines}` : x.path, text = x.lines ? `${file}\n${x.text ?? ""}` : file
+    if (quotes.some((q) => q.file === file && q.text === text)) return
+    if (overCap([...quotes, { text }], draft.trim())) return setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+    patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg: "", text, comment: "", file }] }))
+    setAttachSay(null)
+  }
+  React.useEffect(() => {
+    if (toChatWired) return
+    toChatWired = true
+    ;(window as { p9?: { onToChat?: (cb: (x: ToChat) => void) => void } }).p9?.onToChat?.((x) => toChatNow(x))
+  }, [])
   const editQuote = (key: number, comment: string) => {
     const next = quotes.map((q) => (q.key === key ? { ...q, comment } : q))
     if (overCap(next, draft.trim())) {
@@ -1095,7 +1122,7 @@ export default function NextApp() {
   React.useLayoutEffect(() => {
     followRef.current = true
     earlierRef.current = null // a page still loading for the chat left behind does not move this one
-  }, [activeChat?.id, snap.focus])
+  }, [activeChat?.id, snap.focus, devChat]) // the chat beside the editor shown again: at its newest line, as a focus change
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
     // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
@@ -1103,7 +1130,7 @@ export default function NextApp() {
     const pressed = earlierRef.current
     if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
     else if (el && followRef.current && !page && !projectPage) el.scrollTop = el.scrollHeight // a page drawn in this scroller keeps its own place
-  }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus])
+  }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus, devChat])
   // A footer page (Usage, Terminal, Split view) draws in the thread's own scroller, so its short body clamps the scroll to
   // the top; closing it puts the reader back where they were, or at the bottom when they were following (row 187).
   const readTopRef = React.useRef(0)
@@ -1116,6 +1143,9 @@ export default function NextApp() {
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
   const hasRightPanelRef = React.useRef(hasRightPanel)
   hasRightPanelRef.current = hasRightPanel && floatStack
+  // Dev Focus with the chat beside the editor: the cards stay the drawer, so they never run over the chat.
+  const besideRef = React.useRef(false)
+  besideRef.current = snap.focus === "dev" && devChat
   const computeSteadyColumn = React.useCallback(() => {
     const el = chatMainRef.current
     if (!el || typeof window === "undefined") return
@@ -1124,8 +1154,9 @@ export default function NextApp() {
     )
     const rect = el.getBoundingClientRect()
     const vw = window.innerWidth
-    // 300px reading minimum + 2x32 padding + 320px card column
-    setStackFits(rect.width >= 684)
+    // 300px reading minimum + 2x32 padding + 320px card column, measured on the whole stage: in Dev Focus with the chat off
+    // the chat is hidden, and the cards float beside the editor.
+    setStackFits(!besideRef.current && (el.parentElement ?? el).getBoundingClientRect().width >= 684)
     if (vw < 768) {
       for (const c of cols) {
         c.style.width = ""
@@ -1166,12 +1197,13 @@ export default function NextApp() {
     if (!el || typeof ResizeObserver === "undefined") return
     const ro = new ResizeObserver(() => computeSteadyColumn())
     ro.observe(el)
+    if (el.parentElement) ro.observe(el.parentElement)
     window.addEventListener("resize", computeSteadyColumn)
     return () => {
       ro.disconnect()
       window.removeEventListener("resize", computeSteadyColumn)
     }
-  }, [computeSteadyColumn, isDesktop, floatStack, snap.focus, page])
+  }, [computeSteadyColumn, isDesktop, floatStack, snap.focus, page, devChat])
 
   // Panel open/close: the only time the column width animates.
   const firstPanelRun = React.useRef(true)
@@ -1375,6 +1407,7 @@ export default function NextApp() {
     setPage(null)
     setProjectPage(null)
     setMobileDrawer(null)
+    showChat()
   }
   // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
   const commandRows = (q: string) => {
@@ -1412,6 +1445,7 @@ export default function NextApp() {
             })
           setPage(null)
           setMobileDrawer(null)
+          showChat()
         }}
         className="h-9 w-full justify-center gap-1.5 rounded-xl bg-primary text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
       >
@@ -1464,7 +1498,7 @@ export default function NextApp() {
         active={settingsOpen ? "settings" : page === "files" ? null : page}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
-          else setPage((cur) => (cur === action ? null : action))
+          else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
         }}
       />
@@ -1733,13 +1767,21 @@ export default function NextApp() {
     )
   }
 
+  // A phone has no editor view: its Dev stays the placeholder with the way back to the old screen (Terminal is there).
+  const dev = snap.focus === "dev" && !isPhone
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      {dev && (
+        <React.Suspense fallback={null}>
+          <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0} />
+        </React.Suspense>
+      )}
       <main
         ref={chatMainRef}
         data-slot="chat-main"
         onDragOver={(e) => { if (isLive && e.dataTransfer?.types?.includes("Files")) e.preventDefault() }}
         onDrop={onDropFiles}
+        hidden={dev && !devChat}
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
         {/* Breadcrumb row: clean title + Resume only when stopped */}
@@ -1880,10 +1922,10 @@ export default function NextApp() {
                 </div>
                 <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
               </div>
-            ) : snap.focus !== "chat" ? (
+            ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
                 <div className="text-[14px] font-medium text-foreground">
-                  {snap.focus === "dev" ? "Dev Focus" : "Mission / Bento"} migrates in a later phase
+                  {snap.focus === "dev" ? "Dev Focus opens in the P9 desktop app" : "Mission / Bento migrates in a later phase"}
                 </div>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
                   Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
@@ -2070,7 +2112,7 @@ export default function NextApp() {
         {/* Bottom dock: Goal bar + taller floating Composer on pure black void */}
         {/* A project's page has no message box: what is typed belongs to a chat, and the page names none. */}
         {/* A phone's Usage and Files tabs are their own screens, as on the old phone page. */}
-        {snap.focus === "chat" && !(projectPage && isLive && !page) && !(isPhone && page) && (
+        {(snap.focus === "chat" || (dev && devChat)) && !(projectPage && isLive && !page) && !(isPhone && page) && (
           <div
             data-slot="chat-dock"
             onPaste={onPasteFiles}
