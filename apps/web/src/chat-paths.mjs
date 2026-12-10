@@ -79,10 +79,12 @@ export async function askAgain(id, text) {
 export const missWords = (text, miss) => miss ? text + ' is not there any more.' : 'P9 did not answer, so ' + text + ' did not open.';
 // A pdf or any other kind, sent to main (p9:open-found); both screens. Null once it opened, else the toast's words.
 // toast: a big file on a remote's server is copied here first, so say so when it takes a while, and nobody clicks again.
+// Only on a remote (main's p9:server names a host), asked once the open is slow: a slow open here copies nothing.
 export async function openFound(id, text, toast) {
-  const slow = setTimeout(() => toast({ kind: 'chat', txt: text + ' is opening: a file on the server is copied here first.', level: 'ok' }, true), 1500);
+  let done = false;
+  const slow = setTimeout(() => window.p9.server?.().then(s => !done && s?.host && toast({ kind: 'chat', txt: text + ' is opening: a file on the server is copied here first.', level: 'ok' }, true), () => {}), 1500);
   const r = await window.p9.openFound(id, text).catch(() => null);
-  clearTimeout(slow);
+  done = true; clearTimeout(slow);
   return r?.opened ? null : text + (r?.why === 'no-app' ? ' has no app on this computer to open it.'
     : r?.why === 'program' ? ' did not open: P9 never runs a program from a link.' : ' did not open.');
 }
