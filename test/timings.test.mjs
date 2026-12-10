@@ -30,7 +30,7 @@ test('a file\'s time is its P9_TIME line; a file run again keeps its longer, ful
     'P9_TIME test/c.test.mjs 4400',
     'P9_TIME test/c.test.mjs 900',
   ].join('\n');
-  // b: 0.3 s, rounded up to the 1 s floor; c's second line is its retry, which ran only the failed test.
+  // b: 0.3 s, rounded up to the 1 s floor; c's second line is its retry, a shorter rerun of the whole file.
   assert.deepEqual(fileTimes(log), { 'a.test.mjs': 22, 'b.test.mjs': 1, 'c.test.mjs': 4 });
 });
 

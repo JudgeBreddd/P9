@@ -15,8 +15,8 @@ export const SCRIPT = 'node scripts/refresh-timings.mjs';
 export const SHARDS = 7; // test.yaml's shard count (`node test/shard.mjs "$SHARD" 7`); test/timings.test.mjs holds them equal
 export const LIMIT = 10; // shard files test/timings.test.mjs lets go untimed
 
-// fileTimes(log text) -> { 'name.test.mjs': whole seconds, at least 1 }. A file retry-once ran again has two lines; the
-// longer is its full first run.
+// fileTimes(log text) -> { 'name.test.mjs': whole seconds, at least 1 }. A file retry-once ran again has two lines, one per full
+// run of the file; the longer one is kept.
 export function fileTimes(log) {
   const ms = {};
   for (const l of log.split('\n')) {
