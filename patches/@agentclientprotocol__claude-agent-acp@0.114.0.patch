@@ -13,7 +13,7 @@
              });
              const response = await this.requestPermissionFromClient({
                  ...presentation,
-+                // P9 (O366): why Claude Code asked, so a host in Bypass never auto-answers a rule or safety-check ask.
++                // P9: why Claude Code asked, so a host in Bypass can tell a user's ask rule from a safety check.
 +                _meta: { ...presentation._meta, claudeCode: { decisionReasonType, matchedAskRule } },
                  options: permissionOptions,
                  sessionId: permissionSessionId,

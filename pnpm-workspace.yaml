@@ -21,7 +21,7 @@ overrides:
   '@peculiar/asn1-x509-post-quantum': 3.1.0
   'asn1js': 4.1.0
 
-# O366: claude-agent-acp drops why Claude Code asked; the patch passes decisionReasonType and matchedAskRule on
-# _meta.claudeCode so Bypass never answers a user's ask rule or a safety check Yes. Drop it once upstream forwards them.
+# claude-agent-acp drops why Claude Code asked; the patch passes decisionReasonType and matchedAskRule on
+# _meta.claudeCode so Bypass never answers a user's own ask rule Yes. Drop it once upstream forwards them.
 patchedDependencies:
   '@agentclientprotocol/claude-agent-acp@0.114.0': patches/@agentclientprotocol__claude-agent-acp@0.114.0.patch
