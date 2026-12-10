@@ -8051,10 +8051,10 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip` and `far.zip`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
-  const open = async (main) => {
+  const open = async (main, host = 'far-host') => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ list, history, main }) => {
+    await page.addInitScript(({ list, history, main, host }) => {
       window.__opened = []; localStorage.setItem('eh-file-scope', 'project');
       const found = { 'docs/deep/sub': { type: 'dir', rel: 'docs/deep/sub' }, 'doc.pdf': { type: 'pdf', rel: 'doc.pdf' }, 'pack.zip': { type: 'other', rel: 'pack.zip' }, 'far.zip': { type: 'other', rel: 'far.zip' } };
       const tree = { '': ['docs/', 'top.txt'], docs: ['deep/'], 'docs/deep': ['sub/'], 'docs/deep/sub': ['in.txt'] };
@@ -8067,9 +8067,11 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
           return new Promise(() => {});
         },
         mission: async (action, body) => action === 'list' && tree[body.path] ? { status: 200, body: { entries: tree[body.path].map(n => ({ name: n.replace('/', ''), dir: n.endsWith('/') })) } } : new Promise(() => {}),
-        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'far.zip' ? { opened: false, why: 'program' } : { opened: true }) }),
+        // pack.zip answers after 2 s, past the 1.5 s "copied here first" toast; server(): the remote main is on, or none.
+        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'pack.zip' && await new Promise(r => setTimeout(r, 2000)), window.__answered = (window.__answered ?? 0) + 1, text === 'far.zip' ? { opened: false, why: 'program' } : { opened: true }),
+          server: async () => ({ host }) }),
       };
-    }, { list: LIST, history, main });
+    }, { list: LIST, history, main, host });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     return { page, errors, link: (p) => page.locator('[data-reply]').first().locator(`[data-path-link][data-path="${p}"]`) };
   };
@@ -8085,9 +8087,18 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   await link('doc.pdf').click(); await link('pack.zip').focus(); await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.__opened.length === 2);
   assert.deepEqual(await page.evaluate(() => window.__opened), [[A, 'doc.pdf'], [A, 'pack.zip']], 'a pdf and another kind go to main by the chat and the words');
+  // A chat on a remote: a file still coming after 1.5 s says so.
+  await page.locator('[data-slot="toast-title"]', { hasText: 'pack.zip is opening: a file on the server is copied here first.' }).first().waitFor({ timeout: 5000 });
   await link('far.zip').click();
   await page.locator('[data-slot="toast-title"]', { hasText: 'far.zip did not open: P9 never runs a program from a link.' }).first().waitFor();
   assert.deepEqual(errors, []);
+  // On this computer (main names no remote) a slow open copies nothing, so it says nothing while it opens.
+  const here = await open(true, null);
+  await here.link('pack.zip').waitFor({ timeout: 15000 });
+  await here.link('pack.zip').click();
+  await here.page.waitForFunction(() => window.__answered === 1, null, { timeout: 5000 });
+  assert.equal(await here.page.locator('[data-slot="toast-title"]', { hasText: 'is opening' }).count(), 0, 'no "copied here first" toast for a chat on this computer');
+  assert.deepEqual(here.errors, []);
   // No main (the phone's page, a browser): the folder is still a link, a pdf and another kind are text.
   const plain = await open(false);
   await plain.link('docs/deep/sub').waitFor({ timeout: 15000 });
