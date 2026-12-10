@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { daemon, root } from './helpers.mjs';
-import { checkPing, pingStore, pingUrl, sendPing } from '../apps/desktop/ping.mjs';
+import { checkPing, pingAddress, pingStore, pingUrl, sendPing } from '../apps/desktop/ping.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -64,6 +64,24 @@ test('usage ping: sends the ID, version and system once a day at most; no addres
   assert.deepEqual(sent.map(([, , body]) => body.os), ['windows', 'windows', 'windows', 'windows', 'other']);
   await store.set(false);
   assert.equal(await send(1e12 + 3 * DAY), 'off', 'no stops it');
+});
+
+test('usage ping: a slow endpoint is given up at the time limit and counted as failed, not waited on', async () => {
+  const store = pingStore(path.join(await folder(), 'p9-ping.json'));
+  await store.set(true);
+  // Answers only when the request is called off, the way fetch does on an abort.
+  const fetch = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const start = Date.now();
+  assert.equal(await sendPing({ store, url: 'https://ping.example/p9-ping/', version: '0.1.9', fetch, limit: 50 }), 'failed');
+  assert.ok(Date.now() - start < 2000, `gave up at the limit, not later (${Date.now() - start} ms)`);
+  assert.equal((await store.read()).last, 0, 'not counted as sent');
+});
+
+test('usage ping: the release address is checked at package time; a bad or non-https value stops the build without printing it', () => {
+  assert.equal(pingAddress('https://ping.example/p9-ping/'), 'https://ping.example/p9-ping/');
+  for (const bad of ['http://secret-host.example/p9-ping/', 'secret-host not a url', 'file:///secret-host']) {
+    assert.throws(() => pingAddress(bad), (e) => /P9_PING_URL/.test(e.message) && !e.message.includes('secret-host'), bad);
+  }
 });
 
 test('usage ping: Settings → Privacy shows the switch only where the build has an address, off at first; on saves an ID, off forgets it', { timeout: 120000 }, async (t) => {

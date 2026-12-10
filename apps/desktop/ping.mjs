@@ -17,6 +17,15 @@ export async function pingUrl(resources) {
   try { const url = new URL(text.trim()); if (!url.pathname.endsWith('/')) url.pathname += '/'; return url.protocol === 'https:' ? url.href : null; } catch { return null; }
 }
 
+// The release's P9_PING_URL, checked at package time: an https URL, or an error that never repeats the value (it is a
+// secret until the release is public, and CI logs are not).
+export function pingAddress(value) {
+  let url;
+  try { url = new URL(value); } catch { throw new Error('P9_PING_URL is not a valid URL (value not shown)'); }
+  if (url.protocol !== 'https:') throw new Error('P9_PING_URL must be an https address (value not shown)');
+  return url.href;
+}
+
 // { on, id, last }: anything else (a missing or damaged file) is off.
 export function checkPing(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.on !== 'boolean') return null;
@@ -40,15 +49,15 @@ export function pingStore(file) {
   return { read, set, write, answered };
 }
 
-// At startup: one try, 5 s, failures ignored until the next start. Returns what happened, for the log and the tests.
-export async function sendPing({ store, url, version, platform = process.platform, now = Date.now(), fetch = globalThis.fetch }) {
+// At startup: one try, 5 s (limit, shorter in tests), failures ignored until the next start. Returns what happened, for the log and the tests.
+export async function sendPing({ store, url, version, platform = process.platform, now = Date.now(), fetch = globalThis.fetch, limit = 5000 }) {
   if (!url) return 'no-address';
   const state = await store.read();
   if (!state.on) return 'off';
   if (now - state.last < DAY) return 'today';
   try {
     const response = await fetch(new URL('v1/ping', url), { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: state.id, version, os: OS[platform] ?? 'other' }), signal: AbortSignal.timeout(5000) });
+      body: JSON.stringify({ id: state.id, version, os: OS[platform] ?? 'other' }), signal: AbortSignal.timeout(limit) });
     if (!response.ok) return 'refused';
     const after = await store.read();
     if (after.on && after.id === state.id) await store.write({ ...after, last: now });

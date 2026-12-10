@@ -6,6 +6,7 @@ import path from 'node:path';
 import { missingWindowsBinaries } from '../apps/server/windows.mjs';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { bundleDaemon } from './bundle-daemon.mjs';
+import { pingAddress } from '../apps/desktop/ping.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const version = '26.14.0';
@@ -61,7 +62,7 @@ pnpm(['build']);
 // dependency list, DUWOP's MIT text, Node's licence (node.exe is bundled) and each bundled font's OFL.
 // The usage ping's address, only when the release sets P9_PING_URL; the folder always exists, empty without it.
 await mkdir(path.join(build, 'ping'), { recursive: true });
-if (process.env.P9_PING_URL) await writeFile(path.join(build, 'ping', 'url'), new URL(process.env.P9_PING_URL).href + '\n');
+if (process.env.P9_PING_URL) await writeFile(path.join(build, 'ping', 'url'), pingAddress(process.env.P9_PING_URL) + '\n');
 else await rm(path.join(build, 'ping', 'url'), { force: true }); // an earlier release build's address never ships in a build without one
 const licenses = path.join(build, 'licenses');
 await mkdir(path.join(licenses, 'fonts'), { recursive: true });

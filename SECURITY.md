@@ -2260,5 +2260,9 @@ day, the desktop app sends one HTTPS POST with exactly three things: that ID, th
 windows, mac or other). No chats, files, paths, names, account or machine details. One try, 5 s; a failure is retried
 only at the next start. No turns it off and forgets the ID, so a later yes counts as a new install. The address is not
 in the source code: a release build writes it into its resources folder (`resources/ping/url`) from the release's
-secret, and only an `https:` address counts. A build without one, such as a source checkout, has no ping and shows no
-switch. Only the desktop window can read or change the answer (the same sender check as Settings). The phone has none.
+secret, and only an `https:` address counts (the package step refuses anything else, without printing it). A build
+without one, such as a source checkout, has no ping and shows no switch. Only tagged release builds carry the address,
+and it is plain text in every released copy: once a release is public, so is the address. The secret keeps it out of
+the source and out of untagged builds, not away from anyone holding a release. So the endpoint stands on its own checks:
+it takes only that three-field body, at most 256 bytes (anything else is refused), and counts each ID once a day, so a
+repeated or forged ping adds no more than one install. Only the desktop window can read or change the answer (the same sender check as Settings). The phone has none.
