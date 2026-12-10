@@ -111,13 +111,14 @@ export function v1Stream(stream) {
   const turns = new Map(); // sessionId -> { id, live }: the held v1 prompt request; live once the agent took it
   const tools = new Set(); // sessionId + toolCallId already announced as a tool_call
   // O121 part 3, O219: each running command's output not yet shown, by sessionId + terminalId (the tool call's id):
-  // { text, skipped, whole, decoder, at, held, timer }. codex-acp 2.6.0 streams it as pieces; each shown update is a
+  // { text, skipped, whole, all, cut, decoder, at, held, timer }. codex-acp 2.6.0 streams it as pieces; each shown update is a
   // ledger row, so it holds only the new text, marked _meta['p9/append'] for the window and phone to add to the tool's
   // text (an hour of printing writes its output once, not the whole text each second). A piece shows at once only a
   // second after the last one shown; one held shows a second after that one (timer), or at the exit, the tool call's
-  // end or the turn's end, whichever comes first. At most the last 2,000 characters a second are kept ('…' marks the
-  // cut). The decoder keeps a character split across two pieces whole. A terminal_update's output is the whole text
-  // (whole): it shows as a replacing update, unmarked. Forgotten at the exit, the tool call's end and the idle.
+  // end or the turn's end, whichever comes first. At most the last 2,000 characters a second are shown ('…' marks the
+  // cut); all keeps the whole text (its last 20,000), so a command that was cut ends with it as one replacing update
+  // and the chat's record holds the middle the screen skipped. The decoder keeps a character split across two pieces
+  // whole. A terminal_update's output is the whole text (whole): it shows as a replacing update, unmarked. Forgotten at the exit, the tool call's end and the idle.
   const outputs = new Map();
   // O220: a command that failed (exit code not 0) or was killed (signal) says so on its tool call: a tool_call_update with
   // only _meta['p9/exit'] {exitCode, signal}, after the output its exit flushed. A command that ends before its tool call
@@ -142,7 +143,11 @@ export function v1Stream(stream) {
       content: [{ type: 'content', content: { type: 'text', text } }], ...(whole === null && { _meta: { 'p9/append': true } }) } } };
   };
   // The end of a command's output: the decoder's last bytes join what is held, and the command is forgotten.
-  const ended = (key, o) => { o.text += o.decoder.decode(); pending(o); forget(key, o); };
+  const ended = (key, o) => {
+    const rest = o.decoder.decode();
+    if (o.cut) { o.whole = tail(o.all + rest, OUTPUT_CHARS); o.text = ''; o.skipped = false; } else o.text += rest;
+    pending(o); forget(key, o);
+  };
   // What is held of a session's commands (one tool call's when id is given), shown now; at an end, forgotten too.
   const flush = (sessionId, id, end) => [...outputs].flatMap(([key, o]) => {
     const [s, terminalId] = key.split('\n');
@@ -209,12 +214,14 @@ export function v1Stream(stream) {
       const key = sessionId + '\n' + u.terminalId, data = kind === 'terminal_update' ? u.output?.data : u.data, end = kind === 'terminal_update' && u.exitStatus;
       let o = outputs.get(key);
       if (typeof data === 'string') {
-        if (!o) outputs.set(key, o = { text: '', skipped: false, whole: null, decoder: new TextDecoder(), at: 0, held: false });
+        if (!o) outputs.set(key, o = { text: '', skipped: false, whole: null, all: '', cut: false, decoder: new TextDecoder(), at: 0, held: false });
         const piece = Buffer.from(data, 'base64');
-        if (kind === 'terminal_update') { o.decoder = new TextDecoder(); o.whole = tail(o.decoder.decode(piece, { stream: true }), OUTPUT_CHARS); o.text = ''; o.skipped = false; }
+        if (kind === 'terminal_update') { o.decoder = new TextDecoder(); o.whole = o.all = tail(o.decoder.decode(piece, { stream: true }), OUTPUT_CHARS); o.text = ''; o.skipped = false; }
         else {
-          o.text += o.decoder.decode(piece, { stream: true });
-          if (o.text.length > OUTPUT_LIVE_CHARS) { o.text = tail(o.text, OUTPUT_LIVE_CHARS); o.skipped = true; }
+          const s = o.decoder.decode(piece, { stream: true });
+          o.text += s; o.all += s;
+          if (o.all.length > 2 * OUTPUT_CHARS) o.all = tail(o.all, OUTPUT_CHARS);
+          if (o.text.length > OUTPUT_LIVE_CHARS) { o.text = tail(o.text, OUTPUT_LIVE_CHARS); o.skipped = o.cut = true; }
         }
         pending(o);
       }
