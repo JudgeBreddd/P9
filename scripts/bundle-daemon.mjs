@@ -81,6 +81,9 @@ export async function bundleDaemon(root, out, platform) {
   // schema (ledger.mjs, inlined in main.mjs, so copied whole), the slice name (process-tree.mjs, imports child-env.mjs) and
   // tests Server mode (desktop/remote.mjs, imports scripts/teh.mjs, which every package puts beside it).
   for (const file of ['rollback.mjs', 'remote.mjs']) await cp(path.join(root, 'apps', 'desktop', file), path.join(out, 'apps', 'desktop', file));
+  // Each community widget that comes with P9 (the folder the board's build takes in), its card.html only: community_widget
+  // (mcp.mjs) looks for it to keep a bundled widget's own copy, as Bento's Add does.
+  await cp(path.join(root, 'community', 'widgets'), path.join(out, 'community', 'widgets'), { recursive: true, filter: (from) => !path.extname(from) || path.basename(from) === 'card.html' });
   const modulesDir = path.join(out, 'node_modules');
   const claudeAcp = await packageDir(root, '@agentclientprotocol/claude-agent-acp');
   modules.push(...await bundle(path.join(claudeAcp, 'dist', 'index.js'), path.join(modulesDir, '@agentclientprotocol', 'claude-agent-acp', 'dist', 'index.js')));

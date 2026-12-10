@@ -14,13 +14,14 @@ import { tileMenu } from '../apps/web/src/k9/menu.mjs';
 import { claudePrompt } from '../apps/web/src/k9/waiting-items.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
+const proto = path.join(root, 'packages/protocol/index.mjs'); // ekiben.mjs reads its limits from here
 const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
 async function serve(t) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x').pathname;
-    const file = url === '/gs.js' ? gs : url === '/gs.css' ? gsCss : url.startsWith('/k9/') ? path.join(k9, path.normalize(url.slice(4))) : null;
+    const file = url === '/gs.js' ? gs : url === '/gs.css' ? gsCss : url === '/packages/protocol/index.mjs' ? proto : url.startsWith('/k9/') ? path.join(k9, path.normalize(url.slice(4))) : null;
     if (url === '/') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><div id="o" style="width:1200px"></div><script src="/gs.js"></script>'); }
-    if (!file || !file.startsWith(k9 + path.sep) && file !== gs && file !== gsCss) { res.statusCode = 404; return res.end(); }
+    if (!file || !file.startsWith(k9 + path.sep) && file !== gs && file !== gsCss && file !== proto) { res.statusCode = 404; return res.end(); }
     try { const body = await readFile(file); res.setHeader('content-type', file.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(body); } catch { res.statusCode = 404; res.end(); }
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -520,15 +521,18 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   assert.match(listed, /High and low tide today/, 'what it shows');
   assert.match(listed, /Settings: Place/, 'the settings it needs');
   assert.equal(await item(page).locator('.k9-add-prev').count(), 1, 'its picture: a live preview in the card frame');
-  assert.match(await page.locator('#k9-add-ekiben ~ .k9-note').innerText(), /^One community widget on GitHub did not load\.$/);
+  assert.match(await page.locator('#k9-add-ekiben ~ .k9-note').innerText(), /^One community widget on GitHub did not load\. Try again$/);
   assert.equal(await onBoard(page), false, 'a catalog widget is not on the board until added');
+  assert.equal(await item(page).locator('[data-k9="unpin"]').count(), 0, 'and has no Remove until it is installed');
 
   await item(page).locator('[data-k9="get"]').click();
   await until(page, (key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY);
   assert.equal(await onBoard(page), true, 'Add installs it and puts it on the board');
-  const pinned = () => page.evaluate(() => JSON.parse(window.mem['k9.community.v1']).tide);
-  assert.equal((await pinned()).commit, one, 'pinned to the commit sha, never the branch');
+  const pinned = () => page.evaluate(() => window.board?.pins?.tide);
+  await until(page, () => window.board?.pins?.tide);
+  assert.equal((await pinned()).commit, one, 'pinned to the commit sha, never the branch, in the space file\'s board');
   assert.equal(await item(page).locator('[aria-label^="Update"]').count(), 0, 'no Update while main has the same copy');
+  assert.equal(await item(page).locator('[aria-label="Remove Tide"]').count(), 1, 'installed: Remove');
   await reopen(page);
   await until(page, () => window.asked.filter((a) => a === 'community').length === 2 && !/Looking on GitHub/.test(document.querySelector('.k9-add').innerText));
   assert.equal(await asked(page), 2, 'each opening of the panel reads the list again');
@@ -539,7 +543,7 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   const update = item(page).locator('[aria-label="Update Tide to the newest copy"]');
   await update.waitFor();
   await update.click();
-  await until(page, () => JSON.parse(window.mem['k9.community.v1']).tide.commit === 'd'.repeat(40));
+  await until(page, () => window.board?.pins?.tide?.commit === 'd'.repeat(40));
   assert.equal((await pinned()).commit, two, 'Update keeps main\'s newer copy, at its commit');
   assert.equal(await update.count(), 0, 'and the Update goes away');
   await until(page, () => window.board?.layouts?.[0]?.items?.['folder:ekiben:tide']);
@@ -557,6 +561,21 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   assert.equal(await onBoard(again), true, 'the installed widget draws from its own copy with GitHub out of reach');
   assert.equal(await asked(again), 0, 'and loading the board asks GitHub nothing');
   assert.match(await again.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key).textContent, KEY), /High and low tide, with times/);
+  assert.equal(store['k9.community.v1'], undefined, 'the space file keeps the copy (another machine draws it too), this browser none');
+  // Main without it: the panel says so beside Remove; a widget that did not load has Try again, which reads the list again.
+  await again.evaluate((c) => { window.cat = c; }, { status: 200, body: { commit: two, widgets: [{ slug: 'broken', tree: 'f'.repeat(40), error: 'its files did not load' }] } });
+  await again.locator('.k9-bar [data-k9="edit"]').click();
+  await again.locator('.k9-bar [data-k9="add"]').click();
+  await item(again).filter({ hasText: /No longer on main/ }).waitFor();
+  await again.locator('#k9-add-ekiben ~ .k9-note [data-k9="cat-again"]').click();
+  await until(again, () => window.asked.filter((a) => a === 'community').length === 2);
+  assert.equal(await asked(again), 2, 'Try again on a widget that did not load reads the list again');
+  // Remove drops the installed copy and its spot on every layout, in the file; the file keeps an empty pins field.
+  await item(again).locator('[aria-label="Remove Tide"]').click();
+  await until(again, (key) => window.board?.pins && !window.board.pins.tide && !window.board.layouts[0].items[key], KEY);
+  assert.deepEqual(await again.evaluate(() => window.board.pins), {});
+  assert.equal(await onBoard(again), false, 'off the board');
+  assert.match(await again.evaluate(() => document.querySelector('.k9-sr').textContent), /Removed the Tide widget/);
   // A copy that came with P9, checked out with CRLF line ends, is the same as main's LF copy (no Update); a stored copy
   // that no longer loads falls back to it instead of the widget vanishing.
   const crlf = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -567,4 +586,27 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   await until(crlf, () => window.asked.includes('community') && !/Looking on GitHub/.test(document.querySelector('.k9-add').innerText));
   assert.equal(await item(crlf).locator('[data-k9="add-one"]').count(), 1, 'the copy that came with P9 is listed when the stored one does not load');
   assert.equal(await item(crlf).locator('[aria-label^="Update"]').count(), 0, 'line ends alone are no Update');
+  // The stored copy that does not load is still listed, with Remove, so it can leave the file.
+  await crlf.locator('[data-k9="unpin"][aria-label="Remove tide"]').click();
+  await until(crlf, () => window.asked.includes('board'));
+  assert.equal(await crlf.evaluate(() => window.board?.pins?.tide), undefined, 'the file does not keep it');
+  assert.equal(await crlf.locator('[aria-label="Remove tide"]').count(), 0);
+
+  // This browser's pins from before the file kept them: drawn beside the file's own (an agent wrote the file's pins first),
+  // taken into the file once; Remove there leaves this browser's copy for the spaces still reading it.
+  const fromHere = { tide: { commit: one, tree: 'b'.repeat(40), json: tide('From this browser'), html: '<p>tide</p>' } };
+  const moon = { commit: one, tree: 'c'.repeat(40), json: JSON.stringify({ name: 'Moon', size: { w: 3, h: 2 } }), html: '<p>moon</p>' };
+  const mix = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await start(mix, { store: { 'k9.community.v1': JSON.stringify(fromHere) }, board: { ...board, pins: { moon } }, cat: catalog(one, 'b'.repeat(40), 'High and low tide today') });
+  assert.equal(await onBoard(mix), true, 'the browser\'s widget still draws once the file has pins of its own');
+  await mix.locator('.k9-bar [data-k9="edit"]').click();
+  await mix.locator('.k9-bar [data-k9="add"]').click();
+  await item(mix).locator('[aria-label="Remove Tide"]').click();
+  await until(mix, (key) => window.board?.pins?.moon && !window.board.pins.tide && !window.board.layouts[0].items[key], KEY);
+  const left = await mix.evaluate(() => ({ ...window.mem }));
+  assert.deepEqual(JSON.parse(left['k9.community.v1']), fromHere, 'this browser\'s copy stays: other spaces may still read it');
+  assert.ok(Object.keys(left).some((k) => k.startsWith('k9.pins.moved.v1.')), 'the file took this browser\'s pins once');
+  const later = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await start(later, { store: left, board: await mix.evaluate(() => window.board), cat: catalog(one, 'b'.repeat(40), 'High and low tide today') });
+  assert.equal(await onBoard(later), false, 'removed stays removed: the browser\'s copy is not read for this file again');
 });

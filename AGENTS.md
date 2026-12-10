@@ -136,11 +136,12 @@ The one place for these rules. Workflow and script comments say only what their 
 - **What merges.** Squash only; the branch is deleted on merge. `main` requires two checks on the exact head: `review`
   (the review passed on that head) and `tests` from the ready PR's run. A draft's run reports `tests (draft)` and a
   dispatch reports `tests (by hand)`; neither counts.
-- **One automatic retry: the failover.** When test files fail, the job runs them once more, after the others, only
-  their tests that have not passed (`scripts/retry-once.mjs`). It retries only a test's own failure in a file that
+- **One automatic retry: the failover.** When test files fail, the job runs those files once more, after the others,
+  every test in its order (`scripts/retry-once.mjs`), so a test that fails only after an earlier test in its file fails
+  again. It retries only a test's own failure in a file that
   finished; a timeout, a hook or file-level error, or a run that did not finish stays red at once. A pass on the retry
   is green and writes `P9_FLAKE <file>:<line>:<column> :: <title>` to the log and the job summary. A test that fails
-  twice fails the job.
+  twice, or any test of a file that fails on the retry, fails the job.
 - **No hand rerun as the fix.** A rerun of a whole run costs a full run and hides the cause. When a
   job is red after the retry:
   1. The failing test covers code the PR changed: fix it in the PR.

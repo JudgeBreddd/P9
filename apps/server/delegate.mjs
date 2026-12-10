@@ -103,7 +103,7 @@ export const DELEGATE_TOOLS = (input) => {
     input({ chat, after: { type: 'integer', minimum: 0 }, view: { type: 'string', enum: ['messages', 'activity'] } }, ['chat'])],
     ['stop_chat', 'Interrupt the running turn of a chat you started, and of the chats it started. With close: true they are stopped altogether, which frees their places, and archived (archive_chat with archived: false brings one back). A chat the user stops takes the chats it started with it.',
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
-    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted: the user can open or unarchive it. A chat that is working or waiting on an answer is refused: stop it first.',
+    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted: the user can open or unarchive it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
     ['compact_chat', 'Compact a chat you started once its work is finished, so restarting it later is cheap when its cache has gone cold. P9 sends that agent its own /compact as the whole message, with nothing in front. Only while it is idle: a chat in a turn or waiting on an answer is refused (turn-running).',
       input({ chat }, ['chat'])],
@@ -239,24 +239,36 @@ export function createDelegate({ chat, allowed, usage }) {
   };
 
   const OFF = { error: 'delegate-off', detail: 'The user turned workers off in Settings > Delegation. Do the work in this chat, or ask the user to turn them on.' };
-  const tooMany = (set) => ({ error: 'too-many-chats', detail: 'At most ' + set.max + ' running workers per chat (the user sets this in Settings > Delegation), ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' });
+  const tooMany = (set, caller) => ({ error: 'too-many-chats', detail: 'At most ' + set.max + ' running workers per chat (the user sets this in Settings > Delegation), ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
   // A stopped worker, or one the idle stop is stopping (#646, waited for here): starting it again needs a free place.
   const stoppedNow = async (id, c) => { if (chat.idleDone) await chat.idleDone(id); return ['stopped', 'moved'].includes((chat.idleDone ? chat.info(id) : c)?.state); };
-  const running = (caller, family) => family.filter((c) => c.parent === caller && !['stopped', 'moved'].includes(c.state)).length;
+  // An archived chat takes no turn (shelved below), so it holds no place, whatever its state: the cap counts what
+  // list_chats shows.
+  const holders = (caller, family) => { const away = new Set((chat.list?.() ?? []).filter((c) => c.archived).map((c) => c.id)); return family.filter((c) => c.parent === caller && !['stopped', 'moved'].includes(c.state) && !away.has(c.id)); };
+  const running = (caller, family) => holders(caller, family).length;
+  const counted = (caller) => caller ? ' Counted now: ' + (holders(caller, chat.family()).map((c) => c.id + ' (' + (c.title || 'untitled') + ', ' + c.state + ')').join(', ') || 'none') + '.' : '';
   // O174: a sprint lead is a chat with a Start record (sprint-start:<id>, its plan hash), open and not closed. Its chats are
   // the sprint's, not Delegation's: Settings > Delegation's Off, Workers per chat and rows (places) do not apply to them,
   // only the runaway guards. FIX1: only startSprint writes that record, after the user's Start press or the user's yes to
   // an agent's start_sprint (approveRows only adds to one that exists). It is in P9's own store, keyed by the chat's id,
   // so no file write (set_rules, sprint_setup_save, a worker's folder) can make a chat a lead: a roles.json alone does not.
   const sprintLead = (id) => Boolean(chat.projects.started(id)?.plan) && !chat.projects.closed(id);
-  const tooManySprint = { error: 'too-many-chats', detail: 'At most ' + MAX_CHILDREN + ' running workers per sprint chat, ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' };
+  const tooManySprint = (caller) => ({ error: 'too-many-chats', detail: 'At most ' + MAX_CHILDREN + ' running workers per sprint chat, ' + MAX_DEPTH + ' levels deep. An idle worker still holds its place. To free one you no longer need, call stop_chat with close: true (a plain stop_chat only interrupts its turn).' + counted(caller) });
   const holding = new Map(); // parent -> Settings rows being started right now, so two calls at once never take one row
   // daemon-7: a stopped worker started again (send_chat, ask_chat) takes a place under Workers per chat from the check
   // until its start is through, held like open_chat's, so two starts at once never pass the limit together. Its own row
   // is the one held. Returns tooMany, or the place with its release.
+  // The cap check an agent's new place passes: a start, a stopped worker started again, an archived worker brought back.
+  // The user's own Unarchive (the sidebar, or a message to a chat the unused-chats check archived) takes no Workers place,
+  // as when they press Send.
+  const full = (parent) => {
+    const set = chat.delegation(), lead = sprintLead(parent);
+    if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= (lead ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return lead ? tooManySprint(parent) : tooMany(set, parent);
+    return null;
+  };
   const take = (parent, id) => {
-    const set = chat.delegation(), row = chat.slot(id), lead = sprintLead(parent);
-    if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= (lead ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return lead ? tooManySprint : tooMany(set);
+    const row = chat.slot(id), over = full(parent);
+    if (over) return over;
     holding.set(parent, [...(holding.get(parent) ?? []), row]);
     return { release: () => { const left = holding.get(parent); left.splice(left.indexOf(row), 1); if (!left.length) holding.delete(parent); } };
   };
@@ -299,8 +311,8 @@ export function createDelegate({ chat, allowed, usage }) {
     for (let at = family.find((c) => c.id === caller); at?.parent && depth < 50; at = family.find((c) => c.id === at.parent)) depth += 1;
     // A call still being started (the user is being asked, the chat is being made) counts as a worker: two calls at once
     // never pass the limit together.
-    if (depth >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= (sprintCall ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return sprintCall ? tooManySprint : tooMany(set);
-    const kids = family.filter((c) => c.parent === caller && !['stopped', 'moved'].includes(c.state));
+    if (depth >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= (sprintCall ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return sprintCall ? tooManySprint(caller) : tooMany(set, caller);
+    const kids = holders(caller, family);
     // Settings > Delegation has one row per worker. A new worker takes the first row no running worker of this chat holds.
     // A sprint's chat holds none (-1, what chat.slot reads for a chat that never had one).
     const taken = new Set([...kids.map((c) => chat.slot(c.id)), ...(holding.get(caller) ?? [])]);
@@ -410,7 +422,7 @@ export function createDelegate({ chat, allowed, usage }) {
       if (chat.paused(caller)) return PAUSED; // a Pause pressed while the user was asked or the folder was made
       const now = chat.delegation(), again = modeFor(caller, { provider, mode: null }, startMode(caller, provider, args.mode));
       if (now.start === 'off' && !sprintCall) return OFF;
-      if (running(caller, chat.family()) + holding.get(caller).length - 1 >= (sprintCall ? MAX_CHILDREN : Math.min(now.max, MAX_CHILDREN))) return sprintCall ? tooManySprint : tooMany(now);
+      if (running(caller, chat.family()) + holding.get(caller).length - 1 >= (sprintCall ? MAX_CHILDREN : Math.min(now.max, MAX_CHILDREN))) return sprintCall ? tooManySprint(caller) : tooMany(now, caller);
       if (again.error) return again;
       if (again.mode !== picked.mode) return { error: 'not-allowed', detail: 'This chat\'s mode changed while the user was asked. Call open_chat again.' };
       return null;
@@ -606,7 +618,7 @@ export function createDelegate({ chat, allowed, usage }) {
         const family = chat.family(), set = chat.delegation();
         let depth = 0;
         for (let at = family.find((c) => c.id === caller); at?.parent && depth < 50; at = family.find((c) => c.id === at.parent)) depth += 1;
-        if (depth + (roles.rest.length ? 1 : 0) >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= Math.min(set.max, MAX_CHILDREN)) return tooMany(set);
+        if (depth + (roles.rest.length ? 1 : 0) >= MAX_DEPTH || running(caller, family) + (holding.get(caller)?.length ?? 0) >= Math.min(set.max, MAX_CHILDREN)) return tooMany(set, caller);
         reserved = 'sprint:' + sprint;
         holding.set(caller, [...(holding.get(caller) ?? []), reserved]);
       }
@@ -626,7 +638,7 @@ export function createDelegate({ chat, allowed, usage }) {
         if (chat.paused(sprint) || (caller && chat.paused(caller))) return PAUSED;
         const now = chat.delegation();
         // A lower Workers per chat: the place held is this start's own, so it does not count against it.
-        if (reserved && running(caller, chat.family()) + holding.get(caller).length - 1 >= Math.min(now.max, MAX_CHILDREN)) return tooMany(now);
+        if (reserved && running(caller, chat.family()) + holding.get(caller).length - 1 >= Math.min(now.max, MAX_CHILDREN)) return tooMany(now, caller);
         ({ leadMode, ...refusal } = modes());
         return refusal.error ? refusal : null;
       };
@@ -1256,12 +1268,26 @@ export function createDelegate({ chat, allowed, usage }) {
   }
 
   // F2 (SECURITY.md § Delegate, "Archiving"): the sidebar's Archive for a chat the caller started. Never a delete.
-  function archiveChat(caller, args) {
+  async function archiveChat(caller, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (!reach(caller, args.chat, true)) return { error: reach(caller, args.chat) ? 'not-a-descendant' : 'chat-not-found' };
     if (args.archived !== undefined && typeof args.archived !== 'boolean') return { error: 'request-refused' };
     const archived = args.archived ?? true, no = archived && unsettled(chat.info(args.chat));
     if (no) return no;
+    // An archived worker holds no place, so it must not run on: one still running is stopped first, as stop_chat close does.
+    // That stop takes the chats it started too, so each of them gets the same busy check first.
+    if (archived && !['stopped', 'moved'].includes(chat.info(args.chat)?.state)) {
+      for (const id of below(chat.family(), args.chat)) { const busy = chat.info(id) && unsettled(chat.info(id)); if (busy) return { ...busy, chat: id }; }
+      const done = await stopChat(caller, { chat: args.chat, close: true });
+      if (!done.archived?.includes(args.chat)) return { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? done.error ?? 'archive-failed' };
+      const others = (list) => (list ?? []).filter((c) => (c.chat ?? c) !== args.chat);
+      const stopped = others(done.chats), also = others(done.archived), kept = others(done.kept);
+      return { chat: args.chat, action: 'archived', ...(stopped.length && { stopped }), ...(also.length && { archived: also }), ...(kept.length && { kept }) };
+    }
+    // An archived worker that is not stopped takes its place back, so it passes the cap check a new worker does.
+    const back = !archived && shelved(args.chat) ? chat.family().find((c) => c.id === args.chat) : null;
+    const over = back?.parent && !['stopped', 'moved'].includes(back.state) && full(back.parent);
+    if (over) return over;
     const result = chat.projects.chats.archive(args.chat, { archived });
     return result.status === 200 ? { chat: args.chat, action: archived ? 'archived' : 'unarchived' } : { error: result.error };
   }
