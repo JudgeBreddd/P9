@@ -16,7 +16,7 @@ import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
-import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey } from './mission-fields.mjs';
+import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, COMMUNITY } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -59,7 +59,8 @@ const input = (properties, required = []) => ({ type: 'object', properties, requ
 const spaceField = { type: 'string', description: 'Optional. Without it a tool reads and writes the space Mission shows (the main space, or the scratch space '
   + 'picked in Mission\'s space picker); every reply names the file. A name (' + SPACE_NAME_RULE + ') writes that scratch space instead, made on the first write; '
   + '"" writes the main space while a scratch space is shown.' };
-const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile']);
+const newBoard = () => ({ active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] }); // a space's first board
+const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile', 'community_widget']);
 const setField = { type: 'object', description: 'The fields to write, by name, each to its new value; null removes one. Checked by the same tables as the file (describe_mission).' };
 // A save racing another edit (the desktop form, or an agent that read the file a while ago): with base, a changed file is no reason to refuse.
 const baseField = { type: 'object', description: 'Optional, with hash: each field of set as it was when you read the record (null or left out: it had none). If the file changed since hash, '
@@ -128,6 +129,10 @@ export const TOOLS = [
       section: { type: ['string', 'null'], description: 'The board section it sits in: main or s1, s2, ... of this layout; null takes it out of one.' },
       view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null], description: 'The tile\'s own view on this layout; null drops it, so the tile follows its section\'s view.' },
       min_w: { type: ['integer', 'null'], minimum: 1, maximum: BOARD.columns, description: 'The tile\'s width while its view is min; null goes back to the default width.' }, space: spaceField, hash: hashField }, ['tile'])],
+  ['community_widget', 'Install a community widget (community/widgets/<slug> on P9\'s main, read from GitHub) into the space\'s board pins field, or take one out with remove. '
+    + 'Install keeps main\'s copy at its current commit, replacing an older one; the widget\'s tile key is folder:ekiben:<slug>, and place_tile puts it on a layout. '
+    + 'remove drops the copy and the tile from every layout (a widget that comes with P9 goes back to Bento\'s Add panel).',
+    input({ slug: { type: 'string', description: 'The widget\'s folder name under community/widgets.' }, remove: { type: 'boolean' }, space: spaceField, hash: hashField }, ['slug'])],
   ['run_script', 'Run a Mission Control script or space button by ID, after the user allows it in this chat. Waits up to 45 s; follow a longer run with status.',
     input({ id: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'The values for the script\'s args, in order.' } }, ['id'])],
   ['list_needs_you', 'The needs-you items waiting for the user, with each one\'s hash and whether it has an empty answer line.', input({})],
@@ -169,7 +174,7 @@ const spaceWords = (subject, error) => (error === 'empty'
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
 const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros']);
 
-export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage, macros }) {
+export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage, macros, community }) {
   const inflight = new Map(); // conversation + request ID -> AbortController, for notifications/cancelled
 
   const need = () => { const settings = current(); if (!settings) throw new Error('settings-missing'); return settings; };
@@ -300,7 +305,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         const wrong = boardProblem(data.board);
         if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
       }
-      const board = data.board ?? { active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] };
+      const board = data.board ?? newBoard();
       const name = boardNameKey(layout ?? board.active ?? board.layouts[0].name);
       let at = board.layouts.find((entry) => boardNameKey(entry.name) === name);
       if (!at) {
@@ -336,6 +341,38 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       data.board = board;
       return { changed: { action: 'placed', tile, layout: name, place: at.items[tile] ?? null, hidden: (at.hidden ?? []).includes(tile),
         view: at.views?.tiles?.[tile] ?? null, min_w: at.views?.mins?.[tile]?.w ?? null }, accepted: (all) => all.board !== null };
+    });
+  }
+  // A community widget into the board's pins (or out): main's copy as the catalog (community.mjs) reads it; a bad board is named, never replaced.
+  async function communityWidget({ slug, remove, hash }) {
+    if (typeof slug !== 'string' || !COMMUNITY.slug.test(slug) || (remove !== undefined && typeof remove !== 'boolean')) return { error: 'request-refused', detail: 'slug: a community widget\'s folder name; remove: true or false' };
+    let pin = null;
+    if (!remove) {
+      const answer = await community?.();
+      if (!answer?.widgets) return { error: 'catalog-unavailable', detail: 'The community list did not load from GitHub' + (answer?.error ? ' (' + answer.error + ')' : '') + '; try again later.' };
+      const w = answer.widgets.find((x) => x.slug === slug);
+      if (!w) return { error: 'not-found', detail: 'There is no community widget ' + slug + ' on main.' };
+      if (w.error) return { error: 'not-loaded', detail: slug + ' did not load from GitHub (' + w.error + '); try again later.' };
+      pin = { commit: answer.commit, tree: w.tree, json: w.json, html: w.html };
+    }
+    return edit('space', hash, (data) => {
+      const wrong = data.board === undefined || data.board === null ? null : boardProblem(data.board);
+      if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
+      const board = data.board ?? newBoard(), pins = { ...board.pins }, key = 'folder:ekiben:' + slug;
+      if (pin) pins[slug] = pin;
+      else {
+        if (!Object.hasOwn(pins, slug)) return { error: 'not-installed', detail: slug + ' is not installed in this space.' };
+        delete pins[slug];
+        for (const l of board.layouts) {
+          delete l.items[key]; if (l.hidden) l.hidden = l.hidden.filter((k) => k !== key);
+          for (const part of ['tiles', 'mins']) if (l.views?.[part]) delete l.views[part][key];
+        }
+      }
+      board.pins = pins; // kept even when empty: the file's sign that its widgets were removed, not never set
+      const bad = boardProblem(board);
+      if (bad) return { error: 'request-refused', detail: bad };
+      data.board = board;
+      return { changed: { action: pin ? 'installed' : 'removed', slug, tile: key, ...(pin ? { commit: pin.commit } : {}) }, accepted: (all) => all.board !== null };
     });
   }
   // Bento saves the user's own board (the desktop's board action): the whole board, or null to drop it, into the space it was drawn
@@ -770,6 +807,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     move_section: ({ section: key, index, hash }) => (index === undefined ? { error: 'request-refused', detail: 'index: 0 is first' } : move({ section: key, index, hash })),
     move_button: ({ id, section: key, to, index, hash }) => (id === undefined ? { error: 'request-refused' } : move({ section: key, id, to, index, hash })),
     place_tile: (args) => placeTile(args),
+    community_widget: (args) => communityWidget(args),
     run_script: (args, conversation, signal) => runScript(conversation, args, signal),
     allow_folder: (args, conversation, signal) => allowFolder(conversation, args, signal),
     list_needs_you: async () => { need(); return { items: (await currentMission().overview()).queue.map(({ name, title, age, hash, answerable, content }) => ({ name, title, age, hash, answerable, content })) }; },

@@ -6,11 +6,9 @@
 // board offers Update only when the folder changed on main. The widget code is untrusted: the board runs it only in its
 // sandboxed card frame.
 import { REPO } from './anymouse.mjs';
+import { COMMUNITY } from './mission-fields.mjs';
 
-const SHA = /^[0-9a-f]{40}$/;
-const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const MAX_WIDGETS = 100;
-const LIMITS = { 'widget.json': 16 * 1024, 'card.html': 200 * 1024 }; // card.html: the board's own HTML_MAX
+const { sha: SHA, slug: SLUG, widgets: MAX_WIDGETS, bytes: LIMITS } = COMMUNITY; // card.html: the board's own HTML_MAX
 const HEADERS = { accept: 'application/vnd.github+json', 'user-agent': 'P9', 'x-github-api-version': '2022-11-28' };
 
 export function createCommunity({ api = 'https://api.github.com', raw = 'https://raw.githubusercontent.com', repo = REPO, keepMs = 5 * 60_000, now = Date.now } = {}) {
@@ -46,7 +44,8 @@ export function createCommunity({ api = 'https://api.github.com', raw = 'https:/
   };
   return () => {
     if (kept && now() - kept.at < keepMs) return Promise.resolve(kept.answer);
-    asking ??= read().then((answer) => { kept = { at: now(), answer }; return answer; },
+    // An answer with a widget that did not load (a raw read that timed out) is not kept: the next Try again reads it again.
+    asking ??= read().then((answer) => { kept = answer.widgets.some((w) => w.error) ? null : { at: now(), answer }; return answer; },
       (e) => (e && typeof e.error === 'string' ? e : { status: 502, error: 'github' })).finally(() => { asking = null; });
     return asking;
   };

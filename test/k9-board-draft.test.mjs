@@ -487,14 +487,15 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   assert.match(listed, /High and low tide today/, 'what it shows');
   assert.match(listed, /Settings: Place/, 'the settings it needs');
   assert.equal(await item(page).locator('.k9-add-prev').count(), 1, 'its picture: a live preview in the card frame');
-  assert.match(await page.locator('#k9-add-ekiben ~ .k9-note').innerText(), /^One community widget on GitHub did not load\.$/);
+  assert.match(await page.locator('#k9-add-ekiben ~ .k9-note').innerText(), /^One community widget on GitHub did not load\. Try again$/);
   assert.equal(await onBoard(page), false, 'a catalog widget is not on the board until added');
 
   await item(page).locator('[data-k9="get"]').click();
   await until(page, (key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY);
   assert.equal(await onBoard(page), true, 'Add installs it and puts it on the board');
-  const pinned = () => page.evaluate(() => JSON.parse(window.mem['k9.community.v1']).tide);
-  assert.equal((await pinned()).commit, one, 'pinned to the commit sha, never the branch');
+  const pinned = () => page.evaluate(() => window.board?.pins?.tide);
+  await until(page, () => window.board?.pins?.tide);
+  assert.equal((await pinned()).commit, one, 'pinned to the commit sha, never the branch, in the space file\'s board');
   assert.equal(await item(page).locator('[aria-label^="Update"]').count(), 0, 'no Update while main has the same copy');
   await reopen(page);
   await until(page, () => window.asked.filter((a) => a === 'community').length === 2 && !/Looking on GitHub/.test(document.querySelector('.k9-add').innerText));
@@ -506,7 +507,7 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   const update = item(page).locator('[aria-label="Update Tide to the newest copy"]');
   await update.waitFor();
   await update.click();
-  await until(page, () => JSON.parse(window.mem['k9.community.v1']).tide.commit === 'd'.repeat(40));
+  await until(page, () => window.board?.pins?.tide?.commit === 'd'.repeat(40));
   assert.equal((await pinned()).commit, two, 'Update keeps main\'s newer copy, at its commit');
   assert.equal(await update.count(), 0, 'and the Update goes away');
   await until(page, () => window.board?.layouts?.[0]?.items?.['folder:ekiben:tide']);
@@ -524,6 +525,21 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   assert.equal(await onBoard(again), true, 'the installed widget draws from its own copy with GitHub out of reach');
   assert.equal(await asked(again), 0, 'and loading the board asks GitHub nothing');
   assert.match(await again.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key).textContent, KEY), /High and low tide, with times/);
+  assert.equal(store['k9.community.v1'], undefined, 'the space file keeps the copy (another machine draws it too), this browser none');
+  // Main without it: the panel says so beside Remove; a widget that did not load has Try again, which reads the list again.
+  await again.evaluate((c) => { window.cat = c; }, { status: 200, body: { commit: two, widgets: [{ slug: 'broken', tree: 'f'.repeat(40), error: 'its files did not load' }] } });
+  await again.locator('.k9-bar [data-k9="edit"]').click();
+  await again.locator('.k9-bar [data-k9="add"]').click();
+  await item(again).filter({ hasText: /No longer on main/ }).waitFor();
+  await again.locator('#k9-add-ekiben ~ .k9-note [data-k9="cat-again"]').click();
+  await until(again, () => window.asked.filter((a) => a === 'community').length === 2);
+  assert.equal(await asked(again), 2, 'Try again on a widget that did not load reads the list again');
+  // Remove drops the installed copy and its spot on every layout, in the file; the file keeps an empty pins field.
+  await item(again).locator('[aria-label="Remove Tide"]').click();
+  await until(again, (key) => window.board?.pins && !window.board.pins.tide && !window.board.layouts[0].items[key], KEY);
+  assert.deepEqual(await again.evaluate(() => window.board.pins), {});
+  assert.equal(await onBoard(again), false, 'off the board');
+  assert.match(await again.evaluate(() => document.querySelector('.k9-sr').textContent), /Removed the Tide widget/);
   // A copy that came with P9, checked out with CRLF line ends, is the same as main's LF copy (no Update); a stored copy
   // that no longer loads falls back to it instead of the widget vanishing.
   const crlf = await browser.newPage({ viewport: { width: 1280, height: 900 } });

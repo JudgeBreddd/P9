@@ -111,6 +111,7 @@ async function fakeGitHub(t) {
     const send = (status, body, headers = {}) => { res.writeHead(status, headers); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (gh.mode === 'limit') return send(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1900000000' });
     if (gh.mode === '404') return send(404, { message: 'Not Found' });
+    if (gh.mode === 'raw' && req.url.endsWith('/card.html')) return send(500, 'no');
     if (req.url === `/repos/${REPO}/git/ref/heads/main`) return send(200, { object: { sha: gh.commit } });
     if (req.url === `/repos/${REPO}/contents/community/widgets?ref=${gh.commit}`) return send(200, [{ name: 'README.md', type: 'file', sha: 'c'.repeat(40) }, { name: 'tide', type: 'dir', sha: gh.tree }]);
     if (req.url === `/${REPO}/${gh.commit}/community/widgets/tide/widget.json`) return send(200, JSON.stringify({ name: 'Tide', about: 'High and low tide today' }));
@@ -149,4 +150,26 @@ test('community catalog: read from main only when asked, each widget pinned to t
   const later = await read();
   assert.equal(later.commit, gh.commit, 'once the kept answer is old, main\'s new commit is read');
   assert.equal(later.widgets[0].tree, gh.tree);
+});
+
+test('community catalog: an answer with a widget that did not load is not kept, so Try again reads it again', { timeout: 10000 }, async (t) => {
+  const gh = await fakeGitHub(t);
+  const read = createCommunity({ api: gh.base, raw: gh.base, now: () => 0 });
+  gh.mode = 'raw';
+  assert.equal((await read()).widgets[0].error, 'its files did not load');
+  gh.mode = 'ok';
+  assert.equal((await read()).widgets[0].html, '<p>tide</p>', 'read again at once, not kept for minutes');
+  const calls = gh.seen.length;
+  await read();
+  assert.equal(gh.seen.length, calls, 'a whole answer is kept');
+});
+
+test('board pins: an optional field of installed community widgets, checked like the rest of the board and kept by the space file', () => {
+  const pin = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), json: '{"name":"Tide"}', html: '<p>tide</p>' };
+  assert.equal(boardProblem({ ...BOARD_EXAMPLE, pins: { tide: pin } }), undefined);
+  assert.equal(boardProblem({ ...BOARD_EXAMPLE, pins: {} }), undefined, 'empty: every one was removed');
+  for (const bad of [[], { 'Tide!': pin }, { tide: { ...pin, commit: 'main' } }, { tide: { ...pin, more: 1 } }, { tide: { ...pin, html: 'x'.repeat(200 * 1024 + 1) } }, { tide: { ...pin, json: 1 } }]) {
+    assert.match(boardProblem({ ...BOARD_EXAMPLE, pins: bad }) ?? '', /^pins /, JSON.stringify(bad).slice(0, 80));
+  }
+  assert.deepEqual(parseSpace(JSON.stringify({ sections: [], board: { ...BOARD_EXAMPLE, pins: { tide: pin } } })).board.pins, { tide: pin });
 });

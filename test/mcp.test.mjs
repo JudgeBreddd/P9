@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, access, stat, readdir, unlink } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { request as httpRequest } from 'node:http';
+import { request as httpRequest, createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { pinned, applyCard } from '../apps/web/src/pinned.mjs';
@@ -21,7 +21,7 @@ const node = process.execPath;
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
 
 // folder: where settings.json goes under the test home (an install's is .config/p9, away from the state folder).
-async function start(t, bom = '', settings = SETTINGS, folder = '') {
+async function start(t, bom = '', settings = SETTINGS, folder = '', env = undefined) {
   return daemon(t, undefined, false, async ({ directory, workspace }) => {
     for (const folder of ['projects', 'hub', '_waiting']) await mkdir(path.join(workspace, folder));
     await writeFile(path.join(workspace, 'projects/AGENTS.md'), '# Projects\n');
@@ -35,7 +35,7 @@ async function start(t, bom = '', settings = SETTINGS, folder = '') {
     await writeFile(path.join(workspace, '_waiting/pick.md'), '# Which one?\n\n**Your answer:** 1 or 2.\nA.\n');
     await mkdir(path.join(directory, folder), { recursive: true });
     await writeFile(path.join(directory, folder, 'settings.json'), JSON.stringify(settings));
-    return { args: ['--acp-override', fake, '--settings', path.join(directory, folder, 'settings.json')] };
+    return { args: ['--acp-override', fake, '--settings', path.join(directory, folder, 'settings.json')], ...(env ? { env } : {}) };
   });
 }
 const call = (instance, route, method = 'GET', body, headers = authenticated(instance.credentials)) => http({ socketPath: instance.credentials.socketPath,
@@ -75,7 +75,7 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   assert.deepEqual(entry.env.map(({ name }) => name), ['P9_MCP_SOCKET', 'P9_MCP_TOKEN']);
   assert.match(entry.env[1].value, /^[0-9a-f]{64}$/);
   assert.equal(client.getServerVersion().name, 'p9');
-  assert.equal((await client.listTools()).tools.length, 67); // + add_macro, run_macro (U11 PR6b), + place_tile (#661), + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
+  assert.equal((await client.listTools()).tools.length, 68); // + community_widget, + add_macro, run_macro (U11 PR6b), + place_tile (#661), + list_macros (U11 PR6a), + plan_usage (USE-1), + sprint_event (O202), + compact_chat, rename_chat (daemon-10), close_sprint (Close sprint), sprint_setup, sprint_setup_save (Sprint Setup), sprint_status (Sprint View), new_sprint, start_sprint (Start sprint), list_providers, sprint_scripts (S19), sprint_script_save, _remove, _add, run_sprint_script, request_sprint_scripts (S20) (S18), pause_sprint, resume_sprint (S13), schedule_prompt, list_schedules, remove_schedule (O140)
   const schema = JSON.parse((await client.readResource({ uri: 'p9://schema/registry' })).contents[0].text);
   assert.ok(schema.properties.scripts.items.properties.cmd.description);
   const registry = JSON.parse((await client.readResource({ uri: 'p9://registry' })).contents[0].text);
@@ -806,6 +806,41 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
   const schema = (await tool('describe_mission', {})).schema.properties.board;
   assert.deepEqual(Object.keys(schema.properties.layouts.items.properties.views.properties), ['tiles', 'secs', 'mins']);
   assert.ok(schema.example.layouts[0].views, 'the example shows one');
+});
+
+// Installed community widgets live in the board's pins field, so the p9 tools see and change them as Bento does: community_widget
+// installs main's copy (from a loopback stand-in for GitHub) and removes one with its tile; the schema and describe text name the field.
+test('community_widget: installs main\'s copy into the board\'s pins, removes it with its tile, and describe_mission names the field', { timeout: 60000 }, async (t) => {
+  const commit = 'a'.repeat(40), tree = 'b'.repeat(40);
+  const gh = createServer((req, res) => {
+    const send = (body) => { res.writeHead(200); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
+    if (req.url.endsWith('/git/ref/heads/main')) return send({ object: { sha: commit } });
+    if (req.url.includes('/contents/community/widgets?ref=' + commit)) return send([{ name: 'tide', type: 'dir', sha: tree }]);
+    if (req.url.endsWith('/community/widgets/tide/widget.json')) return send('{"name":"Tide"}');
+    if (req.url.endsWith('/community/widgets/tide/card.html')) return send('<p>tide</p>');
+    res.writeHead(404); res.end('{}');
+  });
+  await new Promise((resolve) => gh.listen(0, '127.0.0.1', resolve));
+  t.after(() => gh.close());
+  const instance = await start(t, '', SETTINGS, '', { P9_GITHUB_API: 'http://127.0.0.1:' + gh.address().port });
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const got = await tool('community_widget', { slug: 'tide' });
+  assert.deepEqual([got.isError, got.action, got.tile, got.commit], [false, 'installed', 'folder:ekiben:tide', commit]);
+  assert.deepEqual((await space()).board.pins, { tide: { commit, tree, json: '{"name":"Tide"}', html: '<p>tide</p>' } }, 'a space with no board gets one holding the copy');
+  assert.equal((await tool('place_tile', { tile: 'folder:ekiben:tide', x: 0, y: 0, w: 6, h: 4, view: 'exp' })).isError, false);
+  assert.deepEqual((await call(instance, '/mission')).body.board.pins.tide.commit, commit, 'the overview hands Bento the file\'s pins');
+  assert.equal((await tool('community_widget', { slug: 'nope' })).error, 'not-found');
+  assert.equal((await tool('community_widget', { slug: 'Bad Slug' })).error, 'request-refused');
+  const gone = await tool('community_widget', { slug: 'tide', remove: true });
+  assert.deepEqual([gone.isError, gone.action], [false, 'removed']);
+  const board = (await space()).board;
+  assert.deepEqual([board.pins, board.layouts[0].items, board.layouts[0].views?.tiles ?? {}], [{}, {}, {}], 'the copy and its tile are gone; pins stays, empty');
+  assert.equal((await tool('community_widget', { slug: 'tide', remove: true })).error, 'not-installed');
+  const described = await tool('describe_mission', {});
+  assert.match(described.schema.properties.board.properties.pins.description, /community_widget/);
+  assert.match(JSON.stringify(described), /pins field/);
 });
 
 // #667 round 1: the board save is the guarded edit Mission's editor uses. A save from a board the file moved past is refused with
