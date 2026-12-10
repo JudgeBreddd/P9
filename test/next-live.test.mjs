@@ -3664,6 +3664,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await dlg.waitFor({ state: 'detached' });
   assert.deepEqual(await calls('saveSchedule'), [{ id: A, schedule: { text: 'Check the deploy again', at: later.toISOString() } }]);
   assert.equal(await box.inputValue(), '', 'the scheduled text left the box');
+  await page.getByText(/^Scheduled: once · /).first().waitFor(); // the dialog closed, so a notice says it went in
   // The list's Pause and Remove are the old card's calls.
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
   const first = dlg.locator('[data-slot="schedule-row"]').nth(0);
@@ -3672,6 +3673,12 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'removeSchedule'));
   assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { id: AG, by: 'agent', paused: true } });
   assert.deepEqual(await calls('removeSchedule'), [{ id: A, schedule: AG, by: 'agent' }]);
+  // Removing the row being edited drops its Edit form, so Save cannot aim at a schedule that is gone.
+  const mine = dlg.locator('[data-slot="schedule-row"]').nth(1);
+  await mine.getByRole('button', { name: 'Edit' }).click();
+  await dlg.getByText('Edit scheduled prompt').waitFor();
+  await mine.getByRole('button', { name: 'Remove' }).click();
+  await dlg.getByText('Schedule a prompt', { exact: true }).waitFor();
   // Repeat: every N minutes, no time.
   await dlg.locator('textarea[name="text"]').fill('Ping');
   await dlg.getByRole('button', { name: 'Repeat' }).click();

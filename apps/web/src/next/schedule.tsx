@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { EVERY_MAX, TEXT_MAX, local, schedMeta, schedBody } from "../schedule-rules.mjs"
+import { EVERY_MAX, TEXT_MAX, local, often, schedMeta, schedBody, when } from "../schedule-rules.mjs"
+import { say } from "./say"
 
 type Answer = { status: number; body?: any }
 type Sched = { id: string; text: string; by: "you" | "agent"; paused: boolean; chat: string; nextRun: string; everyMinutes?: number; last?: string }
@@ -47,6 +48,7 @@ export default function ScheduleDialog({ chatId, start, calls, close }: { chatId
   const act = async (id: string, go: () => Promise<Answer>, fail: string) => {
     setRowErr(""); setActing(id); const r = await go()
     if (r.status !== 200) setRowErr(`${fail}: ${why(r)}.`)
+    else if (edit?.id === id && fail === "Not removed") pick(null) // its Edit form would save to a schedule that is gone
     await refresh(); setActing(null)
   }
   const submit = async () => {
@@ -56,7 +58,8 @@ export default function ScheduleDialog({ chatId, start, calls, close }: { chatId
     setBusy(true)
     const r = await calls.saveSchedule(chatId, schedule!).finally(() => setBusy(false))
     if (r.status !== 200) return setErr(`Not saved: ${why(r)}.`)
-    if (!edit) return close(true)
+    // The dialog closes and the box empties, so a notice says it went in (the old card showed the new row).
+    if (!edit) return say({ kind: "schedule", txt: `Scheduled: ${repeat ? often(Number(every)) : `once · ${when(at)}`}.` }, true), close(true)
     pick(null); void refresh()
   }
   const change = <T,>(set: (v: T) => void) => (v: T) => { setErr(""); set(v) }
@@ -78,8 +81,8 @@ export default function ScheduleDialog({ chatId, start, calls, close }: { chatId
                   </span>
                   <span className="flex shrink-0 gap-0.5">
                     {x.by === "you" && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => pick(x)}>Edit</Button>}
-                    <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => calls.saveSchedule(chatId, { id: x.id, by: x.by, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
-                    <Button type="button" variant="ghost" size="xs" disabled={acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>
+                    <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.saveSchedule(chatId, { id: x.id, by: x.by, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
+                    <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>
                   </span>
                 </li>
               ))}

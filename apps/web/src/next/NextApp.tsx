@@ -2329,7 +2329,8 @@ export default function NextApp() {
                   >
                     <PaperclipIcon className="size-3.5" />
                   </Button>
-                  {isLive && activeChat && (
+                  {/* The daemon serves scheduled prompts desktop-only (server.mjs), so a phone gets no clock, as no macro Edit or New. */}
+                  {isLive && activeChat && !isPhone && (
                     <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
                       onClick={() => setSched({ id: activeChat.id, start: draft })} className="size-7 text-muted-foreground hover:text-foreground">
                       <ClockIcon className="size-3.5" />
