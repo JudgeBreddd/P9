@@ -7865,6 +7865,64 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
   assert.deepEqual(errors, []);
 });
 
+// A folder in a reply opens the Files panel on Workspace with every folder down to it open; a pdf or another kind goes to
+// main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
+// browser) a pdf or another kind is no link.
+test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and is text without main', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip` and `far.zip`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  const open = async (main) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    await page.addInitScript(({ list, history, main }) => {
+      window.__opened = []; localStorage.setItem('eh-file-scope', 'project');
+      const found = { 'docs/deep/sub': { type: 'dir', rel: 'docs/deep/sub' }, 'doc.pdf': { type: 'pdf', rel: 'doc.pdf' }, 'pack.zip': { type: 'other', rel: 'pack.zip' }, 'far.zip': { type: 'other', rel: 'far.zip' } };
+      const tree = { '': ['docs/', 'top.txt'], docs: ['deep/'], 'docs/deep': ['sub/'], 'docs/deep/sub': ['in.txt'] };
+      window.p9 = {
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+          if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+          if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter(p => found[p]).map(p => ({ text: p, real: '/w/' + p, ...found[p] })) } };
+          return new Promise(() => {});
+        },
+        mission: async (action, body) => action === 'list' && tree[body.path] ? { status: 200, body: { entries: tree[body.path].map(n => ({ name: n.replace('/', ''), dir: n.endsWith('/') })) } } : new Promise(() => {}),
+        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'far.zip' ? { opened: false, why: 'remote' } : { opened: true }) }),
+      };
+    }, { list: LIST, history, main });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    return { page, errors, link: (p) => page.locator('[data-reply]').first().locator(`[data-path-link][data-path="${p}"]`) };
+  };
+  const { page, errors, link } = await open(true);
+  await link('docs/deep/sub').waitFor({ timeout: 15000 });
+  await link('docs/deep/sub').click();
+  const panel = page.locator('[data-slot="files-panel"]');
+  await panel.locator('[data-file="docs/deep/sub/in.txt"]').waitFor({ timeout: 10000 });
+  assert.deepEqual(await panel.locator('[data-dir]').evaluateAll(d => d.map(x => [x.dataset.dir, x.getAttribute('aria-expanded')])), [['docs', 'true'], ['docs/deep', 'true'], ['docs/deep/sub', 'true']], 'every folder down to it is open');
+  assert.equal(await panel.locator('[data-slot="files-where"]').innerText(), 'Workspace', 'on the Workspace scope');
+  assert.equal(await page.evaluate(() => localStorage.getItem('eh-file-scope')), 'project', 'the saved scope is left alone');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT reply-folder-files ' + (await page.screenshot()).toString('base64'));
+  await link('doc.pdf').click(); await link('pack.zip').focus(); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__opened.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.__opened), [[A, 'doc.pdf'], [A, 'pack.zip']], 'a pdf and another kind go to main by the chat and the words');
+  await link('far.zip').click();
+  await page.locator('[data-slot="toast-title"]', { hasText: 'far.zip is on the server this chat runs on; P9 opens a pdf or a file of this kind only from this computer.' }).first().waitFor();
+  assert.deepEqual(errors, []);
+  // No main (the phone's page, a browser): the folder is still a link, a pdf and another kind are text.
+  const plain = await open(false);
+  await plain.link('docs/deep/sub').waitFor({ timeout: 15000 });
+  assert.equal(await plain.page.locator('[data-reply] [data-path="doc.pdf"]').count(), 1, 'the pdf is marked');
+  assert.equal(await plain.link('doc.pdf').count() + await plain.link('pack.zip').count(), 0, '... but no link without main');
+  assert.deepEqual(plain.errors, []);
+});
+
 // The first start after an update says so on /next too, as the old screen does: the version, one line per change and the
 // full list's link. Close closes it and a reload does not bring it back (main answers once per start).
 test('/next in the desktop app says what is new after an update, once', { timeout: 120000 }, async t => {

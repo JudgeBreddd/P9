@@ -428,12 +428,14 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
 });
 
 // A path in a reply on a phone's /next: the daemon finds it over the phone's own route, a workspace file opens in the Files
-// editor on a tap, and a file outside the workspace (found in Unrestricted mode) says where it opens instead.
+// editor on a tap, a folder in the Files tab, and a file outside the workspace (found in Unrestricted mode) says where it
+// opens instead; a pdf stays text.
 test('a phone\'s /next opens a workspace path in a reply in the Files editor, and says where one outside the workspace opens', { timeout: 120000 }, async (t) => {
   let outside;
   const server = await remoteDaemon(t, { setup: async (paths) => {
-    await mkdir(path.join(paths.workspace, 'notes'), { recursive: true });
+    await mkdir(path.join(paths.workspace, 'notes', 'sub'), { recursive: true });
     await writeFile(path.join(paths.workspace, 'notes', 'plan.txt'), 'first line\n');
+    await writeFile(path.join(paths.workspace, 'notes', 'sub', 'in.txt'), 'in\n'); await writeFile(path.join(paths.workspace, 'notes', 'doc.pdf'), '%PDF-1.4\n');
     outside = path.join(paths.directory, 'outside');
     await mkdir(outside, { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
     return setup(paths);
@@ -443,7 +445,7 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   assert.equal((await server.desk('/file-protection', 'POST', { on: false })).status, 200);
   const away = path.join(outside, 'away.txt');
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
-  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt` and `' + away + '`' })).status, 202);
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt`, `notes/sub`, `notes/doc.pdf` and `' + away + '`' })).status, 202);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const device = await passkeyDevice(browser, server, 'next-paths-' + Math.random().toString(36).slice(2, 7));
@@ -476,5 +478,12 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
   assert.equal(await editor.count(), 0, 'nothing opened');
   await shot(page, 'phone-next-reply-path-outside');
+  // A pdf has no app to go to on a phone: text, as on the old phone page. A folder opens the Files tab, open down to it.
+  assert.equal(await page.locator('[data-reply] [data-path="notes/doc.pdf"]').count(), 1, 'the pdf is marked');
+  assert.equal(await link('notes/doc.pdf').count(), 0, '... but no link on a phone');
+  await link('notes/sub').click();
+  await page.locator('[data-page="files"] [data-file="notes/sub/in.txt"]').waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('[data-page="files"] [data-dir="notes/sub"]').getAttribute('aria-expanded'), 'true');
+  await shot(page, 'phone-next-reply-folder');
   assert.deepEqual(errors, []);
 });
