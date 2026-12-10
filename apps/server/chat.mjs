@@ -283,14 +283,18 @@ function agentImages(update) {
 
 // Event payloads are stored as sent by the adapter, minus oversized tool output. The text made to measure one is kept
 // (measured) for the ledger to store, so a streamed update is serialized once (finding 16). An oversized one keeps the
-// call's input: whole up to MAX_INPUT as JSON, else its command (or JSON) as text cut to MAX_INPUT.
+// call's input: whole up to MAX_INPUT as JSON, else its command as { command } (or the JSON as text), cut to fit MAX_INPUT.
 const measured = new WeakMap();
 const MAX_INPUT = 16 * 1024;
-const inputKept = (raw) => {
+export const inputKept = (raw) => {
   const json = JSON.stringify(raw) ?? '';
   if (json.length <= MAX_INPUT) return raw;
-  const text = typeof raw?.command === 'string' ? raw.command : typeof raw === 'string' ? raw : json;
-  return text.length <= MAX_INPUT ? text : text.slice(0, MAX_INPUT) + '…';
+  const c = raw?.command, text = typeof c === 'string' ? c : typeof raw === 'string' ? raw : json;
+  // Cut by stored (escaped) size, a whole character at a time, so the kept text stays under MAX_INPUT and no emoji is split.
+  let size = 0, end = 0;
+  for (const ch of text) { size += JSON.stringify(ch).length - 2; if (size > MAX_INPUT - 32) break; end += ch.length; }
+  const cut = end < text.length ? text.slice(0, end) + '…' : text;
+  return typeof c === 'string' ? { command: cut } : cut; // { command }: where memory.mjs and inputText read a command
 };
 function trim(update) {
   const text = JSON.stringify(update);

@@ -243,21 +243,34 @@ const textOf = d => (d.content || []).filter(c => c.type === 'content' && c.cont
 const only = d => Object.keys(d).every(k => ['sessionUpdate', 'toolCallId', 'content', '_meta'].includes(k)) && (d._meta === undefined || piece(d))
   && (d.content || []).every(c => c.type === 'content' && c.content?.type === 'text');
 // A long tool text keeps its first 2,000 and last 4,000 characters, a line in between saying how many were cut, so
-// both its start (the command's first lines, an error's cause) and its end read. grow adds streamed text to a kept one: the
-// cut line, always just after the first part, carries the count on.
+// both its start (the command's first lines, an error's cause) and its end read. grow adds text to a kept one, either
+// of them cut already: the counts add, so what is shown plus what is cut is always the whole. A cut never splits an
+// emoji (a surrogate pair): the cut point steps off it.
 const HEAD = 2000, TAIL = 4000, CUT = /^\n… ([\d,]+) characters cut …\n/;
 const cutSaid = n => `\n… ${n.toLocaleString('en-US')} characters cut …\n`;
-export const cutText = t => t.length <= HEAD + TAIL ? t : t.slice(0, HEAD) + cutSaid(t.length - HEAD - TAIL) + t.slice(-TAIL);
-export function grow(kept, more) {
-  const m = CUT.exec(kept.slice(HEAD));
-  if (!m) return cutText(kept + more);
-  const tail = kept.slice(HEAD + m[0].length) + more, over = Math.max(0, tail.length - TAIL);
-  return kept.slice(0, HEAD) + cutSaid(Number(m[1].replace(/,/g, '')) + over) + tail.slice(over);
+const pair = (t, i) => i > 0 && i < t.length && t.charCodeAt(i - 1) >> 10 === 0x36 && t.charCodeAt(i) >> 10 === 0x37 ? 1 : 0;
+// front, then `hidden` characters cut, then back: front's first 2,000 and back's last 4,000 stay.
+function joinCut(front, hidden, back) {
+  const e = front.length > HEAD ? HEAD - pair(front, HEAD) : front.length, b = Math.max(0, back.length - TAIL), s = b + pair(back, b);
+  return front.slice(0, e) + cutSaid(hidden + front.length - e + s) + back.slice(s);
 }
-// What a tool call was asked to do, from its rawInput, for every agent: a command string (Claude), a command list
-// (Codex), a text the daemon cut to size (chat.mjs trim), else the input as JSON.
+export const cutText = t => {
+  if (t.length <= HEAD + TAIL) return t;
+  const e = HEAD - pair(t, HEAD), s = t.length - TAIL + pair(t, t.length - TAIL);
+  return t.slice(0, e) + cutSaid(s - e) + t.slice(s);
+};
+const parts = t => { const m = CUT.exec(t.slice(HEAD)); return m ? [t.slice(0, HEAD), Number(m[1].replace(/,/g, '')), t.slice(HEAD + m[0].length)] : [t]; };
+export function grow(kept, more) {
+  const p = [...parts(kept), ...parts(more)], i = p.findIndex(x => typeof x === 'number'), j = p.findLastIndex(x => typeof x === 'number');
+  if (i < 0) return cutText(kept + more);
+  return joinCut(p.slice(0, i).join(''), p.slice(i, j + 1).reduce((n, x) => n + (typeof x === 'number' ? x : x.length), 0), p.slice(j + 1).join(''));
+}
+// A Codex command list as the shell line that ran: a part with a space, a quote or a backslash is single-quoted.
+const shellWord = x => x && !/[\s'"\\$`]/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`;
+// What a tool call was asked to do, from its rawInput, for every agent: a command string (Claude, or a too-big call's
+// command the daemon cut, chat.mjs inputKept), a command list (Codex), a text the daemon cut to size, else the input as JSON.
 export function inputText(raw) {
-  const c = raw?.command, t = typeof raw === 'string' ? raw : typeof c === 'string' ? c : Array.isArray(c) && c.every(x => typeof x === 'string') ? c.join(' ')
+  const c = raw?.command, t = typeof raw === 'string' ? raw : typeof c === 'string' ? c : Array.isArray(c) && c.every(x => typeof x === 'string') ? c.map(shellWord).join(' ')
     : raw && typeof raw === 'object' && Object.keys(raw).length ? JSON.stringify(raw, null, 2) : '';
   return cutText(t);
 }
