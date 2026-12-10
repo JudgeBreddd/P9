@@ -65,7 +65,7 @@ const ownColours = (html) => [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style
 const BLOCKED = [
   [/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/, 'asks the network (fetch, XHR, WebSocket): the frame blocks it, so the widget must get its data from P9 instead.'],
   [/localStorage|sessionStorage|indexedDB|document\.cookie/, 'uses browser storage or cookies: the frame has none, so it forgets everything on reload.'],
-  [/\b(parent|top|opener)\s*\.|window\.p9(?!(settings|kept|keep)\b)/, 'reaches for the page around it (parent, top, window.p9): the frame cuts it off.'],
+  [/\b(parent|top|opener)\s*\.|window\.p9(?!(settings|kept|keep|answer)\b)/, 'reaches for the page around it (parent, top, window.p9): the frame cuts it off.'],
   [/<(script|link|img|iframe)\b[^>]*\b(src|href)\s*=\s*["']?(https?:)?\/\//i, 'loads a file from another site: the frame blocks it; put the CSS and JS inline.'],
   [/<form\b/i, 'has a form: the frame does not allow forms to send.'],
   // Not blocked, but it will not fit every theme: a colour of its own instead of the style kit's (kit.mjs).
@@ -73,9 +73,16 @@ const BLOCKED = [
 ];
 export const cardNotes = (html) => BLOCKED.filter(([t]) => (typeof t === 'function' ? t(String(html)) : t.test(String(html)))).map(([, say]) => 'card.html ' + say);
 
+// What the Add panel says a widget asks for, before it is added: a community widget's settings and the data it needs,
+// and, for any widget, that it can answer your Asks.
+export const ASKS_LINE = 'Can read and answer your Asks';
+export const needsOf = (i) => [groupOf(i) === 'ekiben' && i.settings?.length ? 'Settings: ' + i.settings.map((x) => x.label).join(', ') : '',
+  groupOf(i) === 'ekiben' && i.data ? `Needs the data tile or card "${i.data}" in your space` : '', i.uses?.includes('asks') ? ASKS_LINE : ''].filter(Boolean).join(' · ');
+
 // The review checklist, the same lines as community/widgets/README.md in P9's repo.
 export const CHECKLIST = [
-  'widget.json has only name, about, author, size, data and settings, and Bento loads it (no "not loaded" note)',
+  'widget.json has only name, about, author, size, data, settings and uses, and Bento loads it (no "not loaded" note)',
+  'a widget with uses: asks answers only on a click (or Enter in its text box), never on its own',
   'any memory it keeps with p9keep is small (under 4 KB) and works when p9settings and p9kept are missing',
   'card.html is inline CSS and JS only: no network, no storage, no files from other sites',
   'it follows the light and dark color scheme',
@@ -92,6 +99,7 @@ export function shareDraft(inst, { author } = {}) {
   const json = { name, about: inst.text, author: inst.author || author || 'you', size: inst.size ?? { w: 4, h: 4 } };
   if (inst.data) json.data = inst.data;
   if (Array.isArray(inst.settings) && inst.settings.length) json.settings = inst.settings;
+  if (inst.uses?.length) json.uses = inst.uses;
   const notes = cardNotes(inst.html);
   if (inst.data) notes.push(`widget.json names the data "${inst.data}": that id is in your space; someone else's space needs a data tile or card with the same id, or the widget shows no data.`);
   const body = [

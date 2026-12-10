@@ -33,4 +33,4 @@ export async function readCatalog(bridge) {
 // An installed copy that came with P9 (no pin) is the same as main's when every field the board shows matches.
 const lf = (s) => String(s ?? '').replace(/\r\n/g, '\n'); // a Windows checkout may turn a bundled card.html's line ends to CRLF
 export const sameWidget = (a, b) => ['title', 'text', 'author'].every((k) => a[k] === b[k]) && lf(a.html) === lf(b.html)
-  && JSON.stringify([a.size, a.data, a.settings]) === JSON.stringify([b.size, b.data, b.settings]);
+  && JSON.stringify([a.size, a.data, a.settings, a.uses]) === JSON.stringify([b.size, b.data, b.settings, b.uses]);
