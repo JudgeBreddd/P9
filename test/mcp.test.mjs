@@ -810,8 +810,21 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
   assert.deepEqual((await space()).board.layouts[1].views, { secs: { main: 'exp' } }, 'on the layout named');
   assert.deepEqual([(await tool('set_section_view', { section: 'main', view: 'norm' })).view, Object.hasOwn((await space()).board.layouts[0], 'views')], ['norm', false], 'norm drops it');
   for (const args of [{ section: 's1', view: 'min' }, { section: 'x1', view: 'min' }, { section: 'main', view: 'big' }, { section: 'main' }]) assert.equal((await tool('set_section_view', args)).error, 'request-refused', JSON.stringify(args));
+  // A layout name not on the board is refused, naming the ones that are, and the file is left as it was.
+  const before = await file(instance, SETTINGS.space), typo = await tool('set_section_view', { section: 'main', view: null, layout: 'Schol' });
+  assert.deepEqual([typo.error, /Main, School/.test(typo.detail), await file(instance, SETTINGS.space)], ['request-refused', true, before], 'a mistyped layout makes no layout');
+  assert.equal((await tool('set_section_view', { section: 'main', folded: true })).error, 'request-refused', 'no sections on the layout: nothing to fold');
+  // folded: the board's own fold (sections[].folded), alone or with a view.
+  const sectioned = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6, section: 's1' } }, hidden: [], sections: [{ id: 's1', name: 'Top', folded: false }, { id: 'main', name: 'Rest', folded: false }] }] };
+  assert.equal((await save({ space: null, board: sectioned })).status, 200);
+  const fold = await tool('set_section_view', { section: 's1', folded: true });
+  assert.deepEqual([fold.isError, fold.folded, fold.view, (await space()).board.layouts[0].sections[0].folded, Object.hasOwn((await space()).board.layouts[0], 'views')], [false, true, 'norm', true, false], 'folded alone writes no views');
+  const open = await tool('set_section_view', { section: 's1', folded: false, view: 'min' });
+  assert.deepEqual([open.folded, open.view, (await space()).board.layouts[0].sections[0].folded, (await space()).board.layouts[0].views], [false, 'min', false, { secs: { s1: 'min' } }]);
+  assert.equal((await tool('set_section_view', { section: 's1', folded: 'yes' })).error, 'request-refused');
   const mission = await tool('describe_mission', {}), schema = mission.schema.properties.board;
   assert.match(JSON.stringify(mission), /set_section_view/, 'describe_mission names it');
+  assert.match(JSON.stringify(mission), /fold, open or size/, 'and that it folds');
   assert.deepEqual(Object.keys(schema.properties.layouts.items.properties.views.properties), ['tiles', 'secs', 'mins']);
   assert.ok(schema.example.layouts[0].views, 'the example shows one');
 });

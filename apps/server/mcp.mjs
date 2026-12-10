@@ -128,10 +128,13 @@ export const TOOLS = [
       section: { type: ['string', 'null'], description: 'The board section it sits in: main or s1, s2, ... of this layout; null takes it out of one.' },
       view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null], description: 'The tile\'s own view on this layout; null drops it, so the tile follows its section\'s view.' },
       min_w: { type: ['integer', 'null'], minimum: 1, maximum: BOARD.columns, description: 'The tile\'s width while its view is min; null goes back to the default width.' }, space: spaceField, hash: hashField }, ['tile'])],
-  ['set_section_view', 'Set how one board section\'s tiles show on a layout of the Bento board, as folding or sizing a section on the board does: min one line each, norm their place\'s size, '
-    + 'exp wide and as tall as their content. norm or null goes back to the default. A tile\'s own view (place_tile view) wins over its section\'s. Kept in the layout\'s views field (views.secs).',
-    input({ section: { type: 'string', description: 'The board section: main or s1, s2, ... of this layout.' }, view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null] },
-      layout: { type: 'string', description: 'The layout\'s name. Default: the one shown.' }, space: spaceField, hash: hashField }, ['section', 'view'])],
+  ['set_section_view', 'Fold, open or size one board section of a layout of the Bento board, as the board\'s own fold button and section view do. folded: true folds the section '
+    + '(its tiles hidden under its title), false opens it (sections[].folded). view sets how its tiles show: min one line each, norm their place\'s size, exp wide and as tall '
+    + 'as their content (views.secs); a tile\'s own view (place_tile view) wins over its section\'s. Give view, folded or both. The layout must be on the board.',
+    input({ section: { type: 'string', description: 'The board section: main or s1, s2, ... of this layout. Folding needs one listed in the layout\'s sections.' },
+      view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null], description: 'How the section\'s tiles show: min, norm or exp; null or norm goes back to the default (norm).' },
+      folded: { type: 'boolean', description: 'true folds the section, false opens it.' },
+      layout: { type: 'string', description: 'The layout\'s name, one already on the board. Default: the one shown.' }, space: spaceField, hash: hashField }, ['section'])],
   ['run_script', 'Run a Mission Control script or space button by ID, after the user allows it in this chat. Waits up to 45 s; follow a longer run with status.',
     input({ id: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'The values for the script\'s args, in order.' } }, ['id'])],
   ['list_needs_you', 'The needs-you items waiting for the user, with each one\'s hash and whether it has an empty answer line.', input({})],
@@ -323,8 +326,9 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         view: at.views?.tiles?.[tile] ?? null, min_w: at.views?.mins?.[tile]?.w ?? null }, accepted: (all) => all.board !== null };
     });
   }
-  // The space's board and its layout named (default: the one shown), each made when missing; a board that is there but bad is named.
-  function boardLayout(data, layout) {
+  // The space's board and its layout named (default: the one shown), each made when missing unless make is false (then a name
+  // not on the board is refused, naming the ones that are); a board that is there but bad is named.
+  function boardLayout(data, layout, make = true) {
     if (data.board !== undefined && data.board !== null) {
       const wrong = boardProblem(data.board);
       if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
@@ -332,6 +336,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const board = data.board ?? { active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] };
     const name = boardNameKey(layout ?? board.active ?? board.layouts[0].name);
     let at = board.layouts.find((entry) => boardNameKey(entry.name) === name);
+    if (!at && !make) return { error: 'request-refused', detail: 'The board has no layout ' + name + '; its layouts: ' + board.layouts.map((l) => l.name).join(', ') + '.' };
     if (!at) {
       if (board.layouts.length >= BOARD.layouts) return { error: 'too-many-layouts', detail: 'A board holds at most ' + BOARD.layouts + ' layouts.' };
       at = { name, items: {}, hidden: [], sections: [] };
@@ -350,22 +355,27 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (!Object.keys(entries).length) delete at.views[part];
     if (!Object.keys(at.views).length && (!hadViews || board.layouts.some((l) => l !== at && l.views !== undefined))) delete at.views;
   }
-  // A board section's view on one layout (views.secs), as the board's own fold and section view set it. norm is the default, so
-  // it is kept as no entry, the way Bento writes it.
-  function setSectionView({ section, view, layout, hash }) {
-    if (typeof section !== 'string' || !BOARD_SECTION.test(section) || !(view === null || BOARD_VIEWS.includes(view)) || (layout !== undefined && !words(layout))) {
-      return { error: 'request-refused', detail: 'section: main, s1, s2, ...; view: min, norm, exp or null; layout: a name' };
+  // A board section on one layout, as the board's own fold button (sections[].folded) and section view (views.secs) set it.
+  // norm is the default view, so it is kept as no entry, the way Bento writes it.
+  function setSectionView({ section, view, folded, layout, hash }) {
+    if (typeof section !== 'string' || !BOARD_SECTION.test(section) || (view === undefined && folded === undefined) || !(view === undefined || view === null || BOARD_VIEWS.includes(view))
+      || !(folded === undefined || typeof folded === 'boolean') || (layout !== undefined && !words(layout))) {
+      return { error: 'request-refused', detail: 'section: main, s1, s2, ...; view: min, norm, exp or null; folded: true or false; one of view and folded; layout: a name' };
     }
     return edit('space', hash, (data) => {
-      const got = boardLayout(data, layout);
+      const got = boardLayout(data, layout, false);
       if (got.error) return got;
       const { board, at, name } = got;
-      if (section !== 'main' && !(at.sections ?? []).some((entry) => entry.id === section)) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
-      putView(board, at, 'secs', section, view === 'norm' ? null : view);
+      const listed = (at.sections ?? []).find((entry) => entry.id === section);
+      if (section !== 'main' && !listed) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
+      if (folded !== undefined && !listed) return { error: 'request-refused', detail: name + ' has no board sections to fold; main folds only once the layout has sections.' };
+      if (folded !== undefined) at.sections = at.sections.map((entry) => (entry.id === section ? { ...entry, folded } : entry));
+      if (view !== undefined) putView(board, at, 'secs', section, view === 'norm' ? null : view);
       const wrong = boardProblem(board);
       if (wrong) return { error: 'request-refused', detail: wrong };
       data.board = board;
-      return { changed: { action: 'section-view', section, layout: name, view: at.views?.secs?.[section] ?? 'norm' }, accepted: (all) => all.board !== null };
+      return { changed: { action: 'section-view', section, layout: name, view: at.views?.secs?.[section] ?? 'norm', folded: (at.sections ?? []).some((entry) => entry.id === section && entry.folded) },
+        accepted: (all) => all.board !== null };
     });
   }
   // Bento saves the user's own board (the desktop's board action): the whole board, or null to drop it, into the space it was drawn

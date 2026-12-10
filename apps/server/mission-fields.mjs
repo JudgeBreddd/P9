@@ -439,7 +439,7 @@ const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Opti
       items: { type: 'object', description: 'Tile key to place.', additionalProperties: PLACE_SCHEMA },
       hidden: { type: 'array', maxItems: BOARD.tiles, items: { type: 'string' }, description: 'Tile keys taken off this layout.' },
       sections: { type: 'array', maxItems: BOARD.sections, description: 'Named bands of the board; a tile joins one with s.',
-        items: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: BOARD_SECTION.source }, name: { type: 'string', maxLength: BOARD.name }, folded: { type: 'boolean' } } } },
+        items: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: BOARD_SECTION.source }, name: { type: 'string', maxLength: BOARD.name }, folded: { type: 'boolean', description: 'true: folded, its tiles hidden under its title. Bento\'s fold button and set_section_view (folded) set it.' } } } },
       views: { type: 'object', description: 'Optional. How tiles show on this layout: min is one line (icon, title, the key number), norm is the tile at its place\'s size, exp is at least 12 columns wide and as tall as its content. '
         + 'A tile takes its own view (tiles), else its section\'s (secs), else norm. mins is a Minimal tile\'s own width; it stays one row. A view never changes the place in items, which always holds the norm size. '
         + 'Left out, every tile is norm. Bento, place_tile (view, min_w), set_section_view (secs) and the file all use this field.',
@@ -479,7 +479,7 @@ export function describeMission() {
       + 'and make the tile\'s script print that file (MC-8). A button with terminal true opens konsole on Linux and a console window on Windows; without konsole the button says it did not start (MC-10). '
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
       + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
-      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile, and fold or size a whole board section (its tiles\' view) with set_section_view; the user\'s own drags and views save there too. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
+      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile, and fold, open or size a whole board section (its sections[].folded and its tiles\' view) with set_section_view; the user\'s own drags and views save there too. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
     file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };

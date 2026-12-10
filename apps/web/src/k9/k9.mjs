@@ -36,7 +36,7 @@ import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
 import { loadWset, saveWset, valuesOf, keptProblem, readSetting, withSettings, TEXT_MAX } from './settings.mjs';
 import {
-  VIEWS, VIEW_NAMES, loadViews, saveViews, boardViews, mergeViews, hasBoardViews, withViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
+  VIEWS, VIEW_NAMES, loadViews, saveViews, boardViews, hasBoardViews, withViews, viewOf, secView, minOf, setMinSize, dropTile, setTileView, setSectionView, copyViews, renameViews, dropViews, dropSection,
   viewSize, pack,
 } from './views.mjs';
 
@@ -184,12 +184,13 @@ export async function mountK9(outer, opts = {}) {
   let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
   // Tile views (views.mjs): per layout, saved with the layouts (in the file, each layout's views field). A view never changes
-  // the saved (Normal) size. A space file this browser has not saved to yet takes this browser's earlier views on its first
-  // save, under the file's own (the file wins where both set one); from then on the browser's are never read for that file,
-  // so the file (and an agent's or another machine's change to it) is the only source. The mark is per space file (fileNow).
+  // the saved (Normal) size. A space file with no views yet, that this browser has not saved to, takes this browser's earlier
+  // views on its first save; from then on the browser's are never read for that file, so the file (and an agent's or another
+  // machine's change to it) is the only source. A file that has views is never merged with them: a view set back to Normal is
+  // no entry, so a merge would bring it back. The mark is per space file (fileNow), so another file of the space can take them.
   const viewsMovedKey = () => 'k9.views.moved.v1.' + spaceKey(space) + (fileNow ? '.' + fileNow : '');
   const viewsMoved = () => { try { return Boolean(storage.getItem(viewsMovedKey())); } catch { return true; } };
-  let views = kept ? kept.views : !fileBoard ? loadViews(storage, space) : viewsMoved() ? boardViews(data.board) : mergeViews(loadViews(storage, space), boardViews(data.board));
+  let views = kept ? kept.views : fileBoard && (hasBoardViews(data.board) || viewsMoved()) ? boardViews(data.board) : loadViews(storage, space);
   const setViews = (v) => { views = v; if (fileBoard) persist(); else saveViews(storage, space, views); };
   let viewsInFile = hasBoardViews(data.board); // the file has had views: it keeps an empty one once all are cleared
   const fileForm = () => withViews(st, views, viewsInFile); // the board as the file should hold it

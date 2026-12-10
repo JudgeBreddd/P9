@@ -438,14 +438,14 @@ test('Minimal tile resizes in Edit layout and keeps its own size in the space fi
 // save writes them under the file's own (the file's value wins where both set one).
 const mineViews = { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: { 'section:ops': 'min' }, secs: { main: 'min' } } }) };
 const firstSave = async (page) => { await resize(page, 10); await until(page, () => window.sent.length > 0); return page.evaluate(() => ({ views: window.sent[0].board.layouts[0].views, mem: window.mem })); };
-test('Bento views: a file that got views before this browser\'s first save takes the browser\'s too, the file winning on a conflict', { timeout: 60000 }, async (t) => {
+test('Bento views: a file that already has views is the only source, the browser\'s earlier views are not merged in', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await mount(page, url, { overviews: [overview({ ...layout(12), layouts: [{ ...layout(12).layouts[0], views: { tiles: { 'section:ops': 'exp' } } }] })], store: mineViews, answers: [{ status: 200, body: { action: 'board' } }] });
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.dataset.view), 'exp', 'the file\'s view wins');
   const { views, mem } = await firstSave(page);
-  assert.deepEqual([views.tiles, views.secs], [{ 'section:ops': 'exp' }, { main: 'min' }], 'the browser\'s section view is added; the tile keeps the file\'s view');
+  assert.deepEqual(views, { tiles: { 'section:ops': 'exp' } }, 'the browser\'s section view is not added: Normal in the file is no entry, so a merge would undo it');
   assert.equal(mem['k9.views.moved.v1.main'], '1', 'and the browser\'s are not read again for this file');
 });
 test('Bento views: the views-moved mark is per space file, so another file of the same space still takes the browser\'s views', { timeout: 60000 }, async (t) => {
