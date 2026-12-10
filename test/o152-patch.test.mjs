@@ -171,12 +171,12 @@ test('O357 (j) the real Sprint View: an item drawn above and another closed leav
     sprint: { id: 'L', title: 'T' }, owner: { total: items.length, done: 0, items } }, esc);
   const item = (id, done = false) => ({ id, text: 'item ' + id, done });
   const page = await open(t);
-  await page.evaluate(() => document.addEventListener('click', (e) => window.hits.push(e.target.closest('[data-item]')?.dataset.item)));
+  await page.evaluate(() => document.addEventListener('click', (e) => window.items.push(e.target.closest('[data-item]')?.dataset.item)));
   await page.patch(html([item('o1'), item('o2')]));
-  await page.evaluate(() => { window.was = document.querySelector('[data-item="o2"]'); window.was.focus(); window.hits = []; });
+  await page.evaluate(() => { window.was = document.querySelector('[data-item="o2"]'); window.was.focus(); window.items = []; });
   await page.patch(html([item('o0'), item('o1', true), item('o2')]));
   await page.keyboard.press('Enter');
-  const kept = await page.evaluate(() => [document.querySelector('[data-item="o2"]') === window.was, document.activeElement === window.was, window.hits]);
+  const kept = await page.evaluate(() => [document.querySelector('[data-item="o2"]') === window.was, document.activeElement === window.was, window.items]);
   assert.deepEqual(kept, [true, true, ['o2']], 'o2\'s Close keeps its node and focus, and Enter closes o2');
 });
 

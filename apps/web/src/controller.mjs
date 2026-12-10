@@ -4,6 +4,7 @@ import { lastModels, lastPickers, listsAt, listState, listDef, takeLists as take
 const opt = o => Array.isArray(o) ? o : [o, o];
 import { DUWOP, shareLook } from './theme-picker';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
+import { WHATS_NEW } from './whats-new.mjs';
 import { chip, waiting, turnKey, lineDiff } from './composer.mjs';
 import { liveCall } from './live-call.mjs';
 import { answerContent } from './chat-events.mjs';
@@ -423,7 +424,7 @@ function renderModal() {
     body.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const k = b.dataset.i, c = k[0] === 'c' ? bell[+k.slice(1)] : null; if (c?.key === 'welcome') { closeModal(); welcome(); } else if (k[0] === 'c') { cardAct({ ...c, open: { ...c.open, back: m } }); } /* 733: as its card did, it reopens where you left it (D10-6) */ else openModal({ kind: 'alert', a: S.alerts[+k.slice(1)], back: m }); });
   } else if (m.kind === 'whats-new') {
     // D13: after an update. The list ships with the app; the full list is on the release's page.
-    const w = m.w, n = m.news?.WHATS_NEW, changes = n?.version === w.version ? n.changes : [];
+    const w = m.w, changes = WHATS_NEW.version === w.version ? WHATS_NEW.changes : [];
     $('#mdlT').textContent = 'Updated to ' + w.version;
     body.innerHTML = `<div class="review news"><p>P9 went from ${w.from ? esc(w.from) : 'an earlier version'} to ${esc(w.version)}.${changes.length ? ' What changed:' : ''}</p>`
       + (changes.length ? '<ul>' + changes.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '') + '</div>'
@@ -1216,8 +1217,7 @@ function setupDraw(host, record, tell) {
 // Every remote's record on load: its shown items in the Notification Center, no toast.
 for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith('eh-setup:')) setupDraw(k.slice(9), setupRead(k.slice(9)), false); }
 window.p9?.onServerUpdate?.(onServerUpdate);
-// The list loads with the window it shows in, not at startup; a failed load shows the window without it.
-window.p9?.whatsNew?.().then(async w => { if (w) openModal({ kind: 'whats-new', w, news: await import('./whats-new.mjs').catch(() => null) }); }, () => {});
+window.p9?.whatsNew?.().then(w => { if (w) openModal({ kind: 'whats-new', w }); }, () => {});
 window.p9?.serverUpdate?.().then(onServerUpdate, () => {});
 moveDlg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); moveDlg.close('yes'); } });
 
