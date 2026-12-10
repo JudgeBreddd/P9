@@ -76,12 +76,16 @@ export const sshFailure = (err, keysOnly = false) => CHANGED.test(err) ? changed
   : new Error(!LOGIN.test(err) ? 'server-unreachable' : !keysOnly ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable');
 // With no control master the password goes through SSH_ASKPASS_REQUIRE=force, OpenSSH 8.4 and later. Windows 10's own ssh
 // (OpenSSH_for_Windows_7.7p1) is older and would read a hidden console instead, so there P9 stays keys only. `ssh -V` once
-// per ssh program; a version it cannot read counts as too old.
+// per ssh program; a version it cannot read counts as too old. A -V that fails or times out (an antivirus scan on first run)
+// counts as too old for that connect only: it is not kept, so the next connect reads it again.
 export const asksForce = (version) => { const m = /OpenSSH\S*?_(\d+)\.(\d+)/.exec(version); return !!m && Number(m[1]) * 100 + Number(m[2]) >= 804; };
 const versions = new Map();
 const askable = (ssh) => {
   if (!noMaster()) return Promise.resolve(true); // the control master's login has no such need
-  if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true }, (error, out, err) => resolve(asksForce(String(err) + String(out))))));
+  if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true }, (error, out, err) => {
+    if (error) versions.delete(ssh);
+    resolve(asksForce(String(err) + String(out)));
+  })));
   return versions.get(ssh);
 };
 

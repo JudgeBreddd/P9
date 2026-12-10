@@ -386,6 +386,21 @@ test('Windows ssh older than OpenSSH 8.4 says a key is needed; 8.4 and later ask
   for (const said of [keyNeeded('password-host'), REMOTE_WHY['ssh-key-needed']]) { assert.match(said, /older than OpenSSH 8\.4/); assert.doesNotMatch(said, /on Windows, P9 connects/); }
 });
 
+// Review 2 finding 10: a failed `ssh -V` (an antivirus scan on first run) says a key is needed that once, and is not
+// kept, so the next connect reads the version again and asks for the password.
+test('Windows: a failed ssh version read is not kept, the next connect reads it again and asks for the password', { skip, timeout: 60000 }, async (t) => {
+  const { connectServer, holdsPassword } = await import('../apps/desktop/remote.mjs');
+  const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_SSH_VERSION: process.env.FAKE_SSH_VERSION };
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  process.env.P9_SSH_NO_MASTER = '1';
+  const s = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') });
+  process.env.FAKE_SSH_VERSION = 'fail';
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local }), /ssh-key-needed/);
+  process.env.FAKE_SSH_VERSION = 'OpenSSH_for_Windows_8.6p1, LibreSSL 3.4.3';
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local }), /ssh-login-needed/);
+  assert.equal(holdsPassword('password-host'), false);
+});
+
 // Review 1 finding 1: only ssh's own refusal forgets the password. A login that finds no P9 keeps it, so setUp can start
 // or install P9 there with it, and the retry does not ask again.
 test('Windows: a login that finds no P9 there keeps the held password, and the start after it gets the password', { skip, timeout: 60000 }, async (t) => {
