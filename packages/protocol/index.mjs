@@ -90,3 +90,8 @@ export function previewUrl(u) {
 // A program's file kind. Desktop main refuses to hand one to a default app, which would run it, as a second check behind the
 // daemon's own rule (only listed document and media kinds go to a default app); the executable bit is checked there too.
 export const PROGRAM = /\.(exe|com|scr|msi|msix|msp|appx|appxbundle|lnk|url|pif|hta|cpl|msc|jar|vbs|vbe|vb|jse|ws|wsf|wsh|wsc|sct|chm|hlp|application|appref-ms|gadget|xll|ppkg|settingcontent-ms|msu|mst|cab|diagcab|reg|inf|scf|app|command|pkg|dmg|appimage|desktop|deb|rpm|run|bin|flatpak|snap|apk|elf|so|dll|dylib|o|out|iso|img)$/i;
+
+// A command list (Codex's) as the shell line that ran: a part with a space, a quote, a backslash, $ or ` is single-quoted.
+// The chat row shows it and the daemon keeps a too-big call's command as it (chat.mjs inputKept).
+const shellWord = (x) => x && !/[\s'"\\$`]/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`;
+export const shellLine = (list) => list.map(shellWord).join(' ');

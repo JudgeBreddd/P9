@@ -1,7 +1,7 @@
 import { Marked } from 'marked';
 import { artifactInfo, artifactChip } from './artifact.mjs';
 import { codePieces, codeColoursBump } from './code-colours.mjs';
-import { paceOf } from '../../../packages/protocol/index.mjs';
+import { paceOf, shellLine } from '../../../packages/protocol/index.mjs';
 import { WINDOWS, EXTRA_WINDOWS, windowState, limitLine, limitAgents, limitLines } from './k9/limits.mjs';
 /* Popover helper: toggles [hidden] on a panel anchored under a button; closes on outside click / Esc. */
 export const popover = (btn, panel, onOpen, signal) => {
@@ -265,12 +265,10 @@ export function grow(kept, more) {
   if (i < 0) return cutText(kept + more);
   return joinCut(p.slice(0, i).join(''), p.slice(i, j + 1).reduce((n, x) => n + (typeof x === 'number' ? x : x.length), 0), p.slice(j + 1).join(''));
 }
-// A Codex command list as the shell line that ran: a part with a space, a quote or a backslash is single-quoted.
-const shellWord = x => x && !/[\s'"\\$`]/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`;
 // What a tool call was asked to do, from its rawInput, for every agent: a command string (Claude, or a too-big call's
 // command the daemon cut, chat.mjs inputKept), a command list (Codex), a text the daemon cut to size, else the input as JSON.
 export function inputText(raw) {
-  const c = raw?.command, t = typeof raw === 'string' ? raw : typeof c === 'string' ? c : Array.isArray(c) && c.every(x => typeof x === 'string') ? c.map(shellWord).join(' ')
+  const c = raw?.command, t = typeof raw === 'string' ? raw : typeof c === 'string' ? c : Array.isArray(c) && c.every(x => typeof x === 'string') ? shellLine(c)
     : raw && typeof raw === 'object' && Object.keys(raw).length ? JSON.stringify(raw, null, 2) : '';
   return cutText(t);
 }
