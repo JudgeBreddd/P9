@@ -1249,14 +1249,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // that tool (Monitor). An ask with a reason (a hook's, most safety checks', as on writes to .git or .claude) still reaches
   // the user. Only an agent whose catalog entry says bypassAsks (Claude): Codex's Full access asks nothing itself, so an MCP
   // server's question there still shows. Never with the lock on, in a solo turn (ask() refuses those) or while a mode set is
-  // in flight (session.mode may be about to drop). A user's own ask rule (permissions.ask) gives no reason either, so it is
-  // known by _meta.claudeCode (patches/ on claude-agent-acp): type 'rule' or a matchedAskRule always reaches the user.
-  // ponytail: a safety check that could not finish also comes as 'safetyCheck' with no reason, the same shape as Monitor's
-  // real ask (captured from a live chat), so it is still answered Yes; the chat shows a note line for each.
+  // in flight (session.mode may be about to drop). Only Monitor's kind of ask is answered: _meta.claudeCode (patches/ on
+  // claude-agent-acp) says why Claude Code asked, and only a 'safetyCheck' with no matched ask rule goes; a user's own ask
+  // rule, a hook's ask and any other type, or an ask with no _meta (the patch gone), reach the user.
+  // ponytail: a safety check that could not finish has the same shape as Monitor's real ask (captured from a live chat), so
+  // it is answered Yes too; the chat shows a note line for each.
   const bypassed = (id, session, request) => {
     const allow = request?.options?.find((o) => o?.kind === 'allow_once'), why = request?._meta?.claudeCode;
     if (locked || session.solo || session.setWaits || !BYPASS_ASKS[session.provider] || tierOf(session.provider, session.mode) !== 4 || askReason(request)
-      || why?.decisionReasonType === 'rule' || why?.matchedAskRule || typeof allow?.optionId !== 'string') return null;
+      || why?.decisionReasonType !== 'safetyCheck' || why.matchedAskRule || typeof allow?.optionId !== 'string') return null;
     emit(id, 'auto-allowed', { toolCall: trim(request.toolCall), by: 'bypass' });
     return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   };
