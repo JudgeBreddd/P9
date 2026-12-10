@@ -13,8 +13,9 @@ appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify({ pid: process.pid, argv
 const forwards = [];
 const opts = {};
 let tunnel = false, i = 0;
+// First value wins, as in OpenSSH (ssh_config(5)).
 for (; i < argv.length && argv[i].startsWith('-'); i++) {
-  if (argv[i] === '-o') { const [key, ...value] = argv[++i].split('='); if (key.toLowerCase() === 'identityfile') (opts.identityfile ??= []).push(value.join('=')); else opts[key.toLowerCase()] = value.join('='); }
+  if (argv[i] === '-o') { const [key, ...value] = argv[++i].split('='); if (key.toLowerCase() === 'identityfile') (opts.identityfile ??= []).push(value.join('=')); else opts[key.toLowerCase()] ??= value.join('='); }
   else if (argv[i] === '-L') { forwards.push(argv[++i]); tunnel = true; }
 }
 const [host, ...command] = argv.slice(i);

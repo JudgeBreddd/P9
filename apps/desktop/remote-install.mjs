@@ -10,7 +10,7 @@ import { stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { names } from './server-update.mjs';
 // PASSWORD: one line, so the remote's read takes exactly it and the archive after it is untouched.
-import { HOST, sshOptions, PASSWORD } from './remote.mjs';
+import { HOST, sshOptions, sshCall, PASSWORD } from './remote.mjs';
 export { PASSWORD };
 // Row 61 (commit C): a system package missing on this computer, installed with the admin password typed into the wizard.
 // command: deps.mjs's own (adminCommand), run as admin without its leading sudo; the password is stdin's first line,
@@ -196,8 +196,7 @@ export function installRemote({ host, ssh = 'ssh', version = null, archive = nul
   if (slim && !archive) throw new Error('slim-needs-archive');
   const command = 'sh -c ' + quote(slim ? slimScript(version, admin !== null, force === true)
     : script(version, keep === true, admin !== null, { stdin: !!archive, force: force === true }));
-  return new Promise((resolve) => {
-    const child = spawn(ssh, [...sshOptions(), host, command], { stdio: ['pipe', 'pipe', 'pipe'] });
+  return sshCall(spawn, ssh, host, [...sshOptions(), host, command], { stdio: ['pipe', 'pipe', 'pipe'] }).then((child) => new Promise((resolve) => {
     let tail = '', done = false;
     const finish = (event) => { if (done) return; done = true; clearTimeout(timer); tell(event); resolve(event); };
     const timer = setTimeout(() => { child.kill(); finish({ phase: 'failed', error: 'timed-out', tail: names(tail.split('\n')).join('\n') }); }, limit);
@@ -224,5 +223,5 @@ export function installRemote({ host, ssh = 'ssh', version = null, archive = nul
       else if (code === 7 && tail.includes('P9_ADMIN not-allowed')) finish({ phase: 'failed', error: 'not-allowed', tail: shown });
       else finish({ phase: 'failed', error: code === 255 ? 'server-unreachable' : 'install-failed', tail: shown });
     });
-  });
+  }));
 }
