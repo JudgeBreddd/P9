@@ -82,6 +82,12 @@ export function rollbackLedger(file) {
 // The event types the phone draws as a block of their own (P20's tail read counts them).
 const BLOCKS = new Set(['user', 'approval', 'answered', 'question', 'error', 'steer-lost', 'interrupted', 'exited', 'stopped']);
 const COMMANDS = '"sessionUpdate":"available_commands_update"';
+// The one rule for an open ask (events a): an approval or question asked since the chat's last end and not answered since,
+// both read up to the cursor upto when one is given. The chat list's waiting (chat.mjs) and the tail read use it.
+export const openAsk = (chat, upto) => `a.conversation = ${chat} AND a.type IN ('approval', 'question')
+  AND a.cursor > COALESCE((SELECT cursor FROM events WHERE conversation = ${chat} AND type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error')${upto ? ` AND cursor <= ${upto}` : ''} ORDER BY cursor DESC LIMIT 1), 0)
+  AND NOT EXISTS (SELECT 1 FROM events b WHERE b.conversation = ${chat} AND b.type = 'answered' AND b.cursor > a.cursor${upto ? ` AND b.cursor <= ${upto}` : ''}
+    AND json_extract(b.data, '$.request') = json_extract(a.data, '$.request'))`;
 // O249: an update's image blocks in one fixed order (its content, or each content item's content), each given to fn with
 // its index; parsed() and chat.shot() walk the same order, so a place names the same picture.
 export const eachImage = (update, fn) => {
@@ -175,6 +181,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       + " CASE WHEN json_valid(data) THEN json_extract(data, '$.stopReason') END AS r FROM events WHERE conversation = ? AND cursor <= ? ORDER BY cursor DESC LIMIT ?"),
     span: db.prepare('SELECT cursor, conversation, type, data, at FROM events WHERE conversation = ? AND cursor >= ? AND cursor <= ? ORDER BY cursor'),
     kept: db.prepare("SELECT cursor, conversation, type, data, at FROM events WHERE conversation = ? AND cursor < ? AND type IN ('card', 'unpin', 'config')"),
+    asks: db.prepare(`SELECT cursor, conversation, type, data, at FROM events a WHERE a.cursor < $from AND ${openAsk('$chat', '$top')}`),
     // O251: a message still held at the read's cursor (no user event up to it took it, no unheld named it); the queue is drawn from these,
     // with its newest edit before the cut (held-text, A2 step 3; tail drops it when the span has a newer one), so a reload shows the words it will go with.
     held: db.prepare("SELECT cursor, conversation, type, data, at FROM events h WHERE conversation = ? AND cursor < ? AND type IN ('held', 'held-text') AND NOT (type = 'held-text' AND EXISTS (SELECT 1 FROM events y WHERE y.conversation = h.conversation"
@@ -272,7 +279,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     },
     // P20: the newest blocks of each chat in only, up to until, counted as the phone draws them (phone.ts build()): a
     // run of streamed chunks is one block, bookkeeping updates are none. Older events the chat screen still needs come
-    // along (pinned cards, the agent's picks, the latest mode, plan and slash commands), and the chat's latest message from
+    // along (pinned cards, the agent's picks, the latest mode, plan and slash commands, every ask still open), and the chat's latest message from
     // the user when the kept blocks hold none, so a turn still running reads as running, and every message still held. O251: it used to read back to
     // that message instead, and one long turn (4,500 updates) came whole, a megabyte over a remote. more[id] is the first cursor
     // kept, for a chat with older events left out; the next read asks up to the one before it.
@@ -300,7 +307,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         events.push(...span.filter((e, i) => i === last || !commands(e)));
         if (cut) {
           more[id] = from;
-          events.push(...statements.kept.all(id, from), ...statements.held.all(id, from, from, top), ...[['mode', ''], ['update', '"sessionUpdate":"plan"'], ...(user ? [] : [['user', '']])]
+          events.push(...statements.kept.all(id, from), ...statements.held.all(id, from, from, top), ...statements.asks.all({ chat: id, from, top }), ...[['mode', ''], ['update', '"sessionUpdate":"plan"'], ...(user ? [] : [['user', '']])]
             .map(([type, text]) => statements.latest.get(id, from, type, text)).filter(Boolean), ...(last < 0 ? [statements.commands.get(id, from)].filter(Boolean) : []));
         }
       }
