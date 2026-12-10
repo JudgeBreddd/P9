@@ -1511,14 +1511,14 @@ export async function createDesktop({ state, open } = {}) {
     else await shell.openExternal(url.href);
     return { opened: true };
   });
-  // A pdf or a file of another kind that a reply links. The page names only the chat and the
+  // A pdf or a file of another kind that a reply links, on either screen. The page names only the chat and the
   // words as written; the daemon finds the file again now (POST /chat/:id/paths, its access rules), never a path the page
   // gives. A pdf shows in its own window (the built-in viewer: no preload, its own session, no navigation, no new windows);
   // the rest opens in this computer's default app. Programs never run on a click: an executable file or a program's kind is
   // refused here even when the daemon calls it 'other'. A chat on a remote has the file there, not here: refused, named.
   ipcMain.handle('p9:open-found', async (event, ...args) => {
     const [chat, text] = args;
-    if (!fromApp(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
     if (serverHost) return { opened: false, why: 'remote' };
     if (!state) return { opened: false, why: 'daemon-unavailable' };
     const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
