@@ -46,8 +46,8 @@ editor through `@codingame/monaco-vscode-api`.
 - **Packages before hand-rolling** for solved problems. When a package is upgraded, adopt its new features; never
   wrap them back into the old shape.
 - **Redrawn lists keep their nodes.** Every row of a list that redraws on events carries a stable `data-key` (the
-  item's id, never its index), or at least an id-bearing `data-*` attribute that morph pairs it by; a redraw with no
-  change touches no node (`setHTML` skips an unchanged string). `test/o152-patch.test.mjs` holds the checks.
+  item's id, never its index), and a redraw with no change touches no node (`setHTML` skips an unchanged string).
+  `test/o152-patch.test.mjs` holds the checks.
 - **Time new reads on the hot path** (startup, a list, a per-item lookup) against real-sized data, and fix a slow one
   before review.
 - **Names** say what the thing is for: `camelCase` for functions and variables, `PascalCase` for classes and

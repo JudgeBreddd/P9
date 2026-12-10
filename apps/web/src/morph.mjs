@@ -15,23 +15,17 @@ export function addHalos(root) {
   return root;
 }
 // WALL-SV-MORPH-KEY: a child with data-key is matched to the old child with the same key, so a row drawn above or removed
-// above a focused row leaves the focus (and its state) on the same row. A child with no data-key is matched first to an old
-// one with the same tag, id and data-* attributes (a row's data-chat names its item, so a row drawn above it does not hand
-// its node, focus or press to the next item), then by position among the old children of its tag that are left. A kept
-// child out of place moves with moveBefore where the browser has it (keeps focus and animations).
+// above a focused row leaves the focus (and its state) on the same row. Children without one match by position among the
+// old children of their own tag, so a status line of another tag drawn above a list does not shift every row onto the
+// next item. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
 const pet = n => n.nodeType === 1 && n.matches('canvas.pet'), keyOf = n => n.nodeType === 1 && n.getAttribute('data-key');
-const sig = n => n.nodeName + (n.nodeType === 1 ? [...n.attributes].filter(x => x.name === 'id' || x.name.startsWith('data-')).map(x => x.name + '=' + x.value).join() : '');
-// Queues of the unpaired old children by signature and by tag, so pairing stays linear on a long reply or list.
-const add = (m, k, o) => (m.get(k) ?? m.set(k, []).get(k)).push(o);
 export function sync(a, b) {
-  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), news = [...b.childNodes], bySig = new Map(), byTag = new Map(), used = new Set();
-  for (const o of olds) { const k = keyOf(o); if (k && !byKey.has(k)) byKey.set(k, o); else { add(bySig, sig(o), o); add(byTag, o.nodeName, o); } }
-  const take = q => { while (q?.length) { const o = q.shift(); if (!used.has(o)) return used.add(o), o; } return null; };
-  const same = news.map(n => keyOf(n) ? null : take(bySig.get(sig(n))));
+  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), byTag = new Map();
+  for (const o of olds) { const k = keyOf(o); if (k && !byKey.has(k)) byKey.set(k, o); else (byTag.get(o.nodeName) ?? byTag.set(o.nodeName, []).get(o.nodeName)).push(o); }
   // Pair every new child first, then remove the old ones nothing kept, then place: without moveBefore, insertBefore drops
   // the focus of a kept node it moves, and a stale node still above it would make it move (#630 r2).
-  const pairs = news.map((n, i) => {
-    const k = keyOf(n), m = k ? byKey.get(k) : same[i] || take(byTag.get(n.nodeName));
+  const pairs = [...b.childNodes].map(n => {
+    const k = keyOf(n), m = k ? byKey.get(k) : byTag.get(n.nodeName)?.shift();
     if (k) byKey.delete(k);
     return [n, m?.nodeName === n.nodeName ? m : null];
   });

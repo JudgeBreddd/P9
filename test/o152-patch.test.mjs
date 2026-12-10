@@ -119,33 +119,16 @@ test('O152 (e) the macro card drawn above a chat already shown keeps the chat\'s
   assert.deepEqual(kept, [true, 'hist', 'answer 300.', true], 'the chat and its composer stay the same nodes under the card');
 });
 
-// Rows with no data-key pair by their id and data-* attributes first, then by position among their own tag, so a row
-// drawn above (or a status line of another tag) does not hand the next row's node, focus or press to another item.
-test('O357 (f) a status line and a row drawn above: the press under the finger stays on its item', { timeout: 30000 }, async (t) => {
+// Children with no data-key pair by position among their own tag, so a status line of another tag drawn above a list does
+// not shift every row onto the next item (keyed rows pair by key whatever is drawn above them).
+test('O357 (f) a status line drawn above unkeyed rows: the press and focus stay on their item', { timeout: 30000 }, async (t) => {
   const page = await open(t);
-  const row = (id) => `<div class="sprint-row" data-chat="${id}"><button id="run-${id}" style="width:120px;height:30px">Run ${id}</button></div>`;
+  const row = (id) => `<div class="sprint-row"><button id="run-${id}" style="width:120px;height:30px">Run ${id}</button></div>`;
   await page.patch(row('a') + row('b') + row('c'));
-  const b = await page.locator('#run-b').boundingBox();
-  await page.mouse.move(b.x + 10, b.y + 10);
-  const was = await page.evaluate(() => (window.was = document.getElementById('run-b'), document.getElementById('run-b').focus(), true));
-  await page.mouse.down();
-  await page.patch('<p class="said" role="status">Saved.</p>' + row('z') + row('a') + row('b') + row('c'));
+  await page.evaluate(() => { window.was = document.getElementById('run-b'); window.was.focus(); });
+  await page.patch('<p class="said" role="status">Saved.</p>' + row('a') + row('b') + row('c'));
   const kept = await page.evaluate(() => [document.getElementById('run-b') === window.was, document.activeElement === window.was, window.was.textContent]);
-  assert.ok(was);
-  assert.deepEqual(kept, [true, true, 'Run b'], 'b keeps its node and focus under the new rows');
-});
-
-test('O357 (g) a reordered list keeps each row\'s node; a row whose attributes changed falls back to its tag\'s position', { timeout: 30000 }, async (t) => {
-  const page = await open(t);
-  const row = (id, busy = '') => `<li data-chat="${id}"${busy}><button>${id}</button></li>`;
-  const kept = await page.evaluate(([before, after]) => {
-    const box = document.getElementById('box');
-    window.setHTML(box, before);
-    const nodes = Object.fromEntries([...box.children].map((n) => [n.dataset.chat, n]));
-    window.setHTML(box, after);
-    return [...box.children].map((n) => [n.dataset.chat, nodes[n.dataset.chat] === n]);
-  }, [row('a') + row('b') + row('c'), row('c') + row('a') + row('b')]);
-  assert.deepEqual(kept, [['c', true], ['a', true], ['b', true]], 'newest first: every chat row keeps its own node');
+  assert.deepEqual(kept, [true, true, 'Run b'], 'b keeps its node and focus under the status line');
 });
 
 test('O357 (h) the real checklist: a file reviewed above leaves the next file\'s node and its focused mark in place', { timeout: 30000 }, async (t) => {
@@ -181,13 +164,14 @@ test('O357 (j) the real Sprint View: an item drawn above and another closed leav
 });
 
 // Every list that redraws on events keys its rows (repo AGENTS.md). Most of these renderers live inside install closures that
-// need the whole app, so the row's opening markup is read from the shipped source; (f) to (j) show what the key buys.
+// need the whole app, so the row's opening markup is read from the shipped source; (h) and (j) show what the key buys.
 test('O357 (k) every redrawn list row carries its item\'s data-key', async () => {
   const rows = {
     'panel.mjs': ['<div class="rowwrap" data-key="${id}"', '<button class="bot" data-key="${esc(s.id)}"'],
     'phone.ts': ['<button type="button" class="row" data-key="${escape(id)}"', '<div class="sprint-row macro-row" data-key="m:${escape(m.id)}"'],
     'chat-view.mjs': ['" data-key="${esc(s.id)}" data-id="${esc(s.id)}"'],
-    'projects-view.mjs': ['<button class="crow" data-key="${esc(s.id)}"', '<div class="crow file" data-key="${esc(x.name)}"', '<div class="crow arch" data-key="${key}"'],
+    'projects-view.mjs': ['<button class="crow" data-key="${esc(s.id)}"', '<div class="crow file" data-key="${esc(x.name)}"', '<div class="crow arch" data-key="${key}"',
+      '<button class="crow" data-key="sp:${esc(sp.lead)}"', '<button class="crow file" data-key="f:${esc(f.name)}"'],
     'schedule-card.mjs': ['<li class="pc-run pc-sch" data-key="${esc(x.id)}"'],
     'macro-card.mjs': ['<li class="pc-run" data-key="${esc(r.id)}"', 'class="sp-row" data-key="${esc(k.id)}"', '<li data-key="${esc(a.k.id)}"><button type="button" data-sprint-ask'],
     'sprint-view.mjs': ['<li data-key="${esc(w.chat)}">', '<li data-key="${esc(i.id)}" ${a}=', '<li data-key="${esc(i.id)}" data-sv-item='],
