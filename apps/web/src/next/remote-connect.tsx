@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { REMOTE_WHY, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, agentsLine, agentNames, elapsed } from "../daemon-label.mjs"
+import { REMOTE_WHY, keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, agentsLine, elapsed } from "../daemon-label.mjs"
 import hole from "../black-hole.html?raw"
 import "../styles/black-hole.css"
 
@@ -17,7 +17,7 @@ type SshAsk = { id: number; prompt: string; again?: boolean; dropped?: boolean }
 export type RemoteStatus = {
   status: string; mode?: string; host?: string; error?: string; background?: boolean; slim?: boolean; ask?: boolean
   knownHosts?: { file: string; line: number }; install?: Install; sshAsk?: SshAsk; keyOffer?: { id: number }; keeping?: Keeping
-  agentsAsk?: Agent[]; agents?: { phase: "running" | "done" | "failed"; names: Agent[]; error?: string }
+  agentsAsk?: Agent[]; agentsCan?: { id: Agent; name: string }[]; agents?: { phase: "running" | "done" | "failed"; names: Agent[]; said?: string[]; error?: string }
 }
 type Answer = { ok?: boolean; error?: string }
 type Bridge = {
@@ -29,8 +29,6 @@ type AdminAsk = { title: string; lead: string; need: string[]; command: string; 
 type KeepAsk = { host: string; keep: boolean; offer: boolean; agents: boolean }
 
 const WRONG = "That password did not work. Check it and try again."
-// The agents a slim P9 there can download, as the old screen offers them.
-const AGENTS = ["claude", "codex"]
 const PERSON = /^ssh-(refused|cancelled|failed)$/
 const RETRY = /^ssh-(refused|cancelled|failed|host-key-changed|key-needed)$/
 
@@ -84,7 +82,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
       if (keepDue) seen.current.keep = true
       if (offer) seen.current.key = r.keyOffer!.id
       if (agents) seen.current.agents = true
-      setBoxes({ remember: false, key: true, agents: AGENTS.filter((n) => !!r.agentsAsk?.includes(n)) })
+      setBoxes({ remember: false, key: true, agents: (r.agentsCan ?? []).map((a) => a.id).filter((n) => !!r.agentsAsk?.includes(n)) })
       setKeep({ host, keep: keepDue, offer, agents })
     }
   }, [r]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -244,8 +242,9 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
           {keep?.keep && <label className="flex items-center gap-2 text-xs"><Checkbox checked={boxes.remember} onCheckedChange={(v) => setBoxes({ ...boxes, remember: v })} /> Do not ask again for this machine</label>}
           {keep?.agents && (
             <div className="flex flex-wrap items-center gap-2 text-xs"><span>AI agents to download there:</span>
-              {AGENTS.map((n) => <label key={n} className="flex items-center gap-1"><Checkbox checked={boxes.agents.includes(n)} onCheckedChange={(v) => setBoxes({ ...boxes, agents: v ? [...boxes.agents, n] : boxes.agents.filter((a) => a !== n) })} /> {agentNames([n])}</label>)}
-              <span className="text-muted-foreground">None: just the editor and terminal.</span>
+              {/* One box per catalog agent main says can be downloaded there (agentsCan). */}
+              {(r.agentsCan ?? []).map(({ id: n, name }) => <label key={n} className="flex items-center gap-1"><Checkbox checked={boxes.agents.includes(n)} onCheckedChange={(v) => setBoxes({ ...boxes, agents: v ? [...boxes.agents, n] : boxes.agents.filter((a) => a !== n) })} /> {name}</label>)}
+              <span className="text-muted-foreground">None: just the editor and terminal. Other agents have no download: install them on that machine yourself.</span>
             </div>
           )}
           {keep?.offer && <label className="flex items-center gap-2 text-xs"><Checkbox checked={boxes.key} onCheckedChange={(v) => setBoxes({ ...boxes, key: v })} /> Log in without a password next time</label>}

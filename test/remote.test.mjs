@@ -1014,22 +1014,27 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
   // the boxes go to p9:remote-agents, and the download's phase shows on the status line, Try again when it failed.
   await app.evaluate(({ ipcMain }) => {
     const k = globalThis.slimTest, base = { status: 'ok', mode: 'server', host: 'test-host', background: true, slim: true, ask: false };
-    k.status = { ...base, agentsAsk: [] }; k.agents = [];
+    // agentsCan: the catalog's downloadable agents, a stand-in third one (Later) among them; said: the job's short names.
+    const agentsCan = [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'later', name: 'Later' }];
+    k.status = { ...base, agentsAsk: [], agentsCan }; k.agents = [];
     ipcMain.removeHandler('p9:get-status'); ipcMain.handle('p9:get-status', () => k.status);
-    ipcMain.removeHandler('p9:remote-agents'); ipcMain.handle('p9:remote-agents', (_, names) => { k.agents.push(names); k.status = names ? { ...base, agents: { phase: 'running', names } } : { ...base, agentsAsk: ['claude'] }; return { ok: true }; });
+    ipcMain.removeHandler('p9:remote-agents'); ipcMain.handle('p9:remote-agents', (_, names) => { k.agents.push(names); k.status = names ? { ...base, agents: { phase: 'running', names, said: names.map(n => agentsCan.find(a => a.id === n).name) } } : { ...base, agentsAsk: ['claude'], agentsCan }; return { ok: true }; });
   });
   await page.evaluate(() => dispatchEvent(new Event('p9:status-now')));
   await page.locator('#keepDlg[open]').waitFor({ timeout: 10000 });
   assert.equal(await page.locator('#keepT').textContent(), 'Connected to test-host');
   assert.equal(await page.locator('#keepAgentsRow').isVisible(), true);
-  assert.deepEqual([await page.locator('#keepClaude').isChecked(), await page.locator('#keepCodex').isChecked()], [false, false]);
+  // One box per downloadable catalog agent, named as main names it, a third one included; the others are installed by hand.
+  assert.deepEqual(await page.locator('#keepAgentList label').allInnerTexts(), ['Claude', 'Codex', 'Later']);
+  assert.match(await page.locator('#keepAgentsRow').innerText(), /Other agents have no download: install them on that machine yourself/);
+  assert.deepEqual(await page.locator('#keepAgentList input').evaluateAll(b => b.map(x => x.checked)), [false, false, false]);
   assert.deepEqual(await page.locator('#keepDlg .dlg-foot button:visible').allTextContents(), ['Done']);
-  await page.locator('#keepClaude').check();
+  await page.locator('#keepAgentList input[data-agent="claude"]').check();
   await evidence(page, 'agents-ask');
   await page.click('#keepDone');
   await page.locator('#keepNote:not([hidden]) #keepText', { hasText: 'Downloading Claude on test-host… the editor and terminal work meanwhile' }).waitFor({ timeout: 10000 });
   assert.deepEqual(await app.evaluate(() => globalThis.slimTest.agents), [['claude']]);
-  await app.evaluate(() => { const k = globalThis.slimTest; k.status = { ...k.status, agents: { phase: 'failed', names: ['claude'], error: 'agents-not-fetched' } }; });
+  await app.evaluate(() => { const k = globalThis.slimTest; k.status = { ...k.status, agents: { phase: 'failed', names: ['claude'], said: ['Claude'], error: 'agents-not-fetched' } }; });
   await page.evaluate(() => dispatchEvent(new Event('p9:status-now')));
   await page.locator('#keepNote:not([hidden]) #keepText', { hasText: 'Claude could not be downloaded on test-host (agents-not-fetched)' }).waitFor({ timeout: 10000 });
   assert.equal(await page.locator('#keepBtn').textContent(), 'Try again');
@@ -1041,7 +1046,7 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
   await page.locator('#serverBadge').click();
   await page.locator('#serverPop #serverAgents', { hasText: 'AI agents on test-host…' }).click();
   await page.locator('#keepDlg[open]').waitFor({ timeout: 5000 });
-  assert.deepEqual([await page.locator('#keepClaude').isChecked(), await page.locator('#keepCodex').isChecked()], [true, false]);
+  assert.deepEqual(await page.locator('#keepAgentList input').evaluateAll(b => b.map(x => x.checked)), [true, false, false]);
   await page.keyboard.press('Escape');
   await page.locator('#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
   assert.deepEqual(await app.evaluate(() => globalThis.slimTest.agents), [['claude'], ['claude'], null]);

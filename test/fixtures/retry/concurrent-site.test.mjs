@@ -1,6 +1,6 @@
 // Two parents run at once and each creates a child test at the same place. The parent RETRY_SLOW_PARENT names (first by
 // default) waits first, so it creates its child last; the child of the parent RETRY_FAILING_PARENT names (the slow one by
-// default) fails the first time (scripts/retry-once.mjs). A parent that passed is replayed at once on the retry.
+// default) fails the first time (scripts/retry-once.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';

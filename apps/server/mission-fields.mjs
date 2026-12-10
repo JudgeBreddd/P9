@@ -6,7 +6,7 @@ import obsidian from './templates/obsidian.json' with { type: 'json' };
 import homelab from './templates/homelab.json' with { type: 'json' };
 import blank from './templates/blank.json' with { type: 'json' };
 // A section's parts, in the order they draw when its order field names none; the page and the phone read the same list.
-import { PARTS, WIDGETS as WIDGET_LIST } from '../../packages/protocol/index.mjs';
+import { PARTS, WIDGETS as WIDGET_LIST, PINS_BYTES } from '../../packages/protocol/index.mjs';
 
 export const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export function relativePath(value) {
@@ -275,10 +275,24 @@ export const SECTION = {
 
 // The Bento board (#661): its named layouts, kept in the space so the board follows the space to another machine. The
 // board is 24 columns wide; a tile is named by its key (BOARD_KEYS). Bento, place_tile and the file all use this shape.
+// Community widgets (community/widgets on P9's main): a folder name, how many are read, and each file's size limit in bytes.
+// An installed one is kept in the board's optional pins field, so every machine and editor of the space has the same copy.
+export const COMMUNITY = { key: 'folder:ekiben:', slug: /^[a-z0-9][a-z0-9-]{0,39}$/, sha: /^[0-9a-f]{40}$/, widgets: 100, bytes: { 'widget.json': 16 * 1024, 'card.html': 200 * 1024 } };
 export const BOARD = { columns: 24, layouts: 20, name: 40, tiles: 500, sections: 8, maxH: 80, maxY: 2000 };
 export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, waiting, apps or primary>, '
-  + 'folder:<group>:<widget folder> (folder:ekiben:<slug> a community widget, folder:tezukuri:<slug> one made here)';
+  + 'folder:<group>:<widget folder> (' + COMMUNITY.key + '<slug> a community widget, folder:tezukuri:<slug> one made here)';
 export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
+function pinsProblem(pins) {
+  if (!pins || typeof pins !== 'object' || Array.isArray(pins) || Object.keys(pins).length > COMMUNITY.widgets) return 'pins is an object of at most ' + COMMUNITY.widgets + ' community widgets';
+  for (const [slug, p] of Object.entries(pins)) {
+    const ok = COMMUNITY.slug.test(slug) && p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).every((k) => ['commit', 'tree', 'json', 'html'].includes(k))
+      && COMMUNITY.sha.test(p.commit ?? '') && COMMUNITY.sha.test(p.tree ?? '') && typeof p.json === 'string' && typeof p.html === 'string'
+      && Buffer.byteLength(p.json) <= COMMUNITY.bytes['widget.json'] && Buffer.byteLength(p.html) <= COMMUNITY.bytes['card.html'];
+    if (!ok) return 'pins maps a community widget folder name to { commit, tree, json, html }: two 40-character shas, widget.json and card.html as text (16 KB and 200 KB at most)';
+  }
+  if (Buffer.byteLength(JSON.stringify(pins)) > PINS_BYTES) return 'pins: the installed community widgets come to more than ' + PINS_BYTES / 1024 / 1024 + ' MB together, too much for the space file; remove one first';
+  return undefined;
+}
 export const BOARD_EXAMPLE = { active: 'Main', layouts: [
   { name: 'Main', items: { 'p9:waiting': { x: 0, y: 0, w: 8, h: 6 }, 'section:ops': { x: 8, y: 0, w: 16, h: 6, s: 's1' } }, hidden: ['p9:usage'],
     sections: [{ id: 's1', name: 'Servers', folded: false }, { id: 'main', name: 'Everything else', folded: false }],
@@ -350,6 +364,7 @@ export function boardProblem(board) {
     if (wrong) return at + wrong;
   }
   if (board.active !== undefined && !(typeof board.active === 'string' && names.has(boardNameKey(board.active)))) return 'active names one of the layouts';
+  if (board.pins !== undefined) return pinsProblem(board.pins);
   return undefined;
 }
 // The file P9 makes for the space when settings names none, next to settings.json (threat model row 69).
@@ -445,7 +460,12 @@ const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Opti
         + 'Left out, every tile is norm. Bento, place_tile (view, min_w), set_section_view (secs) and the file all use this field.',
         properties: { tiles: { type: 'object', description: 'Tile key to its own view.', additionalProperties: { type: 'string', enum: BOARD_VIEWS } },
           secs: { type: 'object', description: 'Section id (main or s1, s2, ...) to the view its tiles take.', additionalProperties: { type: 'string', enum: BOARD_VIEWS } },
-          mins: { type: 'object', description: 'Tile key to its Minimal width.', additionalProperties: { type: 'object', required: ['w'], properties: { w: { type: 'integer', minimum: 1, maximum: BOARD.columns } } } } } } } } } },
+          mins: { type: 'object', description: 'Tile key to its Minimal width.', additionalProperties: { type: 'object', required: ['w'], properties: { w: { type: 'integer', minimum: 1, maximum: BOARD.columns } } } } } } } } },
+    pins: { type: 'object', maxProperties: COMMUNITY.widgets, description: 'Optional. The community widgets installed in this space, by folder name: each the copy read from P9\'s main at that commit, '
+      + 'used until Update replaces it, so every machine draws the same one, offline too. A widget is on a layout once it has a place there (' + COMMUNITY.key + '<name>). At most ' + PINS_BYTES / 1024 / 1024 + ' MB together. '
+      + 'Bento\'s Add panel (Add, Update, Remove), community_widget and the file all use this field. Left out, only the community widgets that come with P9 are there.',
+      additionalProperties: { type: 'object', required: ['commit', 'tree', 'json', 'html'], properties: { commit: { type: 'string', pattern: COMMUNITY.sha.source }, tree: { type: 'string', pattern: COMMUNITY.sha.source },
+        json: { type: 'string', description: 'widget.json as text.' }, html: { type: 'string', description: 'card.html as text.' } } } } },
   example: BOARD_EXAMPLE };
 // The space templates (M4, threat model row 72): files shipped with the app, sections with text and https links only.
 export const TEMPLATES = Object.entries({ icm, obsidian, homelab, blank }).map(([name, template]) => ({ name, ...template }));
@@ -479,7 +499,7 @@ export function describeMission() {
       + 'and make the tile\'s script print that file (MC-8). A button with terminal true opens konsole on Linux and a console window on Windows; without konsole the button says it did not start (MC-10). '
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
       + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
-      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile, and fold, open or size a whole board section (its sections[].folded and its tiles\' view) with set_section_view; the user\'s own drags and views save there too. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
+      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile, and fold, open or size a whole board section (its sections[].folded and its tiles\' view) with set_section_view; the user\'s own drags and views save there too. community_widget installs a community widget into the board\'s pins field (or removes it); place_tile then puts it on a layout. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
     file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };
