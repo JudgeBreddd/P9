@@ -58,6 +58,7 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
       if (action === 'asks') return { status: 200, body: { on: true, asks: OPEN } };
       if (action === 'answerAsk') {
         const was = OPEN.find(a => a.id === body.id);
+        if (was.question === 'Which region first?') return { status: 409, body: { error: 'ask-delivering', state: 'delivering' } };
         return { status: 200, body: { ask: { ...was, state: 'answered', answer: body.text, answeredAt: new Date().toISOString(), via: body.via }, delivered: { chat: was.chat } } };
       }
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 7 } };
@@ -103,7 +104,8 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
 
   // A narrow screen: the block fits, its long option wraps inside it, every button is a full button's height.
   await page.setViewportSize({ width: 390, height: 844 });
-  await block.scrollIntoViewIfNeeded();
+  // The page redraws its columns for the narrow layout, so the block is found again in each read (no held handle).
+  await block.evaluate(e => e.scrollIntoView({ block: 'center' }));
   const fit = await block.evaluate(e => {
     const r = e.getBoundingClientRect(), bs = [...e.querySelectorAll('button')].map(b => b.getBoundingClientRect());
     return { right: r.right, width: window.innerWidth, scroll: e.scrollWidth - e.clientWidth, out: bs.filter(b => b.right > r.right + 1 || b.left < r.left - 1).length, low: bs.filter(b => b.height < 28).length };
@@ -132,5 +134,18 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   await page.evaluate(e => window.__push(e), ev(9, B, 'ask', { ...q4, state: 'withdrawn', withdrawnBy: 'agent' }));
   await badge('Release notes').waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'asks').length), reads, 'no polling: the list was read once');
+
+  // Another window's answer still being delivered: this one's answer is refused as retryable, the Ask shows as being sent
+  // with no buttons and says why; that delivery failing opens it again, buttons back, note gone.
+  if (!(await list.isVisible())) await page.getByRole('button', { name: 'Asks (1)' }).click();
+  const q2Block = list.locator('section[data-slot="panel"]', { hasText: 'Which region first?' });
+  await q2Block.getByRole('button', { name: 'EU', exact: true }).click();
+  const q2Line = list.locator('[data-ask-state="delivering"]');
+  await q2Line.waitFor({ timeout: 5000 });
+  assert.match(await q2Line.textContent(), /An answer is being sent.*Another answer to this Ask is being sent/);
+  assert.equal(await q2Line.getByRole('button').count(), 0, 'no second answer while one is delivered');
+  await page.evaluate(e => window.__push(e), ev(10, A, 'ask', q2));
+  await q2Block.getByRole('button', { name: 'EU', exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(await list.getByRole('alert').count(), 0);
   assert.deepEqual(errors, []);
 });

@@ -767,7 +767,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         // still being delivered may yet fail and open the Ask again (its event says so): this one says why it waits.
         else if (r?.status === 409 && r.body?.error === 'ask-closed' && r.body.state) asks.set(id, { ...was, state: r.body.state });
         else if (r?.status === 409 && r.body?.error === 'ask-delivering') { asks.set(id, { ...was, state: 'delivering' }); askError.set(id, 'Another answer to this Ask is being sent. If it fails, the Ask opens again.'); }
-        else if (r?.status === 404) askError.set(id, 'This Ask is no longer there: the agent or P9 removed it.');
+        else if (r?.status === 404) { asks.set(id, { ...was, state: 'withdrawn' }); askError.set(id, 'This Ask is no longer there: the agent or P9 removed it.'); }
         else askError.set(id, `Your answer was not sent (${r?.body?.error || 'no answer from P9'}). Try again.`);
         if (!stopped) emit();
       });
