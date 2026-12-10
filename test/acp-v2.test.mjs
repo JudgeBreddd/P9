@@ -246,6 +246,14 @@ test('O336 v2: a burst of 10,000 characters in under a second reaches the finish
   console.log('PASS O336 v2: a fast burst ends whole');
 });
 
+test('O336 v2: a cut background command sends its whole text once, not again at an idle with no new output', async () => {
+  const p = await v2Pipe();
+  const bg = { sessionUpdate: 'state_update', state: 'idle', background: [{ type: 'terminal', terminalId: 't1' }] };
+  await p.step(...run('t1'), chunk('t1', 'y'.repeat(10000)), bg);
+  await p.step(bg);
+  assert.deepEqual(p.texts('t1').filter(([, how]) => how === '=').length, 1, 'one whole-text update for one cut');
+});
+
 // O220: codex-acp 2.6.0 ends a command with terminal_update {exitStatus: {exitCode, signal}}. A failed (non-zero) or killed
 // (signal) command's exit goes on as a tool_call_update carrying only _meta['p9/exit'] {exitCode, signal}, after the
 // output it flushes; one that worked (0) adds nothing. An exit before its tool call is announced waits for the

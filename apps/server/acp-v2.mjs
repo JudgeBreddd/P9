@@ -144,10 +144,11 @@ export function v1Stream(stream) {
       content: [{ type: 'content', content: { type: 'text', text } }], ...(whole === null && { _meta: { 'p9/append': true } }) } } };
   };
   // The end of a command's output: the decoder's last bytes join what is held, and the command is forgotten. One still
-  // running in the background (running) is kept, so a later cut stretch ends with the text of every turn.
+  // running in the background (running) is kept, so a later cut stretch ends with the text of every turn; its cut is
+  // cleared, so an idle with no new cut does not send the whole text again.
   const ended = (key, o, running) => {
     const rest = running ? '' : o.decoder.decode();
-    if (o.cut) { o.whole = tail(o.all + rest, OUTPUT_CHARS); o.text = ''; o.skipped = false; } else o.text += rest;
+    if (o.cut) { o.whole = tail(o.all + rest, OUTPUT_CHARS); o.text = ''; o.skipped = false; o.cut = !running; } else o.text += rest;
     pending(o); if (!running) forget(key, o);
   };
   // What is held of a session's commands (one tool call's when id is given), shown now; at an end, forgotten too,
