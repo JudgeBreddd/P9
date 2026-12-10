@@ -11,8 +11,9 @@ import { cardNotes } from '../apps/web/src/k9/ekiben.mjs';
 import { mountCard } from '../apps/web/src/artifact.mjs';
 
 // A card frame on a fake page (Bento's frameCard, or with mission Mission's mountCard): returns every message the frame
-// is sent once it says ready, and, with switchTo, after the page switches to those theme values.
-async function drawn(html, theme, switchTo, mission) {
+// is sent once it says ready, and, with switchTo, after the page switches to those theme values (with early, before the
+// frame is ready to draw). kit and onState go to mountCard.
+async function drawn(html, theme, switchTo, mission, { early = false, kit, onState } = {}) {
   const sent = [], heard = [], win = { postMessage: (m) => sent.push(m) };
   const frame = { setAttribute() {}, addEventListener() {}, contentWindow: win, isConnected: true };
   const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle, add: globalThis.addEventListener, remove: globalThis.removeEventListener, mo: globalThis.MutationObserver };
@@ -24,12 +25,14 @@ async function drawn(html, theme, switchTo, mission) {
   globalThis.removeEventListener = () => {};
   try {
     const box = { replaceChildren() {}, append() {} };
-    const card = mission ? mountCard(box, 'Agent widget', html, { page: 'p9://frame/' }) && null : frameCard(box, { page: 'p9://frame/', title: 'Agent widget', html });
+    const card = mission ? mountCard(box, 'Agent widget', html, { page: 'p9://frame/', kit, onState }) && null : frameCard(box, { page: 'p9://frame/', title: 'Agent widget', html });
+    if (early) { await new Promise((r) => setTimeout(r, 0)); Object.assign(theme, switchTo); changed(); }
     heard.forEach((fn) => fn({ source: win, origin: 'null', data: { p9: 'frame', kind: 'ready' } }));
     await new Promise((r) => setTimeout(r, 0)); // mountFrame renders once its (no) runtimes are loaded
-    if (switchTo) { Object.assign(theme, switchTo); changed(); }
+    if (switchTo && !early) { Object.assign(theme, switchTo); changed(); }
     card?.dispose();
   } finally {
+    frame.isConnected = false; // the card is gone: the next frame followed drops it
     globalThis.document = saved.document; globalThis.getComputedStyle = saved.getComputedStyle; globalThis.addEventListener = saved.add;
     globalThis.removeEventListener = saved.remove; globalThis.MutationObserver = saved.mo;
   }
@@ -69,4 +72,51 @@ test('the widget checks flag fixed colours, and every community widget passes th
   for (const w of readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
     assert.deepEqual(cardNotes(readFileSync(path.join(dir, w.name, 'card.html'), 'utf8')), [], w.name);
   }
+});
+
+test('one theme observer serves every card frame, and a frame gone from the page is dropped without its stop', async () => {
+  const { kitFollow } = await import('../apps/web/src/k9/kit.mjs');
+  const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle, mo: globalThis.MutationObserver };
+  let made = 0, changed = () => {};
+  globalThis.MutationObserver = class { constructor(fn) { made++; changed = fn; } observe() {} disconnect() {} };
+  globalThis.document = { documentElement: { classList: { contains: () => false } } };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  const frame = () => { const f = { isConnected: true, got: [], contentWindow: { postMessage: (m) => f.got.push(m) } }; return f; };
+  try {
+    const a = frame(), b = frame(), c = frame();
+    const stops = [kitFollow(a), kitFollow(b)];
+    b.isConnected = false; // a Mission card frame taken out of the page: Mission never calls its stop
+    stops.push(kitFollow(c));
+    changed();
+    assert.equal(made, 1, 'one observer for all three frames');
+    assert.deepEqual([a.got.length, b.got.length, c.got.length], [1, 0, 1], 'the switch reaches the frames in the page only');
+    const d = frame(); d.isConnected = false; // followed before its box is in the page
+    stops.push(kitFollow(d), kitFollow(frame()));
+    d.isConnected = true;
+    changed();
+    assert.equal(d.got.length, 1, 'a frame followed before it was attached still hears the switch');
+    for (const stop of stops) stop();
+  } finally {
+    globalThis.document = saved.document; globalThis.getComputedStyle = saved.getComputedStyle; globalThis.MutationObserver = saved.mo;
+  }
+});
+
+test('a theme switch between mounting a Mission card and its first draw is in the first draw', async () => {
+  const sent = await drawn('<p>ok</p>', { '--foreground': '#f2f4f8' }, { '--foreground': '#101418' }, true, { early: true });
+  assert.match(sent.find((m) => m.p9 === 'render')?.html ?? '', /--p9-text:#101418[;}]/, 'the new colours, not the ones from when the card was mounted');
+});
+
+test('a Mission card whose style kit does not load stops with an error, as a card whose runtime does not load', async () => {
+  const states = [];
+  const sent = await drawn('<p>ok</p>', {}, null, true, { kit: Promise.reject(new Error('Failed to fetch dynamically imported module')), onState: (kind, text) => states.push([kind, text]) });
+  assert.equal(sent.some((m) => m.p9 === 'render'), false, 'nothing is drawn');
+  assert.deepEqual(states, [['error', 'The style kit did not load']], 'the card says why instead of staying blank');
+});
+
+test('the widget colour check also finds a colour a script sets, #hex or a name, and colour names in CSS', () => {
+  for (const html of ['<style>b{color:red}</style>', '<p style="border:1px solid tomato">x</p>', '<script>el.style.color = "#ff0000"</script>',
+    "<script>ctx.strokeStyle = '1px solid #333'</script>", "<script>el.style.background = 'navy'</script>", "<script>el.style.setProperty('color', 'teal')</script>", "<script>el.style.color = 'red'</script >"]) assert.equal(cardNotes(html).length, 1, html);
+  for (const html of ["<script>document.querySelector('#bad').hidden = true</script>", '<a href="#add">add</a>', '<style>p{white-space:nowrap;color:GrayText}</style>',
+    "<script>a.href = '#add'; if (location.hash === '#face') b.classList.add('red'); el.style.display = 'block'</script>",
+    '<style>i{color:Canvas;background:transparent;border-color:currentColor}</style>']) assert.deepEqual(cardNotes(html), [], html);
 });

@@ -36,8 +36,8 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
     else if (m.kind === 'keep' && sent) onState?.('keep', m.value); // a widget folder's p9keep(value) (settings.mjs), also while its scripts first run
   };
   addEventListener('message', hear);
-  const unfollow = kitFollow(frame); // a theme switch re-themes the drawn frame in place
   box.replaceChildren(frame);
+  const unfollow = kitFollow(frame); // a theme switch re-themes the drawn frame in place (followed once in the page)
   // A card that never says "rendered" would leave an empty tile: say so after 10 s.
   const slow = setTimeout(() => { if (!ready && !left) onState?.('slow'); }, 10000);
   return { frame, dispose: () => { clearTimeout(slow); unfollow(); removeEventListener('message', hear); }, data: (json) => { if (left) return; pending = json; if (ready) post({ p9: 'data', json }); } };
