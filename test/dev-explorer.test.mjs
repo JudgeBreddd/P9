@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile, symlink, stat, readdir } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, symlink, stat, readdir, link, chmod, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { daemon, http, authenticated } from './helpers.mjs';
+import { daemon, http, authenticated, ledgerPath } from './helpers.mjs';
+import { MAX_BYTES } from '../packages/protocol/index.mjs';
 
 // Dev Focus's file explorer: New Folder, rename and delete go to the daemon's guarded /files routes (POST with folder, PATCH,
 // POST /files/remove). Each works inside the workspace and is refused for a locked name and for a path whose real folder is outside it.
@@ -65,4 +66,77 @@ test('dev explorer: new folder, rename and delete work in the workspace, refused
     assert.equal((await call(instance, method, body)).status, 400, method + ' ' + JSON.stringify(body));
   }
   assert.equal(await readFile(path.join(ws, 'taken.txt'), 'utf8'), 'taken\n');
+});
+
+// Review #996 r1: the In P9 project folder and an outside folder (root), the registry and space read-only rule, a link at
+// the name, a folder at the daemon, the 2 MB delete cap, and a recovery copy that fails deleting nothing.
+const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
+test('dev explorer refusals: project and outside folders work, registry and space, links, folders, big files and a failed recovery copy are refused', { timeout: 60000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async ({ directory, workspace }) => {
+    for (const folder of ['projects', 'hub', '_waiting']) await mkdir(path.join(workspace, folder));
+    await writeFile(path.join(workspace, SETTINGS.primary), '# Projects\n');
+    await writeFile(path.join(workspace, SETTINGS.registry), '{}');
+    await writeFile(path.join(workspace, SETTINGS.space), '{}');
+    await writeFile(path.join(directory, 'settings.json'), JSON.stringify(SETTINGS));
+    return { args: ['--settings', path.join(directory, 'settings.json')] };
+  });
+  const ws = instance.workspace, refused = { status: 400, body: { error: 'request-refused' } };
+  const readOnlyFile = { status: 403, body: { error: 'registry-read-only' } };
+  const replaced = () => readdir(path.join(instance.recovery, 'replaced')).catch(() => []);
+
+  // Registry and space: never renamed, renamed onto or deleted.
+  assert.deepEqual(await call(instance, 'PATCH', { path: SETTINGS.registry, to: 'hub/r.json' }), readOnlyFile, 'rename the registry');
+  assert.deepEqual(await call(instance, 'PATCH', { path: 'note.txt', to: SETTINGS.space }), readOnlyFile, 'rename onto the space');
+  assert.deepEqual(await call(instance, 'REMOVE', { path: SETTINGS.space, hash: hash('{}') }), readOnlyFile, 'delete the space');
+  assert.equal(await readFile(path.join(ws, SETTINGS.registry), 'utf8'), '{}');
+
+  // A link at the name itself (symbolic or hard) and a folder: refused at the daemon, nothing acted through.
+  await writeFile(path.join(ws, 'real.txt'), 'real\n');
+  // ponytail: Linux only for the two links (a file symlink on Windows needs Developer Mode); win32.mjs has its own tests.
+  if (!win) { await symlink('real.txt', path.join(ws, 'soft.txt')); await link(path.join(ws, 'real.txt'), path.join(ws, 'hard.txt')); }
+  await mkdir(path.join(ws, 'dir'));
+  for (const name of [...(win ? [] : ['soft.txt', 'hard.txt']), 'dir']) {
+    assert.deepEqual(await call(instance, 'PATCH', { path: name, to: 'moved-' + name }), refused, 'rename ' + name);
+    assert.deepEqual(await call(instance, 'REMOVE', { path: name, hash: hash('real\n') }), refused, 'delete ' + name);
+  }
+  assert.deepEqual((await readdir(ws)).filter((name) => name.startsWith('moved-')), []);
+  if (!win) assert.equal(await readFile(path.join(ws, 'soft.txt'), 'utf8'), 'real\n');
+  assert.ok((await stat(path.join(ws, 'dir'))).isDirectory());
+
+  // Delete is capped at MAX_BYTES, refused before it is read; nothing goes to recovery.
+  const big = Buffer.alloc(MAX_BYTES + 1, 97);
+  await writeFile(path.join(ws, 'big.txt'), big);
+  assert.deepEqual(await call(instance, 'REMOVE', { path: 'big.txt', hash: createHash('sha256').update(big).digest('hex') }), { status: 413, body: { kind: 'too-big' } });
+  assert.equal(await exists(path.join(ws, 'big.txt')), true);
+  assert.deepEqual(await replaced(), []);
+
+  // A recovery copy that fails (the recovery folder is not 0700) deletes nothing.
+  if (!win) {
+    await chmod(instance.recovery, 0o755);
+    assert.equal((await call(instance, 'REMOVE', { path: 'note.txt', hash: hash('original') })).status, 500);
+    await chmod(instance.recovery, 0o700);
+    assert.equal(await readFile(path.join(ws, 'note.txt'), 'utf8'), 'original', 'still there');
+  }
+
+  // Dev Focus's outside folder (root): all three work there, and a root it has moved on from is refused.
+  const outer = path.join(instance.directory, 'outer');
+  await mkdir(outer);
+  await writeFile(path.join(outer, 'o.txt'), 'outer\n');
+  const root = (await call(instance, 'POST', { path: outer }, '/dev/root')).body.root;
+  assert.deepEqual(await call(instance, 'POST', { path: 'made', folder: true, root }), { status: 201, body: { kind: 'created' } });
+  assert.deepEqual(await call(instance, 'PATCH', { path: 'o.txt', to: 'made/o.txt', root }), { status: 200, body: { kind: 'moved' } });
+  assert.equal((await call(instance, 'REMOVE', { path: 'made/o.txt', hash: hash('outer\n'), root })).status, 200);
+  assert.deepEqual(await readdir(path.join(outer, 'made')), []);
+  assert.deepEqual(await call(instance, 'POST', { path: 'again', folder: true, root: instance.directory }), { status: 409, body: { error: 'dev-root-changed' } });
+
+  // An In P9 project's own files/ (inside P9's state): New Folder, rename and delete work there too (r1 finding 1).
+  const project = (await call(instance, 'POST', { name: 'Own', work: { kind: 'p9' } }, '/projects')).body.project.id;
+  const files = await realpath(path.join(path.dirname(ledgerPath(instance)), 'projects', project, 'files'));
+  assert.equal((await call(instance, 'POST', { path: files }, '/dev/root')).status, 200);
+  await writeFile(path.join(files, 'p.txt'), 'project\n');
+  assert.deepEqual(await call(instance, 'POST', { path: 'sub', folder: true, root: files }), { status: 201, body: { kind: 'created' } });
+  assert.deepEqual(await call(instance, 'PATCH', { path: 'p.txt', to: 'sub/p.txt', root: files }), { status: 200, body: { kind: 'moved' } });
+  const gone = await call(instance, 'REMOVE', { path: 'sub/p.txt', hash: hash('project\n'), root: files });
+  assert.deepEqual([gone.status, gone.body.kind], [200, 'removed'], JSON.stringify(gone.body));
+  assert.deepEqual(await readdir(path.join(files, 'sub')), []);
 });

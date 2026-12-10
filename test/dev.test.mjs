@@ -277,13 +277,15 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   const refused = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
     const sender = BrowserWindow.getAllWindows()[0].webContents, frame = { sender, senderFrame: sender.mainFrame };
     const results = [];
-    for (const channel of ['p9dev:config', 'p9dev:save', 'p9dev:open-in-code', 'p9dev:host-path', 'p9dev:open-folder']) {
-      try { await ipcMain._invokeHandlers.get(channel)(frame, { path: 'race.txt', hash: '0'.repeat(64), content: 'x' }); results.push(false); }
+    for (const channel of ['p9dev:config', 'p9dev:save', 'p9dev:open-in-code', 'p9dev:host-path', 'p9dev:open-folder', 'p9dev:mkdir', 'p9dev:rename', 'p9dev:delete']) {
+      // The explorer's channels get a body their own key check takes, so only the sender check can refuse them.
+      const body = { 'p9dev:mkdir': { path: 'race' }, 'p9dev:rename': { path: 'race.txt', to: 'race2.txt' }, 'p9dev:delete': { path: 'race.txt', hash: '0'.repeat(64) } }[channel];
+      try { await ipcMain._invokeHandlers.get(channel)(frame, body ?? { path: 'race.txt', hash: '0'.repeat(64), content: 'x' }); results.push(false); }
       catch (error) { results.push(error.message === 'ipc-sender-refused'); }
     }
     return results;
   });
-  assert.deepEqual(refused, [true, true, true, true, true]);
+  assert.deepEqual(refused, [true, true, true, true, true, true, true, true]);
   assert.deepEqual(await shell.evaluate(() => typeof window.p9dev), 'undefined');
 
   stage('// A normal save'); // A normal save reaches disk through the daemon.

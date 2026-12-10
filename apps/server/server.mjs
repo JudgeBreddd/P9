@@ -878,7 +878,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
     if (target.error) return reply(c, target);
     if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    try { return folder ? (await createDirectory(target.root, input.path), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot }), 201); }
+    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot }), 201); }
     catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
   });
   // The file explorer's rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through
@@ -889,20 +889,21 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== keys || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
     if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
-    return { root: target.root, input };
+    return { root: target.root, input, options: { privateRoot: target.privateRoot } };
   };
   app.patch('/files', async (c) => {
     const asked = await explorer(c, 'path,to');
     if (asked.error) return reply(c, asked);
-    try { await moveFile(asked.root, asked.input.path, asked.input.to); return c.json({ kind: 'moved' }); }
+    try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); return c.json({ kind: 'moved' }); }
     catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
   });
   app.post('/files/remove', async (c) => {
     const asked = await explorer(c, 'hash,path');
     if (asked.error) return reply(c, asked);
     const tag = 'dev-delete-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
-    const result = await removeFile(asked.root, asked.input.path, asked.input.hash, recovery, tag);
-    return c.json(result, result.kind === 'removed' ? 200 : result.kind === 'gone' ? 404 : 409);
+    // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (never pruned) stays small.
+    const result = await removeFile(asked.root, asked.input.path, asked.input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES });
+    return c.json(result, { removed: 200, gone: 404, 'too-big': 413 }[result.kind] ?? 409);
   });
   // Dev Focus's Open Folder outside the workspace (threat model row 41): main sends it after the native picker and confirm;
   // null goes back to the workspace. A refused folder leaves the root unset.

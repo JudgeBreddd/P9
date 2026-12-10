@@ -4,6 +4,7 @@
 import { initialize, getService, IFileService, IThemeService, IExtensionService, ITextFileService, IFileDialogService, IStorageService, IWorkbenchLayoutService } from '@codingame/monaco-vscode-api';
 import getWorkbench from '@codingame/monaco-vscode-workbench-service-override';
 import { folderError } from '../desktop/dev-folder.mjs';
+import { MAX_BYTES } from '../../packages/protocol/index.mjs';
 import getModel from '@codingame/monaco-vscode-model-service-override';
 import getAuthentication from '@codingame/monaco-vscode-authentication-service-override';
 import getTesting from '@codingame/monaco-vscode-testing-service-override';
@@ -146,7 +147,10 @@ guarded.writeFile = async function (uri, bytes, options) {
 // Delete asks first (Trash is off above, so VS Code always confirms a permanent delete) and the daemon keeps a copy in the
 // recovery folder. ponytail: a rename or delete acts on one file; a folder is refused (use the terminal), as packages/files
 // has no guarded folder walk for it.
-const failed = (what, result) => new Error(`P9 could not ${what}: ` + (result.error ?? result.kind ?? 'daemon unavailable'));
+const why = { 'request-refused': 'a locked name, a link, or a folder outside this one', 'unsafe-file': 'it is a link or has another name (a hard link)',
+  gone: 'it is no longer there', changed: 'it changed on disk since the editor read it', 'private-folder': "it is in P9's own folders",
+  'file-exists': 'that name is taken', 'registry-read-only': 'File protection keeps it read-only', 'too-big': 'it is over 2 MB; use the terminal' };
+const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + (why[code] ?? code));
 for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (uri, ...rest) {
   const paths = op === 'rename' ? [uri, rest[0]] : [uri], host = paths.map(passThrough);
   if (host.every(Boolean)) {
@@ -161,7 +165,10 @@ for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (ur
     if (made.kind !== 'created') throw failed('make the folder', made);
     return;
   }
-  if ((await base.stat.call(this, uri)).type & 2) throw new Error(`P9 does not ${op} folders from the editor yet; use the terminal.`);
+  const { type, size } = await base.stat.call(this, uri);
+  if (type & 2) throw new Error(`P9 does not ${op} folders from the editor yet; use the terminal.`);
+  // Delete reads the file to hash it and keeps a recovery copy: the editor's own file limit, as the daemon refuses past it.
+  if (op === 'delete' && size > MAX_BYTES) throw failed('delete', { kind: 'too-big' });
   if (op === 'rename') {
     const to = relative(rest[0]), moved = await window.p9dev.rename(name, to);
     if (moved.kind !== 'moved') throw failed('rename', moved);
