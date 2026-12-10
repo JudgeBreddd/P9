@@ -137,6 +137,7 @@
   "mission.test.mjs": 14,
   "model-lists.test.mjs": 107,
   "move-progress.test.mjs": 1,
+  "next-asks.test.mjs": 3,
   "next-chat-layout.test.mjs": 35,
   "next-controller.test.mjs": 3,
   "next-live.test.mjs": 23,

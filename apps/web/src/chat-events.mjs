@@ -154,6 +154,9 @@ export function applyEvent(s, ev, into, on = {}) {
     // and not archived (move.mjs), so a project or archive from the other computer's history ends here; later events apply.
     case 'moved-in': s.state = 'stopped'; s.project = null; s.archived = false; notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
+    // An Ask (asks.mjs): its block stays where it was first asked, each later change (answered, withdrawn) updating it there.
+    // The event also comes on a chat an answer opened in the asker's place; that chat draws no block for it.
+    case 'ask': if (d?.chat === s.id && typeof d.id === 'string') { const e = s.events.find(x => x.t === 'userAsk' && x.ask.id === d.id); if (e) e.ask = d; else s.events.push({ t: 'userAsk', ask: d, at: ev.at }); } break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
     case 'config': if (Array.isArray(d.modes)) on.modes?.(s, d.modes);
