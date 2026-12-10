@@ -14,6 +14,7 @@ type Where = "p9" | "linked" | "new"
 export type NewProjectStore = {
   createProject: (body: object) => Promise<Answer>
   startedIn: (folder: string) => Promise<Answer>
+  canPickDir: boolean
   pickDir: () => Promise<string | null | undefined>
   chatAction: (id: string, what: "move", project: string) => Promise<string | null>
 }
@@ -97,7 +98,7 @@ export default function NewProject({ store, projects, chats, made, close }: {
             </label>
             <fieldset role="radiogroup" className="flex min-w-0 flex-col gap-2">
               <legend className="mb-1 text-sm">Where does the work happen?</legend>
-              {PLACES.map(([k, title, line]) => (
+              {PLACES.filter(([k]) => store.canPickDir || k !== "linked").map(([k, title, line]) => (
                 <div key={k} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border p-2.5">
                   <Button type="button" variant="ghost" role="radio" aria-checked={w === k} aria-label={title} onClick={() => { setW(k); setErr("") }}
                     className="h-auto justify-start gap-2 whitespace-normal p-0 text-left hover:bg-transparent">
@@ -108,9 +109,9 @@ export default function NewProject({ store, projects, chats, made, close }: {
                     <div className="flex min-w-0 flex-col gap-1.5 pl-6 text-xs text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-2">
                         <span data-show={k} className="min-w-0 truncate font-mono">{k === "linked" ? (linked === undefined ? "" : whereOf(linked)) : (parent ? parent + "/" : "") + slug(name)}</span>
-                        <Button ref={k === "linked" ? browseRef : undefined} type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => void (k === "linked" ? pickLinked() : pickParent())}>
+                        {store.canPickDir ? <Button ref={k === "linked" ? browseRef : undefined} type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => void (k === "linked" ? pickLinked() : pickParent())}>
                           {k === "linked" ? "Browse…" : "Change parent…"}
-                        </Button>
+                        </Button> : <span className="ml-auto shrink-0">Pick folders from P9 on the computer.</span>}
                       </span>
                       {k === "linked" && others.length > 0 && <span>{sharedLine(others)}</span>}
                       {k === "linked" && offer.length > 0 && (

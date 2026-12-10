@@ -1763,8 +1763,9 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     const page = await browser.newPage({ viewport: { width, height: width > 400 ? 900 : 844 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(({ LIST, HISTORY, B }) => {
-      window.calls = []; let refuse = 1; const made = [];
-      window.p9 = { pickFolder: async () => '/code/app', chat: async (action, body) => {
+      window.calls = []; let refuse = 1, nopick = 1, gone = 1; const made = [];
+      // The first pick is refused by the folder rules (null); the first move answers that the chat is gone.
+      window.p9 = { pickFolder: async () => nopick-- > 0 ? null : '/code/app', chat: async (action, body) => {
         window.calls.push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, ...made.map(p => ({ id: p.id, name: p.name, folder: '/code/app' }))] } };
@@ -1772,7 +1773,7 @@ test('/next: Add project on live makes a project through the daemon, with the ol
         if (action === 'createProject') { if (refuse-- > 0) return { status: 409, body: { error: 'folder-exists' } }; const p = { id: 'p3', name: body.name, about: body.about, work: { kind: body.work.kind, folder: body.work.folder ?? null }, found: true, instructions: '', files: [], sprints: [] }; made.push(p); return { status: 201, body: { project: p } }; }
         if (action === 'project') { const p = made.find(x => x.id === body.id); return p ? { status: 200, body: { project: p } } : { status: 404, body: {} }; }
         if (action === 'startedIn') return { status: 200, body: { conversations: [{ id: B, title: 'Old chat', project: null }] } };
-        if (action === 'moveChat') return { status: 200, body: {} };
+        if (action === 'moveChat') return gone-- > 0 ? { status: 404, body: { error: 'unknown-conversation' } } : { status: 200, body: {} };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -1800,6 +1801,8 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     await dlg.getByText('A folder with that name is already there. Change the name or the parent.').waitFor();
     await dlg.getByRole('radio', { name: 'In a folder I already have' }).click();
     await dlg.getByRole('button', { name: 'Browse…' }).click();
+    await dlg.getByRole('alert').filter({ hasText: 'Pick a folder inside the workspace.' }).waitFor();
+    await dlg.getByRole('button', { name: 'Browse…' }).click();
     const adopt = dlg.getByRole('checkbox', { name: '1 chat was started in this folder: “Old chat”. Add it to the project?' });
     await adopt.waitFor();
     assert.equal(await adopt.isChecked(), false, 'never ticked for you');
@@ -1808,6 +1811,8 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     const shot = await page.screenshot();
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT new-project-${width} ` + shot.toString('base64'));
     await create.click();
+    await dlg.getByText('“Holiday cards” is made, but 1 chat could not be added. That chat is no longer there.').waitFor();
+    await dlg.getByRole('button', { name: 'Open the project' }).click();
     const pj = page.locator('[data-slot="project-page"]');
     await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'Holiday cards');
     assert.equal(await dlg.count(), 0, 'the dialog closes');
@@ -1823,6 +1828,48 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     assert.deepEqual(errors, []);
     await page.close();
   }
+});
+
+test('/next: Add project with no folder picker (the remote page in a phone\'s browser) offers no folder pick and says where to pick one', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.calls = [];
+    window.p9 = { chat: async (action, body) => { // no pickFolder, as on the phone's store
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'createProject') return { status: 201, body: { project: { id: 'p3', name: body.name, work: body.work, found: true, instructions: '', files: [], sprints: [] } } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name: 'Add project' }).click();
+  const dlg = page.getByRole('dialog', { name: 'New project' });
+  await dlg.waitFor();
+  assert.equal(await dlg.getByRole('radio', { name: 'In a folder I already have' }).count(), 0, 'a choice that needs a picked folder is not offered');
+  await dlg.getByRole('radio', { name: 'In a new folder somewhere else' }).click();
+  await dlg.getByText('Pick folders from P9 on the computer.').waitFor();
+  assert.equal(await dlg.getByRole('button', { name: 'Change parent…' }).count(), 0, 'no button that does nothing');
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
+  const shot = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT new-project-nopicker-390 ' + shot.toString('base64'));
+  assert.deepEqual(errors, []);
 });
 
 test('/next: the project page lists its added files, adds them from the picker or a drop, says why one is refused, and removes one', { timeout: 60000 }, async (t) => {

@@ -889,14 +889,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The page's Preview panel (next/preview.tsx), for a macro with Open preview on run once its run has started.
     onOpenPreview(fn) { previewOpen = fn; return () => { if (previewOpen === fn) previewOpen = null; }; },
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
-    // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
-    // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
     // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the
-    // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx); Cancel is undefined.
+    // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx); Cancel is undefined. canPickDir:
+    // false where there is no picker (the remote page in a phone's browser), so Add project offers no folder pick there.
+    canPickDir: !!pickFolder,
     async pickDir() {
       const picked = await pickFolder?.().catch(() => undefined);
       return picked?.remote ? remotePick ? await remotePick().catch(() => undefined) : undefined : picked;
     },
+    // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
+    // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
     async pickFolder(id) {
       const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
       if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
