@@ -583,7 +583,7 @@ test('in Claude bypass an ask with no reason is answered Yes; one with a reason,
   const monitor = { title: 'Monitor', kind: 'other', rawInput: { description: 'CI done-states', command: 'gh pr checks 1' } };
   assert.equal(await perm(claude, 'Bypass permissions', monitor), 'auto', 'no reason in bypass: answered Yes');
   assert.equal(await perm(claude, 'Bypass permissions', { ...monitor, requestMeta: reason }), 'asked', 'a reason still asks');
-  // O366 r1 #2/#3: why Claude Code asked, from the patched adapter (_meta.claudeCode). A real Monitor ask in Bypass carries
+  // Why Claude Code asked, from the patched adapter (_meta.claudeCode). A real Monitor ask in Bypass carries
   // decisionReasonType 'safetyCheck' and no reason text, and is still answered; a user's own ask rule never is.
   const why = (claudeCode, extra) => ({ ...monitor, requestMeta: { claudeCode, ...extra } });
   assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' })), 'auto', "Monitor's real ask: answered Yes");

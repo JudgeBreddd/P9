@@ -3,7 +3,7 @@
 // turn(s) a user turn counted, macroList(s, project) the macro card's list, modes(s, modes) the agent's mode list,
 // lists(agent, at, model, pickers) the newest model lists, commands(agent, list) its slash commands, usage() and
 // queue() after a turn, deleted(s) the chat removed.
-import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cutText, grow, inputText } from './helpers.mjs';
+import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cutText, grow, inputText, textIn } from './helpers.mjs';
 import { applyCard, isReport } from './pinned.mjs';
 import { diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
 import { NOT_USE, TAIL_MAX } from '../../../packages/protocol/index.mjs';
@@ -76,7 +76,6 @@ const editFiles = (d, tool) => {
   const line = p => { const c = diffs.find(c => c.path === p); return c ? diffLine(c, at(p)) : was(p)?.line ?? at(p); };
   return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), ...(typeof from(p) === 'string' && { from: from(p) }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
 };
-const textIn = content => (content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n');
 const toolText = content => cutText(textIn(content));
 // Plan view: Claude's plan-mode plan (ExitPlanMode: the adapter's "Approve Plan" call, kind switch_mode), kept whole.
 const planText = d => d?.kind === 'switch_mode' && (d.content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(0, 200000) || undefined;
@@ -193,7 +192,7 @@ export function applyEvent(s, ev, into, on = {}) {
       else if (d.sessionUpdate === 'usage_update' && d.size > 0) { s.context = { used: Number(d.used) || 0, size: Number(d.size) }; if (d._meta?.['_claude/rateLimit']) on.usage?.(); }
       else if (d.sessionUpdate === 'plan') { const entries = (Array.isArray(d.entries) ? d.entries : []).map(x => [String(x?.status), String(x?.content ?? '')]), plan = s.events.find(e => e.t === 'plan'); if (plan) plan.entries = entries; else s.events.push({ t: 'plan', entries }); }
       break;
-    case 'approval': s.events.push({ t: 'approval', at: ev.at, request: d.request, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall), why: d.why, input: d.input }); s.pending = 'approval'; break;
+    case 'approval': s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;
     case 'question': {
       // The daemon's form (formSpec in chat.mjs) is the one P9 renders and checks; null means P9 cannot show it faithfully.
       // A required choice starts unpicked; an optional one starts on "No answer" (left out of the reply).
@@ -208,8 +207,7 @@ export function applyEvent(s, ev, into, on = {}) {
       const id = d.answer.outcome?.optionId, option = s.events.find(e => e.request === d.request)?.options?.find(o => o[0] === id);
       s.events = s.events.filter(e => e.request !== d.request); s.pending = s.events.some(e => e.t === 'approval') ? 'approval' : s.events.some(e => e.t === 'question') ? 'question' : null;
       notice(d.answer.outcome ? (d.answer.outcome.outcome === 'selected' ? 'You chose: ' + (option?.[1] || id) : 'Approval cancelled') : 'Question: ' + d.answer.action); break; }
-    case 'auto-allowed': notice('P9 answered Yes (' + (d.by === 'bypass' ? 'Bypass permissions' : 'a read in this project\'s files') + '): ' + (d.toolCall?.title || 'a tool call')); break;
-    case 'lock-rejected': notice((d.ask ? 'Answering another chat (read-only): rejected ' : 'Agent lock: rejected ') + (d.toolCall?.title || 'a tool call')); break;
+    case 'auto-allowed': case 'lock-rejected': notice((ev.type === 'auto-allowed' ? `P9 answered Yes (${d.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files"}): ` : d.ask ? 'Answering another chat (read-only): rejected ' : 'Agent lock: rejected ') + (d.toolCall?.title || 'a tool call')); break;
     case 'restart-request': s.events.push({ t: 'notice', text: 'The agent asks you to restart P9: ' + d.reason, restart: true }); break; // with a Restart button
     case 'steer-lost': notice('This message may not have reached the agent: ' + d.text); break;
     case 'turn-end': settle(); s.lastEnd = ev.at; on.usage?.(); on.queue?.(); if (d.stopReason !== 'end_turn') notice('Turn ended: ' + d.stopReason); return s;

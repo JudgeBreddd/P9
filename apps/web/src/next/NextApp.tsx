@@ -101,6 +101,7 @@ type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
+const NewProject = React.lazy(() => import("./new-project"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
@@ -650,8 +651,9 @@ export default function NextApp() {
   const liveReady = (snap as { live?: { ready?: boolean } }).live?.ready ?? true
   // Live: the daemon itself not reached (a refused New chat also fills liveError, and is not offline).
   const liveOffline = !!(snap as { live?: { offline?: boolean } }).live?.offline
-  // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
+  // Live: chats come from the daemon. Add project opens the old screen's New project dialog (next/new-project.tsx).
   const isLive = "live" in snap
+  const [newProject, setNewProject] = React.useState(false)
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: those stay text.
@@ -742,9 +744,10 @@ export default function NextApp() {
   const [lastRemote, setLastRemote] = React.useState("")
   const [MoveFx, setMoveFx] = React.useState<null | typeof import("./move").default>(null)
   const [movePress, setMovePress] = React.useState<{ id: string; n: number } | null>(null)
+  const [filesPress, setFilesPress] = React.useState<{ folder: string; done: (ran: boolean) => void } | null>(null)
   const moveLoad = React.useRef<Promise<boolean> | null>(null)
   const loadMove = () => (moveLoad.current ??= import("./move").then((m) => { setMoveFx(() => m.default); return true }, () => false))
-  type MoveBridge = { sendToServer?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
+  type MoveBridge = { sendToServer?: unknown; xferPlan?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
   const moveBridge = (window as { p9?: MoveBridge }).p9
   React.useEffect(() => {
     if (!isLive || !moveBridge?.sendToServer) return
@@ -762,6 +765,9 @@ export default function NextApp() {
     moves.setLeaving?.(id, true) // the button is off while move.tsx loads
     void loadMove().then((ok) => { if (ok) setMovePress({ id, n: Date.now() }); else { moves.setLeaving?.(id, false); moves.moveNote?.(id, NO_LOAD) } })
   }
+  // The Files panel's Send files: the local desktop window only (the old screen's #xferBtn); move.tsx asks and sends.
+  const sendFiles = moveBridge?.xferPlan && !daemon?.remote
+    ? (folder: string) => loadMove().then((ok) => ok ? new Promise<boolean>((done) => setFilesPress({ folder, done })) : null) : undefined
   const moveView = isLive && activeChat && moveBridge?.sendToServer && !remote ? moves.moveOf?.(activeChat.id) : undefined
   // A chat moving to the remote, or moved there, is frozen here with the old screen's words (chat-view.mjs): it carries on
   // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
@@ -1509,7 +1515,7 @@ export default function NextApp() {
         onValueChange={(id) => store.setSelectedProject(id)}
         onAddProject={
           isLive
-            ? undefined
+            ? () => { setMobileDrawer(null); setNewProject(true) }
             : () => {
                 const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
                 store.setSelectedProject(created.id)
@@ -1744,7 +1750,7 @@ export default function NextApp() {
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
             </React.Suspense>
           </div>
         )}
@@ -2655,6 +2661,12 @@ export default function NextApp() {
         )}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
+        {newProject && (
+          <React.Suspense fallback={null}>
+            <NewProject store={store as unknown as import("./new-project").NewProjectStore} projects={snap.projects} chats={chats}
+              made={(id) => { setNewProject(false); setPage(null); setProjectPage(id) }} close={() => setNewProject(false)} />
+          </React.Suspense>
+        )}
         {inputsAsk && <React.Suspense fallback={null}><MacroInputs macro={inputsAsk.macro} done={inputsAsk.done} /></React.Suspense>}
         {macroEdit && (
           <React.Suspense fallback={null}>
@@ -2674,7 +2686,7 @@ export default function NextApp() {
               close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
           </React.Suspense>
         )}
-        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
+        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} files={filesPress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
           openSetting={(k) => { setSettingsAt({ page: "Remote Connect", id: "xfer-" + k }); setSettingsOpen(true) }} />}
       </footer>
       {/* A phone's bottom nav: Chat is the chat (no page), the others are pages drawn in the reading column. Hidden while a
