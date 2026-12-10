@@ -398,9 +398,10 @@ test('Pets: crafted folders refused; each waiting agent and each chat shows its 
   await page.locator('[data-pet-remove="new-pet"]').waitFor({ state: 'detached' });
   await assert.rejects(readdir(path.join(pets, 'new-pet')), { code: 'ENOENT' });
   assert.equal((await settingsNow()).pet.mission.system, null);
-  // "Use these pets in all focus modes" copies Chat's three picks; show, size and spots stay per focus.
+  // "Use these pets in all focus modes" copies Chat's picks, System and one per catalog agent (AGY's none included);
+  // show, size and spots stay per focus.
   await page.click('[data-pet-mode="chat"]');
-  const before = (await settingsNow()).pet, picks = (o) => ({ system: o.system, claude: o.claude, codex: o.codex });
+  const before = (await settingsNow()).pet, picks = (o) => ({ system: o.system, claude: o.claude, codex: o.codex, agy: o.agy ?? null });
   await page.click('#petAll');
   await page.locator('#petAll[disabled]').waitFor({ timeout: 5000 });
   const after = (await settingsNow()).pet;
