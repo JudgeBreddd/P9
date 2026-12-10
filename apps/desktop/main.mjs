@@ -1572,7 +1572,7 @@ export async function createDesktop({ state, open } = {}) {
   const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file (each one) is refused rather than copied; raise when someone links one
   // One copy per chat and words: a click while it comes waits for the same copy, and a later click reuses it while the
   // server's file has the same size, mtime, ctime and inode (one empty piece asks; ctime as no writer can set it, cp -p
-  // and rsync -t put mtime back) and the copy here its own ctime, so clicks never pile up copies or pulls.
+  // and rsync -t put mtime back) and the copy here its own mtime (an app's save moves it; an opener's metadata touch moves only ctime), so clicks never pile up copies or pulls.
   const copies = new Map();
   const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
   function fromServer(chat, text) {
@@ -1600,7 +1600,7 @@ export async function createDesktop({ state, open } = {}) {
           if (had) {
             // The copy here changed (its app saved it, even at the same size): not the server's file any more.
             const here = await stat(had.real).catch(() => null);
-            if (same(had, now) && here?.size === had.size && here.ctimeMs === had.here) return had;
+            if (same(had, now) && here?.size === had.size && here.mtimeMs === had.here) return had;
             return await copyOver(chat, text, null);
           }
           at = { ...now, type: b.type };
@@ -1612,7 +1612,7 @@ export async function createDesktop({ state, open } = {}) {
         if (!bytes || !same(now, at) || (!bytes.length && offset < at.size)) return { why: 'gone' };
         await appendFile(out, bytes); offset += bytes.length;
       } while (offset < at.size);
-      const done = { real: out, ...at, here: (await stat(out)).ctimeMs }; out = null;
+      const done = { real: out, ...at, here: (await stat(out)).mtimeMs }; out = null;
       return done;
     } finally { if (out) await rm(path.dirname(out), { recursive: true, force: true }).catch(() => {}); }
   }

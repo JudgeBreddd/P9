@@ -1652,7 +1652,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   `_`, and a Windows device name (`con.pdf`) gets a `_` in front. The server finds the file again for every piece, opens it without following a link in the last part of the path
   (on a Windows server, not even that), and refuses a program's name or an execute bit there, since the copy has no execute bit.
   A file whose size, mtime, ctime or inode changes during the copy is not opened (ctime too, since a rewrite can put its
-  mtime back). A second click reuses the copy while those four still match and the copy here has its own size and ctime.
+  mtime back). A second click reuses the copy while those four still match and the copy here has its own size and mtime.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its

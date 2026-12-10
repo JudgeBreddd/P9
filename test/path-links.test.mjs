@@ -324,8 +324,10 @@ test('path links: in Server mode a pdf and a listed document come over the tunne
   assert.ok((await readFile(got.pdf)).equals(pdf), 'the copy holds the server file\'s bytes, every piece');
   assert.equal(await readFile(got.other, 'utf8'), 'PK docx');
   assert.equal(await folders(), 2, 'two clicks during one copy made one copy');
+  // Only the copy's metadata moved (an opener's tag, a chmod): its ctime, not its mtime. Still the same copy.
+  await chmod(got.pdf, 0o400);
   await link('doc.pdf').click();
-  assert.equal((await until(4))[3], 'pdf:' + got.pdf, 'a later click opens the same copy');
+  assert.equal((await until(4))[3], 'pdf:' + got.pdf, 'a later click opens the same copy, its metadata touched');
   assert.equal(await folders(), 2, 'and copies nothing again');
   // Rewritten in place at the same size, its mtime put back (cp -p, rsync -t): only its ctime says so, and it is copied again.
   const fresh = Buffer.alloc(pdf.length, 9), fh = await openFile(path.join(pl, 'doc.pdf'), 'r+');
