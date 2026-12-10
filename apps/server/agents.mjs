@@ -14,6 +14,8 @@
 // native: the agent's binary package name before its platform (linux-x64, win32-arm64, ...), as agents.json names it.
 // resultCopy (optional): its adapter may send a streamed reply again under the result's uuid (claude-agent-acp's result
 // fallback), so chat.mjs also drops a short copy under a uuid (DUP-1); without it only the same-id and 200-character rules apply.
+// bypassAsks (optional): in its tier-4 mode an ask that gives no reason is a tool its own bypass missed, so P9 answers it Yes
+// (chat.mjs bypassed). Not Codex: its Full access asks nothing itself, so what still asks there is an MCP server's question.
 // ladder (optional): its model families, smallest first; a lead told of a worker's third fix is named only the ones above
 // the worker's (delegate.mjs thirdFix, O243). Without it, or on a provider profile, the lead is told only "a larger model".
 // env (optional): set in the agent's environment at every chat start (chat.mjs). Claude's turns on the SDK's checklist
@@ -26,7 +28,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
-    acp: 1, tellStart: false, resultCopy: true, taskMarks: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
+    acp: 1, tellStart: false, resultCopy: true, bypassAsks: true, taskMarks: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
     start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'claude-json', poll: 'claude-sdk', staleMs: STALE, pool: 'claude', hideSignedOut: false, apiPrice: true },
     signedOut: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
     why: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
@@ -86,6 +88,7 @@ export const SIGN_IN_FLAG = each((a) => a.signIn.flag ?? null);
 export const ACP = each((a) => a.acp);
 export const TELL_START = each((a) => a.tellStart);
 export const RESULT_COPY = each((a) => a.resultCopy === true);
+export const BYPASS_ASKS = each((a) => a.bypassAsks === true);
 // #646: the agent marks its background tasks so P9 sees them (chat.mjs marked); only these chats are stopped when idle.
 export const TASK_MARKS = each((a) => a.taskMarks === true);
 export const ENV = each((a) => a.env);

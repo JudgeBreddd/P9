@@ -550,6 +550,7 @@ function foldBlocks(now: Folded, events: Json[]) {
     else if (kind === 'resumed' && Array.isArray(data.restoreNotice) && data.restoreNotice.length) add('note', 'Could not restore ' + data.restoreNotice.join(', '));
     else if (kind === 'turn-end') { settle(); if (data.stopReason !== 'end_turn') add('note', 'Turn ended · ' + data.stopReason); }
     else if (kind === 'error') add('error', data.message);
+    else if (kind === 'auto-allowed') add('note', 'P9 answered Yes · ' + (data.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files") + ' · ' + ((data.toolCall as Json | undefined)?.title || 'a tool call'));
     else if (kind === 'steer-lost') add('note', 'This message may not have reached the agent · ' + data.text);
     // #540 review 16, as the window: a held message handed back that does not go into the box (another chat's or P9's, or
     // refused) is told as not sent. The user's own taken back, cancelled or stopped goes into the box instead (fetchEvents).

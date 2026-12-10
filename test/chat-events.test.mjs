@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyEvent, prependPage, answerContent } from '../apps/web/src/chat-events.mjs';
+import { toMessages } from '../apps/web/src/next/live-store.mjs';
 
 const chat = () => ({ id: 'c1', agent: 'claude', state: 'running', events: [], held: [] });
 const up = (d, at = 1) => ({ conversation: 'c1', type: 'update', data: d, at });
@@ -26,6 +27,16 @@ test('chat-events: a call sent again after a compaction keeps its one row; an up
   const rows = s.events.filter((e) => e.t === 'tool');
   assert.equal(rows.length, 1, 'the repeat is not drawn twice');
   assert.equal(rows[0].status, 'completed', 'the early update went on the row when it was drawn');
+});
+
+// O366: a Yes P9 gave alone (Bypass permissions, or a read in the project's own files) drew nothing, on the old screen or /next.
+test('chat-events: an ask P9 answered Yes alone leaves one note line, on the old screen and on /next', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'auto-allowed', data: { toolCall: { title: 'Monitor' }, by: 'bypass' }, at: 1 });
+  applyEvent(s, { conversation: 'c1', type: 'auto-allowed', data: { toolCall: { title: 'Read notes.md' } }, at: 2 });
+  const lines = ['P9 answered Yes (Bypass permissions): Monitor', "P9 answered Yes (a read in this project's files): Read notes.md"];
+  assert.deepEqual(s.events.map((e) => [e.t, e.text]), lines.map((text) => ['notice', text]));
+  assert.deepEqual(toMessages(s).map((m) => [m.role, m.divider]), lines.map((text) => ['steps', text]));
 });
 
 test('chat-events: reply pieces join; a turn end settles the chat, returns it and calls the window hooks', () => {
