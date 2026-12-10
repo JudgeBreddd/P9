@@ -177,6 +177,21 @@ test('O357 (l) the sprint card: a worker archived above leaves the focused worke
   assert.deepEqual(kept, [true, true], 'w3\'s row keeps its node and focus when w1 above it is archived');
 });
 
+// Mission's Usage panel: the page redraws each panel with an empty .pscroll, then fills it with setHTML. Once morph keeps
+// that .pscroll (now that unkeyed children pair by tag), its fill is emptied while written still holds it, so the fill was
+// skipped and Usage showed only its head (CI linux 3, phone.test.mjs Phase 11). A node morph rewrites forgets its last fill.
+test('O357 (m) an inner box morph empties is filled again by the same setHTML', { timeout: 30000 }, async (t) => {
+  const page = await open(t);
+  const panel = (tag) => `<${tag} class="lead"></${tag}><section><h4>Usage</h4><div class="pscroll"></div></section>`;
+  const shown = await page.evaluate(([a, b]) => {
+    const box = document.getElementById('box'), fill = () => window.setHTML(box.querySelector('.pscroll'), '<p>Session 58% left</p>');
+    window.setHTML(box, a); fill();
+    window.setHTML(box, b); fill();
+    return box.querySelector('.pscroll').textContent;
+  }, [panel('p'), panel('div')]);
+  assert.equal(shown, 'Session 58% left');
+});
+
 // Every list that redraws on events keys its rows (repo AGENTS.md). Most of these renderers live inside install closures that
 // need the whole app, so the row's opening markup is read from the shipped source; (h) and (j) show what the key buys.
 test('O357 (k) every redrawn list row carries its item\'s data-key', async () => {
