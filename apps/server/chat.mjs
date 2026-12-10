@@ -108,10 +108,12 @@ const REPEAT = '[P9: P9 restarted while this message was being sent, so it may h
 // is the user's stop, so the agent's next text says what cut it: a steer carries STEERED, and the next prompt after a cut
 // P9 made carries CUT (cut-by:<chat> in prefs, so a restart keeps it until then; the user's own Stop leaves none).
 const CUT_WORDS = '"The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user"';
-// O310: a /goal line the owner types (it waits out a turn and goes alone), and the ones that only ask about the goal (sent as a bare /goal).
-// One line only: the adapter takes the whole first block as the objective, so a pasted /goal line with more after it goes
-// as an ordinary message (r2 #3). The queue's split (drain) and prompt() both read this one rule.
-const GOAL_LINE = /^\/goal(?:[ \t][^\r\n]*)?\s*$/, GOAL_ASK = /^\/goal\s+(?:status|show|\?)\s*$/i;
+// O310: a /goal the owner types (it waits out a turn and goes alone, first in its prompt), and the ones that only ask
+// about the goal (sent as a bare /goal). A multi-line paste starting with /goal counts too: the adapter takes the whole
+// first block as the objective, so it is a goal whatever P9 had to say first. The queue's split (drain), prompt() and
+// editHeld all read this one rule. GOAL_CONTEXT: the P9 turn that carries what was due in front of it (prompt()).
+const GOAL_LINE = /^\/goal(?:\s[\s\S]*)?$/, GOAL_ASK = /^\/goal\s+(?:status|show|\?)\s*$/i;
+const GOAL_CONTEXT = '[P9: context for the user\'s next message, which follows at once. Reply only "ok".]';
 const STEERED = `[P9: this message was steered into your running turn. If a tool call of yours just ended with ${CUT_WORDS}, this message is what cut it short: that result is not a stop from the user. Act on this message.]\n\n`;
 const CUT = (by) => `[P9: your last turn was cut short by ${by}, not by the user. A tool call that ended then with ${CUT_WORDS} came from that: it is not a stop from the user.]\n\n`;
 export const acpAsk = (provider, env = process.env) => (/^[12]$/.test(env.P9_ACP_VERSION ?? '') ? Number(env.P9_ACP_VERSION) : Object.hasOwn(ACP_ASK, provider) ? ACP_ASK[provider] : 1); // hasOwn: a built-in name ('constructor') is not an agent
@@ -571,6 +573,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // daemon-10 compact_chat (api.command only, never a body field): a command P9 itself chose, sent as the prompt's only
   // block. The adapters take a slash command only from the first text block, so it carries no label, rules or notes.
   const commands = new WeakSet();
+  // O310: a typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
+  const contexted = new WeakSet();
+  const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
+    || typeof keptPref('cut-by:' + id) === 'string' || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
   const scripted = new WeakSet(); // #620 r1 #2 (O293): a sprint script's note or prompt (script, below)
   const goalSending = new Set(); // O265: chats with a goal-line press on its way (setGoal)
   let noteCount = 0;
@@ -1077,6 +1083,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // file's hash) reaches a chat as that, naming who wrote it; a file changed since, or a sprint started before Start kept
   // these hashes, keeps the framing as the sending chat's. Either way "[P9:" in the text is quoted, so it cannot pass
   // as a block of P9's own. Its writer: the last write through P9 if the file still has that text, else unknown.
+  // N1: the project note hash the chat's last unsteered message carried (prompt() sends the note again when it changed).
+  const lastNoteOf = (id) => db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
   const keptPref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   // O231: what cut a chat's last turn, if not the user (CUT above); taken by its next prompt.
   const cutBy = (id, by) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('cut-by:' + id, JSON.stringify(by));
@@ -2499,6 +2507,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (closing) { release(); return refused(503, 'shutting-down'); }
       // The moved note goes in with the next message's user event; a command cannot carry it, so it waits for that one.
       if (bare && movedNote(db, id)) { release(); return refused(409, 'moved-note-waiting'); }
+      // O310: the adapter reads a goal only from a prompt's first text block, so a typed /goal goes first in its prompt.
+      // What P9 has due in front of it (parked notes, a move note, a cut line, the project's instructions) goes first as a
+      // P9 turn of its own; the /goal then waits for that turn's end (repicks) and goes alone. contexted: once per message.
+      if (goalLine && !contexted.has(body) && await goalContextDue(id, conversation)) {
+        release();
+        contexted.add(body);
+        const first = await api.prompt(id, { text: GOAL_CONTEXT }, undefined, 'p9');
+        if (first.status >= 300) return first;
+        return api.prompt(id, body, held, from, solo, parts);
+      }
       // #638: the agent's own unprompted work takes a prompt in at its next step, so an idle-only one is refused there too.
       if (body.when === 'idle' && unpromptedOn(id)) { release(); return refused(409, 'turn-running'); }
       // O255: Interrupt during a run nobody prompted stops that run first, as it stops a prompted turn.
@@ -2526,7 +2544,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (stops.has(id) || now !== 'turn' || !mine) { release(); return refused(409, now === 'cleanup-failed' || now === 'moving' || now === 'moved' ? now : 'stopping'); }
       // A shutdown that began during the note read has already stopped every session: starting one now would outlive it.
       if (closing) { setState(id, conversation.state); release(); return refused(503, 'shutting-down'); }
-      const lastNote = project && db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
+      const lastNote = project && lastNoteOf(id);
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
@@ -2636,7 +2654,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
       const shared = told.length > 0 && !mixed.has(body);
       const cutLine = bare ? null : takeCut(id);
-      const prompt = bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
+      const prompt = bare ? [...(goalLine ? [] : again(body)), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the

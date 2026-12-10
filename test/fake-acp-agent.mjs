@@ -146,14 +146,17 @@ let steering = true;
 let asyncTasks = false;
 let air = false; // A2 step 5: the client declared the _meta extension (claude-agent-acp's isAirClient)
 // O310: like claude-agent-acp's goalUpdateFromPrompt, from the prompt's first text block only (so a label in front of it
-// hides it), on a prompt and on a steer it injects. A bare '/goal' only asks: answered, the goal left as it is.
+// hides it), on a prompt and on a steer it injects. A bare '/goal' only asks: answered with the goal it keeps (as the
+// CLI's own status reply does), the goal left as it is. Returns its reply, or '' for no /goal.
 const firstText = (prompt) => (prompt[0]?.type === 'text' ? prompt[0].text : '');
+const goals = new Map(); // sessionId -> the objective it keeps
 const goalSays = async (sessionId, text) => {
-  if (text === '/goal') return true;
+  if (text === '/goal') return 'goal: ' + (goals.get(sessionId) ?? 'none');
   const arg = /^\/goal\s+([\s\S]+)$/.exec(text)?.[1].trim();
-  if (!arg) return false;
+  if (!arg) return '';
+  if (arg === 'clear') goals.delete(sessionId); else goals.set(sessionId, arg);
   if (air) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { version: 1, goal: arg === 'clear' ? null : { objective: arg, status: 'active', controlMethod: '_session/goal' } } } } } });
-  return true;
+  return 'goal sent';
 };
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
 const connection = acp.connectAgent(stream, {
@@ -184,9 +187,10 @@ const connection = acp.connectAgent(stream, {
       return { outcome: 'startedNewTurn' };
     }
     if (!turns.has(params.sessionId)) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
-    await goalSays(params.sessionId, firstText(params.prompt)); // O310: claude-agent-acp 0.112 publishes a steered /goal too
     if (existsSync('slow-steering')) await new Promise((resolve) => setTimeout(resolve, 6000)); // past chat.mjs's 5 s wait
     if (existsSync('steering-refuses')) throw new Error('steering refused');
+    // O310: claude-agent-acp publishes a steered /goal too, only once the steer is taken (a refused one changes nothing).
+    await goalSays(params.sessionId, firstText(params.prompt));
     deliver(params.sessionId, textOf(params.prompt));
     return { outcome: 'injected' };
   },
@@ -276,6 +280,7 @@ const connection = acp.connectAgent(stream, {
     sprintRules(params.prompt);
     // Every prompt's text blocks, only for a test that put log-prompts in the folder (a chat folder's listing stays its own).
     if (existsSync('log-prompts')) appendFileSync('prompts.log', JSON.stringify(params.prompt.filter((block) => block.type === 'text').map((block) => block.text)) + '\n');
+    if (existsSync('log-prompts')) appendFileSync('prompt-kinds.log', JSON.stringify(params.prompt.map((block) => block.type)) + '\n'); // every block's kind, files too
     const text = textOf(params.prompt);
     const say = (reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
     for (const block of params.prompt) if (block.type === 'text' && block.text.startsWith(NOTE) && block.text.includes(']\n\n')) await say('note:' + block.text.slice(block.text.indexOf(']\n\n') + 3).trim());
@@ -463,7 +468,8 @@ const connection = acp.connectAgent(stream, {
     // to a client that declares the _meta extension; 'goal-raw <json>' sends the _meta as given.
     // 'goal-pad <json>' sends the goal with 70 KB of other _meta, so the update is over P9's stored-event size.
     // O265: '/goal <objective>' and '/goal clear' alone in the prompt, as claude-agent-acp's goalUpdateFromPrompt reads them.
-    if (await goalSays(sessionId, firstText(params.prompt))) { await say('goal sent'); return { stopReason: 'end_turn' }; }
+    const goalReply = await goalSays(sessionId, firstText(params.prompt));
+    if (goalReply) { await say(goalReply); return { stopReason: 'end_turn' }; }
     if (text.startsWith('goal ') || text.startsWith('goal-raw ') || text.startsWith('goal-pad ')) {
       const raw = text.startsWith('goal-raw '), pad = text.startsWith('goal-pad '), value = JSON.parse(text.slice(text.indexOf(' ') + 1));
       const meta = raw ? value : { jetbrains: { air: { version: 1, goal: value } }, ...(pad ? { pad: 'x'.repeat(70000) } : {}) };
