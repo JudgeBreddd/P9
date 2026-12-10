@@ -7,7 +7,7 @@ export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]
 // The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
 // macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
 // New chat's saved defaults are read with no fields and saved one field at a time with set; onlyEmpty stays the old screen's.
-export const NEXT_ACTIONS = ['list', 'events', 'notes', 'projects', 'project', 'updateProject', 'deleteProject', 'addProjectFile', 'removeProjectFile', 'prompt', 'cancel', 'unhold', 'answer', 'image', 'shot', 'agents', 'setup', 'installAgents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro', 'gitPr', 'lock', 'setLock', 'delegation', 'notices', 'autoArchive', 'idleStop', 'gitWriter', 'profileSave', 'profileRemove', 'devices', 'deviceApprove', 'deviceRefuse', 'deviceRemove', 'chatPaths', 'schedules', 'saveSchedule', 'removeSchedule'];
+export const NEXT_ACTIONS = ['list', 'asks', 'answerAsk', 'withdrawAsk', 'asksSetting', 'events', 'notes', 'projects', 'project', 'updateProject', 'deleteProject', 'addProjectFile', 'removeProjectFile', 'prompt', 'cancel', 'unhold', 'answer', 'image', 'shot', 'agents', 'setup', 'installAgents', 'create', 'deleteChat', 'profiles', 'macros', 'macroRuns', 'runMacro', 'stopMacro', 'chatFolder', 'gitStatus', 'newChatDefaults', 'moveChat', 'renameChat', 'pinChat', 'archiveChat', 'askableChat', 'gitAct', 'saveMacro', 'deleteMacro', 'gitPr', 'lock', 'setLock', 'delegation', 'notices', 'autoArchive', 'idleStop', 'gitWriter', 'profileSave', 'profileRemove', 'devices', 'deviceApprove', 'deviceRefuse', 'deviceRemove', 'chatPaths', 'schedules', 'saveSchedule', 'removeSchedule'];
 
 export const chatRoutes = (AGENT_IDS) => {
   const wizardPaths = body => Object.entries(body).every(([key, value]) => ['primary', 'registry', 'waiting', 'scripts_root'].includes(key) && typeof value === 'string' && value.length <= 400);
@@ -85,6 +85,11 @@ export const chatRoutes = (AGENT_IDS) => {
     notices: body => !Object.keys(body).length ? ['GET', '/notices'] : ['POST', '/notices', body],
     // Settings > Chats: {} reads the hours, anything else saves them (the daemon checks the shape).
     autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
+    // Asks (asks.mjs): the open ones (one chat's with chat; answered and withdrawn too with all), an answer, a dismiss, the switch.
+    asks: ({ chat: item, all }) => (item === undefined || uuid(item)) && ['GET', '/asks' + (item || all ? '?' + [item && 'chat=' + item, all && 'state=all'].filter(Boolean).join('&') : '')],
+    answerAsk: ({ id: item, text, via }) => uuid(item) && ['POST', `/asks/${item}/answer`, { text, via }],
+    withdrawAsk: ({ id: item }) => uuid(item) && ['POST', `/asks/${item}/withdraw`, {}],
+    asksSetting: ({ on }) => typeof on === 'boolean' && ['POST', '/asks/setting', { on }],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
   };
 };

@@ -899,6 +899,13 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     whether the agent read it: a note put into a running turn whose answer was lost, or a prompt
     that carried the note and failed. After a second such failure the note is dropped from the
     waiting list; it stays in the chat's history.
+- **Asks.** `ask_user` keeps an agent's question (at most 10 open per chat, with short limits on each field) in P9's
+  database and returns at once; nothing is stored while Settings > Chats > "Agents can ask without stopping" is off
+  (the default), and no tool turns it on. `withdraw_ask` touches only the caller's own. The answer comes from the user
+  over the same authenticated routes as the chat (`/asks`, the phone included; only the desktop changes the switch)
+  and goes to the asking chat as the user's own message, the way Send does, so it carries the agent's question text
+  inside a user message to the same chat that wrote it. An archived, gone or moved asker gets a new chat in its folder
+  (else its project, else none), in the agent's default mode, carrying the question, the answer and the old chat's id.
 - **Scheduled prompts (O140).** `schedule_prompt` keeps a prompt in P9's database and sends it at its time,
   once or every 1 to 10,080 minutes, at most 20 per chat; `list_schedules` and `remove_schedule` see and touch only
   the caller's own. One to another chat goes as the caller's `send_chat` with `when: queue` and is checked as that
