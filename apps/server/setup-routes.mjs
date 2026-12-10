@@ -242,6 +242,10 @@ export function setupRoutes(outer) {
         || !Object.entries(set).every(([a, f]) => agents.includes(a) && f && typeof f === 'object' && Object.keys(f).length && Object.entries(f).every(([k, x]) => (k === 'model' || k === 'effort' ? str(x) : k === 'mode' && (x === '' || outer.chat.modeNames?.(a)?.includes(x)))))) return c.json({ error: 'request-refused' }, 400);
     return c.json({ ...outer.chat.setNewChatDefaults(set, body.onlyEmpty === true), rev: outer.chat.startDefaultsRev() });
   });
+  // Settings > Git: who writes commit and PR text (chat.mjs gitWriter). Body { provider, model, effort, style }; provider null
+  // is the chat's own agent.
+  outer.app.get('/git-writer', (c) => c.json(outer.chat.gitWriter()));
+  outer.app.post('/git-writer', async (c) => { const r = outer.chat.setGitWriter(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
   // Desktop only, Settings > Notices (O197): how each kind of P9 notice reaches a parent chat, 'note' or 'message'.
   outer.app.get('/notices', (c) => c.json(outer.chat.notices()));
   // Body { set: { <kind>: 'note' | 'message' } }: only the kinds named change.

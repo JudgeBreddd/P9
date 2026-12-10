@@ -1,5 +1,5 @@
 import { spawn, execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -17,8 +17,16 @@ const host = hostScript(import.meta.url);
 // One name, so the host's last-resort cgroup kill looks where the host was started (v0.1.6 moved the start to p9.slice and
 // left the kill path on app.slice, so it never found the scope).
 export const SLICE = 'p9.slice';
-export const hasUserBus = () => process.platform === 'linux' && !!process.env.XDG_RUNTIME_DIR
-  && existsSync(path.join(process.env.XDG_RUNTIME_DIR, 'bus'));
+// A scope needs only this user's systemd manager, not the session bus: systemd-run --user and systemctl --user reach the
+// manager on its own socket first, so a machine without dbus-user-session (a Proxmox container, say) still gets scopes.
+export const hasUserManager = (runtime = process.env.XDG_RUNTIME_DIR) => process.platform === 'linux' && !!runtime
+  && existsSync(path.join(runtime, 'systemd', 'private'));
+// The 4 GB cap holds only when the user manager has the memory controller, which a container may not pass on to it. A
+// layout other than systemd's usual one is assumed to have it, so P9 never warns on a guess.
+export const memoryDelegated = (uid = process.getuid?.(), root = '/sys/fs/cgroup') => {
+  try { return readFileSync(path.join(root, 'user.slice', `user-${uid}.slice`, `user@${uid}.service`, 'cgroup.controllers'), 'utf8').split(/\s+/).includes('memory'); }
+  catch { return true; }
+};
 
 export const lookup = (environment, name) => Object.entries(environment).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
 // A Windows system program by its full path, so a PATH entry of the same name is never run instead.
@@ -72,22 +80,26 @@ export function windowsArgv(argv, environment = process.env, fileExists = exists
 export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', detach = false, line = false) {
   const { argv: resolved, verbatim: batch } = windowsArgv(argv, environment), verbatim = batch || line;
   const payload = Buffer.from(JSON.stringify({ argv: resolved, env: environment, ...(verbatim ? { verbatim } : {}), ...(detach ? { detach } : {}) })).toString('base64');
-  return ['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+  // PowerShell by its full path: a bare name is looked for in the child's working folder first.
+  return [system32('WindowsPowerShell\\v1.0\\powershell.exe', environment), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', host, '-Mode', mode, '-Payload', payload];
 }
 
 // Windows owns the process tree through a Job Object. Linux chat uses a systemd scope; other launches use a process group.
-export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', scope = false, stdio = 'pipe', detach = false, env, verbatim = false } = {}) {
+export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', scope = false, stdio = 'pipe', detach = false, env, verbatim = false, shared = false } = {}) {
   let full = argv, unit = null, job = false, detached = true;
   // env (O48): names added for this one child after the allow list. Never a secret: on Windows it rides the command line.
   if (process.platform === 'win32') {
     full = windowsJobCommand(argv, { ...childEnv(), ...env }, 'Job', detach, verbatim);
     job = true;
     detached = false;
-  } else if (scope && hasUserBus()) {
+  } else if (scope && hasUserManager()) {
     unit = `${prefix}-${instance}-${randomUUID()}`;
     // ponytail: each chat is capped at 4 GiB; raise MemoryMax if a real session ever needs more.
-    full = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=' + SLICE, '--unit', unit, '-p', 'MemoryMax=4G',
+    // shared: one process holds many chats (chat.mjs pools), so its cap is a share of the machine's memory, and an OOM kill
+    // of one chat's command leaves the scope (and every other chat in it) running instead of stopping it.
+    const limits = shared ? ['-p', 'MemoryMax=60%', '-p', 'OOMPolicy=continue'] : ['-p', 'MemoryMax=4G'];
+    full = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=' + SLICE, '--unit', unit, ...limits,
       '-p', 'TimeoutStopSec=2', '--', ...argv];
   }
   const child = spawn(full[0], full.slice(1), { cwd, env: { ...childEnv(), ...env }, shell: false, detached, stdio });
@@ -105,7 +117,7 @@ async function scopeActive(unit) {
 
 export async function stopScopes(prefix, instance, owned = new Set()) {
   // launchTree cannot create a scope without the bus either; Phase 9's gate separately requires the real bus.
-  if (!hasUserBus()) return 'stopped';
+  if (!hasUserManager()) return 'stopped';
   const active = async () => {
     try {
       const { stdout } = await run('systemctl', ['--user', 'list-units', '--plain', '--no-legend',

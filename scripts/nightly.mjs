@@ -72,7 +72,8 @@ export function nextNightly({ version = pkg.version, head, tests, docs = false, 
   if (tests.conclusion !== 'success') return { stop: `main is not green: Tests ${tests.conclusion} on ${head}` };
   if (released.includes(`v${core}`)) return { stop: `v${core} is out, and its betas come before it: raise package.json's version` };
   const last = lastNightly(version, released);
-  if (last && tags.get(last) === head) return { stop: `main is unchanged since ${last} (${head})` };
+  // identical: the last nightly's tag is a version commit on top of head (compared from its main commit, nightly.yaml).
+  if (last && (tags.get(last) === head || compare === 'identical')) return { stop: `main is unchanged since ${last} (${head})` };
   // A nightly never carries older code than the one before it under a higher number.
   if (last && compare !== 'ahead') return { stop: `main's head ${head} is ${compare ?? 'not compared'} against ${last}, not ahead of it` };
   const all = [...tags.keys(), ...drafts].map(name => betaN(core, name)).filter(Boolean);

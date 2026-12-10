@@ -11,6 +11,8 @@ export const ANSWER_MAX = 4000; // P9's mission answer refuses more
 export const PARK_DAYS = 14;
 export const WAIT_LIMIT = Symbol('k9 waiting limit'); // overview[WAIT_LIMIT] = this space's limit, read by the Waiting widget
 export const limitKey = (space) => 'k9.waiting.v1.' + String(space ?? '');
+export const WAIT_SORT = Symbol('k9 waiting sort'); // overview[WAIT_SORT] = this space's order, 'oldest' or 'newest'
+export const SORTS = ['oldest', 'newest'];
 
 const DAY = 864e5;
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -20,10 +22,17 @@ export const limitOk = (n) => Number.isInteger(n) && n >= LIMIT_MIN && n <= LIMI
 export function loadLimit(storage, space) {
   try { const v = JSON.parse(storage.getItem(limitKey(space)) ?? 'null')?.limit; return limitOk(v) ? v : LIMIT_DEFAULT; } catch { return LIMIT_DEFAULT; }
 }
-export function saveLimit(storage, space, n) {
-  if (!limitOk(n)) return false;
-  try { storage.setItem(limitKey(space), JSON.stringify({ limit: n })); return true; } catch { return false; }
+// What is kept for a space: { limit, sort }. Each save keeps the other value.
+function keptOf(storage, space) {
+  try { const v = JSON.parse(storage.getItem(limitKey(space)) ?? 'null'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
 }
+function keep(storage, space, patch) {
+  try { storage.setItem(limitKey(space), JSON.stringify({ ...keptOf(storage, space), ...patch })); return true; } catch { return false; }
+}
+export const saveLimit = (storage, space, n) => limitOk(n) && keep(storage, space, { limit: n });
+// The order of the tile's project rows and the panel's cards, kept beside the limit; 'oldest' unless 'newest' was kept.
+export const loadSort = (storage, space) => { const s = keptOf(storage, space).sort; return SORTS.includes(s) ? s : SORTS[0]; };
+export const saveSort = (storage, space, sort) => SORTS.includes(sort) && keep(storage, space, { sort });
 // What a typed limit says: '' when it is fine, else one sentence.
 export const limitProblem = (s) => (/^\s*\d+\s*$/.test(String(s ?? '')) && limitOk(Number(s)) ? '' : `A whole number of days, ${LIMIT_MIN} to ${LIMIT_MAX}.`);
 
@@ -61,8 +70,10 @@ export const titleOf = (q) => (typeof q?.title === 'string' && q.title.trim()) ?
 
 // queue -> [{ name, fromFile, items, count, oldest, due }]: projects with an item past the limit first, then by the
 // oldest item, then by name. Each item gets { age, written, due }; inside a project the oldest come first.
-export function groupWaiting(queue, limit, today) {
-  const m = new Map();
+// sort 'oldest' (the default): oldest card first, projects with a past-limit card first, then by their oldest card.
+// sort 'newest': newest card first, projects by their newest card.
+export function groupWaiting(queue, limit, today, sort = 'oldest') {
+  const newest = sort === 'newest', m = new Map();
   for (const q of list(queue)) {
     if (!q || typeof q !== 'object' || typeof q.name !== 'string') continue;
     const p = projectOf(q), age = ageOf(q, today);
@@ -72,14 +83,46 @@ export function groupWaiting(queue, limit, today) {
     g.items.push({ ...q, age, written: writtenOf(q.content), due: age >= limit });
   }
   return [...m.values()].map((g) => {
-    g.items.sort((a, b) => b.age - a.age || a.name.localeCompare(b.name));
-    return { ...g, count: g.items.length, oldest: g.items[0].age, due: g.items.filter((i) => i.due).length };
-  }).sort((a, b) => (b.due > 0) - (a.due > 0) || b.oldest - a.oldest || a.name.localeCompare(b.name));
+    g.items.sort((a, b) => (newest ? a.age - b.age : b.age - a.age) || a.name.localeCompare(b.name));
+    const ages = g.items.map((i) => i.age);
+    return { ...g, count: g.items.length, oldest: Math.max(...ages), newest: Math.min(...ages), due: g.items.filter((i) => i.due).length };
+  }).sort((a, b) => (newest ? a.newest - b.newest : (b.due > 0) - (a.due > 0) || b.oldest - a.oldest) || a.name.localeCompare(b.name));
 }
 
 // A typed answer as P9 takes it: one line (line breaks become " / "), no control characters, trimmed.
 export const oneLine = (text) => String(text ?? '').split(/\r\n|\r|\n|\u2028|\u2029/)
   .map((l) => l.replace(/[\x00-\x1f\x7f]/g, ' ').trim()).filter(Boolean).join(' / ');
+
+// The choices an item offers, read from its text: a **Options:** line split into
+// numbered options ("1. ... 2. ..."), the agent's pick from a **Pick:** line starting with a number, else the first
+// option saying "my pick" / "(recommended)" / "recommended:". With no options, a **Do:** line asking for "yes or no"
+// gives the options yes and no, the pick from a Pick line starting with yes or no. -> { options: [{ n, text }], pick
+// (an option's n or null), pickText (the Pick line's words), yesNo }. The answer a choice sends: the word for yes/no, else the option's number.
+const FIELD = /^\*\*(Do|Options|Then I'll):\*\*(.*(?:\n(?![ \t]*$)(?!\*\*[^*\n]+:\*\*).*)*)/gm;
+const OPTION = /(?:^|(?<=\s))(\d{1,2})[.)]\s+/g;
+const PICK_LINE = /^\*\*Pick:\*\*[ \t]*(.*)$/m;
+const PICKED = /\bmy pick\b|\(recommended\)|\brecommended:|^\*\*Pick:\*\*\s*\S/im;
+const FIXED = /\byes or no\b|\byes\/no\b|\breply "?ok\b|"(?:apply|skip|all fine|signed off)"/i;
+export function choicesOf(content) {
+  const text = String(content ?? ''), fields = {};
+  for (const m of text.matchAll(FIELD)) fields[m[1]] = m[2].split(/\s+/).filter(Boolean).join(' ');
+  const raw = fields.Options ?? '', marks = [...raw.matchAll(OPTION)];
+  let options = marks.map((m, i) => ({ n: Number(m[1]),
+    text: raw.slice(m.index + m[0].length, i + 1 < marks.length ? marks[i + 1].index : raw.length).trim().replace(/[\s,;—-]*\bor none of these\.?$/i, '') })); // a trailing 'or none of these' goes; an option that IS 'none of these' stays
+  const pickText = text.match(PICK_LINE)?.[1].trim() ?? '';
+  let pick = null;
+  if (options.length) {
+    const lead = pickText.match(/^(\d{1,2})\b/);
+    pick = lead ? Number(lead[1]) : options.find((o) => PICKED.test(o.text))?.n ?? null;
+  } else if (FIXED.test(fields.Do ?? '') && /\byes\b/i.test(fields.Do ?? '')) {
+    options = [{ n: 1, text: 'yes' }, { n: 2, text: 'no' }];
+    const low = pickText.toLowerCase();
+    pick = low.startsWith('yes') ? 1 : low.startsWith('no') ? 2 : null;
+  }
+  if (pick !== null && !options.some((o) => o.n === pick)) pick = null;
+  return { options, pick, pickText, yesNo: options.length > 0 && options.every((o) => o.text === 'yes' || o.text === 'no') };
+}
+export const choiceAnswer = (c, n) => { const o = c?.options?.find((x) => x.n === n); return !o ? '' : c.yesNo ? o.text : String(o.n); };
 
 export const DECISIONS = [['agent', 'Hand to Claude'], ['park', `Park ${PARK_DAYS / 7} weeks`], ['drop', 'Drop']];
 // A decision as the one-line answer written into the file.
@@ -112,11 +155,12 @@ export function sweepWhen(at, now, timeZone) {
   return `${clock}, in ${[h && `${h} h`, (m || !h) && `${m} min`].filter(Boolean).join(' ')}`;
 }
 
-// The one chat a save starts for a project ("Send to Claude now").
-export const chatTitleFor = (project) => { const t = 'Waiting: ' + String(project).replace(/\s+/g, ' ').trim(); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
+// The one chat a save starts ("Send to Claude now"): for a project, or (project null) for the panel with every project.
+export const chatTitleFor = (project) => { const t = 'Waiting: ' + (project == null ? 'all projects' : String(project).replace(/\s+/g, ' ').trim()); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
 export function claudePrompt(project, names) {
   return [
-    `I just answered waiting items for the project "${String(project).replace(/\s+/g, ' ').trim()}" in P9 Mission Control.`,
+    project == null ? 'I just answered waiting items from several projects in Bento in P9.'
+      : `I just answered waiting items for the project "${String(project).replace(/\s+/g, ' ').trim()}" in Bento in P9.`,
     'Each answer is now on the A. line of its file in the waiting folder:',
     ...list(names).map((n) => '- ' + n),
     '',
@@ -153,4 +197,12 @@ export function recordSummary(r, limit) {
     unknown: r.unknown ? `${r.unknown} answered ${r.unknown === 1 ? 'card has' : 'cards have'} no Written date, so ${r.unknown === 1 ? 'it is' : 'they are'} not counted.` : '',
     bars: { answered: [r.sameDay, r.within3, r.longer], open: [r.open.length - past, past] },
   };
+}
+
+// The side panel's top and bottom (phase 12): inside the box that clips the board, so a host app's header and
+// status line stay clear (P9 draws its header over the Bento pane); the whole window when nothing clips.
+export function sideInset(clip, winH) {
+  if (!clip || !(winH > 0)) return { top: 0, bottom: 0 };
+  const top = Math.max(0, Math.round(clip.top)), bottom = Math.max(0, Math.round(winH - clip.bottom));
+  return top + bottom < winH ? { top, bottom } : { top: 0, bottom: 0 };
 }

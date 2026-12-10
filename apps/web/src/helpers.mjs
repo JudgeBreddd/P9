@@ -1,6 +1,6 @@
 import { Marked } from 'marked';
 import { artifactInfo, artifactChip } from './artifact.mjs';
-import { codePieces } from './code-colours.mjs';
+import { codePieces, codeColoursBump } from './code-colours.mjs';
 import { paceOf } from '../../../packages/protocol/index.mjs';
 import { WINDOWS, EXTRA_WINDOWS, windowState, limitLine, limitAgents, limitLines } from './k9/limits.mjs';
 /* Popover helper: toggles [hidden] on a panel anchored under a button; closes on outside click / Esc. */
@@ -91,7 +91,7 @@ export function chatFailed(action, body, ms, macro) {
   // The daemon refuses a new chat in an archived project (chat.mjs create): the project must come back first.
   if (action === 'create' && body?.error === 'project-archived') return 'This project is archived. Unarchive it before starting a chat.';
   // The daemon refuses a new chat's folder only (chat.mjs create): say what a folder needs.
-  if (action === 'create' && body?.error === 'request-refused') return 'Could not start the chat in that folder. It must exist on the server; a full path works only in Unrestricted mode.';
+  if (action === 'create' && body?.error === 'folder-unavailable') return 'Could not start the chat in that folder (folder-unavailable). It must exist on the server; a full path works only in Unrestricted mode.';
   // A send over the size limits (chat.mjs file-too-large, server.mjs body-too-large): the daemon's message says which.
   if (action === 'prompt' && /too-large$/.test(body?.error)) return body.message ?? null;
   // O255: mid-turn sends wait in the daemon, so this refusal is a run nobody prompted (its end sends nothing waiting) or a Stop.
@@ -170,10 +170,20 @@ const colouredCode = t => {
   return `<pre><code class="language-${esc(lang)}">${pieces.map(([text, c]) => c ? `<span class="${c}">${esc(text)}</span>` : esc(text)).join('')}\n</code></pre>\n`;
 };
 const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: colouredCode };
+// F10 b: a path in a reply becomes a link (chat-paths.mjs), loaded with the first reply drawn so the startup JS carries
+// none of it; that reply draws again when it arrives (codeColoursVersion). The desktop (chat-view.mjs) or the phone sets
+// ask(chat, list): the daemon's found list (or null), usable(entry): what this screen opens, redraw(chat); the desktop
+// also outer. chat-paths.mjs fills text, code (the marks) and links(html, chat), and marks a markdown link to a path.
+/** @type {{ ask: ((chat: string, paths: string[]) => Promise<any[] | null>) | null, usable: (f: any) => boolean, redraw: (chat: string) => void, outer?: any, text?: any, code?: any, links: (html: string, chat: any) => string }} */
+export const pathAsk = { ask: null, usable: () => false, redraw: () => {}, links: html => html };
+let pathsAsked;
+/** @param {'text' | 'code'} k */
+const pathHook = k => t => pathAsk[k] ? pathAsk[k](t) : (pathsAsked ??= import('./chat-paths.mjs').then(codeColoursBump, () => {}), false);
 export const md = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText, link: textLink } });
 // Item 19: a fenced block marked as an artifact (artifact.mjs) is a chip that opens it, never the code in place.
 export const mdReply = new Marked({ gfm: true, breaks: true, async: false, renderer: { ...mdText,
   code(t) { const a = artifactInfo(t.lang); return a ? artifactChip(a, t.text) : colouredCode(t); },
+  codespan: pathHook('code'), text: pathHook('text'),
   link(t) {
     const u = webLink(t.href); if (!u) return textLink.call(this, t);
     const same = [t.href, u.href, u.host, u.href.replace(/^https?:\/\//, '')].includes(t.text.trim());
@@ -210,8 +220,16 @@ export const quoteNow = (q) => { while (q && quoteFate.get(q)) q = quoteFate.get
 // F10 C2 selection: the daemon takes a message of up to MAX_TEXT characters (server/chat.mjs), counted on what is sent, so
 // the one check is on the message as quoted() builds it: the typed text, every chip, each chip's '> ' per line.
 export const MAX_TEXT = 100_000;
+// What one message may carry (attach.mjs checks each file against them). A box over them: a hand-back that would put it
+// there waits as its own message instead (chat-view.mjs and /next put-back).
+export const MAX_IMAGES = 4, MAX_FILES = 4, MAX_SENT = 12 * 1024 * 1024 - 64 * 1024;
+export const overLimit = list => list.filter(a => !a.file).length > MAX_IMAGES || list.filter(a => a.file).length > MAX_FILES || list.reduce((n, a) => n + a.data.length, 0) > MAX_SENT;
 export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
-export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ') + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
+// A quote picked out of a reply on /next carries about one sentence on each side as context: sent as one line under the
+// quote, the pick written as [quoted part]. A quote from the old screen has no context.
+export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ')
+  + (q.before || q.after ? `\n\nContext: "${q.before ?? ''}[quoted part]${q.after ?? ''}"` : '')
+  + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
 export const pastedFiles = (data, plain) => { const files = [...data.files], text = data.getData('text/plain'); return files.length || plain || text.length <= BIG_PASTE ? files : [new File([text], 'pasted.txt', { type: 'text/plain' })]; };
 export const imgSrc = b => b?.type === 'image' && IMG_OK.includes(b.mimeType) && (typeof b.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(b.data) ? `data:${b.mimeType};base64,${b.data}`
   : typeof b.shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(b.shot) ? 'shot:' + b.shot : null) || null; // O249: shot: a place, fetched when seen (agentImgs)
@@ -243,11 +261,12 @@ export const limitItems = (limits, names) => limitLines(limits, names).map((l) =
 export const limitCard = (limits, names) => { const lines = limitLines(limits, names); return lines.find((l) => limits[l.id]) ?? lines[0]; };
 
 // A workspace image from the Files pane, desktop and phone (rows 23/26/27 adds): read-only, through GET /files/image, which names
-// the type from the bytes. fileImageSrc lets only that type and plain base64 into an img tag; anything else is null.
-export const FILE_IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+// the type from the bytes (png, jpeg, gif, webp, svg+xml). fileImageSrc lets only an image type and plain base64 into an img tag (where
+// even an svg runs no script and fetches nothing); anything else is null.
+export const FILE_IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
 export const fileImageError = { 'not-an-image': 'Not a PNG, JPEG, GIF or WebP image. P9 checks the file\'s first bytes, not its name.',
   'request-refused': 'P9 does not show this file: it is over 6 MB, a link, or a locked name.', 'not-found': 'This file is no longer on disk.' };
-export const fileImageSrc = body => /^image\/(png|jpeg|gif|webp)$/.test(body?.mimeType) && typeof body.data === 'string' && /^[A-Za-z0-9+/]+=*$/.test(body.data)
+export const fileImageSrc = body => /^image\/[\w+]+$/.test(body?.mimeType) && typeof body.data === 'string' && /^[A-Za-z0-9+/]+=*$/.test(body.data)
   ? 'data:' + body.mimeType + ';base64,' + body.data : null;
 // One Provider / Model / Effort picker (O227: it lists Claude, Codex and provider profiles) wherever a chat's runner is chosen (Settings > Delegation, a sprint's role rows), so
 // both offer the same agents, models and efforts. w: { agent, model, effort }; first: the Agent list's empty choice;
@@ -255,14 +274,20 @@ export const fileImageSrc = body => /^image\/(png|jpeg|gif|webp)$/.test(body?.mi
 // lists are not known yet (they arrive when one chat of it has started). O170: the Model pick shows what the file holds
 // (Not set for ""), and picking a profile saves its first model (profileModel), as no change event comes for a pick already shown.
 export const profileModel = (o, a) => o.profiles.find(p => 'profile:' + p.id === a)?.models[0] ?? '';
+// One worker's choices, shared by every runner picker (this HTML one and /next's Settings): the agent a pick runs (a
+// profile runs claude), its model and effort lists, and whether that agent offers nothing to pick yet.
+export function runnerChoices(o, w) {
+  const prof = o.profiles.find(p => 'profile:' + p.id === w.agent), a = prof ? 'claude' : w.agent;
+  const models = [['', 'Not set'], ...(prof ? prof.models.map(m => [m, m]) : (o.lastModels[a]?.options || []).map(x => [x.value, x.name]))];
+  const efforts = [['', 'Not set'], ...(o.lastPickers[a]?.find(p => o.pickerKind(p) === 'effort')?.options || []).map(x => [x.value, x.name])];
+  return { a, models, efforts, empty: !!a && models.length < 2 && efforts.length < 2 };
+}
 export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
   const sel = (kind, label, opts, now) => `<label class="set-pick">${label}<select data-slot="input" ${attr(kind)}${off} aria-label="${esc(aria(kind))}">${(now && !opts.some(([v]) => v === now) ? [...opts, [now, now]] : opts).map(([v, n]) => `<option value="${esc(v)}"${v === (now ?? '') ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
-  const prof = w.agent.startsWith('profile:') ? o.profiles.find(p => 'profile:' + p.id === w.agent) : null, a = prof ? 'claude' : w.agent;
-  const ml = [['', 'Not set'], ...(prof ? prof.models.map(m => [m, m]) : (o.lastModels[a]?.options || []).map(x => [x.value, x.name]))];
-  const el = [['', 'Not set'], ...(o.lastPickers[a]?.find(p => o.pickerKind(p) === 'effort')?.options || []).map(x => [x.value, x.name])];
+  const { a, models, efforts, empty } = runnerChoices(o, w);
   const agents = [first, ...Object.keys(modes).map(x => [x, o.names[x]]), ...o.profiles.map(p => ['profile:' + p.id, p.name])];
-  return { a, empty: !!a && ml.length < 2 && el.length < 2, html: sel('agent', 'Provider', agents, w.agent)
-    + (w.agent ? sel('model', 'Model', ml, w.model) + sel('effort', 'Effort', el, w.effort) : '') };
+  return { a, empty, html: sel('agent', 'Provider', agents, w.agent)
+    + (w.agent ? sel('model', 'Model', models, w.model) + sel('effort', 'Effort', efforts, w.effort) : '') };
 }
 
 // O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice.
@@ -336,3 +361,33 @@ export function cardLoader(call, later, wait = 2000) {
     reset: () => { reads.clear(); tries.clear(); },
   };
 }
+// The server folder picker's words (the old screen's pickRemoteFolder in chat-view.mjs and /next's next/remote-folders.tsx):
+// why only the workspace is shown, and why a folder was refused (r: the daemon's answer, to: the folder as shown).
+export const FOLDER_WHY = {
+  locked: 'Only the workspace is shown because the agent lock or File protection is on. Turn both off in Settings (Unrestricted mode) to choose any folder on the server.',
+  old: 'Only the workspace is shown because the P9 on this server is older than this app and cannot list other folders. Update P9 on the server to browse all of it; a full path typed above still works in Unrestricted mode.',
+};
+export const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ? FOLDER_WHY.locked
+  : r?.body?.error === 'private-folder' ? `${to} holds P9's own files, so a chat cannot start there.`
+  : r?.status === 404 ? `There is no folder at ${to} on the server.`
+  : r?.status === 403 ? `P9 cannot open ${to}: it is a file, or the server does not let P9 read it.`
+  : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';
+// Why a save failed, in words, desktop and /next; the daemon's code word stays at the end for a bug report. host: the remote P9's, if any.
+export function saveWords(r, host) {
+  const code = r.body?.error || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
+  const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
+    'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
+    'daemon-unavailable': 'P9' + on + ' did not answer; check the connection and try again',
+    'daemon-outdated': 'P9' + on + ' is older than this app; update it, then try again',
+    EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
+    EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
+  return (words || 'P9 could not write it') + ' (' + code + ')';
+}
+// The Files pane's Current project folder, desktop and /next: a P9 project, or one whose work folder is absolute (Unrestricted;
+// /files/list refuses it as a workspace path), is read by its id; a linked one by its work folder; null: no project folder,
+// so the caller falls back to the chat's own.
+const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
+export const filesRoot = p => p?.work?.kind === 'p9' || ABSOLUTE.test(p?.work?.folder) ? ':project-files/' + p.id : p?.work?.folder ?? null;
+
+// The usage ping's one sentence: Settings, the setup wizard's You step and What's new, on both screens (SECURITY.md § Usage ping).
+export const PING_NOTE = 'Sends a random ID for this install, the P9 version and the system (Linux, Windows or Mac), once a day at most, so the project can count who uses which version. Nothing else: no chats, files, names or addresses. Off forgets the ID.';

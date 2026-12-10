@@ -5,7 +5,7 @@ import { esc, svg, cardRows, cardLoader } from './helpers.mjs';
 import { NEED_TMUX, MACRO_WHY, RUN_LABEL } from './macro-words.mjs';
 import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
-import { macroForm, keyHint } from './macro-form.mjs';
+import { macroForm, keyHint, askInputs } from './macro-form.mjs';
 import { openPreview } from './preview-panel.mjs';
 import { installGit } from './git-card.mjs';
 import { canonKey } from '../../../packages/protocol/index.mjs';
@@ -46,13 +46,17 @@ const askOf = k => { const e = k.events.find(x => x.t === k.pending); return e &
 // ponytail: folded per chat for this window only; unchosen, placeSprints folds it where it would cover the text.
 const PCARD = { folded: new Map(), macros: new Map(), tails: new Set() };
 const GIT = installGit(outer, { renderChats }); // the card's git rows (git-card.mjs)
+// The card's scheduled prompts (schedule-card.mjs), loaded on the first live card drawn so the shell page's JS stays
+// in its budget (test/shell-bundle.test.mjs). A failed load is tried again on the next draw.
+let SCHED = null, schedLoad = null;
+const sched = () => schedLoad ??= import('./schedule-card.mjs').then(m => { SCHED = m.installSchedules(outer, { renderChats }); renderChats(); return SCHED; }, () => { schedLoad = null; return null; });
 const reads = cardLoader((action, payload) => outer.liveChat.call(action, payload, { quiet: true }), (fn, ms) => outer.setTimeout(() => { fn(); renderChats(); }, ms));
 const LIVE = ['starting', 'running', 'ending'];
 const macroIcon = m => Object.hasOwn(svg, m.icon) ? svg[m.icon] : m.kind === 'prompt' ? svg.send : svg.play;
 // The one loader (reads, above): the runs read lands into the chat, the list through setMacros; a failure says so and is read again.
 function loadCard(s, project) {
   if (!s.live) return;
-  reads.load('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.goalLine ??= b.goal ?? ''; refillMenu(x => x.id === s.id); renderChats(); });
+  reads.load('runs:' + s.id, 'macroRuns', { id: s.id }, b => { for (const r of b.runs) mergeRun(s, r); s.mrefused = b.refused ?? null; s.msaved = !!b.saved; s.goalLine ??= b.goal ?? ''; refillMenu(x => x.id === s.id); renderChats(); });
   if (project) reads.load('macros:' + project.id, 'macros', { id: project.id }, b => setMacros(project.id, b), () => setMacros(project.id, { ...PCARD.macros.get(project.id), macros: PCARD.macros.get(project.id)?.macros ?? [], failed: true }));
 }
 // The list again: after a run started, a macro's message was recorded, a refused stale send, or the menu opened.
@@ -94,7 +98,9 @@ async function saveGoal(s, value) {
 async function runMacro(s, m, trigger = 'click') {
   if (m.kind === 'prompt') { const sent = s.live && await outer.liveChat.prompt(s, m.text, [], s.state === 'running' && s.working ? 'queue' : undefined, undefined, { id: m.id, rev: m.rev }); if (['macro-changed', 'unknown-macro'].includes(sent)) reloadList(s); return; } // #645 R2-2: any refusal of the shown macro
   if (!s.live) return;
-  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger }, { quiet: true });
+  const inputs = m.args?.length ? await askInputs(m) : undefined; // a macro with inputs asks for them first; Cancel runs nothing
+  if (inputs === null) return;
+  const r = await outer.liveChat.call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) }, { quiet: true });
   if (r.status === 201) { mergeRun(s, r.body.run); reloadList(s); if (m.openPreview && m.url) openPreview(outer, m); }
   // #645 fresh 6: a run's macros-need-tmux (one failed unit query can say it) is told, not kept: the next click asks again.
   else { if (r.body?.error === 'macro-changed' || r.body?.error === 'unknown-macro') reloadList(s); macroFail(r, m.name + ' did not start'); }
@@ -150,18 +156,36 @@ function fillMenu(menu, s) {
     + macros.map(m => { const off = m.kind === 'command' && s.mrefused; return `<div class="pc-row"><button role="menuitem" data-pc-item="${esc(m.id)}" data-pc-key="${esc(m.id)}"${off ? ` disabled title="${NEED_TMUX}"` : ''}>${macroIcon(m)}<span class="pc-mi"><span>${esc(m.name)}</span>${m.trusted === false ? '<em class="pc-edited">Changed outside P9</em>' : ''}<code class="pc-cmd" data-kind="${m.kind === 'prompt' ? 'prompt' : 'command'}">${esc(m.kind === 'prompt' ? m.text : m.command)}</code></span>${live(m.id) ? `<i class="pc-dot" data-state="${live(m.id)}" aria-label="${RUN_LABEL[live(m.id)]}"></i>` : ''}${m.key ? `<kbd>${esc(keyHint(m.key))}</kbd>` : ''}</button>${m.url ? `<button class="pc-gear" data-pc-preview="${esc(m.id)}" data-pc-key="preview:${esc(m.id)}" title="Open preview: ${esc(m.url)}" aria-label="Open preview of ${esc(m.name)}">${svg.ext}</button>` : ''}<button class="pc-gear" data-pc-edit="${esc(m.id)}" data-pc-key="edit:${esc(m.id)}" title="Edit ${esc(m.name)}" aria-label="Edit ${esc(m.name)}">${svg.gear}</button></div>`; }).join('')
     + (project && !macros.length ? `<div class="note">${list?.failed ? 'The macros did not load. P9 tries again in a few seconds.' : 'No macros in this project yet.'}</div>` : '')
     + `<button role="menuitem" data-pc-key="add" data-pc-add${addOff(project, list) ? ' disabled' : ''}>${svg.plus}<span>Add macro</span></button>${(off => off ? `<div class="note">${off}</div>` : '')(!project ? 'Macros belong to a project. Move this chat to one first.' : list?.damaged ? DAMAGED : !list ? 'The macros are loading.' : list.failed && macros.length ? 'The macros did not load. P9 tries again in a few seconds.' : '')}`
+    + `<button role="menuitem" data-pc-key="sched" data-pc-sched${s.live ? ' title="A prompt P9 sends here later, once or on repeat"' : ' disabled title="This chat is not running in P9"'}>${svg.send}<span>Schedule a prompt…</span></button>`
     + `<div class="sep"></div><div class="lbl">Project Controls</div>`
     + `<button role="menuitem" data-pc-key="setup" data-pc-setup${project ? ' title="Sprint scripts and your script library"' : ' disabled title="This chat has no project"'}>${svg.gear}<span>Sprint Setup</span></button>`
-    + `<button role="menuitem" data-pc-key="dev" data-pc-dev${dev ? ' title="Dev Focus opens on its own folder; Open Folder there picks this one"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
+    + `<button role="menuitem" data-pc-key="dev" data-pc-dev${dev ? ' title="Open this chat\'s folder in Dev Focus"' : ' disabled title="Dev Focus is off in Settings"'}>${svg.files}<span>Open in Dev Focus</span></button>`
     + `<div class="note pc-host">Runs on ${host ? esc(host) : 'this computer'}</div>`;
   const done = fn => () => { outer.closeMenu(true); fn(); };
   // The macro as the list is when clicked, with its rev now: one removed meanwhile does nothing.
   menu.querySelectorAll('[data-pc-item]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcItem); if (m) runMacro(s, m); }));
   menu.querySelector('[data-pc-add]').onclick = done(() => openForm(s, project));
+  menu.querySelector('[data-pc-sched]').onclick = done(async () => { const S = await sched(); if (S) S.edit(s); else outer.toast({ kind: 'load', txt: 'Reload P9 (Ctrl R) to finish loading it.', level: 'bad' }); });
   menu.querySelectorAll('[data-pc-preview]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcPreview); if (m?.url) openPreview(outer, m); }));
   menu.querySelectorAll('[data-pc-edit]').forEach(x => x.onclick = done(() => { const m = PCARD.macros.get(project?.id)?.macros?.find(m => m.id === x.dataset.pcEdit); if (m) openForm(s, project, m); }));
   menu.querySelector('[data-pc-setup]').onclick = done(() => outer.openSprintScripts?.(project.id, [s.id, s.parent].filter(Boolean)));
-  menu.querySelector('[data-pc-dev]').onclick = done(() => outer.setFocus('dev'));
+  menu.querySelector('[data-pc-dev]').onclick = done(() => openInDev(s));
+}
+// Open in Dev Focus (F10 a): the chat's folder becomes Dev Focus's folder, with Open Folder's checks (main's p9:dev-open-chat),
+// then Dev Focus shows. A host without the bridge (the browser) only switches. Cancel on the outside-folder ask stays put.
+const DEV_WHY = {
+  'folder-unavailable': 'this chat\'s folder is not there any more',
+  'root-refused': 'it holds the workspace, your home folder or P9\'s own files. Turn on Unrestricted mode in Settings to open it',
+  'root-not-found': 'the folder is not there any more',
+  'daemon-unavailable': 'P9\'s background service is not answering. Try again in a few seconds',
+  'daemon-outdated': 'the P9 on the server is older than this app. Update it first',
+};
+async function openInDev(s) {
+  const devOpen = globalThis.window?.p9?.devOpenChat;
+  if (!devOpen) return outer.setFocus('dev');
+  const r = await devOpen(s.id).catch(() => ({ error: 'daemon-unavailable' }));
+  if (r?.ok) return outer.setFocus('dev');
+  if (r?.error) outer.toast({ kind: 'macro', txt: 'Dev Focus did not open this chat\'s folder: ' + (DEV_WHY[r.error] ?? r.error) + '.', level: 'warn' }, true);
 }
 function macroMenu(s, b) {
   if (document.querySelector('.lp-menu.pc-menu')) return outer.closeMenu(true);
@@ -172,13 +196,13 @@ function macroMenu(s, b) {
   const pr = b.closest('.pane')?.getBoundingClientRect(); // a pane under 600 px (phone width): a bottom sheet across that pane
   if (pr && pr.width < 600) { menu.classList.add('pc-sheet'); Object.assign(menu.style, { left: pr.left + 'px', width: pr.width + 'px', top: 'auto' }); }
   else { const m = menu.getBoundingClientRect(); menu.style.left = Math.max(8, Math.min(r.right - 240, innerWidth - m.width - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.height - 8)) + 'px'; }
-  if (s.live) { reads.forget('runs:' + s.id); reloadList(s); } // the list and runs again (edits made since; a terminal service back up, #645 fresh 6); each redraws this menu
+  if (s.live) { reads.forget('runs:' + s.id); reloadList(s); SCHED?.refresh(s); } // the list and runs again (edits made since; a terminal service back up, #645 fresh 6); each redraws this menu
 }
 function runRow(s, r) {
   const ended = !LIVE.includes(r.state), label = r.state === 'failed' && r.why === 'launch' ? 'Could not start' : RUN_LABEL[r.state] ?? r.state;
   const code = r.state === 'failed' && r.code != null ? ' · exit ' + r.code : '', open = PCARD.tails.has(r.id);
   const out = ended ? `<button type="button" class="pc-act" data-pc-tail="${esc(r.id)}" aria-expanded="${open}"${r.tail ? '' : ' disabled title="No output was kept"'}>Output</button>`
-    : `<button type="button" class="pc-act" data-pc-out="${esc(r.id)}"${r.state === 'running' ? ' title="Open its terminal"' : ' disabled'}>Output</button>`;
+    : `<button type="button" class="pc-act" data-pc-out="${esc(r.id)}"${s.msaved ? ' disabled title="Its output shows here when it ends"' : r.state === 'running' ? ' title="Open its terminal"' : ' disabled'}>Output</button>`;
   const stop = ended ? '' : `<button type="button" class="pc-act" data-pc-stop="${esc(r.id)}"${r.state === 'running' ? '' : ` disabled title="${r.state === 'starting' ? 'Still starting: Stop works once it runs' : 'Stopping'}"`}>Stop</button>`;
   return `<li class="pc-run" data-state="${esc(r.state)}"><span class="pc-dot" data-state="${esc(r.state)}"></span><span class="sp-main"><b class="truncate">${esc(r.name)}</b><span class="sp-item">${label}${code} · ${since(r.ended ?? r.started)}</span></span><span class="pc-acts">${stop}${out}</span>${open && r.tail ? `<pre class="pc-tail" aria-label="Last lines of its output">${esc(r.tail)}</pre>` : ''}</li>`;
 }
@@ -228,7 +252,7 @@ function macroCard(s, bare) {
     <div class="sp-headbar">${bare ? '' : `<span class="pc-split" data-on="${!!on}">${head}<button type="button" class="pc-more" data-more="pcard-${esc(s.id)}" data-pc-menu aria-haspopup="menu" aria-expanded="${!!document.querySelector(`.lp-menu.pc-menu[data-chat="${CSS.escape(s.id)}"]`)}" aria-label="Macros and Project Controls">${svg.chev}</button></span>`}<button type="button" class="sp-head" data-sprint-fold aria-expanded="${!folded}"><span class="sp-sum">${esc(sum)}</span>${svg.chev}</button></div>
     <div class="sp-body">${!bare && (s.live || outer.sampleView) ? `<label class="pc-goal"><span class="eyebrow">Goal</span><input name="pcGoal" maxlength="500" placeholder="What this chat is for" title="Only you see this; it is never sent to the agent" value="${esc(s.goalDraft ?? s.goalLine ?? '')}"></label>` : ''}${why}
     ${s.mrefused && macros.some(m => m.kind === 'command') ? `<p class="pc-why" data-refused>${NEED_TMUX}</p>` : ''}${list?.damaged ? '<p class="pc-why" data-damaged>Some entries in this project\'s macros file could not be read. The others still run.</p>' : ''}
-    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${!bare && s.live ? GIT.section(s) : ''}${sprintSection(s, workers, project)}</div>
+    ${rows.length ? `<ul class="sp-rows pc-runs">${rows.map(r => runRow(s, r)).join('')}</ul>` : ''}${!bare && s.live ? (SCHED?.section(s) ?? (sched(), '')) + GIT.section(s) : ''}${sprintSection(s, workers, project)}</div>
   </aside>`;
 }
 // Per pane: the card takes the width the pane has and (unless the person chose) opens only when it does not cover the
@@ -237,17 +261,12 @@ const ROOM = new WeakMap(); // pane: the room its folded card last needed above 
 let spObs; // made on first use: the controller's observe() is not there yet when this module loads
 function placeSprints() {
   spObs ||= outer.observe(() => placeSprints());
-  const cards = outer.$('#cards'), cr = cards?.querySelector('.card') && getComputedStyle(cards).visibility !== 'hidden' ? cards.getBoundingClientRect() : null;
-  if (cards) spObs.observe(cards);
   for (const p of document.querySelectorAll('.pane')) {
     const sp = p.querySelector(':scope > .pcard'); if (!sp) continue;
     // Hidden (another page shown), it measures 0: keep the room it had, so the text does not move when it shows again.
     if (!p.getClientRects().length) { p.style.setProperty('--pc-room', ROOM.get(p) ?? '0px'); continue; }
     spObs.observe(p);
-    const pr = p.getBoundingClientRect(), over = cr && cr.left < pr.right && cr.right > pr.left;
-    let right = over ? Math.round(pr.right - cr.left + 10) : 18, top = 46;
-    // Where the cards leave this pane under 220 px beside them (a 720 px Split, an uneven one), the card goes below the stack instead.
-    if (over && pr.width - right - 10 < 220) { right = 18; top = Math.max(46, Math.round(cr.bottom - pr.top + 10)); }
+    const pr = p.getBoundingClientRect(), right = 18, top = 46;
     const w = Math.max(120, Math.min(296, Math.floor(pr.width - right - 10)));
     sp.style.setProperty('--sp-top', top + 'px'); sp.style.setProperty('--sp-room', Math.max(120, Math.floor(pr.height - top - 10)) + 'px');
     sp.style.setProperty('--sp-right', right + 'px'); sp.style.setProperty('--sp-w', w + 'px');
@@ -258,14 +277,21 @@ function placeSprints() {
     const open = sp.dataset.folded === 'false';
     // A folded card over the text column moves the column's start below it, so it never hides the chat's first lines.
     const c = sp.getBoundingClientRect(), h = p.querySelector('.hist'), col = h?.querySelector('.col')?.getBoundingClientRect();
+    const was = parseFloat(ROOM.get(p)) || 0; // the last room set (a paint's morph clears the style, not this)
     ROOM.set(p, !open && col && c.left < col.right && c.right > col.left ? Math.max(0, Math.ceil(c.bottom - h.getBoundingClientRect().top - 10)) + 'px' : '0px');
+    const st = h?.scrollTop; // read before the room changes: a shrink makes the browser clamp it to the new bottom
     p.style.setProperty('--pc-room', ROOM.get(p));
+    // The room is padding at the column's top, which the browser's scroll anchoring ignores: a reader scrolled into the chat
+    // keeps the same text on screen when it changes outside a paint (a pane resized as a focus comes back). At the very top
+    // the text moves with it, so the first lines stay clear of the card. Instant: the history scrolls smoothly otherwise.
+    const grew = parseFloat(ROOM.get(p)) - was, v = outer.view[p.parentElement?.id + ':' + p.dataset.id];
+    if (grew && st > 0) { h.scrollTo({ top: st + grew, behavior: 'instant' }); if (v) v.at = h.scrollTop; } // our scroll, not the reader's
     sp.querySelector('[data-sprint-fold]')?.setAttribute('aria-expanded', String(open));
   }
 }
 // The card's buttons in pane p (chat-view.mjs paint calls it on every redraw); bare: the chat dialog.
 function wire(p, s, bare) {
-  if (!bare) GIT.wire(p, s);
+  if (!bare) { GIT.wire(p, s); SCHED?.wire(p, s); }
   // U11: the card's split button, menu, run rows and goal line (the daemon's answer redraws it; a macro event too).
   const byId = mid => PCARD.macros.get(s.project)?.macros?.find(m => m.id === mid);
   p.querySelectorAll('[data-pc-run]').forEach(b => b.onclick = () => { const m = byId(b.dataset.pcRun); if (m) runMacro(s, m); });

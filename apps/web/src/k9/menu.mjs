@@ -6,6 +6,7 @@
 import { esc } from './html.mjs';
 import { VIEWS, VIEW_NAMES } from './views.mjs';
 import { icon } from './icons.mjs';
+import { fitArea } from './fit.mjs';
 
 const WIDE_ONLY = 'On a wider screen';
 
@@ -29,8 +30,8 @@ export function tileMenu(ctx) {
   const wideOnly = (item) => (ctx.wide ? item : { ...item, disabled: true, hint: WIDE_ONLY });
   out.push(wideOnly({ id: 'top', label: ctx.sections?.length ? 'Move to top of section' : 'Move to top', icon: 'up' }));
   out.push(wideOnly({ id: 'bottom', label: ctx.sections?.length ? 'Move to bottom of section' : 'Move to bottom', icon: 'down' }));
-  // Minimal and Expanded have their own size: Bigger and Smaller change the Normal one.
-  const sized = (item) => (view === 'norm' ? wideOnly(item) : { ...item, disabled: true, hint: 'In Normal view' });
+  // Expanded is as tall as its content; Bigger and Smaller change the Normal size, or the Minimal width in Minimal view.
+  const sized = (item) => (view !== 'exp' ? wideOnly(item) : { ...item, disabled: true, hint: 'Not in Expanded view' });
   out.push(sized({ id: 'bigger', label: 'Bigger', icon: 'grow', hint: 'half a step' }));
   out.push(sized({ id: 'smaller', label: 'Smaller', icon: 'shrink', hint: 'half a step' }));
   out.push({ sep: true }, { id: 'refresh', label: 'Refresh', icon: 'refresh' });
@@ -38,7 +39,7 @@ export function tileMenu(ctx) {
   if (ctx.settings) out.push({ id: 'wset', label: 'Settings…', icon: 'sliders' }); // a widget folder's own settings (settings.mjs)
   if (ctx.about) out.push({ id: 'about', label: 'What this tile is for', icon: 'info' });
   if (ctx.own || ctx.hand) out.push({ sep: true });
-  if (ctx.own) out.push(wideOnly({ id: 'share', label: 'Share to Ekiben', icon: 'out' }));
+  if (ctx.own) out.push(wideOnly({ id: 'share', label: 'Share to Community', icon: 'out' }));
   if (ctx.hand) out.push({ id: 'delete', label: 'Delete widget…', icon: 'trash', danger: true });
   return out;
 }
@@ -79,12 +80,21 @@ export function openMenu(host, { label, items, x, y, onPick, onClose, anchor }) 
   }).join('');
   const picks = items.filter((it) => !it.sep && !it.head);
   host.append(el);
-  // Inside the window, 8px from every edge; a menu taller than the window scrolls.
-  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
-  el.style.maxHeight = (vh - 16) + 'px';
-  const r = el.getBoundingClientRect();
-  el.style.left = Math.round(Math.min(Math.max(x, 8), vw - r.width - 8)) + 'px';
-  el.style.top = Math.round(Math.min(Math.max(y, 8), vh - Math.min(r.height, vh - 16) - 8)) + 'px';
+  // Inside the box that clips the board (P9's Bento pane, else the window), 8px from every edge; a taller menu scrolls.
+  // Also on every move after (a scroll that carries its anchor), so it never slides under P9's header or status line.
+  const place = (px, py) => {
+    const a = fitArea(host), ah = a.bottom - a.top;
+    el.style.maxHeight = (ah - 16) + 'px';
+    // Never wider than the area less 8px a side; width is the content box, so padding and border come off first.
+    const cs = getComputedStyle(el), frame = ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((t, k) => t + (parseFloat(cs[k]) || 0), 0);
+    const most = Math.max(0, a.right - a.left - 16 - frame);
+    el.style.maxWidth = Math.min(320, most) + 'px'; el.style.minWidth = Math.min(230, most) + 'px';
+    const r = el.getBoundingClientRect();
+    el.style.left = Math.round(Math.max(a.left + 8, Math.min(px, a.right - r.width - 8))) + 'px';
+    el.style.top = Math.round(Math.min(Math.max(py, a.top + 8), a.bottom - Math.min(r.height, ah - 16) - 8)) + 'px';
+    return a;
+  };
+  place(x, y);
 
   const rows = [...el.querySelectorAll('.k9-menu-item')];
   const live = rows.filter((row) => row.getAttribute('aria-disabled') !== 'true');
@@ -108,13 +118,15 @@ export function openMenu(host, { label, items, x, y, onPick, onClose, anchor }) 
   const scrolled = (e) => {
     if (e?.target instanceof Node && el.contains(e.target)) return;
     if (!anchor?.isConnected) return close('outside');
-    const now = anchor.getBoundingClientRect(), vh = document.documentElement.clientHeight, vw = document.documentElement.clientWidth;
-    if (now.bottom <= 0 || now.top >= vh || now.right <= 0 || now.left >= vw) return close('outside');
+    const now = anchor.getBoundingClientRect(), a = fitArea(host); // out of the pane's sight (or the window's) closes it
+    if (now.bottom <= a.top || now.top >= a.bottom || now.right <= a.left || now.left >= a.right) return close('outside');
     const dx = now.left - was.left, dy = now.top - was.top;
     was = now;
     if (!dx && !dy) return;
-    el.style.left = Math.round(parseFloat(el.style.left) + dx) + 'px';
-    el.style.top = Math.round(parseFloat(el.style.top) + dy) + 'px';
+    const px = parseFloat(el.style.left) + dx, py = parseFloat(el.style.top) + dy;
+    const whole = !a.top && !a.left && a.bottom === innerHeight && a.right === document.documentElement.clientWidth;
+    if (!whole) return void place(px, py); // in a pane: kept inside it, never under P9's header or status line
+    el.style.left = Math.round(px) + 'px'; el.style.top = Math.round(py) + 'px'; // K9's own page: on its tile, as before
   };
   const pick = (row) => {
     if (!row || row.getAttribute('aria-disabled') === 'true') return;

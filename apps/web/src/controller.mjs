@@ -1,4 +1,4 @@
-import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK } from './helpers.mjs';
+import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK, PING_NOTE } from './helpers.mjs';
 import { lastModels, lastPickers, listsAt, listState, listDef, takeLists as take, newLists, pickerKind } from './model-lists.mjs';
 // A choice is [value, label]; the sample data gives plain strings.
 const opt = o => Array.isArray(o) ? o : [o, o];
@@ -30,6 +30,7 @@ import { written, morph, addHalos, sync, attrs, setHTML } from './morph.mjs'; //
 
 // The admin password window (shell-start.ts, row I2), for row 61 on a remote.
 let adminAsk = null;
+const none = () => null; // a failed call that is read as no answer
 export function mountShell({ askAdmin } = {}) {
 // The sample data lives in the test folder and never ships (sample data is never part of the app).
 // Only the UI tests hand it in, through the desktop bridge (P9_SAMPLE_DATA, unpackaged only). Everywhere else the lists start
@@ -70,7 +71,7 @@ const $ = s => document.querySelector(s);
     get fxFiles() { return fxFiles; }, set fxFiles(v) { fxFiles = v; }, get fxSky() { return fxSky; },
     get guide() { return guide; }, set guide(v) { guide = v; }, get hideSteps() { return hideSteps; }, set hideSteps(v) { hideSteps = v; },
     
-    get lastArt() { return lastArt; }, set lastArt(v) { lastArt = v; }, get lastCards() { return lastCards; }, set lastCards(v) { lastCards = v; },
+    get lastArt() { return lastArt; }, set lastArt(v) { lastArt = v; },
     get lastCommands() { return lastCommands; }, lastModels, get takeLists() { return takeLists; }, get refreshDefaults() { return refreshDefaults; }, newLists, listsAt, listState, listDef, get isDefault() { return isDefault; },
     pickerKind, get defaultModel() { return defaultModel; }, get profiles() { return profiles; }, loadProfiles, loadStarts, saveStarts, get defaultEffort() { return defaultEffort; },
     claimFresh, get usedAgent() { return usedAgent; },
@@ -96,7 +97,7 @@ const $ = s => document.querySelector(s);
     get setTimeout() { return setTimeout; }, get settings() { return settings; }, set settings(v) { settings = v; },
     get settingsAt() { return settingsAt; }, get setupMode() { return setupMode; }, set setupMode(v) { setupMode = v; },
     showTerminal, get side() { return side; }, get sideSession() { return sideSession; },
-    get skipWelcome() { return skipWelcome; }, get spaceForm() { return spaceForm; }, set spaceForm(v) { spaceForm = v; },
+    get spaceForm() { return spaceForm; }, set spaceForm(v) { spaceForm = v; },
     get spaceMenuHtml() { return spaceMenuHtml; }, set spaceMenuHtml(v) { spaceMenuHtml = v; },
     get spacePop() { return spacePop; }, set spacePop(v) { spacePop = v; }, get startMode() { return startMode; },
     startTurn, get still() { return still; }, get sync() { return sync; },
@@ -113,10 +114,10 @@ const $ = s => document.querySelector(s);
   const { noLoad, ART, keepBox, focus, show, stopChat, newSession, applyMode, setMode, modeShown, pickRemoteFolder, usageRows, cacheOf, busy, renderChats, paint, turnEnd, reply, dataNote, linkOk, history, sentImgs, takenBack, turnsOf, loadChat, keepPlace, wsChanged, toChat } = installChat(outer);
   onCodeColours(() => renderChats()); // O37: a parser arrived, so the open chats redraw once with colours
   // O324: the wizard-only names moved with the wizard to setup-wizard.mjs (passed in from settings-view welcome); these
-  // are what the shell and outer's getters still use (skipWelcome: the Set up card's x; WIZ_ERR: mission restarts;
-  // wizPicked: Mission's build; loadSetup: chat-view's workspace read; welcome: the card, the bell and chat sign-in).
-  const { zoomTo, zoomBy, applySettings, settingsAt, renderSettings, refreshDefaults, loadSetup, setupDone, welSkipped, wizPicked, STEP_NAMES, checkSetup, skipWelcome, firstRun, welcome, WIZ_ERR } = installSettings(outer);
-  const { PET_ROLES, petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, cardsOverlay, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts } = installCards(outer);
+  // are what the shell and outer's getters still use (WIZ_ERR: mission restarts;
+  // wizPicked: Mission's build; loadSetup: chat-view's workspace read; welcome: the bell and chat sign-in).
+  const { zoomTo, zoomBy, applySettings, settingsAt, renderSettings, refreshDefaults, loadSetup, setupDone, wizPicked, STEP_NAMES, checkSetup, firstRun, welcome, WIZ_ERR } = installSettings(outer);
+  const { PET_ROLES, petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts } = installCards(outer);
   const { renderTree, XFER_SETTINGS, bytes, xfer, xferRefused, sendFiles, xferAsk, doc, dirty, editorHtml, wireEditor, saveWhy, saveDoc, saveBtn, renderModalFoot } = installFiles(outer);
   // O249: the send-to-server move loads on its first use (the startup JS budget); its calls wait for it, in order. A click
   // freezes the chat at once, as the move itself does (s.leaving), so nothing is sent while it loads. A failed load says so
@@ -157,11 +158,11 @@ const isDefault = (a, id, v) => {
 let starts = null;
 const defaultModel = a => starts?.[a]?.model || '', defaultEffort = a => starts?.[a]?.effort || '';
 async function loadStarts() {
-  const n = ++startsSeq, r = await window.p9?.chat?.('newChatDefaults', {}).catch(() => null); if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return;
+  const n = ++startsSeq, r = await window.p9?.chat?.('newChatDefaults', {}).catch(none); if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return;
   const keys = a => ({ model: 'p9-model-default:' + a, effort: 'p9-effort-default:' + a });
   const set = Object.fromEntries(Object.keys(r.body).filter(a => a !== 'rev').map(a => [a, Object.fromEntries(Object.entries(keys(a)).filter(([k, key]) => !r.body[a][k] && localStorage.getItem(key)).map(([k, key]) => [k, localStorage.getItem(key)]))]).filter(([, f]) => Object.keys(f).length));
   if (!startsOut || Number.isSafeInteger(r.body.rev)) takeStarts(n, r.body); // with rev a read is kept by what the daemon applied
-  if (Object.keys(set).length) { const m = ++startsSeq; startsOut++; const w = await window.p9.chat('newChatDefaults', { set, onlyEmpty: true }).catch(() => null).finally(() => startsOut--); if (w?.status !== 200) return; takeStarts(m, w.body); }
+  if (Object.keys(set).length) { const m = ++startsSeq; startsOut++; const w = await window.p9.chat('newChatDefaults', { set, onlyEmpty: true }).catch(none).finally(() => startsOut--); if (w?.status !== 200) return; takeStarts(m, w.body); }
   for (const a of Object.keys(r.body).filter(a => a !== 'rev')) Object.values(keys(a)).forEach(k => localStorage.removeItem(k));
 }
 // Sends only the field picked; the daemon merges it. O133 FIX1: every read and save of them is numbered when it goes out, and an
@@ -174,12 +175,12 @@ let startsSeq = 0, startsTook = 0, startsOut = 0;
 let startsRev = -1;
 const takeStarts = (n, body) => { const rev = Number.isSafeInteger(body?.rev) ? body.rev : null;
   if (rev !== null ? rev < startsRev : n < startsTook) return false; if (rev !== null) startsRev = rev; startsTook = Math.max(startsTook, n); starts = body; return true; };
-async function saveStarts(a, kind, v) { const n = ++startsSeq; startsOut++; const r = await window.p9?.chat?.('newChatDefaults', { set: { [a]: { [kind]: v } } }).catch(() => null).finally(() => startsOut--); if (r?.status === 200 && takeStarts(n, r.body)) renderChats(); return r?.status === 200; } // O131: the open chats' "(Default)" pills follow at once
+async function saveStarts(a, kind, v) { const n = ++startsSeq; startsOut++; const r = await window.p9?.chat?.('newChatDefaults', { set: { [a]: { [kind]: v } } }).catch(none).finally(() => startsOut--); if (r?.status === 200 && takeStarts(n, r.body)) renderChats(); return r?.status === 200; } // O131: the open chats' "(Default)" pills follow at once
 const fresh = [];
 // O48 provider profiles (threat model "Provider profiles"): what the daemon lists, never a key: { id, name, baseUrl, models,
 // secret: 'key' | 'command' | 'none' }. Read at the first chat list and after each Settings change.
 let profiles = [];
-async function loadProfiles() { const r = await window.p9?.chat?.('profiles', {}).catch(() => null); if (r?.status === 200 && Array.isArray(r.body?.profiles)) profiles = r.body.profiles; return profiles; }
+async function loadProfiles() { const r = await window.p9?.chat?.('profiles', {}).catch(none); if (r?.status === 200 && Array.isArray(r.body?.profiles)) profiles = r.body.profiles; return profiles; }
 function claimFresh(s, op) {
   const i = fresh.findIndex(f => f.id === s.id || op && f.op === op); if (i < 0) return;
   const [f] = fresh.splice(i, 1); f.id = s.id; startDefaults(s, f.model);
@@ -245,10 +246,8 @@ const danChat = { title: 'Chat', focuses: ['dev'], defaultWidth: w => w / 2,
   render: b => { b.innerHTML = '<select data-slot="select" id="sidePick" aria-label="Chat shown here" hidden></select><div class="chats" id="sideChats" data-split="false"></div>'; $('#sidePick').onchange = e => { S.sideId = e.target.value; renderSideChat(); }; renderSideChat(); },
   onClose: why => { if (why === 'close') localStorage.setItem('eh-dan-chat:dev', 'off'); } };
 function setSideChat(on) { localStorage.setItem('eh-dan-chat:dev', on ? 'on' : 'off'); if (on) side.open('dan-chat', danChat); else side.close('dan-chat'); }
-// F10 B1: outside Dev the cards move left of a panel docked right when a whole card fits beside it (shell.css).
-side.onResize(w => {
-  const on = side.current()?.slot === 'dan-chat', st = $('.stage'); $('#sideToggle').setAttribute('aria-pressed', String(on));
-  st.toggleAttribute('data-cards-beside', w > 0 && st.clientWidth - w - 28 >= parseFloat(getComputedStyle(st).getPropertyValue('--card-w')));
+side.onResize(() => {
+  $('#sideToggle').setAttribute('aria-pressed', String(side.current()?.slot === 'dan-chat'));
   placeDev();
 });
 $('#sideToggle').onclick = () => setSideChat(side.current()?.slot !== 'dan-chat');
@@ -315,9 +314,9 @@ function renderTabs() {
   renderCards();
 }
 /* ---------- cards ---------- */
-// What needs you or is running out of sight. Same stack in every focus. The x snoozes a card:
-// it leaves the stack and waits in the Notification Center (bell) until its items change.
-function cardList(all) {
+// What needs you or is running out of sight, listed in the Notification Center (bell). Nothing stays on screen: a new
+// item since the chats loaded shows once as a notice (bell-notice.mjs), the welcome row only in the bell.
+function cardList() {
   const asks = S.sessions.filter(s => s.pending);
   const cards = [];
   if (asks.length) cards.push({ key: 'asks:' + asks.map(askKey).join(), quiet: true, n: asks.length, title: asks.length === 1 ? names[asks[0].agent] + ' needs you' : asks.length + ' agents need you', sub: asks.map(s => s.title).join(' · '), open: asks.length === 1 ? { kind: 'chat', id: asks[0].id } : { kind: 'asks' } });
@@ -328,9 +327,8 @@ function cardList(all) {
   if (fresh.length) cards.push({ key: 'reviews:' + fresh.map(r => r.file).join(), quiet: true, n: fresh.length, title: fresh.length === 1 ? '1 item needs you' : fresh.length + ' items need you', sub: (live.waiting || 'waiting') + '/' + (fresh[0].proj ? ' · ' + fresh[0].proj : ''), open: fresh.length === 1 ? { kind: 'review', i: S.reviews.indexOf(fresh[0]) } : { kind: 'reviews' } });
   if (old) cards.push({ key: 'waiting', quiet: true, n: old, title: (old === 1 ? '1 item' : old + ' items') + ' in ' + (live.waiting || 'waiting') + '/' /* the user's own folder name (settings.waiting) */, sub: 'waiting', open: { kind: 'reviews' } });
   for (const s of S.sessions.filter(x => x.done)) cards.push({ key: 'done:' + s.id, id: s.id, quiet: true, agent: s.agent, title: names[s.agent] + ' finished', sub: s.title, open: { kind: 'chat', id: s.id } });
-  if (S.setup) { const d = setupDone(S.setup), rows = Object.keys(d).filter(k => k !== 'pick' && k !== 'mission' && (k !== 'terminal' || S.setup.tmux !== null)), left = rows.filter(k => !d[k]); cards.push({ key: 'welcome', quiet: welSkipped(), n: left.length, title: `Set up · ${rows.length - left.length} of ${rows.length} done`, sub: [...left.map(k => STEP_NAMES[k]), ...(d.mission ? [] : ['Mission Control'])].join(' · ') }); }
-  // 733: only the welcome card can stay on the stack, and its x skips setup, so there is no snooze any more.
-  return all ? cards : cards.filter(c => !c.quiet);
+  if (S.setup) { const d = setupDone(S.setup), rows = Object.keys(d).filter(k => k !== 'pick' && k !== 'mission' && (k !== 'terminal' || S.setup.tmux !== null)), left = rows.filter(k => !d[k]); cards.push({ key: 'welcome', quiet: true, n: left.length, title: `Set up · ${rows.length - left.length} of ${rows.length} done`, sub: [...left.map(k => STEP_NAMES[k]), ...(d.mission ? [] : ['Mission Control'])].join(' · ') }); }
+  return cards;
 }
 /* ---------- agent-working indicator and pets (phase 18; the pet requests) ---------- */
 // The top bar says when agents work or wait on you, in every focus, with Claude Code's spinner. Where a focus shows pets
@@ -365,8 +363,6 @@ document.addEventListener('pointerdown', e => {
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 }, { signal: lifetime.signal });
-let lastCards = '';
-window.p9?.onCardAct?.(({ key, action }) => cardAct(cardList().find(c => c.key === key), action));
 
 /* ---------- modals ---------- */
 // One resizable dialog for every item. Its content is rebuilt from S on each open, so closing loses
@@ -375,7 +371,7 @@ window.p9?.onCardAct?.(({ key, action }) => cardAct(cardList().find(c => c.key =
 const mdl = $('#mdl');
 let lastEdit = null;
 addEventListener('focusout', e => { const t = e.target; if (t.matches?.('textarea, input[type=text]') && !t.closest('dialog')) lastEdit = { pane: t.closest('.pane')?.dataset.id, id: t.id, sel: [t.selectionStart, t.selectionEnd] }; });
-addEventListener('focusin', e => { if (!e.target.closest('dialog, .cards, .toasts, .lpanel') && !e.target.matches('textarea, input[type=text]')) lastEdit = null; });
+addEventListener('focusin', e => { if (!e.target.closest('dialog, .toasts, .lpanel') && !e.target.matches('textarea, input[type=text]')) lastEdit = null; });
 function renderModal() {
   const m = S.modal, body = $('#mdlBody'), g = groupOf(m.kind);
   if (mdl.dataset.group !== g) {
@@ -421,23 +417,25 @@ function renderModal() {
     $('#mdlFoot [data-skip]').onclick = () => { S.quiet.add(r.file); renderCards(); if (i + 1 < S.reviews.length) { m.i = i + 1; renderModal(); } else closeModal(); };
     $('#mdlFoot [data-save]').onclick = () => r.live ? answerLive(r) : (() => { S.reviews.splice(i, 1); toast({ kind: 'saved', txt: 'Answer saved to ' + r.file, level: 'ok' }, true); renderTabs(); if (S.reviews.length) { m.i = i % S.reviews.length; renderModal(); } else closeModal(); })();
   } else if (m.kind === 'center') {
-    const bell = cardList(true).filter(c => c.quiet);
+    const bell = cardList();
     $('#mdlT').textContent = 'Notification Center';
     body.innerHTML = !bell.length && !S.alerts.length ? '<p class="empty">Nothing waiting on you.</p>'
       : `<ul class="mlist">${bell.map((c, i) => row('c' + i, c.n ? `<span class="n">${esc(c.n)}</span>` : `<span class="dot" data-agent="${esc(c.agent)}"></span>`, esc(c.title), esc(c.sub))).join('')}${S.alerts.map((a, i) => row('a' + i, `<span class="lvl" data-l="${esc(a.level)}"></span>`, esc(a.txt), esc(a.kind))).join('')}</ul>`;
-    body.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const k = b.dataset.i, c = bell[+k.slice(1)]; if (c?.key === 'welcome') { closeModal(); welcome(); } else if (k[0] === 'c') { cardAct({ ...c, open: { ...c.open, back: m } }, 'open'); } /* 733: as its card did, it reopens where you left it (D10-6) */ else openModal({ kind: 'alert', a: S.alerts[+k.slice(1)], back: m }); });
+    body.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const k = b.dataset.i, c = k[0] === 'c' ? bell[+k.slice(1)] : null; if (c?.key === 'welcome') { closeModal(); welcome(); } else if (k[0] === 'c') { cardAct({ ...c, open: { ...c.open, back: m } }); } /* 733: as its card did, it reopens where you left it (D10-6) */ else openModal({ kind: 'alert', a: S.alerts[+k.slice(1)], back: m }); });
   } else if (m.kind === 'whats-new') {
     // D13: after an update. The list ships with the app; the full list is on the release's page.
     const w = m.w, changes = WHATS_NEW.version === w.version ? WHATS_NEW.changes : [];
     $('#mdlT').textContent = 'Updated to ' + w.version;
     body.innerHTML = `<div class="review news"><p>P9 went from ${w.from ? esc(w.from) : 'an earlier version'} to ${esc(w.version)}.${changes.length ? ' What changed:' : ''}</p>`
-      + (changes.length ? '<ul>' + changes.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '') + '</div>';
+      + (changes.length ? '<ul>' + changes.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '') + '</div>'
+      + (w.ping ? `<label class="set-row"><input type="checkbox" id="mdlPing"><span><strong>Send a usage ping</strong><span class="muted sm">${PING_NOTE}</span></span></label>` : ''); // asked once; closing is No
     $('#mdlFoot').innerHTML = `<button data-slot="button" data-variant="outline" data-full>Full list of changes</button><span class="spacer"></span><button data-slot="button" data-variant="outline" data-dismiss>Close</button>`;
     $('#mdlFoot [data-full]').onclick = () => window.p9.openLink(w.link);
     $('#mdlFoot [data-dismiss]').onclick = () => closeModal();
+    if (w.ping) $('#mdlPing').onchange = e => window.p9.ping(e.target.checked).catch(() => {});
   } else if (m.kind === 'alert') {
     const a = m.a; $('#mdlT').textContent = a.kind;
-    body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}<p class="muted sm">${a.steps || a.setup || a.chat || m.done ? '' : 'In the real app this opens the check\'s log in Mission Control.'}</p></div>`;
+    body.innerHTML = `<div class="review"><span class="kind"><span class="lvl" data-l="${esc(a.level)}"></span> ${esc(a.kind)}</span><p>${esc(a.txt)}</p>${a.setup ? setupHtml(a) : ''}${a.steps ? '<ol class="steps">' + a.steps.map(s => '<li><code>' + esc(s) + '</code></li>').join('') + '</ol><p>' + esc(a.after) + '</p>' : ''}${a.start ? '<p class="start"><b>Where to start:</b> ' + esc(a.start) + '</p>' : ''}</div>`;
     body.querySelectorAll('[data-copycode]').forEach(b => b.onclick = () => copy(b.nextElementSibling.textContent, b));
     // U11: a macro's toast opens its chat, where the card shows the run and its output.
     $('#mdlFoot').innerHTML = `${a.chat && S.sessions.some(s => s.id === a.chat) ? '<button data-slot="button" data-variant="outline" data-open-chat>Open chat</button>' : ''}<span class="spacer"></span><button data-slot="button" data-variant="outline" data-dismiss>Dismiss</button>`;
@@ -470,7 +468,7 @@ addEventListener('click', e => { const b = e.target.closest('#mdlFoot [data-slot
 // D7: a modal sits in the top layer over any z-index and makes the page outside it inert, so the toast list (a popover) lives
 // in the topmost open modal, or the page when none is open, and is put back on top after each toast and each modal opened or
 // closed anywhere (Settings, the connecting screen, a confirm): above it and clickable.
-// 733: __setup shows the welcome card, the one card left on the stack, so the layout tests have a card to place. It holds
+// __setup holds a given setup, so the welcome row shows in the bell. It holds
 // against the start's checkSetup, which ends seconds later with no daemon in the sample.
 if (sampleView) window.__toast = toast, window.__serverUpdate = onServerUpdate, window.__setup = s => { Object.defineProperty(S, 'setup', { get: () => s, set() {} }); renderCards(); }; // ponytail: the UI test's door, as window.__side
 const showModal = HTMLDialogElement.prototype.showModal, modals = []; // in the order opened: the top layer's, not the page's
@@ -739,16 +737,15 @@ function setFocus(f) {
   showTerm();
   side.focus();
   placeDev();
-  cardsOverlay();
 }
 // In the desktop, Dev Focus is the real editor: a separate view (p9://dev) laid over this pane. In a browser the sample editor stays.
-// The view draws above this page, so it steps aside: hidden while a dialog is open, and short of the cards' column while a card shows.
+// The view draws above this page, so it steps aside: hidden while a dialog is open.
 function placeDev() {
   if (!window.p9?.devView) return;
   const r = $('#fDev').getBoundingClientRect(), now = side.current();
   const visible = S.focus === 'dev' && r.width > 0 && r.height > 0 && !document.querySelector('dialog[open]') && now?.mode !== 'full' && !devFrozen;
   let x = r.x, y = r.y, right = r.right;
-  // The side panel and its drag bar stay clear of the view (8 px), on whichever side the swap put it. The cards are not reserved for: they float over it (their own overlay view).
+  // The side panel and its drag bar stay clear of the view (8 px), on whichever side the swap put it.
   if (now) { const s = $('#side').getBoundingClientRect(); if (s.left > r.x) right = Math.min(right, s.left - 8); else x = Math.max(x, s.right + 8); }
   const tab = $('#devTab').getBoundingClientRect(); if (tab.height) y = Math.max(y, tab.bottom);
   // The walkthrough card is on this page too: the editor starts right of it or below it, whichever leaves more editor.
@@ -791,7 +788,7 @@ async function devFreeze() {
   if (want === devFrozen) return;
   const mine = ++devFreezing;
   if (want) {
-    const src = await window.p9.devStill().catch(() => null);
+    const src = await window.p9.devStill().catch(none);
     if (mine !== devFreezing) return;
     if (src) { devStill.src = src; Object.assign(devStill.style, { left: devRect.x + 'px', top: devRect.y + 'px', width: devRect.width + 'px', height: devRect.height + 'px' }); devStill.hidden = false; }
     devFrozen = true; placeDev();
@@ -805,35 +802,18 @@ async function devFreeze() {
 // A menu whose rows arrive after it opens (the machine list) only reaches down over the editor once it grows, so its size counts too.
 const popSize = new ResizeObserver(devFreeze), popHidden = new MutationObserver(devFreeze);
 document.querySelectorAll('.pop').forEach(p => { popHidden.observe(p, { attributeFilter: ['hidden'] }); popSize.observe(p); });
-// F2: only a dialog opening or closing moves the editor or the cards; a tool row's details opening while a reply streams does not.
-const dialogs = new MutationObserver(list => { if (list.some(m => m.target.nodeName === 'DIALOG')) { placeDev(); cardsOverlay(); } });
+// F2: only a dialog opening or closing moves the editor; a tool row's details opening while a reply streams does not.
+const dialogs = new MutationObserver(list => { if (list.some(m => m.target.nodeName === 'DIALOG')) placeDev(); });
 dialogs.observe(document.body, { subtree: true, attributeFilter: ['open'] });
 observers.push(popSize, popHidden, dialogs);
 observe(placeDev).observe($('#fDev'));
-observe(cardsOverlay).observe($('.stage'));
 window.p9?.onFocus?.(f => { if (Object.hasOwn(focusNames, f)) setFocus(f); });
 document.querySelectorAll('[data-focus-btn]').forEach(b => b.onclick = () => setFocus(b.dataset.focusBtn));
 $('#term').innerHTML = M.terminal.map(l => `<span class="${l.startsWith('user@') ? 'cmd' : l.startsWith('✔') ? 'ok' : ''}">${esc(l)}</span>`).join('\n') + '<span class="caret"></span>';
 // Live, the dock is a real shell: one of P9's own tmux sessions, the same ones the phone's
-// Terminal tab lists. terminal.mjs is the phone's code; main holds the socket and relays its frames to this stand-in.
-let relay = null;
-function relaySocket(id) {
-  const socket = relay = { readyState: 0, binaryType: 'arraybuffer', serial: null, onopen: null, onmessage: null, onclose: null,
-    send: frame => { if (socket.readyState === 1) window.p9.terminalSend(socket.serial, frame); },
-    close: () => { if (socket.readyState === 3) return; socket.readyState = 3; if (socket.serial) window.p9.terminalClose(socket.serial); } };
-  const fail = () => { if (socket.readyState === 3) return; socket.readyState = 3; socket.onclose?.({ code: 1011 }); };
-  window.p9.terminalOpen(id).then(serial => { if (!serial) return fail(); socket.serial = serial; if (socket.readyState === 3) window.p9.terminalClose(serial); }, fail);
-  return socket;
-}
-window.p9?.onTerminal?.((serial, m) => {
-  const socket = relay; if (!socket || socket.serial !== serial || socket.readyState === 3) return;
-  if (m.open) { socket.readyState = 1; socket.onopen?.(); }
-  else if (typeof m.text === 'string') socket.onmessage?.({ data: m.text });
-  else if (m.bytes) socket.onmessage?.({ data: m.bytes });
-  else if ('close' in m) { socket.readyState = 3; socket.onclose?.({ code: m.close }); }
-});
+// Terminal tab lists. terminal.mjs is the phone's code; main holds the socket and relays its frames (desktopSocket).
 // Loaded in the window only: the page is prerendered in Node, where xterm has no named exports.
-let dockTerm = null, tmuxMissing = '', unavailableText = null, noteShown = false;
+let dockTerm = null, tmuxMissing = '', unavailableText = null, pickShell = null, noteShown = false;
 // The install lines are too long for the toolbar's one-line state, so the dock body carries them; Refresh clears them.
 const noTmux = () => { dockTerm.show('tmux not found'); $('#termView').textContent = tmuxMissing; noteShown = true; };
 // No backend on this computer (issue #11): the badge says so instead of 'closed', which read as a daemon that was down.
@@ -853,18 +833,11 @@ const openDock = target => {
 const openNow = async target => {
   if (noteShown) { $('#termView').textContent = ''; noteShown = false; }
   if (target) return attachDock(target);
-  const list = await window.p9.terminal('list').catch(() => null);
-  if (list?.body?.error === 'tmux-not-found') return noTmux();
-  if (list?.body?.error === 'terminal-unavailable') return noTerminal(list.body.reason);
-  if (list?.status !== 200) return dockTerm.show('Terminals are unavailable');
-  let id = list.body.terminals.filter(x => x.state === 'running').at(-1)?.id;
-  if (!id) {
-    const made = await window.p9.terminal('create').catch(() => null);
-    if (made?.body?.error === 'terminal-unavailable') return noTerminal(made.body.reason);
-    if (made?.status !== 201) return made?.body?.error === 'tmux-not-found' ? noTmux() : dockTerm.show('Not started: ' + (made?.body?.error ?? 'daemon unavailable'));
-    id = made.body.terminal;
-  }
-  attachDock(id);
+  const shell = await pickShell(window.p9.terminal);
+  if (shell.tmux) return noTmux();
+  if ('unavailable' in shell) return noTerminal(shell.unavailable);
+  if (shell.say) return dockTerm.show(shell.say);
+  attachDock(shell.id);
 };
 // O118: the terminal chunk (xterm, about a third of the shell's JS) is not on the startup path: it loads once the window has
 // loaded and is idle, or at once when the terminal is opened before that (showTerm). At most once, unless it failed: then the
@@ -873,10 +846,10 @@ let dockLoad = null;
 function loadDock() {
   if (!window.p9?.terminalOpen || dockLoad) return dockLoad; // the load on its way, for showTerm to wait on
   $('#dState').textContent = ''; // a retry does not keep saying the last try failed
-  return dockLoad = import('./terminal.mjs').then(({ createTerminal, TMUX_MISSING_HERE, unavailableText: text }) => {
+  return dockLoad = import('./terminal.mjs').then(({ createTerminal, TMUX_MISSING_HERE, unavailableText: text, pickShell: pick, desktopSocket }) => {
   if (lifetime.signal.aborted) return;
-  tmuxMissing = TMUX_MISSING_HERE; unavailableText = text;
-  dockTerm = createTerminal({ screen: $('#termView'), connect: relaySocket, open: url => window.p9.openLink(url).catch(() => toast({ kind: 'link', txt: 'Link not opened', level: 'warn' }, true)), state: (text, on) => {
+  tmuxMissing = TMUX_MISSING_HERE; unavailableText = text; pickShell = pick;
+  dockTerm = createTerminal({ screen: $('#termView'), connect: desktopSocket(window.p9), open: url => window.p9.openLink(url).catch(() => toast({ kind: 'link', txt: 'Link not opened', level: 'warn' }, true)), state: (text, on) => {
     $('#dState').textContent = text; $('#dBadge').textContent = on ? 'running' : 'closed'; $('#dBadge').dataset.variant = on ? 'ok' : 'warn'; $('#dRefresh').hidden = on; } });
   $('#term').hidden = true; $('#termView').hidden = false;
   dockTerm.show('No terminal open');
@@ -1011,14 +984,14 @@ const setLoad = () => {
   // The reads go out together (window-4, O16): one after another, each daemon call is a round trip over a remote's tunnel.
   const status = (p, key) => p.then(r => r?.status === 200 ? r.body[key] : null, () => null), edits = ++setEdits;
   return Promise.all([
-    window.p9?.listPets ? window.p9.listPets().catch(() => null) : pets,
+    window.p9?.listPets ? window.p9.listPets().catch(none) : pets,
     window.p9?.chat ? status(liveChat.call('lock', {}, { quiet: true }), 'on') : agentLock, // quiet: it goes out on every load (Settings shows the unknown)
     window.p9?.fileProtection ? status(window.p9.fileProtection(), 'on') : fileProtect,
     window.p9?.terminal ? status(window.p9.terminal('greeting', {}), 'show') : termGreeting,
-    window.p9?.server ? window.p9.server().catch(() => null) : null,
+    window.p9?.server ? window.p9.server().catch(none) : null,
     window.p9?.chat ? window.p9.chat('missionFiles', {}).then(r => r?.status === 200 ? r.body : null, () => null) : missionFiles,
-    window.p9?.updates ? window.p9.updates().catch(() => null) : null,
-    window.p9?.ping ? window.p9.ping().catch(() => null) : null, // { address, on }: no address, no switch
+    window.p9?.updates ? window.p9.updates().catch(none) : null,
+    window.p9?.ping ? window.p9.ping().catch(none) : null, // { address, on }: no address, no switch
     loadStarts()]) // O133: the Default model and effort as the daemon keeps them now (a failed first read, or another window's save)
     .then(v => { if (edits < setEdits) return; [pets, agentLock, fileProtect, termGreeting, serverInfo, missionFiles, updates, ping] = v; if ($('#setDlg').open) renderSettings(); });
 };
@@ -1163,7 +1136,8 @@ window.p9?.onMove?.(onMove);
 function onServerUpdate(u) {
   if (!u) return;
   const on = 'P9 on ' + u.host;
-  const why = { 'turn-never-ended': 'a chat\'s turn did not end within 2 hours', 'still-older': 'its old P9 kept running after the reinstall; restart that computer or stop P9 there, then connect again' }[u.error] ?? u.error;
+  // A failure's words come from the desktop (server-update.mjs failureWords); an older desktop sends the code alone.
+  const why = u.why ?? u.error;
   const say = {
     downloading: [on + ' is downloading ' + u.version + ' from GitHub Releases.', 'ok'],
     building: [on + ' is building ' + u.version + ' beside the running copy.', 'ok'],
@@ -1171,7 +1145,7 @@ function onServerUpdate(u) {
     restarting: [on + ' is restarting on ' + u.version + '.', 'ok'],
     done: [on + ' is now ' + u.version + '.', 'ok', true],
     'rolled-back': [on + (u.rolledBack ? ' did not start on ' + u.version + ' and went back to its old copy (' + u.reason + ').' : ' did not start on ' + u.version + ' and could not go back by itself (' + u.reason + '): see journalctl --user -u p9-foundation on the remote (or journalctl _SYSTEMD_USER_UNIT=p9-foundation.service where the journal is kept in memory).'), 'bad', true],
-    failed: [on + ' was not updated to ' + u.version + ' (' + why + '). It runs on as before.', 'bad', true],
+    failed: [on + ' was not updated to ' + u.version + ': ' + why + '. It runs on as before.', 'bad', true],
     'timed-out': [on + ' did not finish updating to ' + u.version + ' within ' + u.minutes + ' minutes. Connect again to see where it stands.', 'bad', true],
     'too-old': [on + ' runs ' + u.server + ', too old to update itself. Update it once by hand, in a terminal on ' + u.host + ' (from the folder P9 was cloned into):', 'bad', true],
     'app-older': ['The remote runs P9 ' + u.server + '; this app is ' + u.app + '. Update this app (Settings > Updates).', 'bad', true],
@@ -1183,7 +1157,7 @@ function onServerUpdate(u) {
   if (!say) return;
   // A remote before 0.1.6 (K1): the steps in a dialog at once, then connect again and it updates itself from then on.
   const steps = u.phase === 'too-old' ? ['git pull', 'pnpm install --frozen-lockfile', 'pnpm build', 'bash scripts/install.sh', 'systemctl --user restart p9-foundation'] : null;
-  const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}) };
+  const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}), ...(u.fix ? { start: u.fix } : {}) };
   toast(a, !say[2]);
   if (steps) openModal({ kind: 'alert', a });
   // O301: setup the remote still lacks is its own short notice, never pasted into the update's text; once per item per
@@ -1280,7 +1254,7 @@ function renderServerMenu() {
     + (host ? '<button class="item" role="menuitem" id="serverDisconnect" title="Back to this computer, and P9 on ' + esc(host) + ' turns off. Pick another machine above to leave it running.">Disconnect and turn off P9 on ' + esc(host) + '</button>' : '')
     + '<button class="item" role="menuitem" id="serverAdd">Add a machine…</button>';
   pop.querySelectorAll('[data-server-go]').forEach(b => { b.onclick = () => { serverPop.close(); if (b.getAttribute('aria-current') !== 'true') window.p9.server(b.dataset.serverGo || null); }; });
-  pop.querySelectorAll('[data-server-rm]').forEach(b => { b.onclick = async () => { const r = await window.p9.remotes('remove', b.dataset.serverRm).catch(() => null); if (r) { setEdits++; serverInfo.remotes = r.remotes; renderServerMenu(); } }; });
+  pop.querySelectorAll('[data-server-rm]').forEach(b => { b.onclick = async () => { const r = await window.p9.remotes('remove', b.dataset.serverRm).catch(none); if (r) { setEdits++; serverInfo.remotes = r.remotes; renderServerMenu(); } }; });
   // Each check fills the row it started on: after a close and reopen, an older check's answer lands on the old, gone rows.
   const put = (h, say) => { const b = pop.querySelector('[data-server-go="' + CSS.escape(h) + '"]'); return x => [b.querySelector('.srv-dot').dataset.s, b.querySelector('.muted').textContent] = say(x); };
   all.filter(probed).forEach(h => window.p9.remoteState?.(h).then(put(h, st => PROBE_STATE[st] ?? PROBE_STATE.unreachable), () => {}));
@@ -1300,9 +1274,13 @@ if (!window.p9?.mission) M.notifications.forEach((n, i) => setTimeout(() => toas
 // Anymouse: DUWOP's idea / bug / gripe box. The desktop main process sends it; the daemon files it or main opens
 // GitHub's prefilled page. Only textContent here: nothing the note or GitHub returns becomes markup.
 const amDlg = $('#amDlg'), amText = $('#amText'), amNote = $('#amNote'), amSend = $('#amSend'), amCount = $('#amCount'), amWeb = $('#amWeb');
+const en = (x) => x.toLocaleString('en-US'); // ponytail: one formatter for the note's counts, cheaper at startup than five calls
 const AM_MAX = 50000; // the daemon's limit (anymouse.mjs MAX_NOTE); a longer note stays in the box, marked, and does not send
 let amKind = 'idea';
-$('#amBtn').onclick = () => { amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };
+// A note GitHub got whole stays in the box only while the box is open; the next open starts empty. A cut note (the
+// rest is pasted from the box) and anything typed since it went stay.
+let amSent = ''; // the note GitHub got whole; '' clears an empty box, which changes nothing
+$('#amBtn').onclick = () => { if (amText.value === amSent) amText.value = ''; amSent = ''; amNote.textContent = ''; amWeb.hidden = true; amCheck(); amDlg.showModal(); amText.focus(); };
 $('#amClose').onclick = () => amDlg.close();
 amDlg.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => {
   amKind = b.dataset.kind;
@@ -1311,7 +1289,7 @@ amDlg.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => {
 // Live counter; over the limit nothing is cut, the count turns into the message and Send waits.
 const amCheck = () => {
   const n = amText.value.trim().length, over = n > AM_MAX;
-  amCount.textContent = over ? n.toLocaleString('en-US') + ' / 50,000: ' + (n - AM_MAX).toLocaleString('en-US') + ' too many. Your text is kept; shorten it to send.' : n.toLocaleString('en-US') + ' / 50,000';
+  amCount.textContent = over ? en(n) + ' / 50,000: ' + en(n - AM_MAX) + ' too many. Your text is kept; shorten it to send.' : en(n) + ' / 50,000';
   amCount.classList.toggle('over', over); amText.setAttribute('aria-invalid', String(over));
   amSend.disabled = !n || over;
 };
@@ -1328,9 +1306,10 @@ const amSendNote = async (browser) => {
     // Opened in the browser: the note stays to copy until the issue is filed there (GitHub issue #4 item 6).
     // #579 r2: filed by the token, the box empties, unless the note changed while it went (what was typed since stays).
     if (!r.body.opened && amText.value === sent) amText.value = '';
-    amNote.textContent = r.body.opened ? 'Opened GitHub in your browser: finish the issue there. Your note is still here to copy.' + (r.body.cut ? ' It was too long for a link, so GitHub got only the start' + (r.body.kept ? ' (the first ' + r.body.kept.toLocaleString('en-US') + ' of ' + r.body.total.toLocaleString('en-US') + ' characters)' : '') + '; paste the rest from here.' : '') : 'Sent as issue #' + r.body.number + '. Thanks.';
+    amNote.textContent = r.body.opened ? 'Opened GitHub in your browser: finish the issue there. Your note is still here to copy.' + (r.body.cut ? ' It was too long for a link, so GitHub got only the start' + (r.body.kept ? ' (the first ' + en(r.body.kept) + ' of ' + en(r.body.total) + ' characters)' : '') + '; paste the rest from here.' : '') : 'Sent as issue #' + r.body.number + '. Thanks.';
     // GitHub issue #568 (O298): GitHub got the whole note, so the box closes (the text stays for a reopen). A cut note
     // keeps the box open: the rest is pasted from it. #579 r1: so does a note changed while GitHub opened (still being typed).
+    if (!r.body.cut) amSent = sent;
     if (r.body.opened && !r.body.cut && amText.value === sent) amDlg.close();
   } catch (err) { amNote.textContent = err.message; }
   finally { amCheck(); }

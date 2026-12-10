@@ -4,11 +4,11 @@
 // close handling lives in the shell (settings-view), so it works with no chunk loaded at all. Everything it reads from the shell comes
 // in as arguments — outer (controller.mjs mountShell's live state) and api (settings-view's wizard state and helpers) —
 // and its render goes back through outer.wizRender, which settings-view's wizRefresh calls. No new globals.
-import { esc, copy } from './helpers.mjs';
+import { esc, copy, PING_NOTE } from './helpers.mjs';
 import { morph } from './morph.mjs';
 import { PATH_KEYS } from './mission-files.mjs';
 export function install(outer, api) {
-  const { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, skipWelcome, tour, wizChoosing, wizPaths, PING_NOTE } = api;
+  const { saveSettings, setupDone, AGENTS_PICK, wizRemote, wizPicked, wizReady, W, wizSteps, wizRefresh, WIZ_ERR, STEP_NAMES, ADMIN_NAMES, skipWelcome, tour, wizChoosing, wizPaths } = api;
   const { $, files, live, liveChat, setFocus, renderMission, renderTree, loadMission, showTerminal, wsChanged, setTimeout } = outer;
   // An agent P9 does not ship (sign-in kind external: AGY) is installed by hand, outside P9; one line while it is missing.
   const notInstalled = (name) => `<p class="warn sm" data-external-missing>${esc(name)} is not installed. It does not come with P9: install it, then sign in once in a terminal.</p>`;
@@ -179,6 +179,10 @@ export function install(outer, api) {
       const r = await run(() => window.p9.workspaceChange().catch(() => ({ error: 'daemon-unavailable' })));
       W.note.workspace = r.error ? r : null;
       if (!r.error) { W.paths = null; files.dirs = {}; renderTree(); loadMission(); } // the tree and Mission show the new folder; paths typed for the old folder are dropped
+      // A real change (not a cancel): a workspace file's clean copy belongs to the old folder and is dropped; an edited one
+      // is kept, marked, and opens read-only until set aside, so no text is lost and a same-named file in the new folder
+      // never shows or saves over it (a project file's copy goes with its project, not the workspace).
+      if (r.changed) for (const [key, d] of Object.entries(outer.S.docs)) if (key.startsWith('live:') && !key.startsWith('live::project-files/')) { if (outer.dirty(key)) d.before = true; else delete outer.S.docs[key]; }
       wsChanged(r.workspace); // the folder the daemon has now, error or not (the old one on a cancel or refusal)
     }
     if (act === 'pick') {

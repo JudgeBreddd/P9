@@ -11,6 +11,7 @@ import { createListener } from './server.mjs';
 import { openLedger } from './ledger.mjs';
 import { startTelemetry } from './telemetry.mjs';
 import { startMemory } from './memory.mjs';
+import { createCommunity } from './community.mjs';
 import { createAnymouse } from './anymouse.mjs';
 import { createHash } from 'node:crypto';
 import { parseSettings } from './mission.mjs';
@@ -27,7 +28,7 @@ import { watchIdle } from './idle.mjs';
 
 const windowsHost = fileURLToPath(new URL('../../scripts/windows-host.ps1', import.meta.url));
 
-const { values } = parseArgs({ options: { workspace: { type: 'string' }, state: { type: 'string' }, recovery: { type: 'string' }, settings: { type: 'string' }, 'acp-override': { type: 'string' }, 'usage-sdk': { type: 'string' }, 'codex-usage': { type: 'string' }, 'tmux-socket': { type: 'string' }, 'terminal-platform': { type: 'string' },
+const { values } = parseArgs({ options: { workspace: { type: 'string' }, state: { type: 'string' }, recovery: { type: 'string' }, settings: { type: 'string' }, 'acp-override': { type: 'string' }, 'acp-share': { type: 'string' }, 'usage-sdk': { type: 'string' }, 'codex-usage': { type: 'string' }, 'tmux-socket': { type: 'string' }, 'terminal-platform': { type: 'string' },
   'remote-port': { type: 'string' }, 'remote-origin': { type: 'string' }, ownership: { type: 'string' },
   // The checkout a server update rebuilds, and where a packaged app's version is downloaded from (update.mjs); tests point them elsewhere.
   'update-root': { type: 'string' }, 'update-archive': { type: 'string' }, 'update-turn-ms': { type: 'string' },
@@ -146,6 +147,8 @@ const memory = startMemory({ ledgerFile: path.join(ownershipDirectory, 'p9.db'),
 ledger.tap = (event) => { telemetry.push(event); memory.push(event); };
 // ponytail: --acp-override swaps the real adapters for a test or recording shim; only the unit's ExecStart can pass it.
 const adapterOverride = values['acp-override'];
+// With the shim, an agent shares one process across its chats only when named here (a test of the sharing itself).
+const share = adapterOverride === undefined ? undefined : Object.fromEntries((values['acp-share'] ?? '').split(',').filter(Boolean).map((agent) => [agent, true]));
 if (adapterOverride !== undefined && !path.isAbsolute(adapterOverride)) throw new Error('absolute-acp-override-required');
 // ponytail: --usage-sdk, with --acp-override only, swaps the SDK the live Claude usage poll loads for a test stand-in.
 const usageSdk = values['usage-sdk'];
@@ -198,7 +201,7 @@ const polls = Object.fromEntries(CATALOG.flatMap((a) => {
   const made = poll && (adapterOverride === undefined ? poll.make() : poll.stub && poll.make(poll.stub));
   return made ? [[a.id, made]] : [];
 }));
-const server = createListener({ workspace, savedWorkspace, recovery, state, credentials, transport: windows ? 'pipe' : 'unix', settings, settingsInvalid, settingsFile, ledger, adapterOverride, polls, accountApi, instance, tmuxSocket, terminalPlatform, ownership: ownershipDirectory, remote, anymouse: createAnymouse({ token: githubToken, api: githubApi }),
+const server = createListener({ workspace, savedWorkspace, recovery, state, credentials, transport: windows ? 'pipe' : 'unix', settings, settingsInvalid, settingsFile, ledger, adapterOverride, share, polls, accountApi, instance, tmuxSocket, terminalPlatform, ownership: ownershipDirectory, remote, anymouse: createAnymouse({ token: githubToken, api: githubApi }), community: createCommunity(githubApi ? { api: githubApi, raw: githubApi } : {}),
   ...(values['update-root'] ? { updateRoot: path.resolve(values['update-root']) } : {}), updateArchive: values['update-archive'],
   ...(values['update-turn-ms'] ? { updateTurnMs: Number(values['update-turn-ms']) } : {}) });
 try {
@@ -252,7 +255,8 @@ function stop() {
   server.editor?.stop(); // Server mode's editor runs in its own systemd scope, so it would outlive the daemon
   // Agents stop first, alongside the request drain: an open long poll would otherwise hold server.close for 8 s.
   // The woken polls answer, then sit idle on keep-alive; close them once the agents are down.
-  const work = Promise.all([server.chat.shutdown(), server.mission.stopAll()]).then((result) => { server.closeIdleConnections(); return result; });
+  // Command runs with no tmux are the daemon's own children: they end with it, not after it (macro-process.mjs).
+  const work = Promise.all([server.chat.shutdown(), server.mission.stopAll(), server.macros.shutdown()]).then((result) => { server.closeIdleConnections(); return result; });
   server.close(async () => {
     try {
       if ((await work).some((value) => String(value).startsWith('cleanup-failed'))) console.error('P9_CLEANUP_FAILED');

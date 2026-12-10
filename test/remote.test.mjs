@@ -18,6 +18,7 @@ import { connectServer, forwardPath, restartServer, sshHosts, READ, REREAD } fro
 import { askPreview, previewProxy, previewSock } from '../apps/server/preview-sock.mjs';
 import net from 'node:net';
 import { daemonRequest } from '../scripts/teh.mjs';
+import { failureWords } from '../apps/desktop/server-update.mjs';
 import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { editorFor } from './editor-fixture.mjs';
 
@@ -234,6 +235,17 @@ test('Server mode macro preview: a connection that closes while pv.sock checks i
   release();
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(joins, 0, 'a connection closed during the check still reached the page');
+  // The check ends in the turn between the server dropping its count and the socket's close event.
+  const file2 = path.join(directory, 'pv2.sock'), count = () => new Promise(resolve => late.getConnections((e, n) => resolve(e ? -1 : n)));
+  const late = previewSock(file2, async () => { while (await count() !== 0) await new Promise(resolve => setImmediate(resolve)); return true; }, (port, host) => { joins++; return net.connect(port, host); });
+  t.after(() => late.close());
+  await once(late, 'listening');
+  const gap = net.connect(file2);
+  gap.write('127.0.0.1 9\nGET / HTTP/1.0\r\n\r\n');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  gap.destroy();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(joins, 0, 'a connection the server no longer counted still reached the page');
 });
 
 // In the window: the view loads the saved address itself through its session's proxy, so the
@@ -275,7 +287,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
-  await page.addStyleTag({ content: '#toasts,#cards{display:none!important}' }); // the setup toast would cover the line in the shot
+  await page.addStyleTag({ content: '#toasts{display:none!important}' }); // the setup toast would cover the line in the shot
   const size = (w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => { const b = BrowserWindow.getAllWindows()[0]; b.setMinimumSize(360, 500); b.setContentSize(w, h); }, [w, h]);
   await size(1400, 900);
   const view = () => app.evaluate(({ BrowserWindow }, o) => BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith(o))?.webContents.getURL() ?? null, url);
@@ -1076,6 +1088,23 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   assert.doesNotMatch(await page.locator('#mdlBody').innerText(), /In the real app/);
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   await evidence(page, 'k1-too-old');
+  // A failed update says what happened and what to do, never a bare code (the words: server-update.mjs failureWords).
+  await page.keyboard.press('Escape');
+  const failedEvent = (version, error) => ({ phase: 'failed', host: 'test-host', version, error, ...failureWords({ host: 'test-host', error }) });
+  await app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', event), failedEvent('0.1.9-beta.27', 'version-mismatch'));
+  await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.27' }).click();
+  await page.locator('#mdl[open] #mdlBody .start').waitFor({ timeout: 10000 });
+  const failText = await page.locator('#mdlBody').innerText();
+  assert.match(failText, /was not updated to 0\.1\.9-beta\.27: the release's files name another version inside/);
+  assert.match(failText, /Where to start: The release is at fault, not test-host: nothing to do there\. The next release fixes it/);
+  assert.doesNotMatch(failText, /\(version-mismatch\)|In the real app/);
+  await evidence(page, 'remote-update-failed');
+  // A failed build is not sent again on connect (the server keeps the failed try): the card says to restart P9 there first.
+  await page.keyboard.press('Escape');
+  await app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', event), failedEvent('0.1.9-beta.28', 'build-failed'));
+  await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.28' }).click();
+  await page.locator('#mdl[open] #mdlBody', { hasText: 'beta.28' }).waitFor({ timeout: 10000 });
+  assert.match(await page.locator('#mdlBody').innerText(), /To try again, restart P9 on test-host \(systemctl --user restart p9-foundation there\), then connect again/);
   console.log('PASS remote list: nothing built in, an option refused, added and removed; too-old shows the steps');
 });
 
@@ -1919,7 +1948,7 @@ test('ssh-missing, and a dropped connection is a notification', { timeout: 10000
   const runtime = await mkdtemp(path.join(os.tmpdir(), 'p9-nossh-'));
   await assert.rejects(connectServer({ host: 'remote-a', ssh: path.join(runtime, 'no-such-ssh'), runtime }), { message: 'ssh-missing' });
   // In the window: the next test (Before F10 and O12; these were text checks of main.mjs and controller.mjs).
-  const shell = await readFile(path.join(root, 'apps/web/src/shell-start.ts'), 'utf8');
+  const shell = await readFile(path.join(root, 'apps/web/src/daemon-label.mjs'), 'utf8'); // the words both status bars share
   assert.match(shell, /'ssh-missing': 'This computer has no ssh program[^']*Try again\.'/);
   await rm(runtime, { recursive: true, force: true });
   console.log('PASS ssh-missing: a missing ssh program names itself; drops notify');

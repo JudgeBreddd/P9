@@ -45,6 +45,6 @@ export async function runScript(form, s, bridge) {
       if (o.body.done) return;
       await wait(300);
     }
-    if (form.isConnected) show(text + '\n[still running in P9; K9 stopped watching]');
+    if (form.isConnected) show(text + '\n[still running in P9; Bento stopped watching]');
   } catch { show('P9 did not answer.'); } finally { delete form.dataset.running; go.disabled = false; delete go.dataset.armed; go.textContent = s.confirm ? 'Run…' : 'Run'; }
 }

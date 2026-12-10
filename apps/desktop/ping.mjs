@@ -13,7 +13,8 @@ const OS = { linux: 'linux', win32: 'windows', darwin: 'mac' };
 // The endpoint a release build carries: one https URL, or null.
 export async function pingUrl(resources) {
   const text = resources ? await readFile(path.join(resources, 'ping', 'url'), 'utf8').catch(() => '') : '';
-  try { const url = new URL(text.trim()); return url.protocol === 'https:' ? url.href : null; } catch { return null; }
+  // A base without its last slash still keeps its path: v1/ping goes under it, not under the host.
+  try { const url = new URL(text.trim()); if (!url.pathname.endsWith('/')) url.pathname += '/'; return url.protocol === 'https:' ? url.href : null; } catch { return null; }
 }
 
 // { on, id, last }: anything else (a missing or damaged file) is off.
@@ -34,7 +35,9 @@ export function pingStore(file) {
   };
   // Yes makes a new ID; no forgets it, so a later yes counts as a new install.
   const set = async (on) => { const now = await read(); return write(on ? { on: true, id: now.on ? now.id : randomUUID(), last: now.on ? now.last : 0 } : { on: false }); };
-  return { read, set, write };
+  // Asked before: any file at all, even off or damaged. Only a never-asked install is asked in What's new.
+  const answered = () => readFile(file).then(() => true, () => false);
+  return { read, set, write, answered };
 }
 
 // At startup: one try, 5 s, failures ignored until the next start. Returns what happened, for the log and the tests.

@@ -1,6 +1,7 @@
 import * as React from "react"
 import {
   BotIcon,
+  PinIcon,
   ChartNoAxesColumnIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -34,6 +35,13 @@ export type SidebarThread = {
   elapsed?: string
   state?: "running" | "idle" | "stopped" | "needs-review"
   archived?: boolean
+  pinned?: boolean
+  askable?: boolean
+  canStop?: boolean
+  /** Steps in under the chat that started it: the row is indented, at most three steps on screen. */
+  depth?: number
+  /** The branch's open pull request, where the screen knows it: its number, draft, checks and hover lines. */
+  pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
 }
 
 function AgentIcon({ agent }: { agent?: string }) {
@@ -51,13 +59,16 @@ function ThreadCard({
   thread,
   active,
   onSelect,
+  menu,
 }: {
   thread: SidebarThread
   active: boolean
   onSelect: (id: string) => void
+  menu?: React.ReactNode // the row's ⋯ menu, beside the card (a button cannot hold a button)
 }) {
   const running = thread.state === "running"
   return (
+    <div data-slot="sidebar-thread" data-depth={thread.depth || undefined} className="group/thread relative" style={thread.depth ? { marginLeft: Math.min(thread.depth, 3) * 12 } : undefined}>
     <Button
       type="button"
       variant="ghost"
@@ -82,7 +93,7 @@ function ThreadCard({
 
       {/* Line 2: normal-weight chat title + agent icon or running status */}
       <div className="flex w-full items-center justify-between gap-2">
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-normal text-foreground">
+        <span data-slot="thread-title" className="min-w-0 flex-1 truncate text-[12.5px] font-normal text-foreground">
           {thread.title}
         </span>
         {running ? (
@@ -90,11 +101,24 @@ function ThreadCard({
             <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
             <span>Working {thread.elapsed ?? "12s"}</span>
           </span>
+        ) : thread.state === "needs-review" ? (
+          <span data-slot="thread-needs" className="shrink-0 text-[11px] font-medium text-ring">Needs you</span>
         ) : (
-          <AgentIcon agent={thread.agent} />
+          <span className="inline-flex shrink-0 items-center gap-1">
+            {thread.pr && (
+              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} title={thread.pr.title}
+                className={cn("text-[11px] tabular-nums", thread.pr.checks === "FAILURE" || thread.pr.checks === "ERROR" ? "text-destructive" : "text-muted-foreground", thread.pr.draft && "opacity-70")}>
+                #{thread.pr.number}
+              </span>
+            )}
+            {thread.pinned && <PinIcon data-slot="thread-pinned" className="size-3 text-muted-foreground/80" aria-label="Pinned" />}
+            <AgentIcon agent={thread.agent} />
+          </span>
         )}
       </div>
     </Button>
+    {menu}
+    </div>
   )
 }
 
@@ -104,6 +128,7 @@ export function SidebarNav({
   settledThreads,
   archivedThreads,
   onSelect,
+  menu,
   className,
 }: {
   activeId: string
@@ -111,6 +136,7 @@ export function SidebarNav({
   settledThreads: SidebarThread[]
   archivedThreads: SidebarThread[]
   onSelect: (id: string) => void
+  menu?: (thread: SidebarThread) => React.ReactNode
   className?: string
 }) {
   const [settledOpen, setSettledOpen] = React.useState(true)
@@ -165,6 +191,7 @@ export function SidebarNav({
                 thread={t}
                 active={t.id === activeId}
                 onSelect={onSelect}
+              menu={menu?.(t)}
               />
             ))}
           </div>
@@ -213,6 +240,7 @@ export function SidebarNav({
               thread={t}
               active={t.id === activeId}
               onSelect={onSelect}
+            menu={menu?.(t)}
             />
           ))}
           {hiddenSettledCount > 0 && (
@@ -266,6 +294,7 @@ export function SidebarNav({
               thread={t}
               active={t.id === activeId}
               onSelect={onSelect}
+            menu={menu?.(t)}
             />
           ))}
         </CollapsibleContent>

@@ -43,8 +43,8 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: teh doctor output
+      label: p9 doctor output
       description: >-
-        On Linux, `pnpm teh doctor --state "$XDG_RUNTIME_DIR/p9-foundation"` (README, Install on Linux) prints a
-        redacted bundle: no file contents, keys or tokens. Read it before you paste it.
+        Run `p9 doctor` in a terminal (P9's installer puts it on your PATH; a new terminal finds it). It checks P9's
+        service, server and last update, with names, addresses and keys taken out. Read it before you paste it.
       render: text

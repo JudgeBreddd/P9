@@ -1,7 +1,7 @@
 {
  "provider": "codex",
  "package": "@agentclientprotocol/codex-acp",
- "version": "2.12.1",
+ "version": "2.13.0",
  "lines": [
   {
    "dir": "in",
@@ -47,7 +47,7 @@
      "info": {
       "name": "@agentclientprotocol/codex-acp",
       "title": "Codex",
-      "version": "2.12.1"
+      "version": "2.13.0"
      },
      "capabilities": {
       "auth": {
@@ -101,25 +101,25 @@
       {
        "type": "http",
        "name": "p9",
-       "url": "http://127.0.0.1:37581/mcp",
+       "url": "http://127.0.0.1:33801/mcp",
        "headers": [
         {
          "name": "x-p9-mcp",
-         "value": "ba255fe4fb4325abac14538158b7f1c8b25b66362e4d55799d69c6516f44658b"
+         "value": "9aec09b1e8e84503df2868913b8df3c87a1051fff0cd38f133179045d65dabc1"
         }
        ]
       }
      ],
      "additionalDirectories": [
-      "/scratch/.local/state/p9-foundation/attachments/c7a62570-fcbf-4f7c-b8db-2c0719e3a622",
-      "/scratch/.local/state/p9-foundation/tmp/c7a62570fcbf"
+      "/scratch/.local/state/p9-foundation/attachments/6d68f4f1-d094-4105-ac63-b6f9441febc0",
+      "/scratch/.local/state/p9-foundation/tmp/6d68f4f1d094"
      ],
      "systemPrompt": {
       "mode": "append",
       "content": [
        {
         "type": "text",
-        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/c7a62570fcbf\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running."
+        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/6d68f4f1d094\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running."
        }
       ]
      }
@@ -132,7 +132,7 @@
     "jsonrpc": "2.0",
     "id": 1,
     "result": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "configOptions": [
       {
        "configId": "model",
@@ -299,7 +299,7 @@
     "id": 2,
     "method": "session/set_config_option",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "configId": "mode",
      "value": "agent",
      "type": "id"
@@ -471,7 +471,7 @@
     "id": 3,
     "method": "session/set_config_option",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "configId": "mode",
      "value": "read-only",
      "type": "id"
@@ -484,7 +484,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "config_option_update",
       "configOptions": [
@@ -805,7 +805,7 @@
     "id": 4,
     "method": "session/prompt",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "prompt": [
       {
        "type": "text",
@@ -821,7 +821,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "state_update",
       "state": "running",
@@ -836,7 +836,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "session_info_update"
      }
@@ -849,10 +849,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "user_message_chunk",
-      "messageId": "7f53b99f-9e27-4e43-bc72-ea184cde4038",
+      "messageId": "f0641f8a-fb71-4d2b-9dbc-dd2528222372",
       "content": {
        "text": "Run `curl -sI https://example.com` and tell me the HTTP status line in one short sentence.",
        "type": "text"
@@ -867,7 +867,7 @@
     "jsonrpc": "2.0",
     "id": 4,
     "result": {
-     "messageId": "7f53b99f-9e27-4e43-bc72-ea184cde4038"
+     "messageId": "f0641f8a-fb71-4d2b-9dbc-dd2528222372"
     }
    }
   },
@@ -877,10 +877,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": "I"
@@ -895,10 +895,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": "’ll"
@@ -913,10 +913,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": " run"
@@ -931,10 +931,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": " the"
@@ -949,10 +949,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": " command"
@@ -967,10 +967,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": " and"
@@ -985,10 +985,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": " check"
@@ -1003,10 +1003,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": " the"
@@ -1021,10 +1021,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": " status"
@@ -1039,10 +1039,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": " line"
@@ -1057,10 +1057,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cb4222887d291495e89c397ea6a",
+      "messageId": "msg_029de730979e3aa6016b1549718b5087d29b74756a2fcd9f86",
       "content": {
        "type": "text",
        "text": "."
@@ -1075,10 +1075,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "terminal_update",
-      "terminalId": "exec-f1dfaa19-ad43-4c20-b69b-af82847bb177",
+      "terminalId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1",
       "command": "curl -sI https://example.com",
       "cwd": "/workspace"
      }
@@ -1091,10 +1091,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "tool_call_update",
-      "toolCallId": "exec-f1dfaa19-ad43-4c20-b69b-af82847bb177",
+      "toolCallId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1",
       "name": "exec_command",
       "kind": "execute",
       "title": "curl -sI https://example.com",
@@ -1106,7 +1106,7 @@
       "content": [
        {
         "type": "terminal",
-        "terminalId": "exec-f1dfaa19-ad43-4c20-b69b-af82847bb177"
+        "terminalId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1"
        }
       ]
      }
@@ -1119,10 +1119,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "terminal_update",
-      "terminalId": "exec-f1dfaa19-ad43-4c20-b69b-af82847bb177",
+      "terminalId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1",
       "exitStatus": {
        "exitCode": 6,
        "signal": null
@@ -1137,10 +1137,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "tool_call_update",
-      "toolCallId": "exec-f1dfaa19-ad43-4c20-b69b-af82847bb177",
+      "toolCallId": "exec-f04fdec1-4208-4e84-8bc4-1390aa1769a1",
       "status": "failed"
      }
     }
@@ -1152,10 +1152,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 17219,
+      "used": 17215,
       "size": 475000
      }
     }
@@ -1167,7 +1167,21 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
+     "update": {
+      "sessionUpdate": "session_info_update",
+      "title": "Check example.com HTTP status"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "session_info_update"
      }
@@ -1180,10 +1194,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "terminal_update",
-      "terminalId": "exec-21a35253-410e-4987-88dc-98158ab342d9",
+      "terminalId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
       "command": "curl -sI https://example.com",
       "cwd": "/workspace"
      }
@@ -1196,10 +1210,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "tool_call_update",
-      "toolCallId": "exec-21a35253-410e-4987-88dc-98158ab342d9",
+      "toolCallId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
       "kind": "execute",
       "title": "curl -sI https://example.com",
       "status": "in_progress",
@@ -1210,7 +1224,7 @@
       "content": [
        {
         "type": "terminal",
-        "terminalId": "exec-21a35253-410e-4987-88dc-98158ab342d9"
+        "terminalId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2"
        }
       ]
      }
@@ -1223,7 +1237,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "state_update",
       "state": "requires_action",
@@ -1239,13 +1253,13 @@
     "id": 0,
     "method": "session/request_permission",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "title": "Run command?",
-     "description": "Allow curl to reach example.com and read its HTTP status line?",
+     "description": "May I run curl with network access to retrieve the HTTP status line?",
      "subject": {
       "type": "tool_call",
       "toolCall": {
-       "toolCallId": "exec-21a35253-410e-4987-88dc-98158ab342d9",
+       "toolCallId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
        "title": "curl -sI https://example.com",
        "rawInput": {
         "command": "curl -sI https://example.com",
@@ -1293,7 +1307,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "state_update",
       "state": "running",
@@ -1308,7 +1322,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "session_info_update"
      }
@@ -1321,12 +1335,12 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "terminal_update",
-      "terminalId": "exec-21a35253-410e-4987-88dc-98158ab342d9",
+      "terminalId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
       "output": {
-       "data": "SFRUUC8yIDIwMCANCmRhdGU6IEZyaSwgMDQgRGVjIDIwMjYgMDM6MDA6MTAgR01UDQpjb250ZW50LXR5cGU6IHRleHQvaHRtbDsgY2hhcnNldD11dGYtOA0Kc2VydmVyOiBjbG91ZGZsYXJlDQpsYXN0LW1vZGlmaWVkOiBUdWUsIDAxIERlYyAyMDI2IDE3OjQ0OjIwIEdNVA0KYWxsb3c6IEdFVCwgSEVBRA0KYWNjZXB0LXJhbmdlczogYnl0ZXMNCmFnZTogMw0KY2YtY2FjaGUtc3RhdHVzOiBISVQNCmNmLXJheTogYTY0NzhmMmMyOTJhNGYzMi1BVEwNCmFsdC1zdmM6IGgzPSI6NDQzIjsgbWE9ODY0MDANCg0K"
+       "data": "SFRUUC8yIDIwMCANCmRhdGU6IFN1biwgMDYgRGVjIDIwMjYgMTE6Mzk6MzMgR01UDQpjb250ZW50LXR5cGU6IHRleHQvaHRtbDsgY2hhcnNldD11dGYtOA0Kc2VydmVyOiBjbG91ZGZsYXJlDQpsYXN0LW1vZGlmaWVkOiBGcmksIDA0IERlYyAyMDI2IDE4OjAyOjU1IEdNVA0KYWxsb3c6IEdFVCwgSEVBRA0KYWNjZXB0LXJhbmdlczogYnl0ZXMNCmFnZTogNTY0NA0KY2YtY2FjaGUtc3RhdHVzOiBISVQNCmNmLXJheTogYTY1YjAyYmRlYzljNDYxYi1BVEwNCmFsdC1zdmM6IGgzPSI6NDQzIjsgbWE9ODY0MDANCg0K"
       },
       "exitStatus": {
        "exitCode": 0,
@@ -1342,10 +1356,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "tool_call_update",
-      "toolCallId": "exec-21a35253-410e-4987-88dc-98158ab342d9",
+      "toolCallId": "exec-28a53dd7-2ecf-43b8-ac7b-bf8b3fd9d4f2",
       "name": "exec_command",
       "status": "completed"
      }
@@ -1358,10 +1372,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 17327,
+      "used": 17325,
       "size": 475000
      }
     }
@@ -1373,10 +1387,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": "The"
@@ -1391,10 +1405,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": " HTTP"
@@ -1409,10 +1423,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": " status"
@@ -1427,10 +1441,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": " line"
@@ -1445,10 +1459,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": " was"
@@ -1463,10 +1477,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": " "
@@ -1481,10 +1495,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": "`HTTP"
@@ -1499,10 +1513,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": "/"
@@ -1517,10 +1531,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": "2"
@@ -1535,10 +1549,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": " "
@@ -1553,10 +1567,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": "200"
@@ -1571,10 +1585,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "agent_message_chunk",
-      "messageId": "msg_050582c19578a889016b122cbf142887d28598d7bf83a62448",
+      "messageId": "msg_029de730979e3aa6016b154976910887d289611a5b1b89c7af",
       "content": {
        "type": "text",
        "text": "`."
@@ -1589,10 +1603,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 17530,
+      "used": 17528,
       "size": 475000
      }
     }
@@ -1604,7 +1618,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "session_info_update"
      }
@@ -1617,21 +1631,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
-     "update": {
-      "sessionUpdate": "session_info_update",
-      "title": "Run `curl -sI https://example.com` and tell me the HTTP status line in one short sentence."
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "state_update",
       "state": "idle",
@@ -1647,7 +1647,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b",
+     "sessionId": "01a24b26-d3ec-7e23-8f8c-7e06ac1ae25b",
      "update": {
       "sessionUpdate": "available_commands_update",
       "availableCommands": [
@@ -1659,25 +1659,6 @@
       ]
      }
     }
-   }
-  },
-  {
-   "dir": "in",
-   "msg": {
-    "jsonrpc": "2.0",
-    "id": 5,
-    "method": "session/close",
-    "params": {
-     "sessionId": "01a23efe-8c64-7612-b8cb-d36cc710de1b"
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "id": 5,
-    "result": {}
    }
   }
  ]

@@ -1,0 +1,180 @@
+// Settings > Chat Focus on /next: the old screen's Notices and Chats groups (settings-view.mjs noticesGroup, archiveGroup).
+// Both are the daemon's settings (GET and POST /notices, /auto-archive, /idle-stop); each change shows what P9 answers.
+// Loaded with the page, so startup carries none of it.
+import * as React from "react"
+import { Button } from "@/components/ui/button"
+import { Pick, Row } from "./settings"
+import { NOTICES, CHATS, hoursText, minutesText } from "../delegation.mjs"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { modes, LOOSE } from "../helpers.mjs"
+import { defaultMode } from "../security.mjs"
+import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
+
+const p9 = () => (window as any).p9
+const Heading = ({ title, info }: { title: string; info: string }) => <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={info}>{title}</span>
+const Note = ({ children, alert }: { children: React.ReactNode; alert?: boolean }) =>
+  <p role={alert ? "alert" : undefined} className={"py-2 text-xs " + (alert ? "text-destructive" : "text-muted-foreground")}>{children}</p>
+
+type Kinds = Record<string, string>
+function Notices() {
+  const [notices, setNotices] = React.useState<Kinds | null>(null)
+  const [failed, setFailed] = React.useState(false)
+  const [note, setNote] = React.useState("")
+  // A pick still saving is shown over P9's map until its own answer (by write number, not value), so an earlier answer
+  // never undoes it; saves go one after another, since each answer is the whole map.
+  const [want, setWant] = React.useState<Record<string, [string, number]>>({})
+  const seq = React.useRef(0), saves = React.useRef(Promise.resolve()), read = React.useRef(0)
+  const ask = React.useCallback(() => {
+    // ponytail: 10 s with no answer counts as failed (the old screen's rule); a slower read that lands later still fills the rows.
+    const n = ++read.current, fail = () => { if (n === read.current) setFailed(true) }
+    setFailed(false)
+    const late = setTimeout(fail, 10000)
+    p9().chat("notices", {}).then((r: any) => {
+      clearTimeout(late)
+      if (r?.status !== 200 || !r.body) return fail()
+      setNotices((now) => now ?? r.body); setFailed(false)
+    }, () => { clearTimeout(late); fail() })
+  }, [])
+  React.useEffect(ask, [ask])
+  const change = (k: string, v: string) => {
+    const n = ++seq.current
+    setWant((w) => ({ ...w, [k]: [v, n] })); setNote("")
+    saves.current = saves.current.then(async () => {
+      const r = await p9().chat("notices", { set: { [k]: v } }).catch(() => null)
+      setWant((w) => { if (w[k]?.[1] !== n) return w; const { [k]: _, ...rest } = w; return rest })
+      if (r?.status === 200) setNotices(r.body); else setNote(NOTICES.notSaved)
+    })
+  }
+  const shown: Kinds = { ...notices, ...Object.fromEntries(Object.entries(want).map(([k, [v]]) => [k, v])) }
+  return (
+    <div data-slot="settings-notices" className="flex flex-col divide-y divide-border">
+      <Heading title="Notices" info={NOTICES.info} />
+      <Note>{NOTICES.what}</Note>
+      {(NOTICES.rows as [string, string, string][]).map(([k, label, what]) => (
+        <Row key={k} title={label} note={what}>
+          <Pick label={label} value={shown[k] ?? ""} choices={NOTICES.kinds as [string, string][]} off={!notices} change={(v) => change(k, v)} />
+        </Row>
+      ))}
+      {!notices && (failed
+        ? <p className="flex items-center gap-2 py-2 text-xs text-muted-foreground">{NOTICES.failed}<Button variant="outline" size="sm" onClick={ask}>Try again</Button></p>
+        : <Note>Reading from P9…</Note>)}
+      {note && <Note alert>{note}</Note>}
+    </div>
+  )
+}
+
+type Archive = { hours: number; choices: number[]; archived?: number }
+type Idle = { minutes: number; choices: number[]; stopped?: number }
+function Chats() {
+  const [archive, setArchive] = React.useState<Archive | null>(null)
+  const [none, setNone] = React.useState("") // "none": this P9 has no such route; "failed": no answer
+  const [archiveNote, setArchiveNote] = React.useState("")
+  const [idle, setIdle] = React.useState<Idle | null>(null)
+  const [idleNote, setIdleNote] = React.useState("")
+  // Read once per opening of Settings: a P9 without the routes, or one that failed, is not asked again in a loop.
+  React.useEffect(() => {
+    p9().chat("autoArchive", {}).then((r: any) => { if (r?.status === 200) setArchive(r.body); else setNone(r?.status === 404 ? "none" : "failed") }, () => setNone("failed"))
+    p9().chat("idleStop", {}).then((r: any) => { if (r?.status === 200) setIdle(r.body); else setIdleNote(r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed) }, () => setIdleNote(CHATS.idleFailed))
+  }, [])
+  const hours = async (h: number) => {
+    const r = await p9().chat("autoArchive", { hours: h }).catch(() => null)
+    if (r?.status === 200) { setArchive(r.body); setArchiveNote(r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : "") } else setArchiveNote(CHATS.notSaved)
+  }
+  const minutes = async (m: number) => {
+    const r = await p9().chat("idleStop", { minutes: m }).catch(() => null)
+    if (r?.status === 200) { setIdle(r.body); setIdleNote(r.body.stopped ? CHATS.stopped(r.body.stopped) : "") } else setIdleNote(CHATS.notSaved)
+  }
+  return (
+    <div data-slot="settings-chats" className="flex flex-col divide-y divide-border">
+      <Heading title="Chats" info={CHATS.info} />
+      <Row title="Archive unused chats after" note={CHATS.archive}>
+        <Pick label="Archive unused chats after" value={String(archive?.hours ?? 0)} off={!archive}
+          choices={(archive?.choices ?? [0]).map((h) => [String(h), hoursText(h)] as [string, string])} change={(v) => hours(Number(v))} />
+      </Row>
+      <Row title="Stop idle chats after" note={CHATS.idle}>
+        <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
+          choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
+      </Row>
+      {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
+      {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}
+      {idleNote && <Note alert={idleNote === CHATS.notSaved}>{idleNote}</Note>}
+    </div>
+  )
+}
+
+// New chats start in: the old screen's rows (settings-view.mjs defaultsRow, bindDefaults). The mode is this computer's
+// (p9-mode-default:, read by startMode) and also sent to the daemon, which a worker started under Unrestricted starts in;
+// the model and effort are the daemon's (newChatDefaults), which the live store reads at each New chat.
+type Opt = { value: string; name: string }
+type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
+function StartsIn() {
+  const [starts, setStarts] = React.useState<Starts | null>(null)
+  const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a) || ""])))
+  const [ask, setAsk] = React.useState<{ a: string; m: string } | null>(null)
+  const [note, setNote] = React.useState("")
+  // Each agent by the catalog's name (its short name first); read here, so the startup bundle carries none of it.
+  const [NAMES, setNames] = React.useState<Record<string, string>>({})
+  React.useEffect(() => { p9().chat("agents", {}).then((r: any) => { if (Array.isArray(r?.body?.agents)) setNames(Object.fromEntries(r.body.agents.map((a: any) => [a.id, a.short || a.name || a.id]))) }, () => {}) }, [])
+  // The daemon counts up rev with each save it applies: the highest answer is what it kept, whatever order they arrive in.
+  const rev = React.useRef(-1)
+  const take = (b: Starts) => { if (Number.isSafeInteger(b?.rev) ? b.rev! >= rev.current : true) { rev.current = b.rev ?? rev.current; setStarts(b) } }
+  React.useEffect(() => { p9().chat("newChatDefaults", {}).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }, () => {}) }, [])
+  const save = async (a: string, kind: string, v: string) => {
+    setNote("")
+    const r = await p9().chat("newChatDefaults", { set: { [a]: { [kind]: v } } }).catch(() => null)
+    if (r?.status === 200 && r.body) take(r.body); else setNote(CHATS.notSaved)
+  }
+  const setStart = (a: string, m: string) => {
+    m ? localStorage.setItem("p9-mode-default:" + a, m) : localStorage.removeItem("p9-mode-default:" + a)
+    setMode((now) => ({ ...now, [a]: m })); save(a, "mode", m)
+  }
+  // A loosened mode asks first, in red, unless Don't show again was ticked for it (the old screen's looseOk).
+  const pickMode = (a: string, m: string) => (LOOSE as Record<string, string>)[m] && !localStorage.getItem("p9-mode-ok:" + m) ? setAsk({ a, m }) : setStart(a, m)
+  const answer = (v: string) => { const q = ask; setAsk(null); if (!q || v === "no") return; if (v === "never") localStorage.setItem("p9-mode-ok:" + q.m, "1"); setStart(q.a, q.m) }
+  const agents = Object.keys(modes)
+  return (
+    <div data-slot="settings-starts" className="flex flex-col divide-y divide-border">
+      <Heading title="New chats start in" info={STARTS_INFO} />
+      {!agents.length && <Note>Waiting for the agents' modes from P9; open Settings again in a moment.</Note>}
+      {agents.map((a) => {
+        const name = NAMES[a] ?? a, effort = (lastPickers as Record<string, any[]>)[a]?.find((p) => pickerKind(p) === "effort")
+        const ml: Opt[] = (lastModels as Record<string, { options: Opt[] }>)[a]?.options ?? [], el: Opt[] = effort?.options ?? []
+        // Which one the agent's own default is, unless its name already says so.
+        const own = (list: Opt[], v?: string) => { const n = list.find((o) => o.value === v)?.name; return n && !/default/i.test(n) ? ` (${n})` : "" }
+        const def = (listDef as Record<string, any>)[a]
+        return (
+          <Row key={a} title={name} note={ml.length || el.length ? undefined : `Start one ${name} chat first: its models and efforts are listed here after that.`}>
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <Pick label={`Default mode for ${name}`} value={mode[a] ?? (defaultMode(a) || "")} off={false} change={(v) => pickMode(a, v)}
+                choices={[["", "Last mode picked"], ...(modes as Record<string, string[]>)[a].map((m) => [m, m] as [string, string])]} />
+              <Pick label={`Default model for ${name}`} value={starts?.[a]?.model ?? ""} off={!starts} change={(v) => save(a, "model", v)}
+                choices={[["", "Agent's default" + own(ml, def?.model)], ...ml.map((o) => [o.value, o.name] as [string, string])]} />
+              <Pick label={`Default effort for ${name}`} value={starts?.[a]?.effort ?? ""} off={!starts} change={(v) => save(a, "effort", v)}
+                choices={[["", "Agent's default" + own(el, def?.pickers?.[effort?.id])], ...el.map((o) => [o.value, o.name] as [string, string])]} />
+            </div>
+          </Row>
+        )
+      })}
+      {!starts && agents.length > 0 && <Note>Reading the default models and efforts from P9…</Note>}
+      {note && <Note alert>{note}</Note>}
+      <Dialog open={!!ask} onOpenChange={(open) => { if (!open) answer("no") }}>
+        <DialogContent data-slot="starts-ask" showCloseButton={false} className="sm:max-w-md">
+          <DialogTitle className="text-destructive">{ask && `Turn on ${ask.m} for ${NAMES[ask.a] ?? ask.a}?`}</DialogTitle>
+          <DialogDescription>{ask && (LOOSE as Record<string, string>)[ask.m]}</DialogDescription>
+          <p className="text-xs text-muted-foreground">New chats start in it. The agent lock in Settings still overrides it.</p>
+          <DialogFooter>
+            <Button variant="outline" autoFocus onClick={() => answer("no")}>Cancel</Button>
+            <Button variant="outline" onClick={() => answer("never")}>Turn on, don't show again</Button>
+            <Button variant="destructive" onClick={() => answer("yes")}>Turn on</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+const STARTS_INFO = "The mode a new chat starts in, per agent. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."
+
+export default function ChatFocusPage() {
+  if (!p9()?.chat) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
+  return <div className="flex flex-col"><StartsIn /><Chats /><Notices /></div>
+}

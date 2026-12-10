@@ -62,14 +62,16 @@ export async function chatFolder(root, real, sep, setup, loose) {
 // o is main's side, read when used: server (the host or null), health(), request(method, path, body) to the daemon, failedReply,
 // realpath, pick(options) and ask(options) (the native dialogs), folder and setFolder (Dev Focus's folder), loose(), trustAll(),
 // trust(on), platform, sep, and reopen() (the new folder's editor page, after the reply).
-export async function openFolder(o, args) {
+// given: a folder already chosen (the project menu's Open in Dev Focus: the chat's folder, absolute on the daemon's machine) in
+// place of the picker or the typed path; the rest is the same. Dev Focus already on that folder opens nothing again.
+export async function openFolder(o, args, given = null) {
   const fail = error => ({ error, server: Boolean(o.server) });
   const status = await o.health().catch(() => null);
   if (!status?.workspace) return fail('daemon-unavailable');
   let workspace, real, key = p => p, sep = '/';
   if (o.server) {
-    if (!args.length) return { pathNeeded: true, value: o.folder?.path ?? status.workspace };
-    const typed = serverPath(args[0]);
+    if (!args.length && !given) return { pathNeeded: true, value: o.folder?.path ?? status.workspace };
+    const typed = serverPath(given ?? args[0]);
     if (typed.error) return fail(typed.error);
     // Where it really is, from the server (a link inside the workspace may point outside); the check sets nothing.
     const found = await o.request('POST', '/dev/root', { path: typed.real, check: true }).catch(o.failedReply);
@@ -77,13 +79,15 @@ export async function openFolder(o, args) {
     ({ workspace, root: real } = found.body);
   } else {
     workspace = await o.realpath(status.workspace);
-    const pick = await o.pick({ title: 'Open Folder', buttonLabel: 'Open', properties: ['openDirectory'], defaultPath: o.folder?.path ?? workspace });
+    const pick = given ? { filePaths: [given] } : await o.pick({ title: 'Open Folder', buttonLabel: 'Open', properties: ['openDirectory'], defaultPath: o.folder?.path ?? workspace });
     if (pick.canceled || !pick.filePaths[0]) return { ok: false };
     real = await o.realpath(pick.filePaths[0]).catch(() => null);
     if (!real) return fail('root-not-found');
     key = p => o.platform === 'win32' ? p.toLowerCase() : p; sep = o.sep; // Windows paths compare without case.
   }
   const outside = key(real) !== key(workspace) && !key(real).startsWith(key(workspace) + sep);
+  const open = o.folder ? key(o.folder.outside ? o.folder.path : workspace + o.folder.tail) : key(workspace);
+  if (given && key(real) === open) return { ok: true };
   let set; // the daemon's answer: the root as it stores it, which saves must name exactly
   if (outside) {
     const loose = await o.loose();

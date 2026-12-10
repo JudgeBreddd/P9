@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, chmod, readdir, stat, utimes, symlink, link, copyFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, chmod, readdir, stat, utimes, symlink, link, copyFile, rm, realpath } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -220,17 +220,14 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
   assert.equal(await dev.locator('#status').textContent(), '');
   stage('const config = await dev.evalu'); // The view sits exactly over the shell's Dev pane (Playwright screenshots one WebContents, so this is the overlay's proof).
-  // It draws above the shell and hides while a dialog is open (the chat toast was missing in Dev). Since 0.1.6 the cards float
-  // over it in their own overlay view, drawn after it, so the editor runs the pane's full width (O293).
-  const pane = await shell.evaluate(() => { const r = document.querySelector('#fDev').getBoundingClientRect(), c = document.querySelector('#cards').getBoundingClientRect();
-    return { x: Math.round(r.x), y: Math.round(r.y), height: Math.round(r.height), cardsLeft: c.height > 0 ? Math.round(c.left) : null, right: Math.round(r.right) }; });
+  // It draws above the shell and hides while a dialog is open (the chat toast was missing in Dev); the editor runs the pane's
+  // full width (O293).
+  const pane = await shell.evaluate(() => { const r = document.querySelector('#fDev').getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), height: Math.round(r.height), right: Math.round(r.right) }; });
   const devBounds = () => app.evaluate(({ BrowserWindow }) => { const child = BrowserWindow.getAllWindows()[0].contentView.children[0]; return { bounds: child.getBounds(), visible: child.getVisible() }; });
   const view = await devBounds();
-  assert.ok(pane.cardsLeft !== null, 'the test profile shows cards (Set up)');
   assert.deepEqual({ x: view.bounds.x, y: view.bounds.y, height: view.bounds.height, visible: view.visible }, { x: pane.x, y: pane.y, height: pane.height, visible: true });
   assert.equal(view.bounds.x + view.bounds.width, pane.right, 'the editor runs to the pane\'s right edge: ' + JSON.stringify({ view, pane }));
-  const overlay = await app.evaluate(({ BrowserWindow }) => { const c = BrowserWindow.getAllWindows()[0].contentView.children[1]; return c && { x: c.getBounds().x, visible: c.getVisible() }; });
-  assert.deepEqual(overlay, { x: pane.cardsLeft, visible: true }, 'the cards overlay shows above the editor, at the cards\' column');
   await shell.locator('#setBtn').click();
   await shell.waitForFunction(() => document.querySelector('#setDlg').open);
   await new Promise(resolve => setTimeout(resolve, 300));
@@ -575,7 +572,7 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
 // Open Folder (threat model row 41): inside the workspace opens at once; outside asks once, then saves go to that folder through
 // the daemon's guarded save; a folder that holds the workspace is refused; p9 edit goes back to the workspace.
 test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout: 180000 }, async t => {
-  const instance = await daemon(t);
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-')), outside = path.join(instance.directory, 'outside');
   await mkdir(outside);
   await mkdir(path.join(instance.workspace, 'src'));
@@ -650,7 +647,38 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout:
   config = await dev.evaluate(() => window.p9dev.config());
   assert.deepEqual([config.workspace, config.folder], [instance.workspace, null]);
   await dev.waitForFunction(() => window.devFocus.v.window.activeTextEditor?.document.uri.path.endsWith('/note.txt'), null, { timeout: 30000 });
-  console.log('PASS Open Folder: inside at once, outside after one question, saves there guarded, a folder holding the workspace refused, p9 edit back to the workspace');
+
+  // The project menu's Open in Dev Focus: the chat's folder opens through the same checks, with no picker; asked again for the
+  // folder already open, nothing opens again. A chat P9 does not know is refused with its reason; a bad id is not asked at all.
+  const made = await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat', method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'claude', folder: 'src' }) });
+  assert.equal(made.status, 201, made.text);
+  const chat = JSON.parse(made.text).conversation, picksBefore = await app.evaluate(() => globalThis.picks.length);
+  page = nextPage();
+  assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), chat), { ok: true });
+  dev = await ready(await page);
+  config = await dev.evaluate(() => window.p9dev.config());
+  assert.deepEqual([config.workspace, config.folder], [instance.workspace, path.join(instance.workspace, 'src')]);
+  assert.deepEqual(await asked(), ['Open ' + outside + ' in Dev Focus?'], 'inside: no question');
+  assert.equal(await app.evaluate(() => globalThis.picks.length), picksBefore, 'no picker');
+  assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), chat), { ok: true });
+  assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), path.join(instance.workspace, 'src'), 'the same page, still open');
+  assert.deepEqual(await shell.evaluate(() => window.p9.devOpenChat('00000000-0000-4000-8000-000000000000')), { error: 'unknown-conversation', server: false });
+  assert.match(await shell.evaluate(() => window.p9.devOpenChat('../x').then(() => 'answered', error => error.message)), /ipc-sender-refused/);
+  // An In P9 project's chat opens its own files/ (inside P9's state); its project folder above stays refused.
+  const call = (route, body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const proj = JSON.parse((await call('/projects', { name: 'Own', work: { kind: 'p9' } })).text).project.id;
+  const inP9 = await call('/chat', { provider: 'claude', project: proj });
+  assert.equal(inP9.status, 201, inP9.text);
+  const files = await realpath(path.join(instance.state, 'projects', proj, 'files'));
+  page = nextPage();
+  assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), JSON.parse(inP9.text).conversation), { ok: true });
+  dev = await ready(await page);
+  assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), files, 'an In P9 chat opens its project\'s files/');
+  await pick(path.dirname(files));
+  assert.deepEqual(await dev.evaluate(() => window.p9dev.openFolder()), { error: 'root-refused', server: false }, 'the project folder above files/ opened');
+  console.log('PASS Open Folder: inside at once, outside after one question, saves there guarded, a folder holding the workspace refused, p9 edit back to the workspace, a chat\'s folder from the project menu, an In P9 project\'s own files/ only');
 });
 
 // ---- Chunk 5: D11 (save only on Ctrl+S / Save, white dot while unsaved) ----

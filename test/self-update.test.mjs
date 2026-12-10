@@ -18,7 +18,7 @@ import { newer } from '../apps/server/update.mjs';
 import { unitOf } from '../apps/server/windows.mjs';
 import { PIECE } from '../apps/server/pieces.mjs';
 import { daemonRequest } from '../scripts/teh.mjs';
-import { updateServer, updateAsker, slimOnce, names } from '../apps/desktop/server-update.mjs';
+import { updateServer, updateAsker, slimOnce, names, failureWords } from '../apps/desktop/server-update.mjs';
 import { rebuildStandIns } from '../apps/server/server.mjs';
 
 const skip = process.platform === 'win32' ? 'a server update is Linux only (systemd, a source checkout)' : false;
@@ -179,6 +179,7 @@ test('update: a failed build removes the new tree, the old checkout runs on, and
   const failed = await until(async () => { const j = await job(instance); return j?.phase === 'failed' && j; }, 'the build failed');
   assert.equal(failed.error, 'build-failed');
   assert.match(failed.logTail, /build broke/);
+  assert.match(failed.logTail, /-> exit \d+\nfailed: build-failed\n$/, 'the step\'s exit code, then the failure');
   assert.deepEqual(await leftovers(instance), []);
   assert.deepEqual(await lines(instance.log.run), []);
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
@@ -205,7 +206,7 @@ test('update: a packaged app has the server download its version; a missing rele
   assert.equal((await lines(instance.log.run)).length, 1);
 });
 
-test('update: a missing release fails as download-failed and nothing is built', { skip, timeout: 60000 }, async (t) => {
+test('update: a missing release fails as download-failed, nothing is built, and last-try.json keeps the try for p9 doctor', { skip, timeout: 60000 }, async (t) => {
   const site = http2.createServer((req, res) => res.writeHead(404).end());
   await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
   t.after(() => site.close());
@@ -214,6 +215,8 @@ test('update: a missing release fails as download-failed and nothing is built', 
   const failed = await until(async () => { const j = await job(instance); return j?.phase === 'failed' && j; }, 'failed');
   assert.deepEqual([failed.error, failed.detail], ['download-failed', 'HTTP 404']);
   assert.deepEqual([await lines(instance.log.pnpm), await leftovers(instance)], [[], []]);
+  const tried = JSON.parse(await readFile(path.join(updateFolder(instance), 'last-try.json'), 'utf8'));
+  assert.deepEqual([tried.id, tried.version, tried.from, tried.phase, tried.error, tried.detail, typeof tried.at], [failed.id, NEXT, VERSION, 'failed', 'download-failed', 'HTTP 404', 'number']);
 });
 
 // The laptop's half (apps/desktop/server-update.mjs) against a real daemon: check() is the tunnel's /health.
@@ -579,6 +582,8 @@ test('update: a pushed package.json that does not parse is version-mismatch, and
   assert.equal(pushed.status, 202, JSON.stringify(pushed));
   const failed = await until(async () => { const j = await job(instance); return j?.phase === 'failed' && j; }, 'refused');
   assert.deepEqual([failed.error, failed.found], ['version-mismatch', null]);
+  assert.equal(JSON.parse(await readFile(path.join(updateFolder(instance), 'last-try.json'), 'utf8')).found, null, 'last-try.json keeps what was found');
+  assert.match(failed.logTail, /failed: version-mismatch \(found null\)\n$/);
   assert.deepEqual(await lines(instance.log.pnpm), [], 'nothing built');
 });
 
@@ -623,7 +628,10 @@ test('update, slim: one reinstall per old version; still older after it is said,
   assert.equal((await run()).phase, 'reinstall');
   assert.deepEqual(events, []);
   assert.deepEqual(await run(), { phase: 'failed', host: 'test', version: NEXT, error: 'still-older' });
-  assert.deepEqual(events, [{ phase: 'failed', host: 'test', version: NEXT, error: 'still-older' }]);
+  // The window gets the failure in words: what happened and what to do (failureWords), never a bare code.
+  assert.deepEqual(events, [{ phase: 'failed', host: 'test', version: NEXT, error: 'still-older', why: 'its old P9 kept running after the reinstall', fix: 'Restart that computer, then connect again.' }]);
+  assert.match(failureWords({ host: 'box', error: 'build-failed' }).fix, /^Nothing changed on box\. To try again, restart P9 on box \(systemctl --user restart p9-foundation there\), then connect again; if it repeats/);
+  assert.deepEqual(failureWords({ host: 'box', error: 'new-code' }).why, 'new-code', 'an unknown code shows as is');
   const again = slimOnce();
   assert.deepEqual([again('a', '0.1.5'), again('a', '0.1.5'), again('b', '0.1.5'), again('a', '0.1.4'), again('a', '0.1.5')], [true, false, true, true, true],
     'one per host and old version: another host or version reinstalls');

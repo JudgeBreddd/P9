@@ -68,17 +68,15 @@ if [ -z "$background" ] && [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     exit 1
   fi
 fi
-# #653: each chat gets a memory-capped systemd scope only when the user session bus exists; without it a chat runs in
-# P9's own cgroup, where one runaway tool can freeze the daemon. A warning, not a stop: P9 still works. -e, the same
-# test as hasUserBus (apps/server/process-tree.mjs), so the installer and the chat's warning never disagree.
-if [ -z "$background" ] && [ "$(uname -s)" = Linux ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ ! -e "$XDG_RUNTIME_DIR/bus" ]; then
-  echo "P9_INSTALL no-user-bus"
-  echo "Warning: this user has no session bus ($XDG_RUNTIME_DIR/bus), so P9 cannot cap each chat's memory at 4 GB, and a tool that grows very large can make P9 stop answering. Install the dbus-user-session package (its name on Debian, Ubuntu and Proxmox containers), log out and back in or reboot, then Install again."
-fi
-# Something other than a socket at the bus path: P9 still tries a scope there and the chat fails to start, so say why now.
-if [ -z "$background" ] && [ "$(uname -s)" = Linux ] && [ -e "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && [ ! -S "$XDG_RUNTIME_DIR/bus" ]; then
-  echo "P9_INSTALL bad-user-bus"
-  echo "Warning: $XDG_RUNTIME_DIR/bus exists but is not a socket, so P9's chats will fail to start. Log out and back in or reboot so the session bus makes it again; if it stays, remove that file and log in again."
+# Each chat gets a memory-capped systemd scope only when this user's systemd manager is reachable on its own socket
+# and has the memory controller; without them a chat runs uncapped, where one runaway tool can freeze the daemon. A
+# warning, not a stop: P9 still works. The same tests as hasUserManager and memoryDelegated (apps/server/process-tree.mjs),
+# so the installer and the chat's warning never disagree.
+controllers=/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/cgroup.controllers # bash's own UID: no id command needed
+if [ -z "$background" ] && [ "$(uname -s)" = Linux ] && [ -n "${XDG_RUNTIME_DIR:-}" ] \
+  && { [ ! -e "$XDG_RUNTIME_DIR/systemd/private" ] || { [ -r "$controllers" ] && ! grep -qw memory "$controllers"; }; }; then
+  echo "P9_INSTALL uncapped"
+  echo "Warning: this user's systemd manager is not reachable ($XDG_RUNTIME_DIR/systemd/private) or has no memory controller, so P9 cannot cap each chat's memory at 4 GB, and a tool that grows very large can make P9 stop answering. Run: loginctl enable-linger $(id -un); in a container, also let it pass the memory controller to its users. Then Install again."
 fi
 # Linux keeps a Unix socket's path in 107 bytes (the daemon refuses a longer one too); a long home folder path leaves none.
 socket_length=$(printf %s "$run_dir/p9-foundation/daemon.sock" | wc -c)
@@ -134,6 +132,20 @@ write_menu() {
     echo 'Terminal=false'
     echo 'Categories=Development;'
   } > "$data/applications/p9-event-horizon.desktop.new" && mv -f -- "$data/applications/p9-event-horizon.desktop.new" "$data/applications/p9-event-horizon.desktop"
+}
+
+# p9 on PATH (p9 doctor, scripts/doctor.mjs): ~/.local/bin/p9 runs this folder's scripts/p9.mjs with this node. A self-update
+# replaces the folder's contents in place, so the file stays right. Another program's p9 there is left alone.
+write_command() {
+  local bin="$HOME/.local/bin"
+  if [ -e "$bin/p9" ] && ! sed -n 2p "$bin/p9" | grep -q "^# Written by P9"; then echo "$bin/p9 is not P9's; left as is. Run p9 doctor as: $1 $PWD/scripts/p9.mjs doctor"; return 0; fi
+  mkdir -p -- "$bin" || return 0
+  {
+    echo '#!/bin/sh'
+    echo "# Written by P9's install.sh: p9 doctor and P9's other commands. P9's uninstall removes it."
+    echo "exec $(q "$1") $(q "$PWD/scripts/p9.mjs") \"\$@\""
+  } > "$bin/p9.new" && chmod 755 -- "$bin/p9.new" && mv -f -- "$bin/p9.new" "$bin/p9" || return 0
+  case ":$PATH:" in *":$bin:"*) ;; *) echo "To type p9 doctor, add ~/.local/bin to your PATH: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;; esac
 }
 
 # Item 15 (row 61): the admin password only for what P9 cannot carry, and only after the reason is on the screen.
@@ -206,6 +218,7 @@ if ! node_error=$(node --version 2>&1 >/dev/null); then
   esac
 fi
 node=$(command -v node)
+[ -n "$slim" ] || write_command "$node"
 # U8: the slim Temporary P9 is built already; it needs tmux and the editor server, then start. The agents for this machine:
 # only the ones the old install there had (kept, no download); the desktop fetches the ones the owner picks once connected.
 if [ -n "$slim" ]; then

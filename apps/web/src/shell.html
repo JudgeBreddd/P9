@@ -67,7 +67,6 @@
           <div class="sbody" id="sideBody"></div>
         </div>
       </aside>
-      <div class="cards" id="cards" aria-label="Needs you and active sessions"></div>
       <section class="dock float" id="dock" aria-label="Terminal" hidden>
         <div class="grip" id="grip" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)"></div>
         <div class="tb"><span>Shell</span><span data-slot="badge" data-variant="ok" id="dBadge">running</span><span class="muted" id="dState"></span><span class="spacer" style="flex:1"></span><button data-slot="button" data-variant="ghost" data-size="sm" id="dRefresh" hidden>Refresh</button><button data-slot="button" data-variant="ghost" data-size="icon-sm" id="dFloat" title="Float the terminal as a window, or dock it back at the bottom"></button><button data-slot="button" data-variant="ghost" data-size="icon-sm" id="dHide" title="Hide the terminal (it keeps running)"></button></div>
@@ -110,16 +109,7 @@
      it like the logo, the bar with the % under it and Cancel while it uploads; then "Open it on <host>?". -->
 <div id="moveFx" class="move-fx" hidden>
   <canvas id="moveSky" aria-hidden="true"></canvas>
-  <svg class="move-mark" viewBox="0 0 320 150" aria-hidden="true">
-    <defs>
-      <linearGradient id="moveChrome" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfdff"/><stop offset=".42" stop-color="#c4cfdd"/><stop offset=".5" stop-color="#6d7a8c"/><stop offset=".62" stop-color="#e8eef6"/><stop offset="1" stop-color="#9aa6b6"/></linearGradient>
-      <linearGradient id="moveNine" x1="0" y1="0" x2=".6" y2="1"><stop offset="0" stop-color="#bcd4ff"/><stop offset=".45" stop-color="#6f8dff"/><stop offset="1" stop-color="#8b4dff"/></linearGradient>
-      <linearGradient id="moveOrbit" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8fb4ff" stop-opacity="0"/><stop offset=".3" stop-color="#9fc0ff"/><stop offset=".55" stop-color="#ffe2a8"/><stop offset=".8" stop-color="#a98bff"/><stop offset="1" stop-color="#a98bff" stop-opacity="0"/></linearGradient>
-    </defs>
-    <g transform="rotate(-9 160 80)"><path class="orbit back" d="M14 80a146 30 0 0 1 292 0"/></g>
-    <g class="move-p9"><text x="160" y="118" text-anchor="middle"><tspan fill="url(#moveChrome)">P</tspan><tspan fill="url(#moveNine)">9</tspan></text></g>
-    <g transform="rotate(-9 160 80)"><path class="orbit front" d="M306 80a146 30 0 0 1-292 0"/></g>
-  </svg>
+  <!--move-mark-->
   <div class="move-info">
     <p id="moveWhat" role="status"></p>
     <div class="move-bar" role="progressbar" aria-labelledby="moveWhat" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
@@ -208,7 +198,7 @@
 </dialog>
 <dialog id="amDlg" aria-labelledby="amT">
   <form id="amForm">
-    <div class="dlg-head"><div><h2 id="amT">Anymouse</h2><p>An idea, a bug or a gripe. It becomes an issue on P9's GitHub.</p></div></div>
+    <div class="dlg-head"><div><h2 id="amT">Anymouse</h2><p>An idea, a bug or a gripe. It becomes an issue on P9's GitHub. A bug also carries P9's doctor check, names and keys taken out.</p></div></div>
     <div class="dlg-body" style="display:grid;gap:10px">
       <div role="radiogroup" aria-label="Kind" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
         <button type="button" data-slot="button" data-variant="default" role="radio" aria-checked="true" data-kind="idea">Idea</button>

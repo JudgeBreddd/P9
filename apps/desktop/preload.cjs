@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('p9', Object.freeze({
   getStatus: () => ipcRenderer.invoke('p9:get-status'),
@@ -17,21 +17,22 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   lifecycle: (action, payload) => ipcRenderer.invoke('p9:lifecycle', action, payload),
   devView: (bounds) => ipcRenderer.invoke('p9:dev-view', bounds),
   devStill: () => ipcRenderer.invoke('p9:dev-still'),
+  devOpenChat: (chat) => ipcRenderer.invoke('p9:dev-open-chat', chat),
   onDevFiles: (callback) => { ipcRenderer.on('p9:dev-files', (_event, state) => callback(state)); },
   onToChat: (callback) => { ipcRenderer.on('p9:to-chat', (_event, item) => callback(item)); },
-  cards: (cards) => ipcRenderer.invoke('p9:cards', cards),
   preview: (p) => ipcRenderer.invoke('p9:preview', p),
-  onCardAct: (callback) => { ipcRenderer.on('p9:card-act', (_event, act) => callback(act)); },
   look: (look) => ipcRenderer.invoke('p9:look', look),
   getSettings: () => ipcRenderer.invoke('p9:settings'),
   setSettings: (settings) => ipcRenderer.invoke('p9:settings', settings),
   ping: (on) => (on === undefined ? ipcRenderer.invoke('p9:ping') : ipcRenderer.invoke('p9:ping', on)),
+  nextChat: (on) => ipcRenderer.invoke('p9:next-chat', on),
   openDocs: (section) => ipcRenderer.invoke('p9:open-docs', ...(section === undefined ? [] : [section])),
   openUpdates: () => ipcRenderer.invoke('p9:open-updates'),
   whatsNew: () => ipcRenderer.invoke('p9:whats-new'),
   updates: (ask) => ipcRenderer.invoke('p9:updates', ...(ask === undefined ? [] : [ask])),
   openPetdex: () => ipcRenderer.invoke('p9:open-petdex'),
   openLink: (href) => ipcRenderer.invoke('p9:open-link', href),
+  openFound: (chat, text) => ipcRenderer.invoke('p9:open-found', chat, text),
   fileProtection: (...on) => ipcRenderer.invoke('p9:file-protection', ...on),
   listPets: () => ipcRenderer.invoke('p9:pets'),
   loadPet: (name) => ipcRenderer.invoke('p9:pets', name),
@@ -65,6 +66,9 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   adminInstall: (id, password) => ipcRenderer.invoke('p9:admin-install', id, password), // row 61: tmux or ssh here, with the admin password
   onServerUpdate: (callback) => { ipcRenderer.on('p9:server-update', (_event, update) => callback(update)); },
   pickVault: () => ipcRenderer.invoke('p9:pick-vault'), // row 73: the Obsidian vault folder, through the native picker
+  // A folder dropped on a chat: its path is read here, from the File the drop gave (a File the page made has none), and main
+  // checks it is a folder. The page never names a path itself.
+  droppedFolder: (file) => { let at = ''; try { at = webUtils.getPathForFile(file); } catch {} return ipcRenderer.invoke('p9:dropped-folder', at); },
   pickFolder: (kind) => ipcRenderer.invoke('p9:pick-folder', ...(kind === undefined ? [] : [kind])),
   openInDev: (path, line) => ipcRenderer.invoke('p9:open-in-dev', { path, line }), // F10 B: Changes > Open in Dev, at the changed line
   onFocus: (callback) => { ipcRenderer.on('p9:focus', (_event, focus) => callback(focus)); },

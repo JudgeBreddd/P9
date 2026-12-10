@@ -191,6 +191,7 @@ async function stopAllWith(owner) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-fakebus-')), runtime = path.join(dir, 'runtime'), calls = path.join(dir, 'calls');
   await mkdir(runtime, { mode: 0o700 });
   await writeFile(path.join(runtime, 'bus'), '');
+  await mkdir(path.join(runtime, 'systemd')); await writeFile(path.join(runtime, 'systemd', 'private'), ''); // the user manager's socket
   await writeFile(path.join(dir, 'tmux'), '#!/bin/sh\nexit 0\n');
   // Three scopes all "launched by" 4242: one in another slice, one that started before the server did (left by an
   // exited server that had the same PID), and the server's own.

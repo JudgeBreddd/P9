@@ -1,16 +1,13 @@
 // The file tree, Send files and the small editor. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
-import { esc } from './helpers.mjs';
+import { esc, saveWords, filesRoot } from './helpers.mjs';
 
-const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 export function installFiles(outer) {
 // MC-18 (N1 point 11): Current project is the project page's work folder, else the shown chat's project's, else the chat's own
 // folder as before. In P9 projects use an internal project identifier rather than a workspace path.
 const projectRoot = () => { const v = outer.S.view, s = outer.S.sessions.find(x => x.id === outer.S.open[0]), id = v?.kind === 'project' ? v.id : !v && s?.project;
   // id is false on the Archived page, and false?.work does not stop the chain: no project there.
-  const p = id ? outer.S.projects?.find(x => x.id === id) : null; if (p?.work.kind === 'p9') return ':project-files/' + p.id;
-  // O309: an absolute work folder (Unrestricted) is read by project, not as a workspace path, which /files/list refuses.
-  if (p?.work.folder != null) return ABSOLUTE.test(p.work.folder) ? ':project-files/' + p.id : p.work.folder;
-  return (!(v?.kind === 'project') && s?.folder && !s.folder.startsWith(':') && s.folder) || outer.live.primary?.path || ''; };
+  const p = id ? outer.S.projects?.find(x => x.id === id) : null;
+  return filesRoot(p) ?? ((!(v?.kind === 'project') && s?.folder && !s.folder.startsWith(':') && s.folder) || outer.live.primary?.path || ''); };
 const fileRoot = () => ({ project: projectRoot, workspace: () => '',
   needs: () => outer.live.waitDir, ideas: () => '_ideas' })[outer.files.scope]();
 // #626 r1: a project's listings are read by its ID, which Locate keeps while the folder behind it changes; each is kept with
@@ -148,6 +145,8 @@ function editorHtml(name, id) {
 // Keeps the doc, the gutter and the caret in step with the textarea; after() repaints dirty marks.
 function wireEditor(root, name, after, save = () => saveDoc(name)) {
   const d = doc(name), ta = root.querySelector('.ed textarea'), gut = root.querySelector('.ed .gut');
+  // F10 b: opened at a line (a path link's :line), once: that line a third of the way down.
+  if (d.line) { d.top = Math.max(0, (d.line - 1) * (parseFloat(getComputedStyle(ta).lineHeight) || 18) - ta.clientHeight / 3); delete d.line; }
   ta.setSelectionRange(...d.sel); ta.scrollTop = d.top; gut.scrollTop = d.top;
   ta.oninput = () => { const was = dirty(name); d.text = ta.value; fitGut(ta, gut); d.sel = [ta.selectionStart, ta.selectionEnd]; if (was !== dirty(name)) after(); };
   ta.onscroll = () => { d.top = gut.scrollTop = ta.scrollTop; };
@@ -155,17 +154,7 @@ function wireEditor(root, name, after, save = () => saveDoc(name)) {
   ta.onselect = ta.onkeyup = ta.onclick = () => { d.sel = [ta.selectionStart, ta.selectionEnd]; };
   outer.edSave = { root, save, after };
 }
-// D7: why a save failed, in words; the daemon's code word stays at the end for a bug report.
-function saveWhy(r) {
-  const code = r.body?.error || r.body?.code || String(r.status);
-  const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
-    'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
-    'daemon-unavailable': 'P9' + (outer.serverInfo?.host ? ' on ' + outer.serverInfo.host : '') + ' did not answer; check the connection and try again',
-    'daemon-outdated': 'P9' + (outer.serverInfo?.host ? ' on ' + outer.serverInfo.host : '') + ' is older than this app; update it, then try again',
-    EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
-    EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
-  return (words || 'P9 could not write it') + ' (' + code + ')';
-}
+const saveWhy = r => saveWords(r, outer.serverInfo?.host);
 function saveDoc(name) { const d = doc(name); d.saved = d.text; renderTree(); }
 const saveBtn = name => dirty(name) ? `<span data-slot="badge">draft</span><button data-slot="button" data-size="sm" data-savefile>Save</button>` : `<span class="muted sm">saved</span>`;
 function renderModalFoot() {

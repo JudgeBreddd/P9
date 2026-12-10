@@ -94,7 +94,7 @@ const daemonExtra = path.join(build, 'daemon-extra');
 await mkdir(path.join(daemonExtra, 'scripts', 'launcher'), { recursive: true });
 // AU4: the app copies this folder to ~/.local/share/p9/daemon/<version> (teh.mjs stageDaemon); the unit runs the launcher,
 // and install-service.mjs / uninstall-service.mjs are what Setup's Change the folder runs from that copy.
-for (const file of ['package.json', 'scripts/teh.mjs', 'scripts/launcher/p9-launch.sh', 'scripts/install-service.mjs', 'scripts/uninstall-service.mjs'])
+for (const file of ['package.json', 'scripts/teh.mjs', 'scripts/launcher/p9-launch.sh', 'scripts/install-service.mjs', 'scripts/uninstall-service.mjs', 'scripts/p9.mjs', 'scripts/doctor.mjs'])
   await copyFile(path.join(root, file), path.join(daemonExtra, file));
 await writeFile(path.join(licenses, 'daemon-NOTICES.md'), await bundleDaemon(root, daemonExtra, 'linux-x64'));
 // --publish never as on Windows; the feed goes into resources/app-update.yml and latest-linux.yml beside the AppImage.

@@ -3,20 +3,26 @@
 // remote.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes, rename } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, openPr } from '../apps/web/src/git-state.mjs';
-import { createGit, parsePorcelain, githubRepo, LIMITS } from '../apps/server/git-actions.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, prMark, openPr, pushWhy, newBranchText, prRow, prTask } from '../apps/web/src/git-state.mjs';
+import { createGit, parsePorcelain, githubRepo, LIMITS, prHover } from '../apps/server/git-actions.mjs';
 import { _electron } from '@playwright/test';
 import { daemon, http, authenticated, root, versionSeen, closeApp } from './helpers.mjs';
 
 const ST = (o = {}) => ({ branch: 'feat', op: null, isDefault: false, defaultBranch: 'main', files: [], upstream: 'origin/feat', upRemote: 'origin', head: 'a'.repeat(40), ahead: 0, behind: 0, aheadOfDefault: 1, remote: 'origin', ...o });
 const one = [{ path: 'a.txt' }];
+// GitHub's answer to the PR state read (GraphQL), as JSON: squash only allowed unless methods says otherwise.
+const GQ = ({ state = 'OPEN', mergeable = 'MERGEABLE', review = 'APPROVED', checks = 'SUCCESS', draft = false, head = 'a'.repeat(40), failing = [], methods = ['squash'], base = 'main' } = {}) => JSON.stringify({ data: { repository: {
+  squashMergeAllowed: methods.includes('squash'), mergeCommitAllowed: methods.includes('merge'), rebaseMergeAllowed: methods.includes('rebase'),
+  pullRequest: { id: 'PR_kw1', state, isDraft: draft, mergeable, reviewDecision: review, headRefOid: head, baseRefName: base,
+    commits: { nodes: [{ commit: { statusCheckRollup: checks ? { state: checks, contexts: { nodes: failing } } : null } }] } } } } });
+const DET = (o = {}) => ({ id: 'PR_kw1', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', review: 'APPROVED', checks: 'SUCCESS', failing: [], headOid: 'a'.repeat(40), base: 'main', methods: ['squash'], ...o });
 
 test('Git actions: the button follows the state, and each off step says why', () => {
   const q = (o) => { const r = quickAction(ST(o)); return r.disabled ? 'off:' + r.label : r.label + '>' + r.action; };
@@ -30,15 +36,20 @@ test('Git actions: the button follows the state, and each off step says why', ()
   assert.equal(q({}), 'off:Up to date');
   // Push: commits the upstream lacks, or a branch with no upstream yet; behind it, Pull says why; no remote or commit, off.
   assert.equal(q({ ahead: 2 }), 'Push>push'); assert.equal(q({ upstream: null, upRemote: null }), 'Push>push');
-  assert.equal(q({ ahead: 1, behind: 1 }), 'off:Pull'); assert.match(quickAction(ST({ behind: 1 })).why, /1 commit this branch lacks/);
+  assert.equal(q({ ahead: 1, behind: 1, upBranch: 'feat' }), 'off:Pull'); assert.match(quickAction(ST({ ahead: 1, behind: 1, upBranch: 'feat' })).why, /both have new commits/);
+  // Pull: behind a remote upstream, the button pulls; the menu's Pull is on for any remote upstream (it fetches first).
+  assert.equal(q({ behind: 2, upBranch: 'feat' }), 'Pull>pull'); assert.match(pushWhy(ST({ behind: 1 })), /1 commit this branch lacks: pull first/);
+  assert.equal(menuItems(ST({ behind: 2, upBranch: 'feat' }))[2].label, 'Pull 2 commits'); assert.equal(menuItems(ST({ upBranch: 'feat' }))[2].disabled, false);
+  assert.match(m0({ upstream: null, upRemote: null }).pull, /does not track a remote branch/); assert.match(m0({ upBranch: 'feat', upLocal: true }).pull, /local|another branch|this clone/i);
+  assert.match(m0({ upBranch: 'feat', op: 'merge' }).pull, /merge is not finished/);
   assert.equal(q({ remote: null, upstream: null, upRemote: null }), 'off:No changes'); assert.equal(q({ head: null, upstream: null, upRemote: null }), 'off:No changes');
   assert.match(m0({ remote: null, upstream: null }).push, /no remote/); assert.match(m0({ head: null, upstream: null }).push, /no commit/);
   assert.equal(q({ branch: null }), 'off:Commit');
   assert.equal(quickAction(null).disabled, true);
   assert.match(quickAction({ error: 'not-a-repo' }).why, /not a git repository/);
   const m = (o) => Object.fromEntries(menuItems(ST(o)).map(i => [i.action, i.why || 'on']));
-  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.', 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
-  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on', 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
+  assert.deepEqual(m({ files: one }), { commit: 'on', push: 'Everything is pushed.', pull: GIT_WHY['no-upstream'], 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
+  assert.deepEqual(m({ ahead: 1 }), { commit: 'No changes to commit.', push: 'on', pull: GIT_WHY['no-upstream'], 'view-pr': 'Looking for a pull request…', 'open-pr': 'Looking for a pull request…' });
   assert.match(m({ branch: null }).commit, /Detached/);
 });
 
@@ -69,6 +80,17 @@ async function setup() {
   const head = () => g(repo, 'rev-parse', 'HEAD').trim();
   return { top, repo, root, bare, bin, id, git, g, head };
 }
+
+test('Git actions: a status read the checkout\'s removal overtakes does not make the folder again', async (t) => {
+  const { top, repo, bin, id, git } = await setup(); t.after(() => rm(top, { recursive: true, force: true }));
+  // A git that moves the checkout away just after it names the git folders, while the read is still out.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await writeFile(path.join(bin, 'git'), `#!/bin/sh\n"${real}" "$@"; c=$?\ncase "$*" in *--git-common-dir*) mv "${repo}" "${repo}-gone" ;; esac\nexit $c\n`, { mode: 0o755 });
+  const had = process.env.PATH; process.env.PATH = bin + path.delimiter + had; t.after(() => { process.env.PATH = had; });
+  const st = await git.status(id);
+  assert.equal(existsSync(repo), false, 'the removed checkout stays removed');
+  assert.equal(st.error, 'status-failed', JSON.stringify(st));
+});
 
 test('Git actions: commit only the ticked files, refuse a moved branch, the default branch and a detached HEAD', async (t) => {
   const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
@@ -103,9 +125,8 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit']);
   assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'HEAD').trim(), 'add a\n\na.txt');
   assert.match(g(repo, 'status', '--porcelain'), /^A {2}c\.txt$/m); assert.match(g(repo, 'status', '--porcelain'), /^\?\? b\.txt$/m);
-  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'], newBranch: 'other' });
-  assert.equal(r.status, 200, 'an extra field is ignored: no branch is made'); assert.equal(g(repo, 'branch', '--show-current').trim(), 'feat');
-  assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/other'));
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'branch', '--show-current').trim(), 'feat');
   await writeFile(path.join(repo, 'b.txt'), 'b1\n');
   r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: '  ', files: ['b.txt'] });
   assert.equal(r.error, 'bad-message');
@@ -113,8 +134,71 @@ test('Git actions: commit only the ticked files, refuse a moved branch, the defa
   await writeFile(path.join(repo, 'b.txt'), 'b2\n'); g(repo, 'checkout', '-q', '--detach');
   r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'feat', message: 'x', files: ['b.txt'] });
   assert.equal(r.error, 'detached');
-  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'pull', branch: 'feat' });
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'rebase', branch: 'feat' });
   assert.equal(r.error, 'bad-action');
+});
+
+test('Git actions: Commit on a new branch makes it from the seen commit, moves the checkout there and leaves the old branch', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s;
+  await writeFile(path.join(repo, 'a.txt'), 'a\n'); await writeFile(path.join(repo, 'b.txt'), 'b\n'); g(repo, 'add', 'b.txt');
+  const main0 = s.head(), go = async (o) => git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'main', message: 'add a', files: ['a.txt'], ...o });
+  // A name git refuses, one starting with -, and one already there: nothing changes.
+  for (const n of ['a..b', '-x', 'has space', 'HEAD~1', '']) { const r = await go({ newBranch: n }); assert.equal(r.error, 'bad-new-branch', n); }
+  g(repo, 'branch', 'taken'); assert.equal((await go({ newBranch: 'taken' })).error, 'branch-exists'); g(repo, 'branch', '-D', 'taken');
+  // The card saw another commit: refused before anything is made.
+  let r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: 'f'.repeat(40), branch: 'main', message: 'x', files: ['a.txt'], newBranch: 'topic' });
+  assert.equal(r.error, 'branch-moved'); assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/topic'));
+  assert.equal(s.head(), main0); assert.equal(g(repo, 'branch', '--show-current').trim(), 'main');
+  // On the default branch with no confirm: the commit goes on topic, made from main's commit; main stays; git switches
+  // HEAD to topic itself, so post-checkout runs with git's arguments (old commit, new commit, 1 for a branch switch).
+  const hooks = path.join(repo, '.git/hooks'), sawCheckout = path.join(s.top, 'post-checkout-saw');
+  await writeFile(path.join(hooks, 'post-checkout'), `#!/bin/sh\necho "$1 $2 $3 $(git branch --show-current)" > "${sawCheckout}"\n`); await chmod(path.join(hooks, 'post-checkout'), 0o755);
+  r = await go({ newBranch: 'topic' });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit', 'switch']); assert.equal(r.branch, 'topic'); assert.equal(r.switched, true);
+  assert.equal((await readFile(sawCheckout, 'utf8')).trim(), `${main0} ${g(repo, 'rev-parse', 'topic').trim()} 1 topic`); await rm(path.join(hooks, 'post-checkout'));
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'topic'); assert.equal(g(repo, 'rev-parse', 'main').trim(), main0);
+  assert.equal(g(repo, 'rev-parse', 'topic^').trim(), main0); assert.equal(g(repo, 'show', '--name-only', '--format=%s', 'topic').trim(), 'add a\n\na.txt');
+  assert.equal(r.git.branch, 'topic'); assert.equal(r.git.files.find(f => f.path === 'a.txt'), undefined);
+  // The staging: a.txt matches the new commit, the staged b.txt stays staged; the working tree is untouched.
+  assert.match(g(repo, 'status', '--porcelain'), /^A {2}b\.txt$/m); assert.doesNotMatch(g(repo, 'status', '--porcelain'), /a\.txt/);
+  // HEAD's log says where it moved, so switch - goes back; the branch's own log has its start.
+  assert.match(g(repo, 'reflog', '-1', '--format=%gs', 'HEAD'), /^checkout: moving from main to topic$/m);
+  assert.match(g(repo, 'reflog', '-1', '--format=%gs', 'topic'), /commit on a new branch: add a/);
+  assert.equal(existsSync(path.join(repo, '.git', 'HEAD.lock')), false); assert.equal(existsSync(path.join(repo, '.git', 'index.lock')), false);
+  g(repo, 'switch', '-q', '-'); assert.equal(g(repo, 'branch', '--show-current').trim(), 'main');
+  // A post-checkout hook that fails after git moved the folder: the commit and the switch stand, git's words come back, and
+  // the toast warns with them instead of a clean success.
+  await writeFile(path.join(hooks, 'post-checkout'), '#!/bin/sh\necho "hook broke here" >&2\nexit 1\n'); await chmod(path.join(hooks, 'post-checkout'), 0o755);
+  await writeFile(path.join(repo, 'h.txt'), 'h\n');
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'main', message: 'add h', files: ['h.txt'], newBranch: 'hooked' });
+  await rm(path.join(hooks, 'post-checkout'));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.match(r.switched, /hook broke here/); assert.equal(r.git.branch, 'hooked');
+  assert.equal(newBranchText(r, 'hooked'), 'Committed on the new branch hooked, now checked out. Git reported an error while switching: hook broke here');
+  assert.equal(newBranchText({ switched: true, git: { branch: 'hooked' } }, 'hooked'), 'Committed on the new branch hooked, now checked out.');
+  g(repo, 'switch', '-q', 'main');
+  // Another git command holding HEAD's lock (a switch under way): no branch is made, the checkout stays, git says why.
+  g(repo, 'switch', '-q', 'topic'); await writeFile(path.join(repo, 'c.txt'), 'c\n');
+  await writeFile(path.join(repo, '.git', 'HEAD.lock'), '');
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'topic', message: 'add c', files: ['c.txt'], newBranch: 'next' });
+  await rm(path.join(repo, '.git', 'HEAD.lock'));
+  assert.deepEqual([r.error, r.step, r.done], ['step-failed', 'commit', []], JSON.stringify(r)); assert.match(r.output, /HEAD\.lock/);
+  assert.equal(g(repo, 'branch', '--show-current').trim(), 'topic'); assert.throws(() => g(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/next'));
+  // Git refuses the switch: the commit stands on the new branch, the checkout stays on topic and the answer says why.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await writeFile(path.join(s.bin, 'git'), `#!/bin/sh\ncase "$*" in *"switch "*"--no-guess"*) echo "fatal: cannot switch here" >&2; exit 128 ;; esac\nexec "${real}" "$@"\n`); await chmod(path.join(s.bin, 'git'), 0o755);
+  const topic0 = s.head();
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: topic0, branch: 'topic', message: 'add c', files: ['c.txt'], newBranch: 'next' });
+  await rm(path.join(s.bin, 'git'));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['commit']); assert.match(String(r.switched), /cannot switch here/);
+  assert.equal(r.git.branch, 'topic'); assert.equal(g(repo, 'rev-parse', 'topic').trim(), topic0); assert.equal(g(repo, 'rev-parse', 'next^').trim(), topic0);
+  // A post-commit hook that moves the checkout: the answer's status is read after it, so it names where the folder is.
+  await writeFile(path.join(repo, 'd.txt'), 'd\n');
+  await writeFile(path.join(hooks, 'post-commit'), '#!/bin/sh\ngit switch -q main\n'); await chmod(path.join(hooks, 'post-commit'), 0o755);
+  r = await git.act(id, { stamp: (await git.status(id)).stamp, root: s.root, action: 'commit', head: s.head(), branch: 'topic', message: 'add d', files: ['d.txt'], newBranch: 'later' });
+  await rm(path.join(hooks, 'post-commit'));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.switched, true); assert.equal(r.git.branch, 'main'); assert.equal(g(repo, 'branch', '--show-current').trim(), 'main');
 });
 
 test('Git actions: a failing hook stops the commit and its output comes back', async (t) => {
@@ -327,21 +411,25 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
   const { git, id, repo, g } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
-  // repos/<r> --jq answers GitHub's name (the canon file, after a rename; else <r>) and the parent file's parent.
+  // repos/<r> --jq answers GitHub's name (the canon file, after a rename; else <r>) and the parent file's parent;
+  // graphql answers a found PR's state from the detail file.
   // The mv file names a branch the checkout switches to while GitHub answers; repoint, a URL origin is set to meanwhile.
   // GitHub's branch read is Open PR's alone (#805 r2 1): the PR read never asks it. Any such read goes to refs.log.
-  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\ncase "$*" in *"/git/ref/heads/"*) echo "$*" >> "${f('refs.log')}"; exit 1 ;; esac\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\n[ -f "${f('repoint')}" ] && { git -C "${repo}" remote set-url origin "$(cat "${f('repoint')}")"; rm "${f('repoint')}"; }\ncase "$*" in\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\ncase "$*" in *"/git/ref/heads/"*) echo "$*" >> "${f('refs.log')}"; exit 1 ;; esac\necho "$*" >> "${log}"\n[ -f "${f('mv')}" ] && { git -C "${repo}" switch -q "$(cat "${f('mv')}")"; rm "${f('mv')}"; }\n[ -f "${f('repoint')}" ] && { git -C "${repo}" remote set-url origin "$(cat "${f('repoint')}")"; rm "${f('repoint')}"; }\ncase "$*" in\n  *"graphql"*) cat "${f('detail')}" 2>/dev/null ;;\n  *"--jq"*) r="\${4#repos/}"; [ -f "${f('canon')}" ] && r="$(cat "${f('canon')}")"; [ "$r" = up/repo ] && echo "up/repo " || echo "$r $(cat "${f('parent')}" 2>/dev/null)" ;;\n  *"repos/example/repo/pulls "*) cat "${f('own')}" 2>/dev/null ;;\n  *"repos/me/repo/pulls "*) cat "${f('me')}" 2>/dev/null ;;\n  *"repos/up/repo/pulls "*) cat "${f('up')}" 2>/dev/null ;;\nesac\n[ -f "${f('signed-out')}" ] && { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\nexit 0\n`);
   await chmod(path.join(s.bin, 'gh'), 0o755);
   const calls = async () => (existsSync(log) ? (await readFile(log, 'utf8')).trim().split('\n') : []);
   const item = (n, owner, ref, extra = {}) => ({ number: n, title: 'PR ' + n, html_url: `https://github.com/up/repo/pull/${n}`, draft: false, head: { ref, sha: 'a'.repeat(40), repo: { full_name: owner + '/repo', owner: { login: owner } } }, ...extra });
-  await writeFile(f('own'), '[]'); await writeFile(f('me'), '[]'); await writeFile(f('parent'), 'up/repo');
+  await writeFile(f('own'), '[]'); await writeFile(f('me'), '[]'); await writeFile(f('parent'), 'up/repo'); await writeFile(f('detail'), GQ());
   // A fork's default branch can be a PR's source: on main, the parent's open PR from example:main is found.
   await writeFile(f('up'), JSON.stringify([item(2, 'example', 'main')]));
   let r = await git.pr(id);
   assert.equal(r.status, 200); assert.deepEqual([r.gh, r.branch, r.pr?.number], ['ok', 'main', 2], JSON.stringify(r));
+  // A found PR carries its state for the side panel's hover: one GraphQL call, its repository and number as variables.
+  assert.deepEqual(r.pr.detail, DET());
   // Every call names github.com (never gh's default host), and GitHub filters by head owner:branch before its page
   // limit, so 30 other owners' PRs from a branch of the same name cannot hide this one. GitHub's own name is asked first.
-  let c = await calls(); assert.equal(c.length, 3, c.join('\n'));
+  let c = await calls(); assert.equal(c.length, 4, c.join('\n'));
+  assert.match(c[3], /^api --hostname github\.com graphql -f query=.* -f o=up -f n=repo -F k=2$/);
   for (const x of c) assert.match(x, /^api --hostname github\.com /);
   assert.match(c[0], /^api --hostname github\.com repos\/example\/repo --jq /);
   assert.match(c[1], /--method GET repos\/example\/repo\/pulls -f state=open -f head=example:main -f per_page=30$/);
@@ -353,12 +441,14 @@ test('Git actions: the PR read finds the branch\'s open PR in the repository or 
   r = await git.pr(id);
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.root, r.remote, r.branch, r.repo, r.gh], [s.root, 'origin', 'feat', 'example/repo', 'ok']);
   assert.deepEqual([r.pr.number, r.pr.repo, r.pr.url], [9, 'up/repo', 'https://github.com/UP/repo/pull/9']);
-  c = await calls(); assert.equal(c.length, 3, c.join('\n')); assert.match(c[2], /repos\/up\/repo\/pulls .*head=example:feat /);
+  c = await calls(); assert.equal(c.length, 4, c.join('\n')); assert.match(c[2], /repos\/up\/repo\/pulls .*head=example:feat /);
   // #805 r1 1, r2 1: View PR's answer, the parent's PR too, never waits on GitHub's branch read: it is never asked.
   assert.ok(!existsSync(f('refs.log')), 'the PR read asks nothing of the branch'); assert.equal(r.pushed, undefined);
   // The repository's own open PR wins; the parent is not asked.
   await writeFile(f('own'), JSON.stringify([item(5, 'example', 'feat', { html_url: 'https://github.com/example/repo/pull/5' })])); await rm(log);
-  r = await git.pr(id); assert.equal(r.pr.number, 5); assert.equal(r.pr.repo, 'example/repo'); assert.equal((await calls()).length, 2);
+  r = await git.pr(id); assert.equal(r.pr.number, 5); assert.equal(r.pr.repo, 'example/repo'); assert.equal((await calls()).length, 3);
+  // A failed or odd state read leaves the detail out; the PR still shows.
+  await writeFile(f('detail'), 'not json\n'); r = await git.pr(id); assert.deepEqual([r.pr.number, r.pr.detail], [5, undefined]); await rm(f('detail'));
   // A fork workflow: topic tracks origin/main and pushes to fork/topic. The source is fork/topic; the answer still
   // names the status it answers (origin, main).
   g(repo, 'remote', 'add', 'fork', 'https://github.com/me/repo.git'); g(repo, 'switch', '-q', '-c', 'topic', '--track', 'origin/main');
@@ -564,7 +654,102 @@ test('Git actions: View PR shows only the PR read of the status it answers', () 
   assert.match(viewPr(st, { ...read, gh: 'several', pr: null }).why, /pushes to several places/);
   // The default branch can be a PR's source (a fork's main): looked for like any other.
   assert.equal(viewPr(ST({ root: '/r', isDefault: true, branch: 'main', upBranch: 'main' }), { ...read, branch: 'main', local: 'main' }).disabled, false);
-  assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'view-pr', 'open-pr']);
+  assert.deepEqual(menuItems(st, read).map(i => i.action), ['commit', 'push', 'pull', 'view-pr', 'open-pr']);
+  // The side panel's mark: the number, and the hover's lines from the state read; none without an open PR read.
+  assert.equal(prMark(null), null); assert.equal(prMark({ ...read, pr: null }), null); assert.equal(prMark({ ...read, gh: 'error', pr: null }), null);
+  const pr7 = { ...read.pr, repo: 'a/b' };
+  // The hover's lines are the daemon's (prHover); a PR read without them shows its number and title.
+  assert.deepEqual(prMark({ ...read, pr: pr7 }), { number: 7, url: pr7.url, state: 'OPEN', draft: false, checks: null, title: '#7 T' });
+  assert.deepEqual(prHover(pr7), ['#7 T', 'Open · a/b']);
+  const bad = { ...pr7, isDraft: true, detail: { state: 'OPEN', mergeable: 'CONFLICTING', review: 'CHANGES_REQUESTED', checks: 'FAILURE' } };
+  const m = prMark({ ...read, pr: { ...bad, hover: prHover(bad) } });
+  assert.deepEqual([m.draft, m.checks, m.title], [true, 'FAILURE', '#7 T\nOpen, draft · a/b\nChecks failing\nChanges requested\nHas conflicts']);
+  assert.deepEqual(prHover({ ...pr7, detail: { state: 'OPEN', mergeable: 'MERGEABLE', review: null, checks: null } }), ['#7 T', 'Open · a/b', 'No checks', 'No conflicts']);
+});
+
+test('Git actions: the PR row shows the checks and one action: Resolve, Ready, Fix, none while running, else Merge', () => {
+  const st = ST({ root: '/r', remote: 'origin', upBranch: 'feat' });
+  const read = (d) => ({ root: '/r', remote: 'origin', branch: 'feat', local: 'feat', gh: 'ok', head: st.head, pr: { number: 7, title: 'T', url: 'https://github.com/a/b/pull/7', repo: 'a/b', ...(d ? { detail: DET(d) } : {}) } });
+  const act = (d) => prRow(st, read(d))?.act;
+  // No row without GitHub's state, for a closed or merged PR, or for a read of another status.
+  assert.equal(prRow(st, read(null)), null); assert.equal(prRow(st, read({ state: 'MERGED' })), null);
+  assert.equal(prRow(ST({ root: '/other' }), read({})), null);
+  // One action, by what holds it, in this order.
+  assert.deepEqual([act({ mergeable: 'CONFLICTING', isDraft: true, checks: 'FAILURE' }).action, act({ isDraft: true, checks: 'FAILURE' }).action, act({ checks: 'FAILURE' }).action, act({ checks: 'ERROR' }).action], ['pr-resolve', 'pr-ready', 'pr-fix', 'pr-fix']);
+  assert.equal(act({ checks: 'PENDING' }), null); assert.equal(prRow(st, read({ checks: 'PENDING' })).running, true);
+  assert.deepEqual([act({}).label, act({ methods: ['merge', 'rebase'] }).label, act({ methods: ['rebase'] }).label, act({ checks: null }).action], ['Squash and merge', 'Merge', 'Rebase and merge', 'pr-merge']);
+  assert.deepEqual([act({ methods: [] }).disabled, act({ mergeable: 'UNKNOWN' }).disabled], [true, true]);
+  // The checks' words come from the daemon's read (checksWord); none read says so.
+  const worded = (w) => { const r = read({}); r.pr.checksWord = w; return prRow(st, r).checks; };
+  assert.deepEqual([worded('Checks passed'), prRow(st, read({ checks: null })).checks], ['Checks passed', 'No checks']);
+  // Fix names each failing check with its link; Resolve names the base.
+  const row = prRow(st, read({ checks: 'FAILURE' }));
+  assert.equal(prTask(row, DET({ failing: [{ name: 'lint', url: 'https://x/1' }, { name: 'unit', url: null }] }), 'pr-fix'), 'Pull request #7 (T) has failing checks:\n- lint https://x/1\n- unit\nFind why each fails, fix it, and push.');
+  assert.match(prTask(row, DET(), 'pr-resolve'), /^Pull request #7 \(T\) has merge conflicts with main\. Bring main into this branch/);
+});
+
+test('Git actions: Merge asks first and merges at the head the row showed; Ready marks a draft; a moved, closed or other PR refuses', async (t) => {
+  const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
+  t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
+  const { git, id, repo, g } = s, f = (n) => path.join(s.top, n), log = f('gh.log');
+  g(repo, 'switch', '-q', '-c', 'feat');
+  // gh: the repository read, the open PR list (the prs file), the state read (the detail file), the ready mutation and
+  // the merge (its stdin to merged; the merge-out file, when there, is GitHub's refusal on stderr).
+  await writeFile(path.join(s.bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in\n  *"markPullRequestReadyForReview"*) echo '{}' ;;\n  *"graphql"*) cat "${f('detail')}" ;;\n  *"--method PUT"*) cat > "${f('merged')}"; [ -f "${f('merge-out')}" ] && { cat "${f('merge-out')}" >&2; exit 1; }; echo '{"merged":true}' ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*) cat "${f('prs')}" ;;\nesac\nexit 0\n`);
+  await chmod(path.join(s.bin, 'gh'), 0o755);
+  const H = 'b'.repeat(40), pr = (n = 7) => JSON.stringify([{ number: n, title: 'Feat', html_url: `https://github.com/example/repo/pull/${n}`, draft: false, head: { ref: 'feat', sha: H, repo: { full_name: 'example/repo' } } }]);
+  await writeFile(f('prs'), pr()); await writeFile(f('detail'), GQ({ head: H }));
+  const base = { root: s.root, branch: 'feat', number: 7, prHead: H }, calls = async () => (await readFile(log, 'utf8')).trim().split('\n');
+  // The row reads it: the card's PR read carries the head, base and methods Merge needs.
+  const r0 = await git.pr(id); assert.deepEqual([r0.pr.detail.headOid, r0.pr.detail.base, r0.pr.detail.methods, r0.pr.checksWord], [H, 'main', ['squash'], 'Checks passed']);
+  // Merge asks first: nothing is sent to GitHub's merge until the token comes back.
+  let r = await git.act(id, { action: 'merge', ...base });
+  assert.equal(r.status, 409); assert.equal(r.error, 'confirm-merge', JSON.stringify(r));
+  assert.deepEqual([r.number, r.title, r.repo, r.base, r.method, r.prHead], [7, 'Feat', 'example/repo', 'main', 'squash', H]);
+  assert.ok(!existsSync(f('merged')));
+  const token = r.token;
+  // New commits on the PR since the row showed it: refused, even with the token.
+  await writeFile(f('detail'), GQ({ head: 'c'.repeat(40) }));
+  r = await git.act(id, { action: 'merge', ...base, confirm: token }); assert.equal(r.error, 'pr-moved'); assert.ok(!existsSync(f('merged')));
+  await writeFile(f('detail'), GQ({ head: H }));
+  // Confirmed: one PUT, pinned to the head, by the repository's allowed method, the fields as JSON on stdin.
+  r = await git.act(id, { action: 'merge', ...base, confirm: token });
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.merged, r.number, r.method], [true, 7, 'squash']);
+  assert.deepEqual(JSON.parse(await readFile(f('merged'), 'utf8')), { sha: H, merge_method: 'squash' });
+  assert.match((await calls()).at(-1), /^api --hostname github\.com --method PUT repos\/example\/repo\/pulls\/7\/merge --input -$/);
+  // A token for another method (the repository's settings changed) asks again.
+  await writeFile(f('detail'), GQ({ head: H, methods: ['merge'] }));
+  r = await git.act(id, { action: 'merge', ...base, confirm: token }); assert.deepEqual([r.error, r.method], ['confirm-merge', 'merge']);
+  // A token for another base (the PR retargeted while the question was open) asks again, naming the new base.
+  await writeFile(f('detail'), GQ({ head: H, base: 'release' }));
+  r = await git.act(id, { action: 'merge', ...base, confirm: token }); assert.deepEqual([r.error, r.base], ['confirm-merge', 'release']);
+  await writeFile(f('detail'), GQ({ head: H, methods: ['merge'] })); r = await git.act(id, { action: 'merge', ...base });
+  // GitHub refuses (a required check, a rule): its words come back; a 409 there means the head moved.
+  await writeFile(f('merge-out'), 'gh: Required status check "ci" is expected. (HTTP 405)');
+  r = await git.act(id, { action: 'merge', ...base, confirm: r.token });
+  assert.deepEqual([r.status, r.error, r.step], [409, 'step-failed', 'merge-pr']); assert.match(r.output, /Required status check/);
+  await writeFile(f('merge-out'), 'gh: Head branch was modified. (HTTP 409)');
+  r = await git.act(id, { action: 'merge', ...base, confirm: (await git.act(id, { action: 'merge', ...base })).token }); assert.equal(r.error, 'pr-moved');
+  await writeFile(f('merge-out'), 'gh: Bad gateway (HTTP 502)');
+  r = await git.act(id, { action: 'merge', ...base, confirm: (await git.act(id, { action: 'merge', ...base })).token }); assert.deepEqual([r.status, r.error], [502, 'merge-unknown']);
+  await rm(f('merge-out'));
+  // A draft, conflicts, a closed PR, or another PR for the branch now: refused before any merge.
+  for (const [d, e] of [[{ draft: true }, 'pr-draft'], [{ mergeable: 'CONFLICTING' }, 'pr-conflicts'], [{ state: 'CLOSED' }, 'pr-closed'], [{ methods: [] }, 'no-merge-method']]) {
+    await writeFile(f('detail'), GQ({ head: H, ...d })); assert.equal((await git.act(id, { action: 'merge', ...base })).error, e);
+  }
+  await writeFile(f('detail'), GQ({ head: H })); await writeFile(f('prs'), pr(8));
+  r = await git.act(id, { action: 'merge', ...base }); assert.deepEqual([r.error, r.now], ['pr-changed', 8]);
+  await writeFile(f('prs'), pr());
+  // The checkout switched since the card read it: nothing asked of GitHub.
+  g(repo, 'switch', '-q', '-c', 'other'); assert.equal((await git.act(id, { action: 'merge', ...base })).error, 'branch-moved'); g(repo, 'switch', '-q', 'feat');
+  // Bad input is refused before anything runs.
+  for (const x of [{ number: 0 }, { number: '7' }, { prHead: 'zz' }, { confirm: 5 }]) assert.equal((await git.act(id, { action: 'merge', ...base, ...x })).status, 400);
+  // Ready: a draft is marked ready by its node id, as a variable; a PR already ready is answered as is.
+  await writeFile(f('detail'), GQ({ head: H, draft: true })); await rm(log);
+  r = await git.act(id, { action: 'ready', ...base }); assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.ready, true);
+  assert.match((await calls()).at(-1), /graphql -f query=mutation\(\$i:ID!\)\{markPullRequestReadyForReview.* -f i=PR_kw1$/);
+  await writeFile(f('detail'), GQ({ head: H })); await rm(log);
+  r = await git.act(id, { action: 'ready', ...base }); assert.equal(r.ready, true); assert.ok(!(await calls()).some(c => /mutation/.test(c)));
 });
 
 test('Git actions: push asks every time and sends the commit the card saw only to the URL confirmed', async (t) => {
@@ -725,6 +910,53 @@ test('Git actions: push asks every time and sends the commit the card saw only t
 });
 
 // A partial clone missing a blob the status read needs (a staged rename's old side): the read starts no transport.
+test('Git actions: Pull fetches the upstream and only fast-forwards; diverged, touched or moved refuses and keeps everything', async (t) => {
+  const s = await setup();
+  t.after(() => rm(s.top, { recursive: true, force: true }));
+  const { git, id, repo, root, bare, top, g, head } = s;
+  const pull = (st, o = {}) => git.act(id, { action: 'pull', root, branch: st.branch, head: st.head, ...o });
+  // Someone else pushes to the remote's main from a clone of their own.
+  const other = path.join(top, 'other'); g(top, 'clone', '-q', bare, other);
+  g(other, 'config', 'user.name', 'O'); g(other, 'config', 'user.email', 'o@example.invalid');
+  const theirs = async (file, text) => { await writeFile(path.join(other, file), text); g(other, 'add', '.'); g(other, 'commit', '-qm', file); g(other, 'push', '-q', 'origin', 'main'); return g(other, 'rev-parse', 'HEAD').trim(); };
+  let st = await git.status(id);
+  // Bad input refuses before any git runs.
+  assert.equal((await pull(st, { head: 'x' })).error, 'bad-head'); assert.equal((await pull(st, { branch: '' })).error, 'bad-branch');
+  // Nothing new: up to date, nothing moves.
+  const h0 = head(); let r = await pull(st);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.upToDate, true); assert.equal(head(), h0);
+  // The person's own merge settings do not change what Pull does: a squash set for the branch would stage without moving
+  // it, and autoStash would carry touched edits over and leave conflicts (Codex on #824).
+  g(repo, 'config', `branch.${st.branch}.mergeOptions`, '--squash'); g(repo, 'config', 'merge.autoStash', 'true');
+  // New commits upstream, and an uncommitted change in a file they do not touch: fast-forward, the change stays.
+  const t1 = await theirs('t1.txt', 't1\n'); await writeFile(path.join(repo, 'mine.txt'), 'mine\n');
+  st = await git.status(id); r = await pull(st);
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual(r.done, ['fetch', 'merge']); assert.deepEqual([r.from, r.to], [h0, t1]);
+  assert.equal(head(), t1); assert.equal(await readFile(path.join(repo, 'mine.txt'), 'utf8'), 'mine\n');
+  assert.equal(g(repo, 'rev-parse', 'refs/remotes/origin/main').trim(), t1); assert.equal(r.git.behind, 0);
+  assert.equal(g(repo, 'log', '-1', '--format=%P').trim(), h0, 'a fast-forward, no merge commit');
+  // The card's head is old: nothing fetched into the branch, nothing moves.
+  await theirs('t2.txt', 't2\n');
+  r = await pull({ ...st, head: h0 }); assert.equal(r.error, 'branch-moved'); assert.equal(head(), t1);
+  // Their change touches a file changed here and not committed: git refuses, the local change and the branch stay.
+  const t3 = await theirs('base.txt', 'theirs\n'); await writeFile(path.join(repo, 'base.txt'), 'local edit\n');
+  st = await git.status(id); r = await pull(st);
+  assert.equal(r.error, 'pull-dirty', JSON.stringify(r)); assert.deepEqual(r.done, ['fetch']); assert.equal(head(), t1);
+  assert.equal(await readFile(path.join(repo, 'base.txt'), 'utf8'), 'local edit\n');
+  assert.equal(g(repo, 'stash', 'list'), '', 'nothing stashed');
+  // Diverged: a local commit the upstream lacks; refused, the local commit stays, no merge commit.
+  g(repo, 'checkout', '-q', '--', 'base.txt'); g(repo, 'add', 'mine.txt'); g(repo, 'commit', '-qm', 'mine'); const mine = head();
+  st = await git.status(id); r = await pull(st);
+  assert.equal(r.error, 'diverged', JSON.stringify(r)); assert.equal(head(), mine); assert.equal(r.git.behind, 2);
+  assert.equal(g(repo, 'rev-parse', 'refs/remotes/origin/main').trim(), t3);
+  // Upstream behind this branch (only local commits): up to date, nothing moves.
+  g(repo, 'reset', '-q', '--hard', t3); g(repo, 'commit', '-q', '--allow-empty', '-m', 'ahead'); const ahead = head();
+  st = await git.status(id); r = await pull(st); assert.equal(r.upToDate, true, JSON.stringify(r)); assert.equal(head(), ahead);
+  // A branch that tracks nothing, and a detached HEAD, refuse.
+  g(repo, 'switch', '-q', '-c', 'loose'); st = await git.status(id); assert.equal((await pull(st)).error, 'no-upstream');
+  g(repo, 'switch', '-q', '--detach'); st = await git.status(id); assert.equal((await pull({ ...st, branch: 'loose' })).error, 'detached');
+});
+
 test('Git actions: the status read of a partial clone fetches nothing', async (t) => {
   const s = await setup(), marker = path.join(s.top, 'fetched'), PATH = process.env.PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });
@@ -823,9 +1055,10 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   // A git that counts status reads (each starts with --show-toplevel) and, while the marker file is there, holds that call
   // and the status call each the seconds it names: a slow read, every git call in it under the daemon's 10 s limit.
   const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-git-bin-')), slow = path.join(bin, 'slow'), realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  t.after(() => rm(bin, { recursive: true, force: true }));
   await writeFile(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--show-toplevel*) echo >> "${bin}/reads" ;; esac\ncase "$*" in *--show-toplevel*|*--porcelain=v2*) "${realGit}" "$@" > "${bin}/out.$$"; c=$?; [ -f "${slow}" ] && sleep "$(cat "${slow}")"; cat "${bin}/out.$$"; rm -f "${bin}/out.$$"; exit $c ;; esac\nexec "${realGit}" "$@"\n`); await chmod(path.join(bin, 'git'), 0o755);
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], path: bin + path.delimiter + process.env.PATH }));
+  // After hooks run in the order they were added: the stub's folder goes after the daemon (which runs it) has stopped.
+  t.after(() => rm(bin, { recursive: true, force: true }));
   const repo = path.join(instance.workspace, 'repo'), g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' });
   await mkdir(repo); g('init', '-q', '-b', 'main'); g('config', 'user.name', 'T'); g('config', 'user.email', 't@example.invalid'); g('config', 'commit.gpgsign', 'false');
   await writeFile(path.join(repo, 'base.txt'), 'base\n'); g('add', '.'); g('commit', '-qm', 'base'); g('switch', '-q', '-c', 'feat');
@@ -857,14 +1090,14 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await git.locator('[data-git-changes="2"]').waitFor({ timeout: 15000 });
   assert.match(await git.locator('.pc-gitrow b').innerText(), /^feat$/);
   await shot(page, app, 'git-card');
-  // The button is Commit; the menu holds Commit… and Push (off: no remote).
+  // The button is Commit; the menu holds Commit…, Push and Pull (off: no remote).
   assert.equal(await git.locator('[data-git-go]').innerText(), 'Commit');
   await git.locator('[data-git-menu]').click();
   const menu = page.locator('.lp-menu.git-menu');
-  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true], ['view-pr', true], ['open-pr', true]]);
+  assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => [b.dataset.gitItem, b.disabled])), [['commit', false], ['push', true], ['pull', true], ['view-pr', true], ['open-pr', true]]);
   // Each step that is off says why under its own name, not in a tooltip a keyboard never reaches.
   assert.deepEqual(await menu.locator('[data-git-item]').evaluateAll(l => l.map(b => b.querySelector('[data-git-why]')?.textContent ?? '')),
-    ['', 'This repository has no remote to push to.', 'This repository has no remote.', 'This repository has no remote.']);
+    ['', 'This repository has no remote to push to.', GIT_WHY['no-upstream'], 'This repository has no remote.', 'This repository has no remote.']);
   await shot(page, app, 'git-menu');
   await page.keyboard.press('Escape');
 
@@ -873,11 +1106,22 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await dlg.locator('.git-files label').nth(1).waitFor({ timeout: 5000 });
   await dlg.locator('label', { hasText: 'b.txt' }).locator('input').uncheck();
   await shot(page, app, 'git-dialog');
+  // Write it: the chat's own agent writes a message from the ticked file only; it fills the box and nothing else.
+  const msg = dlg.locator('textarea[name=msg]');
+  await dlg.locator('[data-git-write]').click();
+  await page.waitForFunction(() => document.querySelector('#gitDlg textarea[name=msg]').value.startsWith('wrote '), null, { timeout: 30000 });
+  assert.deepEqual(JSON.parse((await msg.inputValue()).split('\n')[0].slice(6)).files, ['a.txt']);
+  assert.equal(await dlg.locator('[data-git-write]').isDisabled(), true, 'Write it is off while the box holds text');
+  await shot(page, app, 'git-dialog-written');
+  assert.equal(g('rev-list', '--count', 'HEAD').trim(), '1', 'Write it committed nothing');
+  await msg.fill(''); assert.equal(await dlg.locator('[data-git-write]').isDisabled(), false);
   // An empty message is refused in the dialog; nothing is sent.
   await dlg.locator('[data-git-ok]').click();
   assert.equal(await dlg.locator('.git-err').innerText(), 'Write a commit message.');
-  // No remote, so P9 cannot tell the default branch: the button names the branch, and there is no new-branch button.
-  assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit to feat'); assert.equal(await dlg.locator('[data-git-nb]').count(), 0);
+  // No remote, so P9 cannot tell the default branch: the button names the branch; a new branch's name renames it.
+  assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit to feat');
+  await dlg.locator('input[name=nb]').fill('x'); assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit on x');
+  await dlg.locator('input[name=nb]').fill(''); assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit to feat');
   await dlg.locator('textarea[name=msg]').fill('add a');
   await dlg.locator('[data-git-ok]').click();
   await git.locator('[data-git-changes="1"]').waitFor({ timeout: 15000 });
@@ -941,6 +1185,18 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await page.locator('#toasts', { hasText: 'Pushed to feat on origin' }).waitFor({ state: 'attached', timeout: 15000 });
   assert.equal(execFileSync('git', ['rev-parse', 'refs/heads/feat'], { cwd: bare, encoding: 'utf8' }).trim(), g('rev-parse', 'HEAD').trim());
   await git.locator('[data-git-go]', { hasText: 'Up to date' }).waitFor({ timeout: 15000 });
+  // Pull: someone else pushes to feat; the menu's Pull fetches it and fast-forwards, the card follows.
+  const elsewhere = path.join(instance.workspace, 'elsewhere'), eg = (...a) => execFileSync('git', ['-c', 'user.name=O', '-c', 'user.email=o@example.invalid', ...a], { cwd: elsewhere, encoding: 'utf8' });
+  execFileSync('git', ['clone', '-q', '-b', 'feat', bare, elsewhere]); await writeFile(path.join(elsewhere, 'theirs.txt'), 'theirs\n');
+  eg('add', '.'); eg('commit', '-qm', 'theirs'); eg('push', '-q', 'origin', 'feat'); const tip = eg('rev-parse', 'HEAD').trim();
+  await git.locator('[data-git-menu]').click();
+  const pullItem = page.locator('.git-menu [data-git-item="pull"]');
+  await page.waitForFunction(() => document.querySelector('.git-menu [data-git-item="pull"]')?.disabled === false, null, { timeout: 15000 });
+  await shot(page, app, 'git-menu-pull');
+  await pullItem.click();
+  await page.locator('#toasts', { hasText: `Pulled: feat is now at ${tip.slice(0, 7)}.` }).waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(g('rev-parse', 'HEAD').trim(), tip); assert.equal(await readFile(path.join(repo, 'theirs.txt'), 'utf8'), 'theirs\n');
+  await git.locator('[data-git-go]', { hasText: 'Up to date' }).waitFor({ timeout: 15000 });
   // View PR: the remote named as a GitHub repository (rewritten to the folder), gh answering with this branch's open PR.
   // The menu asks when it opens; the item names the PR and opens its page.
   g('remote', 'set-url', 'origin', 'https://github.com/example/repo.git'); g('config', `url.${bare}.insteadOf`, 'https://github.com/example/repo.git');
@@ -948,7 +1204,8 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   const api = [{ number: 12, title: 'Feat', html_url: pr.url, draft: false, head: { ref: 'feat', sha: g('rev-parse', 'HEAD').trim(), repo: { full_name: 'example/repo', owner: { login: 'example' } } } }];
   // gh: no open PR until one is made; no parent, so the PR goes into this repository's default branch.
   const posted = path.join(bin, 'posted'), postFails = path.join(bin, 'post-fails'), ghSlow = path.join(bin, 'gh-slow'), prs = path.join(bin, 'prs'); await writeFile(prs, JSON.stringify(api));
-  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"--method POST"*) [ -f "${postFails}" ] && { echo 'HTTP 422: Validation Failed' >&2; exit 1; }; cat > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *"/git/ref/heads/feat"*) echo '${g('rev-parse', 'HEAD').trim()}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat"*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
+  await writeFile(path.join(bin, 'detail'), GQ({ checks: 'FAILURE', review: null, failing: [{ __typename: 'CheckRun', name: 'linux (1)', conclusion: 'FAILURE', detailsUrl: 'https://github.com/example/repo/actions/runs/1' }, { __typename: 'StatusContext', context: 'ok', state: 'SUCCESS', targetUrl: 'https://x' }] }));
+  await writeFile(path.join(bin, 'gh'), `#!/bin/sh\necho "$(date +%T.%N | cut -c1-12) $*" >> "${bin}/gh.log"\n[ -f "${ghSlow}" ] && sleep 4\ncase "$*" in\n  *"graphql"*) cat "${bin}/detail" ;;\n  *"--method POST"*) [ -f "${postFails}" ] && { echo 'HTTP 422: Validation Failed' >&2; exit 1; }; cat > "${posted}"; echo '{"number":12,"title":"Feat","html_url":"${pr.url}","draft":true}' ;;\n  *"/git/ref/heads/feat"*) echo '${g('rev-parse', 'HEAD').trim()}' ;;\n  *".default_branch"*) echo main ;;\n  *"--jq"*) echo 'example/repo ' ;;\n  *"repos/example/repo/pulls "*"head=example:feat"*) [ -f "${posted}" ] && cat "${prs}" || echo '[]' ;;\n  *) exit 1 ;;\nesac\n`); await chmod(path.join(bin, 'gh'), 0o755);
   // Open PR: the menu's step asks first; the dialog names where it goes and starts from the commit.
   await git.locator('[data-git-menu]').click();
   const openItem = page.locator('.git-menu [data-git-item="open-pr"]');
@@ -956,7 +1213,8 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await openItem.click();
   await dlg.locator('h2', { hasText: 'Open a pull request' }).waitFor({ timeout: 15000 });
   assert.match(await dlg.locator('p.body2').innerText(), /From example\/repo feat into example\/repo main/);
-  assert.equal(await dlg.locator('[name=title]').inputValue(), 'rest'); assert.equal(await dlg.locator('[name=draft]').isChecked(), true);
+  // The head is the commit Pull brought in: the title starts from its subject.
+  assert.equal(await dlg.locator('[name=title]').inputValue(), 'theirs'); assert.equal(await dlg.locator('[name=draft]').isChecked(), true);
   // #805 redesign 2 r1 2: a commit subject over the title's limit is said in the dialog, which stays open.
   await dlg.locator('[name=title]').evaluate(i => { i.value = 'x'.repeat(257); }); await dlg.locator('[data-git-ok]').click();
   assert.equal(await dlg.locator('.git-err').innerText(), 'The title is 257 characters; shorten it to 256.'); assert.equal(await dlg.evaluate(d => d.open), true);
@@ -967,13 +1225,15 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await rm(postFails);
   // #805 r1 5, r2 5: another branch's PR starts from its own commit, never from the fields left for feat, and its own
   // refused try keeps its fields beside feat's: back on feat, feat's come back.
-  const onBranch = async (b) => { await git.locator('[data-git-menu]').click(); await page.waitForFunction((b) => document.querySelector('.pc-gitrow b')?.textContent === b, b, { timeout: 15000 }); };
+  // A wait that runs out names the branch the card still showed and whether the menu was open, so a rare miss says why.
+  const onBranch = async (b) => { await git.locator('[data-git-menu]').click(); await page.waitForFunction((b) => document.querySelector('.pc-gitrow b')?.textContent === b, b, { timeout: 15000 })
+    .catch(async e => { throw new Error(`card never showed ${b} (${e.message.split('\n')[0]}): ${JSON.stringify(await page.evaluate(() => ({ shown: document.querySelector('.pc-gitrow b')?.textContent ?? null, menu: !!document.querySelector('.lp-menu.git-menu'), busy: document.querySelector('[data-git-go]')?.textContent ?? null })).catch(() => null))}`, { cause: e }); }); };
   g('switch', '-q', '-c', 'feat2'); await onBranch('feat2');
   await page.waitForFunction(() => document.querySelector('.git-menu [data-git-item="open-pr"]')?.disabled === false, null, { timeout: 15000 });
   await openItem.click();
   await dlg.locator('h2', { hasText: 'Open a pull request' }).waitFor({ timeout: 15000 });
   assert.match(await dlg.locator('p.body2').innerText(), /From example\/repo feat2 into/);
-  assert.deepEqual([await dlg.locator('[name=title]').inputValue(), await dlg.locator('[name=draft]').isChecked()], ['rest', true]);
+  assert.deepEqual([await dlg.locator('[name=title]').inputValue(), await dlg.locator('[name=draft]').isChecked()], ['theirs', true]);
   await dlg.locator('[name=title]').fill('Other'); await writeFile(postFails, ''); await dlg.locator('[data-git-ok]').click();
   const posts = async () => (await readFile(path.join(bin, 'gh.log'), 'utf8')).split('\n').filter(l => l.includes('--method POST')).length;
   for (let i = 0; i < 150 && await posts() < 2; i++) await new Promise(r => setTimeout(r, 100));
@@ -991,21 +1251,41 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await git.locator('[data-git-menu]').click();
   const view = page.locator('.git-menu [data-git-item="view-pr"]');
   await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 }); assert.equal(await view.isDisabled(), false);
-  // Every item was off while it asked (up to date, the PR unread): the keyboard stayed in the menu and lands on View PR.
-  assert.equal(await view.evaluate(b => b === document.activeElement), true);
+  // Pull is on (it fetches first, even when up to date): the keyboard starts on it, the first item that is on.
+  const focused = await page.evaluate(() => document.activeElement?.closest?.('[data-git-item]')?.dataset.gitItem ?? document.activeElement?.tagName);
+  assert.equal(focused, 'pull');
   await shot(page, app, 'git-menu-view-pr');
   await view.click();
   for (let i = 0; i < 50 && !existsSync(path.join(bin, 'opened')); i++) await page.waitForTimeout(100);
   assert.equal((await readFile(path.join(bin, 'opened'), 'utf8')).trim(), pr.url);
+  // The side panel's row for this chat shows the PR's number, its state on hover.
+  // G2: the card's PR row shows the checks and Fix, which puts the failing checks in the box as a task.
+  const prow = page.locator('.pcard [data-git-pr]');
+  await prow.locator('[data-git-checks]', { hasText: 'Checks failing' }).waitFor({ timeout: 15000 });
+  assert.equal(await prow.locator('b').innerText(), '#12'); await shot(page, app, 'git-pr-row');
+  await prow.locator('[data-git-pr-go="pr-fix"]').click();
+  await page.waitForFunction(() => /#12 \(Feat\) has failing checks:\n- linux \(1\) https:\/\/github\.com\/example\/repo\/actions\/runs\/1\n/.test(document.querySelector('.composer textarea')?.value ?? ''), null, { timeout: 15000 });
+  const mark = page.locator('.lpanel .row [data-pr-mark="12"]');
+  await mark.waitFor({ timeout: 15000 }); assert.equal(await mark.innerText(), '#12'); assert.equal(await mark.getAttribute('data-checks'), 'FAILURE');
+  assert.equal(await mark.getAttribute('title'), '#12 Feat\nOpen · example/repo\nChecks failing\nNo conflicts');
+  await mark.hover(); await shot(page, app, 'git-sidebar-pr');
   // GitHub answers with another PR than the one clicked (#12 closed, #13 opened from the branch): nothing opens.
+  // Opening the menu reads the PR once more (its row is off while that read is out); the test changes GitHub's answer only
+  // after that read has answered, else the click waits for the row and the menu already shows #13 (opened, no toast).
+  const ghLog = path.join(bin, 'gh.log'), asked = async () => (await readFile(ghLog, 'utf8').catch(() => '')).split('\n').length;
+  const prReads = async () => (await readFile(ghLog, 'utf8').catch(() => '')).split('\n').filter(l => l.includes('graphql')).length;
+  const menuRead = async () => {
+    const n = await prReads(); await git.locator('[data-git-menu]').click();
+    for (let i = 0; i < 150 && await prReads() === n; i++) await page.waitForTimeout(100);
+    await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
+  };
   await rm(path.join(bin, 'opened'));
-  await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
+  await menuRead();
   await writeFile(prs, JSON.stringify([{ ...api[0], number: 13, html_url: 'https://github.com/example/repo/pull/13' }])); await view.click();
   await page.locator('#toasts', { hasText: 'it is now #13. Nothing was opened' }).waitFor({ state: 'attached', timeout: 15000 });
   assert.equal(existsSync(path.join(bin, 'opened')), false); await writeFile(prs, JSON.stringify(api));
   // The click is bound to the checkout: GitHub answers slowly, the checkout switches meanwhile, nothing opens.
-  await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
-  const ghLog = path.join(bin, 'gh.log'), asked = async () => (await readFile(ghLog, 'utf8').catch(() => '')).split('\n').length;
+  await menuRead();
   const before = await asked(); await writeFile(ghSlow, ''); await view.click();
   // The switch lands while GitHub answers (the click's first gh call is logged, then sleeps). No refresh of the card:
   // its status still names the old branch when GitHub answers, so only the daemon's read after the answer can see it.
@@ -1016,5 +1296,27 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   for (let i = 0; i < 150 && !said.includes('The branch changed while GitHub answered'); i++) { await page.waitForTimeout(100); said = await page.locator('#toasts').textContent(); }
   assert.match(said, /The branch changed while GitHub answered/, `toasts: ${said}; opened: ${existsSync(path.join(bin, 'opened'))}; button: ${await git.locator('.pc-gitrow b').innerText()}; errors: ${errors.join(' | ')}; gh: ${(await readFile(path.join(bin, 'gh.log'), 'utf8').catch(() => '')).split('\n').slice(-8).join(' / ')}`);
   await page.waitForTimeout(500); assert.equal(existsSync(path.join(bin, 'opened')), false);
+  // Commit on a new branch: the dialog's name field; the commit lands there, the folder moves to it, other stays.
+  const other0 = g('rev-parse', 'other').trim();
+  await writeFile(path.join(repo, 'n.txt'), 'n\n');
+  await git.locator('[data-git-menu]').click(); await git.locator('[data-git-changes="1"]').waitFor({ timeout: 15000 }); await page.keyboard.press('Escape');
+  await git.locator('[data-git-go]', { hasText: 'Commit' }).waitFor({ timeout: 15000 }); await git.locator('[data-git-go]').click();
+  for (const l of await dlg.locator('.git-files label').all()) if (!(await l.innerText()).includes('n.txt')) await l.locator('input').uncheck();
+  await dlg.locator('textarea[name=msg]').fill('add n'); await dlg.locator('input[name=nb]').fill('topic');
+  assert.equal(await dlg.locator('[data-git-ok]').innerText(), 'Commit on topic');
+  await shot(page, app, 'git-dialog-new-branch');
+  await dlg.locator('[data-git-ok]').click();
+  await page.locator('#toasts', { hasText: 'Committed on the new branch topic, now checked out.' }).waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(g('branch', '--show-current').trim(), 'topic'); assert.equal(g('rev-parse', 'other').trim(), other0);
+  assert.equal(g('show', '--name-only', '--format=%s', 'topic').trim(), 'add n\n\nn.txt');
+  await git.locator('.pc-gitrow b', { hasText: /^topic$/ }).waitFor({ timeout: 10000 });
+  // The checkout removed outside P9 while the chat sits idle: the window's focus reads the folder again, and the line says
+  // so; put back, the next focus shows the path again.
+  const line = page.locator('.chat-folder, .chat-folder-readonly').first();
+  assert.match(await line.innerText(), /repo$/);
+  await rename(repo, repo + '-gone'); await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await page.locator('.chat-folder, .chat-folder-readonly', { hasText: 'Folder unavailable' }).first().waitFor({ timeout: 15000 });
+  await rename(repo + '-gone', repo); await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await page.locator('.chat-folder, .chat-folder-readonly', { hasText: /repo$/ }).first().waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });

@@ -7,7 +7,7 @@ import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, backTo, startHealthy, launcherCommand, quoteWindows, promoteLauncher,
-  readRollback, sanitize, reportLink } from '../apps/desktop/rollback.mjs';
+  readRollback, sanitize, reportLink, failedStart, rollbackLog } from '../apps/desktop/rollback.mjs';
 
 const temp = () => mkdtemp(path.join(os.tmpdir(), 'p9-rollback-'));
 
@@ -126,6 +126,8 @@ test('the report has no home path, user name, host name, token, address or email
   // Linux paths, case kept. Split so scan.mjs's private-path check does not read the fixture as a real home folder.
   const h = '/ho' + 'me';
   assert.equal(sanitize(`${h}/sam/P9 ${h}/Sam`, { home: `${h}/sam`, user: 'sam', host: 'box', platform: 'linux' }), `~/P9 ${h}/<user>`);
+  // The rollback log's env line: how many names, never the names.
+  assert.equal(sanitize('rollback launcher env names: APPDATA,MY_CLIENT_TOKEN,PATH\nnext', { home: '/x', user: 'u', host: 'h', platform: 'linux' }), 'rollback launcher env names: 3 names, cut\nnext');
 });
 
 test('the report link is GitHub\'s prefilled bug form, cut to fit', () => {
@@ -180,4 +182,37 @@ test('a new launcher replaces the old one only when promoted; the restored versi
   assert.deepEqual(await readRollback(share), { from: '1.1.0', to: '1.0.0', at: 'x', installer: 'kept' });
   await writeFile(path.join(share, 'rollback.json'), JSON.stringify({ from: '1.1.0', to: '<b>' }));
   assert.equal(await readRollback(share), null);
+});
+
+// Why a start was not healthy (an old daemon answering, no daemon, a window never ready) is written by the failed version,
+// and the report carries it first; rollback.log gets it too, for a restored version that predates failed-start.log.
+test('a start that is not healthy says why, and the rollback report carries it first', { timeout: 10_000 }, async () => {
+  const ready = Promise.resolve();
+  const old = {};
+  assert.equal(await startHealthy({ version: '1.1.0', ready, health: async () => ({ version: '1.0.0' }), ms: 200, every: 10, seen: old }), false);
+  assert.deepEqual(old, { ready: true, daemon: 'answered version 1.0.0' });
+  const none = {};
+  assert.equal(await startHealthy({ version: '1.1.0', ready: new Promise(() => {}), health: async () => { throw new Error('ECONNREFUSED'); }, ms: 200, every: 10, seen: none }), false);
+  assert.deepEqual(none, { ready: false, daemon: 'did not answer (ECONNREFUSED)' });
+  const share = await temp(), profile = await temp();
+  await failedStart({ share, version: '1.1.0', seen: old, daemonLog: Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\n'), installLog: 'stopped the daemon 4242\ntask started' });
+  const log = await rollbackLog({ share, profile });
+  assert.match(log, /^failed-start\.log: start of 1\.1\.0 not healthy: window ready, daemon answered version 1\.0\.0\ndaemon log \(end\):\nline 20\n/);
+  assert.match(log, /line 59\nservice-install\.log \(end\):\nstopped the daemon 4242\ntask started\nrollback\.json: /);
+  assert.doesNotMatch(log, /line 19\n/);
+  const older = await readFile(path.join(share, 'rollback.log'), 'utf8');
+  assert.match(older, /^\d{4}-\d\d-\d\dT\S+ start of 1\.1\.0 not healthy: window ready, daemon answered version 1\.0\.0\n  daemon: line 52\n[^]*  daemon: line 59\n$/);
+  assert.doesNotMatch(older, /line 51\n/);
+  assert.match(await rollbackLog({ share: await temp(), profile }), /^failed-start\.log: \(none\)\n/);
+});
+
+// In Server mode the connected server may run an older P9 that never answers the new version: the start check asks this
+// computer's daemon, the one the update replaced, and reads that daemon's log. ponytail: a text check of main.mjs's wiring; the check only runs in a packaged build.
+test('the start check asks this computer\'s daemon, never the Server mode remote', async () => {
+  const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  const watch = main.slice(main.indexOf('startHealthy({'), main.indexOf('await failedStart('));
+  assert.match(watch, /health: \(\) => health\(localState\)/);
+  assert.match(watch, /path\.join\(localState, '\.\.', 'daemon\.log'\)/);
+  assert.match(watch, /unitFor\(localState\)/);
+  assert.doesNotMatch(watch, /\b(health|unitFor)\(state\)|path\.join\(state,/);
 });

@@ -88,11 +88,12 @@ export function installPanel(o, { focus, stopChat, busy }) {
     : st === 'unread' ? `<span class="mk mk-unread" title="${LABEL.unread}"></span>` : '';
   // Builder's build fix 1: a row's state mark takes the time's place; the time shows on hover and focus (panel.css).
   let menuFor = null; // the chat whose menu is open: its More (whichever node a redraw left) reads expanded, a click on it closes the menu
-  const chatRow = (s, depth = 0) => { const st = stateOf(s, busy(s)), cur = shown().includes(s.id), m = mark(st, s);
-    return `<div class="rowwrap" data-key="${esc(s.id)}"${live(s) ? ' data-live' : ''}${depth ? ` data-depth="${Math.min(depth, 4)}"` : ''}><button class="row" data-chat="${esc(s.id)}" data-s="${st}" aria-current="${cur}" title="${esc(title(s))}${st ? ' · ' + LABEL[st] : ''}"${P.moved === s.id ? ' data-moved' : ''}><span class="dot" data-agent="${esc(s.agent)}"></span><span class="t">${hl(title(s))}</span>${s.pinned ? `<span class="pin" title="Pinned" aria-label="Pinned">${svg.pin}</span>` : ''}<span class="tail"${m ? ' data-mark' : ''}>${m}<span class="when">${fmt(when(s))}</span></span></button>`
+  // The branch's open PR once its card read it (git-card.mjs gitPrHtml). ponytail: a chat not opened this session shows none.
+  const chatRow = (s, depth = 0) => { const st = stateOf(s, busy(s)), cur = shown().includes(s.id), m = mark(st, s), id = esc(s.id), tt = esc(title(s));
+    return `<div class="rowwrap" data-key="${id}"${live(s) ? ' data-live' : ''}${depth ? ` data-depth="${Math.min(depth, 4)}"` : ''}><button class="row" data-chat="${id}" data-s="${st}" aria-current="${cur}" title="${tt}${st ? ' · ' + LABEL[st] : ''}"${P.moved === s.id ? ' data-moved' : ''}><span class="dot" data-agent="${esc(s.agent)}"></span><span class="t">${hl(title(s))}</span>${o.gitPrHtml?.(s.id) ?? ''}${s.pinned ? `<span class="pin" title="Pinned" aria-label="Pinned">${svg.pin}</span>` : ''}<span class="tail"${m ? ' data-mark' : ''}>${m}<span class="when">${fmt(when(s))}</span></span></button>`
       + (P.q && snip(s) && !s.title.toLowerCase().includes(P.q.toLowerCase()) ? `<div class="snip">${hl(snip(s))}</div>` : '')
-      + (live(s) ? `<button class="rstop" data-key="stop" data-stop="${esc(s.id)}" title="Stop ${esc(o.names[s.agent] || s.agent)} in this chat" aria-label="Stop ${esc(title(s))}">${svg.stop}</button>` : '')
-      + `<button class="more" data-key="more" data-more="${esc(s.id)}" aria-haspopup="menu" aria-expanded="${menuFor === s.id}" title="More" aria-label="More for ${esc(title(s))}">${I.more}</button></div>`; };
+      + (live(s) ? `<button class="rstop" data-key="stop" data-stop="${id}" title="Stop ${esc(o.names[s.agent] || s.agent)} in this chat" aria-label="Stop ${tt}">${svg.stop}</button>` : '')
+      + `<button class="more" data-key="more" data-more="${id}" aria-haspopup="menu" aria-expanded="${menuFor === s.id}" title="More" aria-label="More for ${tt}">${I.more}</button></div>`; };
   // A7: a zone's rows with each worker under the chat that started it (nested, above).
   const tree = (rows, q) => nested(rows, P.subs, shown(), !!q);
   const treeRow = e => e.s ? chatRow(e.s, e.depth) : `<button class="row subs" data-key="subs:${esc(e.fold)}" data-subs="${esc(e.fold)}" data-depth="${Math.min(e.depth, 4)}" aria-expanded="${e.open}"${e.held ? ' disabled title="Stays open: a worker here is on screen, pinned or waiting on you"' : ''}><span class="chev">${svg.chev}</span><span class="t">${e.open ? 'Hide' : 'Show'} ${e.n} workers</span></button>`;
@@ -281,7 +282,10 @@ export function installPanel(o, { focus, stopChat, busy }) {
     const st = t.closest('[data-stop]'); if (st) { const s = find(st.dataset.stop); return s && stopChat(s); } // keyed to its row, held while pressed
     const more = t.closest('[data-more]');
     if (more) { if (menuFor === more.dataset.more) return closeMenu(); const r = more.getBoundingClientRect(); return chatMenu(more.dataset.more, { x: r.right - 230, y: r.bottom + 4 }, more); }
-    const sub = t.closest('[data-subs]'); if (sub) { if (!sub.disabled) P.subs[sub.dataset.subs] = sub.getAttribute('aria-expanded') !== 'true'; return renderPanel(); } // held: a click on its label is not a toggle
+    // held: a click on its label is not a toggle. Decided from the chats as they are now, not the drawn button: the list's
+    // redraw waits out a press, so a worker opened since can hold the group while its button still looks enabled.
+    const sub = t.closest('[data-subs]'), id = sub?.dataset.subs; if (sub) {
+      if (!nested(listedChats(o.S.sessions), P.subs, shown()).some(e => e.fold === id && e.held)) P.subs[id] = sub.getAttribute('aria-expanded') !== 'true'; return renderPanel(); }
     const sm = t.closest('[data-showmore]'); if (sm) { P.more[sm.dataset.showmore] = !P.more[sm.dataset.showmore]; return renderPanel(); }
     const tog = t.closest('[data-toggle]'), pr = t.closest('[data-proj]');
     if (tog || (pr && !o.openProject)) { const id = (tog || pr).dataset.toggle || pr.dataset.proj; setOpen(id, !isOpen(id)); return renderPanel(); }
@@ -329,7 +333,10 @@ export function installPanel(o, { focus, stopChat, busy }) {
   // an older daemon without the route leaves the list empty.
   let loading = null;
   const loadProjects = () => !o.liveChat.on ? null : loading ||= (async () => { try { const r = await o.liveChat.call('projects', {}, { quiet: true });
-    if (r.status === 200) { o.S.projects = r.body.projects; o.renderTabs(); o.renderChats(); o.renderTree?.(); /* the tree follows a Locate (files-view.mjs) */ } } finally { loading = null; } })();
+    if (r.status === 200) { o.S.projects = r.body.projects; o.renderTabs(); o.renderChats(); o.renderTree?.(); /* the tree follows a Locate (files-view.mjs) */
+      // A sprint row pressed on /next switched P9 to this screen to open that sprint: its page, once the projects are in.
+      // No key: JSON.parse(undefined) throws into the catch. A project gone since is openProject's 404.
+      try { const w = JSON.parse(localStorage['p9-open-sprint']); delete localStorage['p9-open-sprint']; o.openProject(w.project, w.lead); } catch {} } } finally { loading = null; } })();
   // The project's name in a chat's header: its page once there is one (o.openProject); until then its group in the panel.
   addEventListener('click', e => { const b = e.target.closest?.('[data-goproj]'); if (!b) return; const id = b.dataset.goproj;
     if (o.openProject) return o.openProject(id);

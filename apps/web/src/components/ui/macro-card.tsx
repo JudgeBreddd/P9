@@ -1,4 +1,4 @@
-import { PlayIcon, PlusIcon, SquareIcon } from "lucide-react"
+import { ExternalLinkIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,8 @@ export type MacroItem = {
   /** A line under an idle row: the last run's end, or a warning when warn is set. */
   note?: string
   warn?: boolean
+  /** Its preview address: the row gets an Open preview button when onPreview is given. */
+  url?: string
 }
 
 export function MacroCard({
@@ -22,6 +24,8 @@ export function MacroCard({
   onRun,
   onStop,
   onNew,
+  onEdit,
+  onPreview,
   sessionLabel,
   artifactCount,
   onOpenSession,
@@ -33,6 +37,10 @@ export function MacroCard({
   onRun: (id: string) => void
   onStop: (id: string) => void
   onNew?: () => void
+  /** A row's edit button (hover or focus): the macro form for that macro. Left out: no edit button. */
+  onEdit?: (id: string) => void
+  /** A row with a preview address: its Open preview button opens the Preview panel on it. */
+  onPreview?: (id: string) => void
   sessionLabel?: string
   artifactCount?: number
   onOpenSession?: () => void
@@ -67,7 +75,7 @@ export function MacroCard({
             data-macro-id={macro.id}
             data-running={macro.running ? "true" : "false"}
             className={cn(
-              "flex min-h-11 items-center gap-2 rounded-xl border px-2.5 py-2 transition-colors",
+              "group/macro flex min-h-11 items-center gap-2 rounded-xl border px-2.5 py-2 transition-colors",
               macro.running
                 ? "border-ring bg-accent"
                 : "border-border bg-card hover:border-input hover:bg-accent/60"
@@ -101,6 +109,33 @@ export function MacroCard({
                 )}
               </span>
             </Button>
+            {onPreview && macro.url && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Open preview of ${macro.title}`}
+                title={`Open preview: ${macro.url}`}
+                data-slot="macro-preview"
+                onClick={() => onPreview(macro.id)}
+                className="size-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+              >
+                <ExternalLinkIcon className="size-3" />
+              </Button>
+            )}
+            {onEdit && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Edit ${macro.title}`}
+                data-slot="macro-edit"
+                onClick={() => onEdit(macro.id)}
+                className="size-6 shrink-0 rounded-md text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/macro:opacity-100"
+              >
+                <PencilIcon className="size-3" />
+              </Button>
+            )}
             {macro.running ? (
               <Button
                 type="button"

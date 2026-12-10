@@ -279,8 +279,8 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.notEqual(composerBorder, 'rgba(0, 0, 0, 0)', `composer border shows while focused (got ${composerBorder})`);
   await page.locator('textarea[aria-label="Message composer"]').blur();
 
-  // Sidebar footer: Usage (bars), Terminal, Split view, Settings; each opens its page and toggles closed
-  for (const label of ['Usage', 'Terminal', 'Split view', 'Settings']) {
+  // Sidebar footer: Usage (bars), Terminal and Split view each open their page and toggle closed; Settings opens its window
+  for (const label of ['Usage', 'Terminal', 'Split view']) {
     const btn = page.locator(`[data-slot="sidebar-footer"] button[aria-label="${label}"]`);
     await btn.click();
     await page.waitForTimeout(100);
@@ -289,6 +289,11 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
     await page.waitForTimeout(100);
     assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, `${label} closes on second click`);
   }
+  await page.locator('[data-slot="sidebar-footer"] button[aria-label="Settings"]').click();
+  await page.getByRole('dialog', { name: 'Settings' }).waitFor();
+  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, 'Settings is a window, not a footer page');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Settings' }).waitFor({ state: 'detached' });
 
   // Breadcrumb sits at the chat's left edge, not with the centred reading column
   const crumb = await page.locator('[data-slot="breadcrumb-column"]').boundingBox();
@@ -306,8 +311,8 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   // Open in Dev switches focus, then back to Chat
   await page.click('[data-slot="workspace-open-dev"]');
   await page.waitForTimeout(150);
-  assert.match((await page.locator('[data-slot="thread-column"]').textContent()) || '', /Dev Focus/);
-  await page.click('button:has-text("Back to Chat")');
+  await page.locator('[data-slot="dev-focus"]').waitFor({ state: 'visible' });
+  await page.click('[data-slot="focus-switcher"] button[title^="Chat"]');
   await page.waitForTimeout(150);
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
   await page.waitForTimeout(260);
@@ -418,12 +423,13 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
 });
 
 // Review round 1 on #683: one test per blocking finding (each failed before its fix).
-async function openNext(t, viewport) {
+async function openNext(t, viewport, init) {
   const port = await startStaticDist(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
+  if (init) await page.addInitScript(init);
   await page.goto(`http://127.0.0.1:${port}/next/`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(300);
   return { page, context };
@@ -532,15 +538,16 @@ test('review #683 r2 #16: a click on the resize handle never lets a window resiz
   assert.ok(Math.abs(after - saved) <= 1, `saved width ${saved} replaced by ${after} after a click and a window resize`);
 });
 
-test('review #683 r2 #17: Ctrl+K is not swallowed (the shortcut is cut until search is wired)', { timeout: 30000 }, async (t) => {
+test('review #683 r2 #17: Ctrl+K is the command list\'s key: the page takes it and opens the list, and shows no stray Ctrl K hint', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 900, height: 800 });
+  assert.equal(await page.getByText('Ctrl K', { exact: true }).count(), 0, 'no Ctrl K hint on the page');
   const prevented = await page.evaluate(() => {
     const e = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
     document.body.dispatchEvent(e);
     return e.defaultPrevented;
   });
-  assert.equal(prevented, false, 'Ctrl+K must reach the browser');
-  assert.equal(await page.getByText('Ctrl K', { exact: true }).count(), 0, 'no shortcut hint without a shortcut');
+  assert.equal(prevented, true, 'Ctrl+K is taken by the page, not the browser');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).waitFor({ timeout: 5000 });
 });
 
 test('side cards start closed below 1400px and the header button opens them; 1440 starts open', { timeout: 40000 }, async (t) => {
@@ -677,9 +684,9 @@ test('review #683 r1c #1: every cards control shares one open state across width
 
 test('review #683 r1c #2: opening a chat leaves the footer page', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
-  await page.click('button[aria-label="Settings"]');
+  await page.click('[data-slot="sidebar-footer"] button[aria-label="Usage"]');
   await page.waitForTimeout(200);
-  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 1, 'Settings page opens');
+  assert.equal(await page.locator('[data-slot="footer-page"]').count(), 1, 'Usage page opens');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
   await page.waitForTimeout(200);
   assert.equal(await page.locator('[data-slot="footer-page"]').count(), 0, 'the chosen chat replaces the page');
@@ -735,17 +742,17 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   await live.goto(page.url());
   const liveCard = live.locator('[data-slot="workspace-panel"]');
   await liveCard.waitFor();
-  assert.equal(await liveCard.locator('[data-slot="workspace-git-empty"], [data-slot="workspace-git-status"]').count(), 0, 'no git section on a live chat');
+  assert.equal(await liveCard.locator('[data-slot="workspace-git-empty"]').innerText(), 'Loading…', 'the git line is the card\'s, not "No git repository", while the chat loads');
   assert.equal(await liveCard.locator('[data-slot="workspace-scripts"]').count(), 0, 'no scripts section on a live chat');
   await liveCard.click({ button: 'right', position: { x: 40, y: 20 } });
   const liveMenu = live.locator('[data-slot="card-sections-menu"]');
   await liveMenu.waitFor();
-  for (const name of ['Background tasks', 'Project scripts', 'Session', 'Git']) {
+  for (const name of ['Background tasks', 'Project scripts', 'Session']) {
     const row = liveMenu.locator('[data-slot="context-menu-checkbox-item"]', { hasText: name });
     assert.equal(await row.getAttribute('data-disabled'), '', `${name} is greyed`);
     assert.match(await row.textContent(), /Coming soon/, `${name} says Coming soon`);
   }
-  assert.equal(await liveMenu.getByText('Coming soon').count(), 4, 'only those four');
+  assert.equal(await liveMenu.getByText('Coming soon').count(), 3, 'only those three');
 });
 
 test('Workspace card: its text stays selectable, and the header button opens the same checklist from the keyboard', { timeout: 30000 }, async (t) => {
@@ -771,4 +778,75 @@ test('Workspace card: its text stays selectable, and the header button opens the
   await page.keyboard.press('Enter');
   await page.waitForTimeout(150);
   assert.equal(await card.getByText('Run Test Suite').count(), 1, 'Reset from the keyboard brings macros back');
+});
+
+// A test browser opens no on-screen keyboard, so visualViewport is stood in for: a keyboard shrinks it (Android, and iOS
+// Safari, which also offsets it when it scrolls the page up), and the composer must stay whole above it.
+test('/next on a phone: the composer stays fully above the on-screen keyboard', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 }, () => {
+    const vv = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, offsetLeft: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { get: () => vv, configurable: true });
+    window.keyboard = (height, offsetTop) => { Object.assign(vv, { height, offsetTop }); vv.dispatchEvent(new Event('resize')); };
+  });
+  const box = () => page.evaluate(() => {
+    const c = document.querySelector('[data-slot="composer"]').getBoundingClientRect();
+    return { top: Math.round(c.top), bottom: Math.round(c.bottom) };
+  });
+  const open = await box();
+  assert.ok(open.bottom <= 844 && open.top > 400, 'no keyboard: the composer sits at the bottom of the screen');
+  // A keyboard 400 px tall: the visible part is the top 444 px.
+  await page.evaluate(() => window.keyboard(444, 0));
+  await page.waitForTimeout(150);
+  const up = await box();
+  assert.ok(up.bottom <= 444 && up.top >= 0, `the composer is whole above the keyboard (${up.top}-${up.bottom}, visible 0-444)`);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-keyboard ' + (await page.screenshot()).toString('base64'));
+  // iOS: the page was scrolled up 200 px under the visible part, which now shows 200-644.
+  await page.evaluate(() => window.keyboard(444, 200));
+  await page.waitForTimeout(150);
+  const ios = await box();
+  assert.ok(ios.top >= 200 && ios.bottom <= 644, `the composer is whole in the visible part (${ios.top}-${ios.bottom}, visible 200-644)`);
+  // The keyboard closes: back to the full screen.
+  await page.evaluate(() => window.keyboard(844, 0));
+  await page.waitForTimeout(150);
+  assert.deepEqual(await box(), open, 'the keyboard closed puts the composer back');
+});
+
+test('phone: New chat says the project it starts in, and one tap opens a chat there', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Open threads sidebar"]');
+  await page.click('[data-slot="project-switcher-trigger"]');
+  await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'Dockyard' }).click();
+  const button = page.getByRole('button', { name: 'New chat in Dockyard' });
+  assert.equal(await button.isVisible(), true, 'with Dockyard picked the button names Dockyard');
+  await button.click();
+  assert.equal(await drawerGone(page), 0, 'the drawer closes on the new chat');
+  assert.match(await page.locator('body').innerText(), /Dockyard\s*\/\s*New chat/, 'the new chat is in Dockyard');
+});
+
+test('the goal bar opens to the whole goal and "No plan yet" when the plan is empty, on desktop and phone', { timeout: 40000 }, async (t) => {
+  const goal = 'Review every merged PR of the goal run against the review bar and file a row for each finding that holds';
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const { page } = await openNext(t, viewport);
+    if (viewport.width < 768) await page.click('button[aria-label="Open threads sidebar"]');
+    await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Goal run reviewer' }).click();
+    const bar = page.locator('[data-slot="goal-bar"]', { hasText: 'Review every merged PR' });
+    await bar.waitFor();
+    await bar.getByRole('button').click();
+    const open = bar.locator('[data-slot="goal-bar-open"]');
+    assert.equal(await open.isVisible(), true, `${viewport.width}px: the open bar shows something with an empty plan`);
+    assert.equal((await open.innerText()).replace(/\s+/g, ' ').includes(goal), true, `${viewport.width}px: the whole goal text is there`);
+    assert.match(await open.innerText(), /No plan yet/, `${viewport.width}px: an empty plan says so`);
+    const box = await open.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, `${viewport.width}px: the open bar fits the screen (${box.x}-${box.x + box.width})`);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT goal-bar-empty-${viewport.width} ` + (await page.screenshot()).toString('base64'));
+  }
+  // A goal with steps still opens to its goal and its steps.
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Event Horizon 0.1.9 goal' }).click();
+  const bar = page.locator('[data-slot="goal-bar"]', { hasText: 'Finish Phase 3 chat layout' });
+  await bar.waitFor();
+  await bar.getByRole('button').click();
+  const text = await bar.locator('[data-slot="goal-bar-open"]').innerText();
+  for (const s of ['Finish Phase 3 chat layout on /next', 'Map every v4 element to library parts', 'Keep Macros fixed when Files opens', 'Verify drag-resizable sidebar']) assert.ok(text.includes(s), `the open bar shows "${s}"`);
+  assert.doesNotMatch(text, /No plan yet/, 'a plan with steps never says No plan yet');
 });

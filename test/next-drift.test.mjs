@@ -172,6 +172,16 @@ test('drift check 2: clean pins pass, one-character edit to an installed compone
   }
 });
 
+// A pinned file without `text eol=lf` checks out with CRLF on Windows, its sha256 changes, and the Windows installers
+// fail the pin check (nightly v0.1.9-beta.26: context-menu.tsx was pinned in #785 but not listed here).
+test('every pinned file keeps LF on every checkout (.gitattributes text eol=lf)', async () => {
+  const manifest = JSON.parse(await readFile(path.join(root, 'solid-glass-source.json'), 'utf8'));
+  const attributes = new Set((await readFile(path.join(root, '.gitattributes'), 'utf8')).split('\n')
+    .map((line) => line.trim().split(/\s+/)).filter((f) => f.includes('eol=lf')).map((f) => f[0]));
+  const missing = manifest.files.map((f) => f.path).filter((p) => !attributes.has(`/${p}`));
+  assert.deepEqual(missing, [], 'add `/<path> text eol=lf` to .gitattributes for each pinned file');
+});
+
 test('installed app routes never link or navigate to /next', async () => {
   const checkDirs = ['apps/desktop', 'apps/server', 'apps/web/src'];
   const offenders = [];
@@ -184,10 +194,17 @@ test('installed app routes never link or navigate to /next', async () => {
       if (entry.isDirectory()) await scan(full);
       else if (entry.isFile() && /\.(astro|html|mjs|js|cjs|ts|tsx)$/.test(entry.name)) {
         let text = await readFile(full, 'utf8');
-        // The desktop's one way in (#698): a source checkout started with P9_NEXT=1, never the installed app. Those lines only,
-        // and only while the gate is there.
-        if (rel === 'apps/desktop/main.mjs' && text.includes("const PAGE_URL = source && process.env.P9_NEXT === '1' ? NEXT_URL : APP_URL;"))
+        // The desktop's one way in: Settings' new Chat switch, read at startup (or P9_NEXT=1 in a source checkout). Those lines
+        // only, and only while that gate is there.
+        if (rel === 'apps/desktop/main.mjs' && text.includes("const PAGE_URL = settings.nextChat === true || (source && process.env.P9_NEXT === '1') ? NEXT_URL : APP_URL;"))
           text = text.replace("export const NEXT_URL = 'p9://app/next/index.html';", '');
+        // A phone's way in: the remote listener serves /next/ to a signed-in phone (its two routes only; nothing links there).
+        if (rel === 'apps/server/server.mjs')
+          text = text.replace("remoteApp.get('/next', (c) => c.redirect('/next/'));", '').replace("remoteApp.get('/next/', async (c) =>", '');
+        // The phone's way in: the Usage tab's switch, and the phone page opening /next/ while it is on.
+        if (rel === 'apps/web/src/phone.ts')
+          text = text.replace("if (localStorage.getItem('p9-next-chat') === '1' && !location.hash) location.replace('/next/');", '')
+            .replace("localStorage.setItem('p9-next-chat', '1'); location.replace('/next/');", '');
         if (/['"`]\/next(?:\/|['"`?#])/.test(text)) offenders.push(rel);
       }
     }

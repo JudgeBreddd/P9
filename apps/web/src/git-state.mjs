@@ -18,7 +18,7 @@ export function quickAction(st) {
   const p = pushWhy(st);
   if (!p) return ACT('Push', 'push');
   if (st.upLocal || st.pushBlock) return OFF('Push', p);
-  if (st.upstream && st.behind) return OFF('Pull', p);
+  if (st.upstream && st.behind) return pullWhy(st) ? OFF('Pull', pullWhy(st)) : ACT('Pull', 'pull');
   if (st.upstream && st.head && st.remote) return OFF('Up to date', p);
   return OFF('No changes', 'Nothing to commit.');
 }
@@ -33,8 +33,21 @@ export function pushWhy(st) {
   if (!st.remote) return 'This repository has no remote to push to.';
   if (st.upLocal) return GIT_WHY['local-upstream'];
   if (st.pushBlock) return GIT_WHY[st.pushBlock] ?? 'P9 cannot push this branch. Push it from a terminal.';
-  if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull them in a terminal first.`;
+  if (st.upstream && st.behind) return `The upstream has ${st.behind} commit${st.behind === 1 ? '' : 's'} this branch lacks: pull first.`;
   if (st.upstream && st.upRemote && !st.gone && !st.ahead) return 'Everything is pushed.';
+  return '';
+}
+
+// Why Pull is off ('' when on): it needs a branch tracking a remote branch, with no unfinished operation. On even when
+// the last fetch saw nothing new: Pull fetches first.
+export function pullWhy(st) {
+  if (!st || st.error) return 'Git status could not be read.';
+  if (st.branch === null) return 'Detached HEAD: check out a branch first.';
+  if (st.op) return OP(st.op);
+  if (st.unmerged) return GIT_WHY.unmerged;
+  if (st.upLocal) return GIT_WHY['local-upstream'];
+  if (!st.upRemote || !st.upBranch) return GIT_WHY['no-upstream'];
+  if (st.ahead && st.behind) return 'This branch and its upstream both have new commits: merge or rebase in a terminal.';
   return '';
 }
 
@@ -71,7 +84,39 @@ export function menuItems(st, pr) {
   const why = !st ? 'Reading git status' : st.error ? 'Git status could not be read.' : st.branch === null ? 'Detached HEAD: check out a branch first.'
     : st.op ? OP(st.op) : st.unmerged ? GIT_WHY.unmerged : st.files.length ? '' : 'No changes to commit.';
   const p = st ? pushWhy(st) : 'Reading git status';
-  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p }, viewPr(st, pr), openPr(st, pr)];
+  const pl = st ? pullWhy(st) : 'Reading git status';
+  return [{ action: 'commit', label: 'Commit…', disabled: !!why, why }, { action: 'push', label: 'Push', disabled: !!p, why: p },
+    { action: 'pull', label: st?.behind ? `Pull ${st.behind} commit${st.behind === 1 ? '' : 's'}` : 'Pull', disabled: !!pl, why: pl }, viewPr(st, pr), openPr(st, pr)];
+}
+
+// The side panel row's PR: its number, and the hover's lines the daemon wrote (git-actions.mjs prHover). p: prFor's answer or null.
+export function prMark(p) {
+  const x = p?.gh === 'ok' ? p.pr : null; if (!x) return null;
+  return { number: x.number, url: x.url, state: x.detail?.state ?? 'OPEN', draft: !!x.isDraft, checks: x.detail?.checks ?? null, title: (x.hover ?? [`#${x.number} ${x.title}`]).join('\n') };
+}
+
+// The card's PR row: the open PR's checks, and its one action by what holds it: conflicts -> Resolve, a draft -> Ready,
+// failing checks -> Fix (both put a task in the chat's box), checks still running -> none, else Merge. null: no row
+// (no open PR, or GitHub's state not read yet). p: the card's PR read for this status (prFor).
+export const METHOD = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' };
+export function prRow(st, p) {
+  const pr = prFor(st, p), x = pr?.gh === 'ok' ? pr.pr : null, d = x?.detail;
+  if (!d || d.state !== 'OPEN') return null;
+  const checks = x.checksWord ?? 'No checks';
+  const act = d.mergeable === 'CONFLICTING' ? ACT('Resolve', 'pr-resolve', { tip: 'Ask the agent to resolve the conflicts with ' + d.base })
+    : d.isDraft ? ACT('Ready', 'pr-ready', { tip: 'Mark the pull request ready for review' })
+    : d.checks === 'FAILURE' || d.checks === 'ERROR' ? ACT('Fix', 'pr-fix', { tip: 'Ask the agent to fix the failing checks' })
+    : d.checks === 'PENDING' || d.checks === 'EXPECTED' ? null
+    : d.mergeable === 'UNKNOWN' ? OFF('Merge', 'GitHub is still checking for conflicts')
+    : !d.methods?.length ? OFF('Merge', 'This repository allows no merge method P9 can use.')
+    : ACT(METHOD[d.methods[0]] ?? 'Merge', 'pr-merge', { tip: `Merge into ${d.base} on GitHub (asks first)` });
+  return { number: x.number, url: x.url, title: x.title, checks, running: d.checks === 'PENDING' || d.checks === 'EXPECTED', act };
+}
+// The task Fix and Resolve put in the chat's box: what is wrong, by name, with the links GitHub gave.
+export function prTask(row, d, kind) {
+  if (kind === 'pr-resolve') return `Pull request #${row.number} (${row.title}) has merge conflicts with ${d.base}. Bring ${d.base} into this branch, resolve the conflicts, run the tests that cover them, and push.`;
+  const list = (d.failing ?? []).map(f => `- ${f.name}${f.url ? ' ' + f.url : ''}`).join('\n') || '- (GitHub named none; look at the PR\'s checks)';
+  return `Pull request #${row.number} (${row.title}) has failing checks:\n${list}\nFind why each fails, fix it, and push.`;
 }
 
 // The daemon's refusals, as the toast says them.
@@ -87,6 +132,11 @@ export const GIT_WHY = {
   'file-not-changed': 'A picked file has no change any more. Look again.',
   'bad-message': 'Write a commit message.',
   'bad-branch': 'That is not a branch name git accepts.',
+  'no-upstream': 'This branch does not track a remote branch yet: push it first.',
+  diverged: 'This branch and its upstream both have new commits. P9 pulls only by fast-forward; merge or rebase in a terminal. Nothing was changed.',
+  'pull-dirty': 'Your uncommitted changes touch files the new commits change. Commit or stash them first. Nothing was changed.',
+  'bad-new-branch': 'That is not a branch name git accepts. Nothing was committed.',
+  'branch-exists': 'A branch of that name already exists. Nothing was committed; pick another name.',
   'folder-moved': 'The chat\'s folder is now a different repository. Nothing was changed; look again.',
   'bad-root': 'The card had no folder to act on. Look again.',
   busy: 'A git action is already running in this folder.',
@@ -110,5 +160,39 @@ export const GIT_WHY = {
   'push-elsewhere': 'This branch pushes somewhere other than where it pulls from (a fork, or a separate push URL). Push it from a terminal.',
   'local-upstream': 'This branch tracks a local branch, not a remote. Push it from a terminal.',
   'bad-confirm': 'The confirmation did not come through. Push again.',
+  'pr-changed': 'This branch\'s pull request changed since the card read it. Nothing was done; look again.',
+  'pr-closed': 'The pull request is no longer open. Nothing was done.',
+  'pr-moved': 'The pull request has new commits since the card showed it. Nothing was merged; look at them first.',
+  'pr-draft': 'The pull request is a draft: mark it ready first.',
+  'pr-conflicts': 'The pull request has conflicts with its base. Nothing was merged.',
+  'no-merge-method': 'This repository allows no merge method P9 can use. Merge it on GitHub.',
+  'merge-unknown': 'GitHub did not say whether the pull request merged. Look at it on GitHub before you try again.',
   'bad-remote': 'The remote\'s name starts with a dash, so P9 will not hand it to git. Rename it with git remote rename.',
 };
+// Where the folder is comes from the status read after the switch and the commit's hooks, not from the request.
+export function newBranchText(b, to) {
+  // A switch git ended with an error after it moved the folder (a failing post-checkout hook) is not a clean success.
+  const on = b.git?.branch, said = typeof b.switched === 'string' ? b.switched : b.switched === true ? '' : 'no output';
+  if (on === to) return `Committed on the new branch ${to}, now checked out.` + (said ? ` Git reported an error while switching: ${said}` : '');
+  const why = said ? ` Git did not switch to it: ${said}` : '';
+  return `Committed on the new branch ${to}.` + (on ? ` The folder is on ${on}.` : b.git ? ' The folder is on no branch.' : '') + why;
+}
+
+// A failed step says which and what git said (a push's hook or the remote's refusal is in git's own words).
+export function failText(r) {
+  const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
+  return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
+    : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
+    : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : b.step === 'merge-pr' ? 'GitHub did not merge it: ' + said : b.step === 'ready' ? 'GitHub did not mark it ready: ' + said : `The ${b.step} step failed: ${said}`);
+}
+// What a commit, push or pull's answer says (both screens: git-card.mjs's toast, /next's line under the git row).
+// level 'ok' or 'warn'. A push's confirm-push answer is not here: it opens the confirmation.
+export function gitSaid(act, r) {
+  const b = r.body ?? {};
+  if (r.status !== 200) return { txt: (act.action === 'commit' && b.done?.includes('commit') ? 'Committed. ' : '') + failText(r) + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' };
+  if (act.action === 'pull') return { txt: b.upToDate ? `Already up to date with ${act.branch}'s upstream.` : `Pulled: ${act.branch} is now at ${String(b.to).slice(0, 7)}.`, level: 'ok' };
+  if (act.action === 'push') return { txt: `Pushed to ${b.ref} on ${b.remote}` + (b.tracked ? '' : '. Git did not record it as the branch\'s upstream.'), level: b.tracked ? 'ok' : 'warn' };
+  const to = b.branch ?? act.branch;
+  return { txt: b.moved ? (b.branch ? `Committed on the new branch ${to}. The folder moved to another branch meanwhile, so it stays there and its staging was left as it is.` : `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.`)
+    : b.branch ? newBranchText(b, to) : 'Committed', level: b.branch && (b.git?.branch !== to || b.switched !== true) ? 'warn' : 'ok' };
+}

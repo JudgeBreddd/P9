@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { root, daemon } from './helpers.mjs';
 import { appLocalRuntime, bundleDaemon } from '../scripts/bundle-daemon.mjs';
@@ -36,6 +37,10 @@ test('B10: the bundled daemon is a few dozen files, starts, and its agents answe
   const doctor = spawnSync(process.execPath, [path.join(out, 'scripts', 'teh.mjs'), 'doctor', '--state', instance.state], { encoding: 'utf8', timeout: 30000, killSignal: 'SIGKILL' });
   assert.equal(doctor.status, 0, 'teh doctor from the daemon folder: ' + doctor.stderr.slice(-1000));
   assert.equal(JSON.parse(doctor.stdout).daemon.status, 'ok');
+  // p9 doctor (scripts/doctor.mjs, copied beside teh.mjs by both packages) loads every module it imports from this folder.
+  await cp(path.join(root, 'scripts', 'doctor.mjs'), path.join(out, 'scripts', 'doctor.mjs'));
+  const loads = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(path.join(out, 'scripts', 'doctor.mjs')).href)})`], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(loads.status, 0, 'p9 doctor loads from the daemon folder: ' + loads.stderr.slice(-1000));
   for (const name of ['hono', 'ws', '@simplewebauthn/server', '@agentclientprotocol/sdk', 'zod']) assert.match(notices, new RegExp('\n## ' + name + '@'), name + ' notice');
   for (const section of notices.split('\n## ').slice(1)) assert.match(section, /\n### /, section.split('\n')[0] + ' has no licence text');
 

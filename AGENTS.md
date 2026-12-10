@@ -111,6 +111,11 @@ A comment says **what** a function or block is and **why** it is needed. Nothing
   carries a line `No test: <reason>`.
 - Round 1 reviews the whole PR. Round 2 checks only the fix. After a round 2 that still blocks there is no round 3:
   cut, redesign or split, then start again at round 1.
+- Automated reviewers mark severity by the same bar. **P0 / Critical**: a security problem, or a report. **P1 / Major**:
+  a finding that blocks by the rule above; give the numbered steps a normal user follows to hit it. **P2 / Minor** or
+  below: everything else, including `pre-existing` and `nit`. A normal user is one person on a 4-core, 12 GB Linux server with P9 on
+  default settings, up to 10 agent chats open and P9 running for days. Not normal: killing P9 mid-action, two windows
+  racing on one item, hand-edited internal files, data from an old release, many agents writing one file at once.
 
 ## 8. Writing (code, commits, PRs, docs)
 
@@ -126,7 +131,7 @@ The one place for these rules. Workflow and script comments say only what their 
 - **What runs when.** Pushes to `main` run Tests; a push to any other branch runs nothing by itself, its PR does. A
   draft PR runs only `quick`. Marking it ready runs the full jobs: `quick` decides whether the change needs the Linux
   shards and the Windows jobs (`heavy`), and a job it skips counts as passed. The `tests` job sums it all up.
-- **Draft until the review passes.** Mark the PR ready once per review round, after the review passes, as its own step
+- **Draft until the review passes.** Mark the PR ready once, after the review passes, as its own step
   after the push.
 - **What merges.** Squash only; the branch is deleted on merge. `main` requires two checks on the exact head: `review`
   (the review passed on that head) and `tests` from the ready PR's run. A draft's run reports `tests (draft)` and a
@@ -136,7 +141,7 @@ The one place for these rules. Workflow and script comments say only what their 
   finished; a timeout, a hook or file-level error, or a run that did not finish stays red at once. A pass on the retry
   is green and writes `P9_FLAKE <file>:<line>:<column> :: <title>` to the log and the job summary. A test that fails
   twice fails the job.
-- **No hand rerun as the fix.** A rerun of a whole run costs a full run and a review round, and hides the cause. When a
+- **No hand rerun as the fix.** A rerun of a whole run costs a full run and hides the cause. When a
   job is red after the retry:
   1. The failing test covers code the PR changed: fix it in the PR.
   2. It covers code the PR did not touch, on a Linux shard: quarantine it in the PR with an entry in
@@ -144,7 +149,11 @@ The one place for these rules. Workflow and script comments say only what their 
      automatic shards skip it and the `quarantine` job runs it and reports, never blocking; a Tests dispatch that names
      the file runs it in full. `test/quarantine.test.mjs` checks each entry's test exists, its row id is well formed and
      it is at most 14 days old; that the row is still open is checked by hand, and whoever closes the row removes the
-     entry.
+     entry. A test leaves quarantine as fixed only after its fix merged and two Tests dispatches naming its file
+     (`gh workflow run test.yaml --ref main -f files=<file>`) passed it on `main` on the first attempt (no `P9_FLAKE`
+     line for it in the run's summary): the quarantine job runs it alone and a dev-space run is not a CI runner, so
+     passes there alone do not count. A row closed without a fix (the test deleted or replaced) drops its entry in the
+     same PR.
   3. The same on a Windows job: Windows has no quarantine, so the red keeps `tests` red. Open the row and fix the test,
      in the PR or first on `main`; the PR waits for it.
   4. No test failed (a download, install or runner error): rerun the failed jobs once, then stop and report it.

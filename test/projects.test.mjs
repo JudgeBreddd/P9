@@ -121,6 +121,21 @@ test('a linked folder is byte-identical after create, edit, add file, chat, relo
   console.log('PASS linked folder: file list, contents and mtimes unchanged through create, edit, add file, chat, relocate x2, archive, a second project, delete x2, chat delete');
 });
 
+test('a project renamed or deleted wakes a waiting live poll, and its reply counts the change', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const made = await call(instance, '/projects', 'POST', { name: 'Before', work: { kind: 'p9' } });
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.project.id, head = (await call(instance, '/chat/events?after=0')).body;
+  const waited = Date.now(), poll = call(instance, `/chat/events?after=${head.cursor}&wait=8000`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await call(instance, `/projects/${id}`, 'POST', { name: 'After' })).status, 200);
+  const woke = (await poll).body;
+  assert.ok(Date.now() - waited < 4000, 'the rename woke the poll, not its 8 s wait');
+  assert.ok(woke.projects > head.projects, `the count moved: ${head.projects} -> ${woke.projects}`);
+  assert.equal((await call(instance, `/projects/${id}/delete`, 'POST', {})).status, 200);
+  assert.ok((await call(instance, `/chat/events?after=${head.cursor}`)).body.projects > woke.projects, 'a delete moves it too');
+});
+
 test('a new folder is made empty, a taken name is refused; In P9 has no work folder', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   const made = await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } });

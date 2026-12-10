@@ -222,3 +222,30 @@ test('O127 review: a reader scrolled up inside a tall pending approval, with no 
   await pane.locator('.hist .col > [data-at]', { hasText: 'Glob after' }).waitFor({ state: 'attached', timeout: 5000 });
   assert.deepEqual(errors, [], 'the paint threw');
 });
+
+// The folded card's room above the text shrinks outside a paint (the window widened past where the card covers the column):
+// a reader at the bottom stays at the bottom and keeps following new steps.
+test('O127 card room: a reader at the bottom stays there when the window widens past the folded card', { timeout: 120000 }, async (t) => {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-o127r-'));
+  const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
+  t.after(() => app.close());
+  const page = await app.firstWindow({ timeout: 15000 });
+  await shellReady(page, { timeout: 15000 });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
+  const id = 's-claude-2';
+  await page.evaluate(id => document.querySelector('#navList .row[data-chat="' + id + '"]')?.click(), id);
+  const pane = page.locator(`#chats .pane[data-id="${id}"]`), h = pane.locator('.hist');
+  await h.waitFor({ timeout: 5000 });
+  await page.evaluate(id => { const ev = []; for (let i = 0; i < 120; i++) ev.push(i % 2 ? { t: 'agent', text: `reply ${i}.` } : { t: 'user', text: `msg ${i}.` }); window.__o127r = ev; window.__sprint.set(id, { events: ev }); }, id);
+  const room = () => pane.evaluate(p => p.style.getPropertyValue('--pc-room'));
+  await page.waitForFunction(id => document.querySelector(`#chats .pane[data-id="${id}"]`)?.style.getPropertyValue('--pc-room') === '42px', id, { timeout: 5000 }).catch(() => {});
+  assert.notEqual(await room(), '0px', 'the folded card covers the text column at 1400 wide (else this test proves nothing)');
+  await h.evaluate(h => h.scrollTo({ top: h.scrollHeight, behavior: 'instant' }));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1900, 900));
+  await page.waitForFunction(id => document.querySelector(`#chats .pane[data-id="${id}"]`)?.style.getPropertyValue('--pc-room') === '0px', id, { timeout: 5000 });
+  await page.evaluate(id => { window.__o127r.push({ t: 'agent', text: 'reply after.' }); window.__sprint.set(id, { events: window.__o127r }); }, id);
+  await pane.locator('.hist .col > [data-at]', { hasText: 'reply after.' }).waitFor({ timeout: 5000 });
+  const gap = await h.evaluate(h => h.scrollHeight - h.scrollTop - h.clientHeight);
+  assert.ok(gap < 24, `a reader at the bottom still follows after the room went: ${gap} px short`);
+});

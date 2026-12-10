@@ -26,7 +26,7 @@ export function sync(a, b) {
   const pairs = [...b.childNodes].map(n => {
     const k = keyOf(n), m = k ? byKey.get(k) : free.shift();
     if (k) byKey.delete(k);
-    return [n, m && m.nodeType === n.nodeType && m.nodeName === n.nodeName ? m : null];
+    return [n, m?.nodeName === n.nodeName ? m : null];
   });
   const kept = new Set(pairs.map(p => p[1]));
   olds.forEach(o => kept.has(o) || o.remove());
@@ -35,7 +35,10 @@ export function sync(a, b) {
     const o = m || n;
     let ref = at ? at.nextSibling : a.firstChild;
     while (ref && pet(ref)) ref = ref.nextSibling;
-    if (o !== ref) a.moveBefore && o.parentNode === a ? a.moveBefore(o, ref) : a.insertBefore(o, ref);
+    // No moveBefore and o holds the focus: the nodes before it move to after it instead, in order.
+    if (o === ref) ; else if (o.parentNode !== a) a.insertBefore(o, ref); else if (a.moveBefore) a.moveBefore(o, ref);
+    else if (o.contains(document.activeElement)) { const r = []; for (; ref !== o; ref = ref.nextSibling) pet(ref) || r.push(ref); o.after(...r); }
+    else a.insertBefore(o, ref);
     if (m) patch(m, n);
     at = o;
   }
@@ -48,7 +51,7 @@ function patch(o, n) {
   attrs(o, n);
   if (o.tagName !== 'TEXTAREA') sync(o, n); // rewriting a textarea's text resets its caret
   // read from the markup: a template's own .value is not filled in
-  const v = o.tagName === 'TEXTAREA' ? n.defaultValue : o.tagName === 'INPUT' && !['checkbox', 'radio', 'file'].includes(o.type) ? n.getAttribute('value') ?? '' : null;
+  const v = o.tagName === 'TEXTAREA' ? n.defaultValue : o.tagName === 'INPUT' && !/^(checkbox|radio|file)$/.test(o.type) ? n.getAttribute('value') ?? '' : null;
   if (v !== null) { if (o.value !== v) o.value = v; }
   else if (o.tagName === 'INPUT') o.checked = n.hasAttribute('checked');
   else if (o.tagName === 'SELECT') o.selectedIndex = Math.max(0, [...n.options].findIndex(x => x.defaultSelected));

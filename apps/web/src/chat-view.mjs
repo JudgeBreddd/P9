@@ -1,6 +1,6 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { pastedFiles, quoted, overCap, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes } from './helpers.mjs';
+import { pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey } from './composer.mjs';
@@ -32,10 +32,14 @@ export const askId = s => s.events.findLast(e => e.request !== undefined && (e.t
 // The bell's key for a chat's ask (controller.mjs cardList, bell-notice.mjs): by request, so a new ask of the same kind is new.
 export const askKey = s => s.id + (askId(s) ?? s.pending);
 export function installChat(outer) {
+// F10 b: a path in a live chat's reply is a link once the daemon finds it (chat-paths.mjs, which wires its clicks).
+Object.assign(pathAsk, { outer, redraw: id => renderChats(new Set([id])) });
 const ART = { state: null, mode: 'panel', pins: new Set() }; // pins: chat id + title the user pinned; the agent re-sending it keeps the pin (O27)
 const pinKey = art => art.sid + '\n' + art.title;
 // The chats on screen in Chat Focus: the pane (two in Split) and a chat modal (an artifact goes with its chat: O28, item 19).
 const chatsInView = () => [...(outer.S.split ? outer.S.open.slice(0, 2) : outer.S.open.slice(0, 1)), outer.mdl.open && outer.S.modal?.kind === 'chat' && outer.S.modal.id];
+// Focus: folders due again (a checkout changed outside P9); the page's focus redraw, added later, reads them.
+addEventListener('focus', () => { for (const s of outer.S.sessions) s.folderAsked = false; });
 const artSession = () => outer.S.sessions.find(s => s.id === ART.state?.sid);
 function artSend(text) {
   const s = artSession();
@@ -196,15 +200,6 @@ function newSession(agent, model, project = null, profile = '') {
 // (/files/folders); with either switch on, or a server P9 older than that route, it walks the workspace (/files/list) and
 // says why it stops at the workspace's top instead of silently not going up. The daemon checks the folder again at start.
 const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>';
-const FOLDER_WHY = {
-  locked: 'Only the workspace is shown because the agent lock or File protection is on. Turn both off in Settings (Unrestricted mode) to choose any folder on the server.',
-  old: 'Only the workspace is shown because the P9 on this server is older than this app and cannot list other folders. Update P9 on the server to browse all of it; a full path typed above still works in Unrestricted mode.',
-};
-const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ? FOLDER_WHY.locked
-  : r?.body?.error === 'private-folder' ? `${to} holds P9's own files, so a chat cannot start there.`
-  : r?.status === 404 ? `There is no folder at ${to} on the server.`
-  : r?.status === 403 ? `P9 cannot open ${to}: it is a file, or the server does not let P9 read it.`
-  : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';
 // Send to remote from a chat outside the workspace (U4) opens it too: ask lists the remote through main (the window's daemon
 // may be this computer's), note says why it opened, verb names the foot ('Lands in:').
 const pickRemoteFolder = ({ ask = (kind, path) => window.p9.mission(kind, { path }), title = 'Choose a folder on the server', note = '', verb = 'Start in' } = {}) => new Promise(done => {
@@ -287,7 +282,7 @@ function meters(s) {
   return `<div class="meters">
     <div class="meter" title="${esc(ctx == null ? 'No context size reported by this agent yet' : s.context.used.toLocaleString() + ' of ' + s.context.size.toLocaleString() + ' tokens')}"><div class="l"><span>Context</span><b>${ctx == null ? '—' : ctx + '%'}</b></div><div class="fx-meter" ${ctx >= HOT ? 'data-hot' : ''}><span style="width:${ctx || 0}%"></span></div></div>
     ${s.profile ? '' : bar('5 h', lim?.fiveHour, 300) + bar('7 d', lim?.sevenDay, 10080)}
-    <div class="cache" data-s="${cache[1]}" title="How long the agent still has this chat saved for a cheaper next message (the 1-hour prompt cache, counted from its last output)">${svg.clock}${cache[0]}</div>
+    <div class="cache" data-s="${cache[1]}" title="How long the agent keeps this chat saved for a cheaper next message (the 1-hour prompt cache, from its last output)">${svg.clock}${cache[0]}</div>
   </div>`;
 }
 const loadImg = (s, hash) => { if (outer.chatImgs.has(hash) || !s.live) return; outer.chatImgs.set(hash, '');
@@ -315,7 +310,7 @@ function event(e, s) {
     // O109: a worker report scrolls with the chat once it is not the one pinned above the box (closed, or a newer one came).
     case 'report': { const c = s.cards?.get(e.id), on = c && c.text === e.text && s.events.findLast(x => x.t === 'report') === e && !SHUT.get().has(reportKey(s, c)) && !shelved(e.id);
       return on ? '' : `<div class="report" data-report="${esc(e.id)}"><div class="eyebrow">Worker report${atHtml(e, ' · ')}</div><div class="msg agent">${outer.mdOf(e)}</div></div>`; }
-    case 'agent': return `<div class="msg agent${s.mark?.ev === e ? ' quote-src' : ''}"><div class="who"><span>${esc(outer.names[s.agent])}${atHtml(e, ' · ')}</span>${e.text ? '<button class="quote-reply" data-quote-reply title="Quote this reply in your message" aria-label="Quote this reply"></button>' : ''}</div>${outer.mdOf(e)}${agentImgs(e.images, outer.names[s.agent], shotSrc(s))}</div>`;
+    case 'agent': return `<div class="msg agent${s.mark?.ev === e ? ' quote-src' : ''}"><div class="who"><span>${esc(outer.names[s.agent])}${atHtml(e, ' · ')}</span>${e.text ? '<button class="quote-reply" data-quote-reply title="Quote this reply in your message" aria-label="Quote this reply"></button>' : ''}</div>${pathAsk.links(outer.mdOf(e), s.live && s.id)}${agentImgs(e.images, outer.names[s.agent], shotSrc(s))}</div>`;
     case 'warn': return warnHtml(e.text, ' data-ev="' + s.events.lastIndexOf(e) + '"' + (e.open ? ' open' : ''));
     case 'thought': return `<details class="thought" data-ev="${s.events.lastIndexOf(e)}"${e.open ? ' open' : ''}><summary>Thinking</summary><p>${esc(e.text)}</p></details>`;
     case 'tool': return `<details class="tool" data-ev="${s.events.lastIndexOf(e)}"${(e.open ?? e.status === 'in_progress') ? ' open' : ''}><summary><span class="chev">${svg.chev}</span><span data-slot="badge" data-variant="${e.status === 'completed' ? 'ok' : e.status === 'failed' ? 'bad' : 'primary'}">${esc(e.status.replace('_',' '))}</span>${e.exit ? `<span data-slot="badge" data-variant="bad" data-exit>${esc(e.exit)}</span>` : ''}<span class="ttl truncate">${esc(e.title)}</span>${atHtml(e, '', 'xs muted')}</summary>${e.diff ? diff(e.diff) : ''}${e.output ? `<pre>${esc(e.output)}</pre>` : e.status === 'in_progress' ? '<pre class="caret"></pre>' : ''}</details>${e.plan ? `<button ${OL} class="open-plan" data-key="ev${keyOf(e)}p" data-open-plan="${s.events.lastIndexOf(e)}">Open plan</button>` : ''}${agentImgs(e.images, outer.names[s.agent], shotSrc(s), ` data-key="ev${keyOf(e)}i"`)}`;
@@ -605,6 +600,7 @@ const crumb = s => { const p = s.project && outer.S.projects?.find(x => x.id ===
 const tool = (k, label, keys) => `<button data-slot="button" data-variant="ghost" data-size="icon-sm" data-tool="${k}" title="${label}${keys ? ' (' + keys + ')' : ''}" aria-label="${label}"${k === 'search' ? '' : ` aria-pressed="${!!{ files: outer.S.files, split: outer.S.split, term: outer.S.termOpen?.chat }[k]}"`}>${svg[k]}</button>`;
 const tools = () => `<span class="tools">${tool('files', 'Files')}${tool('search', 'Search files')}${tool('split', 'Split: the last two chats side by side')}${tool('term', 'Terminal', 'Ctrl `')}</span>`;
 function pane(s, i, bare) {
+  if (s.waiting?.length && !filled(s)) nextWaiting(s);
   const working = busy(s);
   // D14: a chat on its way to the server, or gone there, takes no messages here.
   const away = s.state === 'moving' || s.state === 'moved', frozen = s.readonly || away || !!s.leaving;
@@ -625,7 +621,7 @@ function pane(s, i, bare) {
     <div class="hist">${body}</div>
     <div class="bottom"><div class="col">${pinned(s, outer.mdOf, SHUT.get(), shelved)}${working || s.sending ? `<div class="working"><span class="glyph" aria-hidden="true">${outer.IND.glyphs[outer.IND.frame % outer.IND.glyphs.length]}</span>${working ? esc(outer.names[s.agent]) + ' is working…' : 'Sending…'}${(e => working && e?.t === 'tool' ? `<span class="step truncate" title="${esc(e.title)}">${esc(e.title)}</span>` : '')(s.events.findLast(e => e.t === 'tool' || e.t === 'user'))}</div>` : ''}${s.goal ? (st => `<div class="goal" data-key="goal" title="Goal: ${esc(s.goal.objective + st + (s.goal.lastReason ? '\nLast check: ' + s.goal.lastReason : ''))}"><span class="truncate" tabindex="0">Goal: ${esc(s.goal.objective)}</span>${st ? `<span class="st">${esc(st)}</span>` : s.goal.iterations ? `<span class="st" data-goal-checks> · not met yet · ${s.goal.iterations} ${s.goal.iterations === 1 ? 'check' : 'checks'}</span>` : ''}${s.readonly ? '' : `${st ? '' : `<button data-goal="set" ${working ? 'disabled ' : ''}title="${working ? 'Finish or stop the turn first' : "A restart drops the agent's goal: send it to the agent again"}">Set again</button>`}<button data-goal="clear" ${working ? 'disabled ' : ''}title="${working ? 'Finish or stop the turn first' : 'Clear the goal, here and in the agent'}" aria-label="Clear the goal">${svg.x}</button>`}</div>`)(s.goal.status === 'active' ? '' : ' · ' + s.goal.status) : ''}${s.readonly ? '' : meters(s)}
       ${s.queue.length || s.held?.length ? strip(s, since, s.queue.map((q, j) => `<div class="q"><span>Queued: ${esc(q.t)}</span><button title="${loading(s) ? 'Loading this chat…' : 'Interrupt and send this now'}" data-qnow="${j}"${loading(s) ? ' disabled' : ''}>${svg.bolt}</button><button title="Remove from the queue" data-qdel="${j}">${svg.x}</button></div>`).join('')) : ''}
-      <div class="composer" data-key="composer"><div class="slash" data-slash hidden></div>${s.images?.length || s.quotes?.length ? `<div class="attach" data-key="attach">${(s.quotes || []).map((q, i) => `<span class="att att-quote" title="${esc(q.text + (q.comment ? '\n\n' + q.comment : ''))}">${(name => (q.file ? `<span class="truncate" aria-label="File ${name}">${name}</span>` : `<button class="quote-go" data-quote-go="${i}" aria-label="Show the reply quoted: ${name}"><span class="truncate">${name}</span></button>`) + `<button class="quote-edit" data-quote-edit="${i}" title="Edit the comment" aria-label="Edit the comment on ${name}">${svg.edit}</button><button data-unquote="${i}" title="Remove" aria-label="Remove the quote ${name}">×</button>`)(q.comment ? esc(q.comment.slice(0, 60)) : q.file ? esc((/^([a-z]:|\\\\)/i.test(q.file) ? q.file.replace(/\\/g, '/') : q.file).split('/').pop()) : `“${esc(q.text.replace(/\s+/g, ' ').trim().slice(0, 40))}”`)}</span>`).join('')}${(s.images || []).map((im, i) => `<span class="att${im.file ? ' att-file' : ''}" title="${esc(im.name)}">${im.file ? `<span class="truncate">${esc(im.name)}</span>` : `<img src="data:${im.mimeType};base64,${im.data}" alt="${esc(im.name)}">`}<button data-unattach="${i}" title="Remove" aria-label="Remove ${esc(im.name)}">×</button></span>`).join('')}</div>` : ''}<textarea placeholder="${s.state === 'moved' ? 'This chat carries on at ' + esc(s.movedTo || 'the remote') + ': open it there (the title-bar badge switches to it)' : s.state === 'moving' || s.leaving ? 'Moving to the remote…' : s.readonly ? 'Resume this conversation to send' : s.state === 'idle' ? 'Start a chat to send' : 'Message ' + outer.names[s.agent] + '…'}" rows="2" ${frozen ? 'disabled' : ''}>\n${esc(s.draft || '')}</textarea><div class="bar"><span class="pills">${pills(s)}</span>${working && !frozen ? chip() : ''}<span class="spacer"></span>${(n => n ? `<button ${GH} class="drafts-btn" data-key="drafts" title="Saved drafts (Ctrl+S in the box saves one)" ${frozen ? 'disabled ' : ''}data-drafts>Drafts ${n}</button>` : '')(draftsN())}<button data-slot="button" data-variant="ghost" data-size="icon-sm" title="Attach files (6 MiB each; 4 images, 4 files)" data-attach>${svg.clip}</button><button data-slot="button" data-size="icon-sm" class="send" ${frozen || loading(s) ? 'disabled ' : ''}title="${loading(s) ? 'Loading this chat…' : working ? 'Steer (Enter). Ctrl click interrupts and sends' : 'Send'}" data-send>${svg.send}</button></div>${s.boxSay ? `<p class="hint" data-key="box-say" data-box-say role="status">${esc(s.boxSay)}</p>` : ''}</div></div></div>
+      <div class="composer" data-key="composer"><div class="slash" data-slash hidden></div>${s.images?.length || s.quotes?.length ? `<div class="attach" data-key="attach">${(s.quotes || []).map((q, i) => `<span class="att att-quote" title="${esc(q.text + (q.comment ? '\n\n' + q.comment : ''))}">${(name => (q.file ? `<span class="truncate" aria-label="File ${name}">${name}</span>` : `<button class="quote-go" data-quote-go="${i}" aria-label="Show the reply quoted: ${name}"><span class="truncate">${name}</span></button>`) + `<button class="quote-edit" data-quote-edit="${i}" title="Edit the comment" aria-label="Edit the comment on ${name}">${svg.edit}</button><button data-unquote="${i}" title="Remove" aria-label="Remove the quote ${name}">×</button>`)(q.comment ? esc(q.comment.slice(0, 60)) : q.file ? esc((/^([a-z]:|\\\\)/i.test(q.file) ? q.file.replace(/\\/g, '/') : q.file).split('/').pop()) : `“${esc(q.text.replace(/\s+/g, ' ').trim().slice(0, 40))}”`)}</span>`).join('')}${(s.images || []).map((im, i) => `<span class="att${im.file ? ' att-file' : ''}" title="${esc(im.name)}">${im.file ? `<span class="truncate">${esc(im.name)}</span>` : `<img src="data:${im.mimeType};base64,${im.data}" alt="${esc(im.name)}">`}<button data-unattach="${i}" title="Remove" aria-label="Remove ${esc(im.name)}">×</button></span>`).join('')}</div>` : ''}<textarea placeholder="${s.state === 'moved' ? 'This chat carries on at ' + esc(s.movedTo || 'the remote') + ': open it there (the title-bar badge switches to it)' : s.state === 'moving' || s.leaving ? 'Moving to the remote…' : s.readonly ? 'Resume this conversation to send' : s.state === 'idle' ? 'Start a chat to send' : 'Message ' + outer.names[s.agent] + '…'}" rows="2" ${frozen ? 'disabled' : ''}>\n${esc(s.draft || '')}</textarea><div class="bar"><span class="pills">${pills(s)}</span>${working && !frozen ? chip() : ''}<span class="spacer"></span>${(n => n ? `<button ${GH} class="drafts-btn" data-key="drafts" title="Saved drafts (Ctrl+S in the box saves one)" ${frozen ? 'disabled ' : ''}data-drafts>Drafts ${n}</button>` : '')(draftsN())}<button data-slot="button" data-variant="ghost" data-size="icon-sm" title="Attach files (6 MiB each; 4 images, 4 files)" data-attach>${svg.clip}</button><button data-slot="button" data-size="icon-sm" class="send" ${frozen || loading(s) ? 'disabled ' : ''}title="${loading(s) ? 'Loading this chat…' : working ? 'Steer (Enter). Ctrl click interrupts and sends' : 'Send'}" data-send>${svg.send}</button></div>${s.boxSay ? `<p class="hint" data-key="box-say" data-box-say role="status">${esc(s.boxSay)}</p>` : ''}${s.waiting?.length ? `<p class="hint" data-key="box-waiting" data-waiting role="status">${s.waiting.length === 1 ? '1 more handed-back message waits. It goes in the box after this one is sent.' : s.waiting.length + ' more handed-back messages wait. Each goes in the box after the one before it is sent.'}</p>` : ''}</div></div></div>
   </section>`;
 }
 // The unseen marks (done, failed) kept over a restart: every place that changes one calls this, or a reload brings back a card already opened.
@@ -733,14 +729,14 @@ function paint(root, ss, only) {
       slash.querySelectorAll('[data-cmd]').forEach(b => b.onmousedown = e => { e.preventDefault(); ta.value = s.draft = '/' + b.dataset.cmd + ' '; showSlash(); ta.focus(); });
     };
     showSlash();
-    ta.oninput = () => { s.draft = ta.value; s.recall = null; showSlash(); if (s.boxSay) { s.boxSay = null; p.querySelector('[data-box-say]')?.remove(); } }; // any typing ends an up-arrow recall
+    ta.oninput = () => { s.draft = ta.value; s.recall = null; if (!filled(s) && s.waiting?.length) { nextWaiting(s); renderChats(); return; } showSlash(); if (s.boxSay) { s.boxSay = null; p.querySelector('[data-box-say]')?.remove(); } }; // any typing ends an up-arrow recall
     if (caret && caret.id === s.id) { const c = caret.n === 'heldEdit' || caret.n === 'pcGoal' ? p.querySelector(`[name=${caret.n}]`) : caret.n ? p.querySelector(`[data-question] [name="${caret.n}"]`) : ta; if (c) { c.focus(); c.setSelectionRange(caret.s, caret.e); } else ta.focus(); } // CP9: the answered question's field is gone
     // note 8: while a turn runs, Enter queues the message; Ctrl Enter (or Ctrl click) interrupts and sends it now.
     // 2026-10-24: a live chat sends at once, and the daemon puts it into the running turn; it queues only behind messages
     // already queued, or when the daemon refuses it mid-turn (liveChat.prompt).
     // CP1: mid-turn, when says how (composer.mjs): Enter or Steer steers it in after the current step, Tab or Queue sends it after the turn,
     // Ctrl Enter or Interrupt (when 'now') stops the turn and sends it.
-    const go = (now, when) => { const typed = ta.value.trim(), cmd = (n => !!n && (s.commands || outer.lastCommands[s.agent] || []).some(c => c.name === n))(/^\/(\S+)/.exec(typed)?.[1]), t = cmd ? typed : quoted(s.quotes, typed); if (t.length > MAX_TEXT) { s.boxSay = `Not sent: the message is ${t.length.toLocaleString()} characters with its quotes, over the ${MAX_TEXT.toLocaleString()} one message can hold. It is still in the box.`; return renderChats(); } if (adding.has(s.id)) return outer.toast({ kind: 'not sent', txt: 'Still attaching a file. Send again in a moment.', level: 'warn' }, true); if (!canSend(s, t, now)) return; s.draft = ''; s.boxSay = null; s.recall = null; const from = !cmd && s.quotes?.length ? { draft: typed, quotes: s.quotes } : undefined; if (from) { from.quotes.forEach(q => quoteSent.set(q, from)); s.quotes = []; } sendText(s, t, now, when, from); if (bare && outer.settings.closeOnSend) outer.closeModal(); };
+    const go = (now, when) => { const typed = ta.value.trim(), cmd = (n => !!n && (s.commands || outer.lastCommands[s.agent] || []).some(c => c.name === n))(/^\/(\S+)/.exec(typed)?.[1]), t = cmd ? typed : quoted(s.quotes, typed); if (t.length > MAX_TEXT) { s.boxSay = `Not sent: the message is ${t.length.toLocaleString()} characters with its quotes, over the ${MAX_TEXT.toLocaleString()} one message can hold. It is still in the box.`; return renderChats(); } if (adding.has(s.id)) return outer.toast({ kind: 'not sent', txt: 'Still attaching a file. Send again in a moment.', level: 'warn' }, true); if (!canSend(s, t, now)) return; s.draft = ''; s.boxSay = null; s.recall = null; const from = !cmd && s.quotes?.length ? { draft: typed, quotes: s.quotes } : undefined; if (from) { from.quotes.forEach(q => quoteSent.set(q, from)); s.quotes = []; } sendText(s, t, now, when, from); if (s.waiting?.length) { nextWaiting(s); renderChats(); } if (bare && outer.settings.closeOnSend) outer.closeModal(); };
     const stopTurn = () => { cancelTurn(s); outer.renderTabs(); renderChats(); };
     ta.onkeydown = e => {
       plainPaste = !e.isComposing && e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === 'KeyV' ? ta : null;
@@ -900,9 +896,10 @@ const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leav
 // A queued request would join the user's next queued message (one sender), and Stop or Take back would put it in the box.
 // A second click while it is being sent (s.sending) is told under the box.
 async function createPr(s, files) {
-  const list = files.map(f => ({ path: f.path, ...(f.from && { from: f.from }), ...(f.deleted && { deleted: true }) }));
+  const list = files.map(f => ({ path: f.path, from: f.from || undefined, deleted: f.deleted || undefined }));
   const t = 'Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file\'s old path) and deleted. '
-    + 'Commit only these files, on a new branch; push it and open the pull request, one for each repository if they are in more than one. Reply with the links.\n'
+    + 'First check each repository for staged files not in the list and unpushed commits: if there are any, name them, ask me whether to include them and wait. '
+    + 'Then commit only these files on a new branch, push it and open the pull request, one per repository. Reply with the links.\n'
     + '```json\n' + JSON.stringify(list, null, 1) + '\n```';
   if (!takes(s)) s.boxSay = 'Not sent: this chat takes no messages.';
   else if (s.sending) s.boxSay = 'Not sent: a message to this chat is still being sent.';
@@ -1076,6 +1073,15 @@ function finished(s) {
 // run's end never reaches it, a refused prompt leaves Working on): the send goes as when 'queue', so the daemon holds it
 // for a turn running there and sends it at that turn's end, and starts it when none runs.
 let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 step 1)
+// Hand-backs waiting (s.waiting): one fits when the box with it stays within what one message may carry. After a send the
+// first ones come into the emptied box, as many as fit together, in the order handed back. An empty box (filled false) takes
+// the next one whole even over a limit (a refused 100k paste comes back to be cut, not out of reach), and a box emptied
+// by hand takes it at once (pane checks on every draw, the box's input on each keystroke), so nothing waits behind a box
+// that cannot be sent.
+const lines = (...a) => a.filter(Boolean).join('\n');
+const filled = s => !!(s.draft || s.images?.length || s.quotes?.length);
+const fits = (s, text, imgs) => !overLimit([...imgs, ...s.images || []]) && !overCap(s.quotes, lines(text, s.draft).trim());
+const nextWaiting = s => { while (s.waiting?.length) { const w = s.waiting[0]; if (filled(s) && !fits(s, w.text, w.images)) break; s.waiting.shift(); s.draft = lines(s.draft, w.text); s.images = [...s.images || [], ...w.images]; } };
 const turnsOf = new Map(), sentImgs = new Map(), takenBack = new Map(); // chat id -> 'user' events applied (cancelTurn); sentImgs, takenBack: carry (takenBack: id -> its files go back, for a 202 that comes after the event. ponytail: ids whose 202 never comes here, other windows' and text-only ones, stay for the page's life; a few bytes each)
 const free = (s) => !['stopped', 'stopping', 'moved', 'moving'].includes(s.state);
 // send false: the turn's artifact and mode change still happen, but no queued message goes (free()).
@@ -1089,7 +1095,7 @@ function reply(s, text) {
   outer.setTimeout(() => { if (s.turn !== turn) return; s.events.push({t:'agent', text:'', at: Date.now()}); const ev = s.events[s.events.length - 1]; let i = 0;
     const tick = () => { if (s.turn !== turn) return; i += 3; ev.text = text.slice(0, i); if (i < text.length) { renderChats(); outer.setTimeout(tick, 18); } else { s.streaming = false; turnEnd(s); } }; tick(); }, 500);
 }
-const dataNote = () => { outer.$('#dataNote').textContent = [outer.live.on && !outer.serverInfo?.slim && 'Mission Control live', outer.liveChat.on && 'Chat live', !outer.liveChat.on && (outer.sampleView ? 'Chat sample data' : 'Chat waiting for the daemon'), outer.sampleView && 'Dev sample data'].filter(Boolean).join(' · '); };
+const dataNote = () => { outer.$('#dataNote').textContent = [outer.live.on && !outer.serverInfo?.slim && (outer.focusOn('bento') ? 'Bento live' : 'Mission Control live'), outer.liveChat.on && 'Chat live', !outer.liveChat.on && (outer.sampleView ? 'Chat sample data' : 'Chat waiting for the daemon'), outer.sampleView && 'Dev sample data'].filter(Boolean).join(' · '); };
 const chatModel = { claude: 'Claude Code · ACP', codex: 'Codex · ACP' };
 // CAT-1f: GET /agents fills the agents' names and chat model (controller names, chatModel), and their modes (fillAgents,
 // CAT-2) once it answers, so the pickers offer every catalog agent; until then the modes are this computer's catalog (controller.mjs,
@@ -1311,7 +1317,7 @@ async function loadChat() {
     // Gone from the list (deleted in the gap): dropped, as a launch would. The others go back to stubs with the list's state.
     outer.S.sessions = outer.S.sessions.filter(s => by.has(s.id));
     for (const s of outer.S.sessions) {
-      const c = by.get(s.id), keep = { hedit: s.hedit, queue: s.queue, draft: s.draft, images: s.images, quotes: s.quotes, stops: s.stops, sending: s.sending, failed: s.failed, goalDraft: s.goalDraft, done: s.done || (!shown.has(s.id) && c.used > (s.used || 0)) };
+      const c = by.get(s.id), keep = { hedit: s.hedit, queue: s.queue, draft: s.draft, images: s.images, quotes: s.quotes, waiting: s.waiting, stops: s.stops, sending: s.sending, failed: s.failed, goalDraft: s.goalDraft, done: s.done || (!shown.has(s.id) && c.used > (s.used || 0)) };
       for (const k of Object.keys(s)) delete s[k];
       Object.assign(s, stubOf(c), keep);
     }
@@ -1358,7 +1364,11 @@ async function loadChat() {
     if (end) outer.toast({ kind: 'macro', txt: run.name + end[1], level: end[0], chat: s.id }, false);
     // A2 step 3: an edit open when its message leaves is kept (editSeen): taken back, the box gets the unsaved words.
     const putBack = ev.type === 'unheld' && toBox(ev.data), edited = editSeen(s, ev);
-    if (putBack) { s.draft = [edited ?? ev.data.text, s.draft].filter(Boolean).join('\n'); s.recall = null; sentImgs.has(ev.data.id) || takenBack.set(ev.data.id, 1); s.images = [...sentImgs.get(ev.data.id) || [], ...s.images || []]; }
+    // One that would put the box over what one message may carry waits whole (s.waiting), as does every one after it.
+    // ponytail: files whose 202 comes after the hand-back (takenBack 1) still go straight into the box.
+    if (putBack) { const text = edited ?? ev.data.text, imgs = sentImgs.get(ev.data.id) || []; s.recall = null; sentImgs.has(ev.data.id) || takenBack.set(ev.data.id, 1);
+      filled(s) || nextWaiting(s);
+      if (filled(s) && (s.waiting?.length || !fits(s, text, imgs))) (s.waiting ||= []).push({ text, images: imgs }); else { s.draft = lines(text, s.draft); s.images = [...imgs, ...s.images || []]; } }
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !sentImgs.delete(h) && !takenBack.has(h)) takenBack.set(h, 0); // its 202 may come after
   };
   // One daemon event applied, with what follows it in this window; ended and answered_ collect what settle() does after a batch.

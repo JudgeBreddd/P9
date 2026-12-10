@@ -21,7 +21,7 @@
     {
       "path": "apps/web/src/components/ui/composer.tsx",
       "source": "p9/composed/composer",
-      "sha256": "e26a682a9a168bc0cb9f46f23ab3b05926e17f641e5162a22ed55e6f4d1946e8"
+      "sha256": "4bdb38cf23d6d01832152747344f8c3adfb98eadff58ed2adf906417c63a0f03"
     },
     {
       "path": "apps/web/src/components/ui/context-ring.tsx",
@@ -47,6 +47,11 @@
       "path": "apps/web/src/components/ui/tag.tsx",
       "source": "deeplethe/solid-glass/tag",
       "sha256": "2f1b734d1ec6524cd7f395e941cd3229c208aebcae238cab4bd15b6fe78c8938"
+    },
+    {
+      "path": "apps/web/src/components/ui/toast.tsx",
+      "source": "deeplethe/solid-glass/toast",
+      "sha256": "55d80cff3e6734c679f106ca3eaf2899711a7e49222af10a9f1dcd393d383dcc"
     },
     {
       "path": "apps/web/src/components/ui/tool-steps.tsx",
@@ -96,12 +101,12 @@
     {
       "path": "apps/web/src/components/ui/goal-bar.tsx",
       "source": "p9/composed/goal-bar",
-      "sha256": "04da5d378e72554a03e1ca5caddddf2bde1a0398be4c1303a8729d0df05431cb"
+      "sha256": "b958ba4bd13d860edb4f4a4016177b20127d0548bbe58825fdc7a2e4a6aba092"
     },
     {
       "path": "apps/web/src/components/ui/macro-card.tsx",
       "source": "p9/composed/macro-card",
-      "sha256": "d5c34a7532fbc0ee9d876c2ccd3cdce8785ca330d44ed8ba9c9e596834a250fe"
+      "sha256": "b408fea8cb418f25b70aa8e8925580eba1eee23854adc25b3a6f29c0865d339e"
     },
     {
       "path": "apps/web/src/components/ui/server-picker.tsx",
@@ -111,7 +116,7 @@
     {
       "path": "apps/web/src/components/ui/sidebar-nav.tsx",
       "source": "p9/composed/sidebar-nav",
-      "sha256": "7751daae1999d7bccf345f93e1bde4fef247fe04e818e94c181b507fb622b49b"
+      "sha256": "5654145b4a10a42e96b833493dc0445534c1c1b1b1901fc944d399e83cf6433d"
     },
     {
       "path": "apps/web/src/components/ui/usage-pace.tsx",
@@ -171,12 +176,17 @@
     {
       "path": "apps/web/src/components/ui/workspace-panel.tsx",
       "source": "p9/composed/workspace-panel",
-      "sha256": "14852e6db8bf64ab91a0219733b8962deec4e459a69f2604a8d66600989175bf"
+      "sha256": "a0f6cc26e6ddeb922a9495c25558723aa1c715b5a871dd5ff8533e2a91651444"
     },
     {
       "path": "apps/web/src/components/ui/context-menu.tsx",
       "source": "shadcn/base-nova/context-menu",
       "sha256": "4569d29bc499ad7b1192a2cc3972e43e295c39aefead235c4ef0b9b2cdc30511"
+    },
+    {
+      "path": "apps/web/src/components/ui/checkbox.tsx",
+      "source": "shadcn/base-nova/checkbox",
+      "sha256": "e9f062699d7b262f8eeaa06528a7fa10d973356c20fa4377e89e796a6b28f8fe"
     }
   ]
 }

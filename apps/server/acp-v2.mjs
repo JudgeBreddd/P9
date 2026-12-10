@@ -167,6 +167,13 @@ export function v1Stream(stream) {
       // v2 names each MCP server's transport; v1 leaves it off a stdio one. Without it codex-acp 2.6.0 refuses the session.
       if (Array.isArray(params.mcpServers)) return { ...message, params: { ...params, mcpServers: params.mcpServers.map((server) => (server.type ? server : { ...server, type: 'stdio' })) } };
     }
+    else if (message.method === 'session/close') {
+      // A closed session's tool calls and held output are forgotten: one process may hold many sessions for days.
+      const own = (key) => key.startsWith(params.sessionId + '\n');
+      for (const key of [...tools].filter(own)) tools.delete(key);
+      for (const [key, o] of [...outputs].filter(([k]) => own(k))) forget(key, o);
+      for (const key of [...early.keys()].filter(own)) early.delete(key);
+    }
     else if (message.method === 'session/set_config_option') {
       sent.set(message.id, { config: true });
       if (params.type === undefined) return { ...message, params: { ...params, type: typeof params.value === 'boolean' ? 'boolean' : 'id' } };
@@ -178,11 +185,16 @@ export function v1Stream(stream) {
     const kind = u?.sessionUpdate;
     if (DROPPED_UPDATES.has(kind)) return [];
     if (kind === 'state_update') {
+      // Each state names the session's background work (codex-acp: a command left running in a terminal). It goes on as
+      // an async_task update of P9's own, read with Claude's task marks (acp.mjs, chat.mjs marked), so the idle stop
+      // leaves a chat with one running. null: the agent is still listing them; nothing is said.
+      const bg = Array.isArray(u.background) ? [{ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'async_task_background',
+        ids: u.background.map((item) => String(item?.terminalId ?? JSON.stringify(item))) } } }] : [];
       const turn = turns.get(sessionId);
-      if (u.state === 'running') { if (turn) turn.live = true; return []; }
+      if (u.state === 'running') { if (turn) turn.live = true; return bg; }
       // An idle with no prompt taken is not a turn's end: both agents send one after session/resume.
-      if (u.state !== 'idle') return [];
-      const held = flush(sessionId, undefined, true);
+      if (u.state !== 'idle') return bg;
+      const held = [...bg, ...flush(sessionId, undefined, true)];
       for (const key of early.keys()) if (key.startsWith(sessionId + '\n')) early.delete(key);
       if (!turn?.live) return held;
       turns.delete(sessionId);

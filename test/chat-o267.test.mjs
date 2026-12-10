@@ -741,6 +741,46 @@ test('O275 T10: a batch of two senders stopped before it went hands each message
   console.log('PASS O275 T10: each message went back to its own sender, nothing sent');
 });
 
+test('#817 r1: a message sent while the turn waits on a question, with a changed pick, declines it and runs as the next prompt', async (t) => {
+  // Held for the pick (a steer would drop it), it still declines the question as a steer does, not wait behind it.
+  const { chat, id, seen, until } = await setup(t, 'pr817-pick');
+  assert.equal((await chat.prompt(id, { text: 'ask' })).status, 202);
+  await until((e) => e.type === 'question' || e.type === 'request' || e.type === 'elicitation', 'the turn waits on a question');
+  const s = await chat.prompt(id, { text: 'config', config: { effort: 'high' } });
+  assert.equal(s.status, 202, JSON.stringify(s));
+  assert.ok(s.held, 'held for the pick, not steered: ' + JSON.stringify(s));
+  await until((e) => e.type === 'answered' && e.data?.answer?.action === 'cancel', 'the question was declined');
+  await until((e) => e.type === 'update' && /^config:.*effort=high/.test(e.data?.content?.text ?? ''), 'the message ran as the next prompt, on the picked effort');
+  assert.ok(seen.some(said('ask:' + JSON.stringify({ action: 'cancel' }))), 'the question ended declined');
+});
+
+test('a message sent while the turn waits on a question, with an earlier one already waiting, declines it and both run once, in order', async (t) => {
+  const { chat, id, seen, until } = await setup(t, 'ask-behind');
+  assert.equal((await chat.prompt(id, { text: 'ask' })).status, 202);
+  await until((e) => e.type === 'question' || e.type === 'request' || e.type === 'elicitation', 'the turn waits on a question');
+  const first = await chat.prompt(id, { text: 'first', when: 'queue' });
+  assert.ok(first.held, 'the first waits: ' + JSON.stringify(first));
+  const second = await chat.prompt(id, { text: 'second' });
+  assert.ok(second.held, 'the second waits behind it, not steered past it: ' + JSON.stringify(second));
+  await until((e) => e.type === 'answered' && e.data?.answer?.action === 'cancel', 'the question was declined');
+  await until(echoed('second'), 'the second ran');
+  const ran = seen.filter((e) => echoed('first')(e) || echoed('second')(e)).map((e) => e.data.content.text);
+  assert.deepEqual(ran.map((x) => x.includes('first') ? 'first' : 'second'), ['first', 'second'], 'each once, in order: ' + JSON.stringify(ran));
+  assert.ok(!seen.some((e) => e.type === 'unheld'), 'none handed back');
+});
+
+test('#817 r2: a /goal line sent while the turn waits on a question waits for the turn, and leaves the question open', async (t) => {
+  const { chat, id, seen, until } = await setup(t, 'pr817-goal');
+  assert.equal((await chat.prompt(id, { text: 'ask' })).status, 202);
+  await until((e) => e.type === 'question' || e.type === 'request' || e.type === 'elicitation', 'the turn waits on a question');
+  const s = await chat.prompt(id, { text: '/goal status' });
+  assert.equal(s.status, 202, JSON.stringify(s));
+  assert.ok(s.held, 'held for the turn end: ' + JSON.stringify(s));
+  // hold() and a decline both write before prompt() returns, so the page with the held event has any answered one too.
+  await until((e) => e.type === 'held', 'the /goal line is shown waiting');
+  assert.ok(!seen.some((e) => e.type === 'answered'), 'the question is still open');
+});
+
 test('O275 T11: in a locked chat, a message sent while the turn waits on a question declines it and runs as the next prompt', async (t) => {
   const { chat, dir, id, seen, until } = await setup(t, 'o275-t11');
   await writeFile(path.join(dir, 'order.log'), '');
@@ -755,4 +795,23 @@ test('O275 T11: in a locked chat, a message sent while the turn waits on a quest
   assert.ok(!log.some(sent('steer', 'nudge')), 'steered under the lock: ' + JSON.stringify(log));
   assert.ok(seen.some(said('ask:' + JSON.stringify({ action: 'cancel' }))), 'the question ended declined');
   console.log('PASS O275 T11: the question was declined and the message ran after it, not steered');
+});
+
+test('a prompt still reading its project note when shutdown begins starts no agent', { timeout: 60000 }, async (t) => {
+  const { chat, seen, id, dir } = await setup(t, 'o308-shutdown-note', false, { P9_NOTE_MS: '3000' });
+  const late = chat.prompt(id, { text: 'sent as P9 shuts down' });
+  await pause(500);
+  assert.equal(await chat.shutdown(), 'stopped');
+  const r = await late;
+  assert.deepEqual([r.status, r.error], [503, 'shutting-down'], JSON.stringify(r));
+  const page = await chat.events(0, 500);
+  seen.push(...page.events.filter((e) => e.conversation === id));
+  assert.ok(!seen.some((e) => e.type === 'user' && e.data?.text === 'sent as P9 shuts down'), 'the refused message was not recorded');
+  assert.equal((await chat.list()).find((c) => c.id === id)?.state, 'idle', 'the chat is back to its state before the prompt');
+  // The next start reads this list to tell a chat that a restart cut its prompt: this one never ran, so it is not on it.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(dir, 'ledger.db'), { readOnly: true });
+  const cut = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'cut-by-shutdown'").get()?.value ?? 'null'); db.close();
+  assert.deepEqual(cut, [], 'shutdown recorded no cut prompt for a prompt that never ran');
+  console.log('PASS O308 shutdown: the prompt in its note read got 503 shutting-down; no agent, no user event');
 });

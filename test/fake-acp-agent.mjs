@@ -158,7 +158,7 @@ const goalSays = async (sessionId, text) => {
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
 const connection = acp.connectAgent(stream, {
   async initialize(params) {
-    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.113.0 (test/real-adapter-steering.test.mjs).
+    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.114.0 (test/real-adapter-steering.test.mjs).
     // ponytail: it still answers protocol 1 and speaks v1; only the steering offer follows the version P9 asked for.
     steering = !existsSync('no-steering') && !(process.argv[2] === 'claude' && params?.protocolVersion >= 2);
     const declared = params?.clientCapabilities?._meta?.jetbrains?.air;
@@ -280,6 +280,22 @@ const connection = acp.connectAgent(stream, {
     const say = (reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
     for (const block of params.prompt) if (block.type === 'text' && block.text.startsWith(NOTE) && block.text.includes(']\n\n')) await say('note:' + block.text.slice(block.text.indexOf(']\n\n') + 3).trim());
     if (text === 'crash') process.exit(3);
+    // Git text (git-actions.mjs write): answers with what the writer session was started on and what the prompt held, so a
+    // test sees its mode, model, effort, MCP servers, the files whose diff it got, the PR template and the person's style.
+    if (/^Write (a git commit message|a pull request title)/.test(text)) {
+      if (existsSync(path.join(folder, 'writer-silent'))) return { stopReason: 'end_turn' };
+      if (existsSync(path.join(folder, 'writer-slow'))) await new Promise(() => {});
+      // The adapter's result copy (twice early, below): the streamed answer again under the result's uuid before the end.
+      if (existsSync(path.join(folder, 'writer-twice'))) {
+        const piece = (messageId, reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: reply } } });
+        await piece('S1', 'Done, '); await piece('S1', 'merged.'); await piece('5b0e5d55-ffc2-4f6b-9a39-2d0c0f3c6b11', 'Done, merged.');
+        return { stopReason: 'end_turn' };
+      }
+      const files = [...text.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
+      await say('wrote ' + JSON.stringify({ mode, model, effort: picked.effort, mcp: mcpServers?.length ?? null, files, template: text.includes('PR-TEMPLATE-MARK'),
+        style: /^The person's own instructions for how to write it: (.*)$/m.exec(text)?.[1] ?? null, log: text.includes('LOG-MARK') }) + '\n\nwritten body');
+      return { stopReason: 'end_turn' };
+    }
     if (text === 'auth-required') throw acp.RequestError.authRequired();
     // A2 step 1: the agent edits a file sent with the message, in place, as its own Edit tool would (the file's link is its real path).
     if (params.prompt.some((block) => block.type === 'text' && block.text === 'edit attached')) {

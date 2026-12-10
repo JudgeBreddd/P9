@@ -1,10 +1,13 @@
-# Community widgets (Ekiben)
+# Community widgets
 
-Widgets anyone can add to Mission Control's widget board. Each one is a folder here, reviewed in a pull request like
-any other change, and ships with P9: nothing is fetched from the internet at run time.
+Widgets anyone can add to Bento's widget board. Each one is a folder here, reviewed in a pull request like
+any other change. Once it is merged into main, every P9 can add it: no release needed.
 
-The board shows them in its **Add widget** panel under **Ekiben** (the station bentos, one from every place), with
-their name, author, what they show and a live preview. Nothing from this folder is on a board until someone adds it.
+The board shows them in its **Add widget** panel under **Community**, with their name, author, what they show, the
+settings they ask for and a live preview. P9 reads this folder from GitHub's main branch when the panel opens (never
+at startup or on a timer). **Add** keeps a copy of the widget as it was at that commit, so it never changes by itself;
+when main has a newer copy, the panel offers **Update**. Offline or past GitHub's hourly limit, the panel says so in one
+line and the widgets already added keep working. Nothing from this folder is on a board until someone adds it.
 
 ## A widget is a folder with two files
 
@@ -22,7 +25,7 @@ community/widgets/<slug>/
 {
   "name": "Clock",
   "about": "The time and date where you are, big enough to read across the room",
-  "author": "K9",
+  "author": "P9",
   "size": { "w": 3, "h": 3 }
 }
 ```
@@ -46,9 +49,31 @@ A small page with inline CSS and JS only. It runs in P9's card frame (`sandbox="
 - no network: `fetch`, XHR, WebSocket and files from other sites are blocked
 - no storage or cookies, and no access to the page around it (`parent`, `window.p9`)
 - with `data`, it gets each answer as a `p9data` event (`event.detail`), every 30 seconds
-- it should follow the light or dark color scheme (`color-scheme: light dark`)
+- it follows P9's light or dark theme: the frame sets `color-scheme` for it, so `light-dark()` and system colours match the page.
+  A `color-scheme` of its own is overridden, so don't pin one (`dark`, `only light`) with fixed text colours
 
 Keep it under 200 KB.
+
+### The style kit
+
+Every card frame gets P9's style kit before it draws, so a widget matches the board in every theme, light and dark,
+with no build step. Use it instead of colours of your own; the widget checks flag `#hex`, `rgb()` and `hsl()` colours.
+
+| Part | What |
+|---|---|
+| `var(--p9-text)` `--p9-muted` `--p9-accent` `--p9-line` `--p9-card` `--p9-bg` | the theme's colours |
+| `var(--p9-good)` `--p9-warn` `--p9-bad` | state colours |
+| `var(--p9-radius)` | the theme's corner size |
+| `.p9-row` | label left, value right; rows in a row get a line between |
+| `.p9-stat` | the big number |
+| `.p9-muted` | small grey text |
+| `.p9-bar` | a progress bar: one child, its `width` is the share |
+| `.p9-dot` | a status dot |
+| `.p9-list` | a `ul` with lines between items |
+| `.p9-badge` | a small pill |
+| `is-good` `is-warn` `is-bad` | on a dot, badge or bar: its state colour |
+
+The kit weighs nothing in the cascade, so your own CSS always wins. `time-left` is an example that uses it.
 
 A widget that names `data` only works in a space that has a data tile or card with that id, so most community
 widgets should need no data, or say in `about` what they expect.
@@ -83,7 +108,7 @@ preview.
 
 ## Adding one
 
-1. Make the folder and its two files (Mission Control's **Share to Ekiben** on a widget you made writes them for you,
+1. Make the folder and its two files (Bento's **Share to Community** on a widget you made writes them for you,
    with this pull request's text).
 2. Open a pull request that adds only that folder.
 
@@ -93,6 +118,7 @@ preview.
 - [ ] any memory it keeps with p9keep is small (under 4 KB) and works when p9settings and p9kept are missing
 - [ ] card.html is inline CSS and JS only: no network, no storage, no files from other sites
 - [ ] it follows the light and dark color scheme
+- [ ] it uses the style kit's colours, none of its own (no #hex, rgb() or hsl())
 - [ ] it reads only the data it names, and that data says nothing private
 - [ ] it looks right at its size and one step smaller
 

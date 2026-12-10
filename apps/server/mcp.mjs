@@ -16,7 +16,7 @@ import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
-import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, boardProblem } from './mission-fields.mjs';
+import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -120,11 +120,14 @@ export const TOOLS = [
       index: { type: 'integer', minimum: 0 }, space: spaceField, hash: hashField }, ['id', 'section'])],
   ['place_tile', 'Move, size or hide one tile of the Bento board, kept in the space\'s board field (#661). The board is ' + BOARD.columns + ' columns wide; x and y count from the top left. '
     + 'A tile is named by its key: ' + BOARD_KEYS + '. The first call on a space with no board makes one, with a layout named Main; every tile not placed keeps the place Bento gives it. '
-    + 'A layout named that is not there yet is added. Bento moves a tile that overlaps another down when it draws.',
+    + 'A layout named that is not there yet is added. Bento moves a tile that overlaps another down when it draws. '
+    + 'view sets how the tile shows on this layout (min one line, norm its place\'s size, exp wide and as tall as its content; null follows its section); min_w is its width while min. Both are kept in the layout\'s views field.',
     input({ tile: { type: 'string', description: 'The tile\'s key, like section:ops or p9:waiting.' }, layout: { type: 'string', description: 'The layout\'s name. Default: the one shown.' },
       x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, w: { type: 'integer', minimum: 1 }, h: { type: 'integer', minimum: 1 },
       hidden: { type: 'boolean', description: 'true takes the tile off this layout, false puts it back.' },
-      section: { type: ['string', 'null'], description: 'The board section it sits in: main or s1, s2, ... of this layout; null takes it out of one.' }, space: spaceField, hash: hashField }, ['tile'])],
+      section: { type: ['string', 'null'], description: 'The board section it sits in: main or s1, s2, ... of this layout; null takes it out of one.' },
+      view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null], description: 'The tile\'s own view on this layout; null drops it, so the tile follows its section\'s view.' },
+      min_w: { type: ['integer', 'null'], minimum: 1, maximum: BOARD.columns, description: 'The tile\'s width while its view is min; null goes back to the default width.' }, space: spaceField, hash: hashField }, ['tile'])],
   ['run_script', 'Run a Mission Control script or space button by ID, after the user allows it in this chat. Waits up to 45 s; follow a longer run with status.',
     input({ id: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'The values for the script\'s args, in order.' } }, ['id'])],
   ['list_needs_you', 'The needs-you items waiting for the user, with each one\'s hash and whether it has an empty answer line.', input({})],
@@ -284,12 +287,13 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     return { file, ...done.changed, hash: saved.hash };
   }
   // The Bento board (#661). place_tile changes one tile's place; a board that is there but bad is named, never replaced.
-  function placeTile({ tile, layout, x, y, w, h, hidden, section, hash }) {
+  function placeTile({ tile, layout, x, y, w, h, hidden, section, view, min_w: minW, hash }) {
     const box = { x, y, w, h };
     if (typeof tile !== 'string' || !tile || tile.length > 200 || tile in Object.prototype || /[\x00-\x1f\x7f]/.test(tile) || (layout !== undefined && !words(layout))
       || Object.values(box).some((n) => n !== undefined && !(Number.isSafeInteger(n) && n >= 0)) || (hidden !== undefined && typeof hidden !== 'boolean')
-      || (section !== undefined && section !== null && !(typeof section === 'string' && BOARD_SECTION.test(section)))) {
-      return { error: 'request-refused', detail: 'tile: a tile key; layout: a name; x, y, w, h: whole numbers; hidden: true or false; section: main, s1, s2, ... or null' };
+      || (section !== undefined && section !== null && !(typeof section === 'string' && BOARD_SECTION.test(section)))
+      || (view !== undefined && view !== null && !BOARD_VIEWS.includes(view)) || (minW !== undefined && minW !== null && !(Number.isSafeInteger(minW) && minW >= 1 && minW <= BOARD.columns))) {
+      return { error: 'request-refused', detail: 'tile: a tile key; layout: a name; x, y, w, h: whole numbers; hidden: true or false; section: main, s1, s2, ... or null; view: min, norm, exp or null; min_w: 1 to ' + BOARD.columns + ' or null' };
     }
     return edit('space', hash, (data) => {
       if (data.board !== undefined && data.board !== null) {
@@ -297,8 +301,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
       }
       const board = data.board ?? { active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] };
-      const name = layout?.trim() ?? board.active ?? board.layouts[0].name;
-      let at = board.layouts.find((entry) => entry.name.trim() === name);
+      const name = boardNameKey(layout ?? board.active ?? board.layouts[0].name);
+      let at = board.layouts.find((entry) => boardNameKey(entry.name) === name);
       if (!at) {
         if (board.layouts.length >= BOARD.layouts) return { error: 'too-many-layouts', detail: 'A board holds at most ' + BOARD.layouts + ' layouts.' };
         at = { name, items: {}, hidden: [], sections: [] };
@@ -308,7 +312,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (Object.values(box).some((n) => n !== undefined) || section !== undefined) {
         if (!old && Object.values(box).some((n) => n === undefined)) return { error: 'request-refused', detail: tile + ' has no place on ' + name + ' yet: give x, y, w and h.' };
         const place = { ...old, ...Object.fromEntries(Object.entries(box).filter(([, n]) => n !== undefined)) };
-        if (section === null) delete place.s;
+        if (section === null || section === 'main') delete place.s; // a tile with no s is in Main's own section
         else if (section !== undefined) {
           if (!(at.sections ?? []).some((entry) => entry.id === section)) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
           place.s = section;
@@ -316,10 +320,22 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         at.items[tile] = place;
       }
       if (hidden !== undefined) at.hidden = hidden ? [...new Set([...(at.hidden ?? []), tile])] : (at.hidden ?? []).filter((key) => key !== tile);
+      // The layout's views (optional): a part left empty is dropped, and so is views itself, so a board never given one stays as it was;
+      // the last views on the board stays, even empty, as the file's sign that its views were cleared, not never set.
+      const hadViews = board.layouts.some((l) => l.views !== undefined);
+      for (const [part, value] of [['tiles', view], ['mins', minW === undefined || minW === null ? minW : { w: minW }]]) {
+        if (value === undefined) continue;
+        const views = at.views ?? {}, entries = { ...views[part] };
+        if (value === null) delete entries[tile]; else entries[tile] = value;
+        at.views = { ...views, [part]: entries };
+        if (!Object.keys(entries).length) delete at.views[part];
+        if (!Object.keys(at.views).length && (!hadViews || board.layouts.some((l) => l !== at && l.views !== undefined))) delete at.views;
+      }
       const wrong = boardProblem(board);
       if (wrong) return { error: 'request-refused', detail: wrong };
       data.board = board;
-      return { changed: { action: 'placed', tile, layout: name, place: at.items[tile] ?? null, hidden: (at.hidden ?? []).includes(tile) }, accepted: (all) => all.board !== null };
+      return { changed: { action: 'placed', tile, layout: name, place: at.items[tile] ?? null, hidden: (at.hidden ?? []).includes(tile),
+        view: at.views?.tiles?.[tile] ?? null, min_w: at.views?.mins?.[tile]?.w ?? null }, accepted: (all) => all.board !== null };
     });
   }
   // Bento saves the user's own board (the desktop's board action): the whole board, or null to drop it, into the space it was drawn
@@ -683,7 +699,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       : result.error ? result : { error: result.reason ?? 'save-failed', code: result.code };
   }
 
-  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
+  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
     ...(macros && createMacroTools({ chat, macros, allowed, protection })),
@@ -893,5 +909,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const reg = read(registry), spc = read(space), lists = (data, key) => (Array.isArray(data[key]) ? data[key].filter(object) : []);
     return { registry: registry.hash, space: space?.hash ?? null, protection: protection(), records: { scripts: lists(reg, 'scripts'), apps: lists(reg, 'apps'), pages: lists(reg, 'pages'), sections: lists(spc, 'sections') } };
   }
-  return { handle, update, patch, move, saveBoard, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, scriptSay };
+  return { handle, update, patch, move, saveBoard, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, scriptSay };
 }

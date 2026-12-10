@@ -178,15 +178,15 @@ test('D12: the brand mark is the real P9 logo in every theme', { timeout: 90000 
   console.log('PASS D12');
 });
 
-test('Attempt 2 items 5-7: Settings has five pages picked on the left, no All, every control from before still there, no jump', { timeout: 120000 }, async (t) => {
+test('Attempt 2 items 5-7: Settings has six pages picked on the left, no All, every control from before still there, no jump', { timeout: 120000 }, async (t) => {
   const { page, shot } = await launch(t);
-  const pages = ['General', 'Chat Focus', 'Dev Focus', 'Mission Control', 'Remote Connect'];
+  const pages = ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Mission Control', 'Remote Connect'];
   // Controls that were in Settings before the move (the rest depend on the window: remotes, pets, mission files).
   const before = ['#setDocs', '#setAm', '#setName', '#setCloseSend', '#setF-chat', '#setF-dev', '#setF-mission', '#setWarn', '[data-default-mode]'];
   for (const theme of ['event-horizon-prime', 'daylight']) {
     await page.click('#themeBtn'); await page.click('[data-theme-pick="' + theme + '"]'); await page.keyboard.press('Escape');
     await page.click('#setBtn'); await page.locator('#setDlg[open] .set-pages').waitFor({ timeout: 10000 }); await page.waitForTimeout(400);
-    assert.deepEqual(await page.locator('.set-pages button').allInnerTexts(), pages, 'five pages, no All');
+    assert.deepEqual(await page.locator('.set-pages button').allInnerTexts(), pages, 'six pages, no All');
     const nav = await page.locator('.set-pages').boundingBox(), body = await page.locator('#setBody').boundingBox();
     assert.ok(nav.x + nav.width <= body.x + 1 && nav.height > nav.width, 'the picker is a column on the left: ' + JSON.stringify([nav, body]));
     const where = {}; let top;
@@ -219,23 +219,6 @@ test('Attempt 2 item 4: Dev Focus opens with no chat pane; the toggle still open
   await page.click('#rDev'); await page.click('#sideToggle');
   await page.waitForFunction(() => window.__side.current()?.slot === 'dan-chat', null, { timeout: 5000 });
   console.log('PASS A2 dev');
-});
-
-test('K11: the Mission page makes room for the cards; no card covers a Mission panel', { timeout: 90000 }, async (t) => {
-  const { page, shot } = await launch(t);
-  // 733: asks and items that need you are bell rows now; the welcome card is the one card left on the stack, so it is the card placed here.
-  await page.evaluate(() => window.__setup({ writable: false }));
-  for (const theme of ['event-horizon-prime', 'daylight']) {
-    await page.click('#themeBtn'); await page.click('[data-theme-pick="' + theme + '"]'); await page.keyboard.press('Escape');
-    await page.click('#rMission'); await page.locator('#fMission [data-panel]').first().waitFor({ timeout: 10000 });
-    await page.locator('#cards .card').first().waitFor({ timeout: 10000 }); await page.waitForTimeout(300);
-    const cards = await page.locator('#cards .card').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
-    const panels = await page.locator('#fMission [data-panel]').evaluateAll((els) => els.map((e) => ({ name: e.dataset.panel, ...e.getBoundingClientRect().toJSON() })));
-    assert.ok(cards.length > 0 && panels.length > 0);
-    for (const p of panels) for (const c of cards) assert.ok(!overlap(p, c), theme + ': a card covers the ' + p.name + ' panel');
-    await shot('c23-k11-mission-' + theme);
-  }
-  console.log('PASS K11');
 });
 
 test('Machine menu: the Local/Remote badge lists This computer and the saved remotes; pick, Remove, Add a machine', { timeout: 120000 }, async (t) => {

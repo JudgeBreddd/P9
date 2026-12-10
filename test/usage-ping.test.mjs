@@ -16,6 +16,7 @@ const withUrl = async (text) => { const dir = await folder(); await mkdir(path.j
 
 test('usage ping: only an https address in resources/ping/url counts; none, empty or anything else is no ping', async () => {
   assert.equal(await pingUrl(await withUrl('https://ping.example/p9-ping/\n')), 'https://ping.example/p9-ping/');
+  assert.equal(await pingUrl(await withUrl('https://ping.example/p9-ping')), 'https://ping.example/p9-ping/', 'a base saved without its last slash keeps its path');
   for (const text of ['', 'http://ping.example/', 'not a url', 'file:///etc/passwd']) assert.equal(await pingUrl(await withUrl(text)), null, text);
   assert.equal(await pingUrl(await folder()), null, 'no file');
   assert.equal(await pingUrl(''), null, 'no resources folder (a source checkout)');
@@ -28,8 +29,10 @@ test('usage ping: the saved answer is off unless it is a clean yes; yes makes an
   assert.deepEqual(checkPing({ on: true, id: '0d6f5c1e-0000-4000-8000-000000000000', last: -1 }), { on: true, id: '0d6f5c1e-0000-4000-8000-000000000000', last: 0 });
   const file = path.join(await folder(), 'p9-ping.json'), store = pingStore(file);
   assert.deepEqual(await store.read(), { on: false }, 'no file: off');
+  assert.equal(await store.answered(), false, 'never asked');
   await writeFile(file, '{ damaged');
   assert.deepEqual(await store.read(), { on: false }, 'a damaged file: off');
+  assert.equal(await store.answered(), true, 'any file is asked before');
   const yes = await store.set(true);
   assert.match(yes.id, ID); assert.equal(yes.last, 0);
   assert.deepEqual(await store.set(true), yes, 'yes twice keeps the ID');
@@ -96,4 +99,40 @@ test('usage ping: Settings → Privacy shows the switch only where the build has
   await until(async () => (await saved())?.on === false, 'switched off');
   assert.deepEqual(await saved(), { on: false }, 'off forgets the ID');
   assert.equal(await page.locator('#setPing').isChecked(), false);
+});
+
+test("usage ping: an updated install is asked once in What's new, saved as off as it is asked; /next Settings has the same switch", { timeout: 180000 }, async (t) => {
+  const instance = await daemon(t);
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-ping-new-')), profile = path.join(home, 'profile'), resources = await withUrl('https://127.0.0.1:9/p9-ping\n');
+  await mkdir(profile, { recursive: true });
+  await writeFile(path.join(profile, 'p9-version.txt'), '0.0.1'); // an install from before this version
+  const saved = () => readFile(path.join(profile, 'p9-ping.json'), 'utf8').then(JSON.parse, () => null);
+  const until = async (check, what) => {
+    for (let i = 0; i < 150; i++) { const value = await check(); if (value) return value; await new Promise((r) => setTimeout(r, 100)); }
+    throw new Error('timed out: ' + what);
+  };
+  const launch = async (more) => {
+    const env = { ...process.env, P9_PING_RESOURCES: resources, ...more }; delete env.ELECTRON_RUN_AS_NODE;
+    const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+    const proc = app.process();
+    t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+    return { app, page: await app.firstWindow() };
+  };
+  let { app, page } = await launch({});
+  await page.locator('#mdl[open] #mdlPing').waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('#mdlPing').isChecked(), false, 'unticked');
+  assert.deepEqual(await saved(), { on: false }, 'asked: saved as off at once, so closing is No');
+  await page.check('#mdlPing');
+  assert.match((await until(async () => { const p = await saved(); return p?.on && p; }, 'ticked')).id, ID);
+  await app.close();
+  ({ app, page } = await launch({ P9_NEXT: '1' }));
+  await page.locator('[data-slot="daemon-status"]', { hasText: /^Daemon connected$/ }).waitFor({ timeout: 30000 });
+  assert.equal(await page.locator('[data-slot="whats-new"]').count(), 0, 'asked once: no second What\'s new');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const box = page.locator('[data-slot="settings-privacy"] [aria-label="Send a usage ping"]');
+  await box.waitFor({ timeout: 15000 });
+  assert.equal(await box.getAttribute('aria-checked'), 'true', 'the yes from What\'s new');
+  await box.click();
+  await until(async () => (await saved())?.on === false, 'switched off on /next');
+  assert.deepEqual(await saved(), { on: false });
 });

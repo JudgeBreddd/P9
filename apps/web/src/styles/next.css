@@ -243,3 +243,109 @@ body {
   background-color: color-mix(in srgb, var(--destructive) 85%, white);
   color: var(--ink-pure);
 }
+
+/* A quote chip clicked: its text in the reply flashes for about a second (NextApp jumpTo, CSS highlights). */
+::highlight(p9-quote-flash) {
+  background-color: color-mix(in srgb, var(--ring) 45%, transparent);
+}
+
+/* A reply drawn as Markdown (NextApp Markdown): blocks a line apart, lists indented, tables and code blocks framed with the
+   design tokens. Colours for code come from code-colours.css. */
+[data-md] > * + *, [data-md] :is(li, blockquote) > * + * { margin-top: .6em; }
+[data-md] :is(ul, ol) { padding-left: 1.4em; }
+[data-md] ul { list-style: disc; }
+[data-md] ol { list-style: decimal; }
+[data-md] :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; }
+[data-md] h1 { font-size: 1.25em; } [data-md] h2 { font-size: 1.15em; } [data-md] h3 { font-size: 1.05em; }
+[data-md] blockquote { border-left: 2px solid var(--border); padding-left: .75em; color: var(--muted-foreground); }
+[data-md] :not(pre) > code { font-family: var(--font-mono, ui-monospace, monospace); font-size: .9em; background: var(--muted); border-radius: 4px; padding: .1em .3em; }
+[data-md] pre { position: relative; overflow-x: auto; background: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: .6em .8em; font-size: 12.5px; line-height: 1.5; }
+[data-md] pre code { font-family: var(--font-mono, ui-monospace, monospace); white-space: pre; }
+[data-md] pre [data-copycode] { position: absolute; top: .3em; right: .3em; font-size: 11px; padding: .1em .5em; border-radius: 4px; color: var(--muted-foreground); background: var(--card); border: 1px solid var(--border); cursor: pointer; }
+[data-md] table { border-collapse: collapse; display: block; overflow-x: auto; }
+[data-md] :is(th, td) { border: 1px solid var(--border); padding: .25em .6em; text-align: left; }
+[data-md] th { font-weight: 600; background: var(--muted); }
+[data-md] a.link { color: var(--ring); text-decoration: underline; text-underline-offset: 2px; }
+/* A path in a reply the daemon found (chat-paths.mjs): a link to the file, opened in the Files editor. */
+[data-md] [data-path-link] { color: var(--ring); text-decoration: underline; text-underline-offset: .15em; cursor: pointer; }
+[data-md] [data-path-link]:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }
+[data-md] .link-host { color: var(--muted-foreground); font-size: .85em; }
+[data-md] hr { border-color: var(--border); }
+/* The saved drafts menu (drafts.mjs), as the old screen draws it. */
+.drafts-menu{position:fixed;z-index:60;display:grid;gap:2px;width:min(360px,calc(100vw - 16px));max-height:min(320px,60vh);overflow:auto;padding:4px;border:1px solid var(--border);border-radius:9px;background:var(--popover);color:var(--foreground);box-shadow:0 12px 32px rgb(0 0 0/.45)}.drafts-menu .draft{display:flex;align-items:center;gap:2px}.drafts-menu button{border:0;border-radius:6px;background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer}.drafts-menu .draft-take{flex:1;min-width:0;display:flex;gap:8px;align-items:center;padding:6px 8px;text-align:left}.drafts-menu .draft-age{flex:none;margin-left:auto;color:var(--muted-foreground);font-size:11px}.drafts-menu .draft-del{width:24px;height:24px;color:var(--muted-foreground)}.drafts-menu button:hover,.drafts-menu button:focus-visible{background:var(--accent);color:var(--foreground)}
+/* Continue on phone (phone-link.mjs's body), as the old screen draws it. */
+.next-phone .qr{background:#fff;padding:8px;border-radius:8px;width:min(240px,70vw);margin:0 auto}.next-phone .qr svg{display:block;width:100%;height:auto}.next-phone input{width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--foreground);font:12px ui-monospace,monospace}.next-phone .muted{color:var(--muted-foreground)}.next-phone .sm{font-size:12px}.next-phone code{font-family:ui-monospace,monospace;font-size:.9em}
+
+/* The status bar under /next (the old bar's look, shell.css .statusbar). */
+.next-status { display: flex; height: 24px; flex-shrink: 0; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); min-width: 0; white-space: nowrap; }
+.next-status [data-slot="button"] { height: 20px; padding: 0 6px; font-size: 11px; }
+/* A phone's bottom nav (the old phone page's tab bar): one even column a tab, the home indicator's room under it, gone while
+   a keyboard is up (body.kbd, next.astro). */
+.next-phone-nav { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; flex-shrink: 0; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--border); background: var(--background); }
+.next-phone-nav [data-slot="button"] { height: auto; min-height: 3rem; flex-direction: column; gap: 2px; border-radius: 0; font-size: 11px; font-weight: 500; color: var(--muted-foreground); }
+.next-phone-nav [data-slot="button"] svg { width: 1.25rem; height: 1.25rem; }
+.next-phone-nav [aria-current="page"] { color: var(--ring); }
+body.kbd .next-phone-nav { display: none; }
+
+/* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later). */
+[data-slot="toast-viewport"] {
+  z-index: 60;
+}
+
+/* The app window draws its own minimize, maximize and close buttons over the top bar's right end (the window-controls
+   overlay, titlebar-area-*); the bar leaves their room and drags the window, as the old screen's .topbar does. In a
+   browser the env() values are unset, so the room is 0 and nothing drags. */
+.next-topbar {
+  -webkit-app-region: drag;
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 0.75rem);
+}
+.next-topbar :is(button, a, input, [role="tab"], [role="tablist"]) {
+  -webkit-app-region: no-drag;
+}
+
+/* The Usage page's Tokens and Cost tabs (usage-history.mjs HTML), copied from shell.css and d1.css's .dot, which /next does not load. */
+.next-usage .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted-foreground)}
+.next-usage{--agent-claude:#d97757;--agent-codex:#3b82f6}  /* the agents' own colours, as the old screen's */
+.next-usage .dot[data-agent="claude"]{background:var(--agent-claude)}
+.next-usage .dot[data-agent="codex"]{background:var(--agent-codex)}
+.next-usage .uh-range,.next-usage .uh-by [role=group]{display:flex;gap:4px;margin:8px 0}
+.next-usage .uh-range [aria-pressed=true],.next-usage .uh-by [aria-pressed=true]{background:var(--accent);box-shadow:inset 0 -2px 0 var(--primary)}
+.next-usage .uh-head{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;margin:4px 0 10px}
+.next-usage .uh-total b{display:block;font-size:26px;line-height:1.1}.next-usage .uh-total span{font-size:12px;color:var(--muted-foreground)}
+.next-usage .uh-provs{list-style:none;margin:0;padding:0;font-size:12.5px}
+.next-usage .uh-provs li{display:grid;grid-template-columns:auto 1fr auto auto auto;gap:10px;align-items:center;padding:2px 0}
+.next-usage .uh-provs li span:not(.dot){color:var(--muted-foreground);font-variant-numeric:tabular-nums;text-align:right}
+.next-usage .uh-chart{display:flex;align-items:flex-end;gap:min(2px,.3%);height:96px;padding:4px 0;border-bottom:1px solid var(--border);margin-bottom:2px}
+.next-usage .uh-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted-foreground);margin-bottom:10px}
+.next-usage .uh-col{flex:1;display:flex;flex-direction:column-reverse;height:100%;min-width:0}
+.next-usage .uh-col i,.next-usage .uh-provs .dot{--agent:var(--muted-foreground)}
+.next-usage .uh-col i{display:block;background:var(--agent);border-radius:2px 2px 0 0;opacity:.85}
+.next-usage .uh-col [data-agent="claude"]{--agent:var(--agent-claude)}.next-usage .uh-col [data-agent="codex"]{--agent:var(--agent-codex)}
+.next-usage .uh-part{color:var(--muted-foreground);font-size:.85em;font-weight:400}
+.next-usage .uh-h{margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--muted-foreground)}
+.next-usage .uh-day{white-space:nowrap}
+.next-usage .uh-type{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--border)}
+.next-usage .uh-type i,.next-usage .uh-legend i{display:block;background:var(--c)}
+.next-usage .uh-legend{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;margin:6px 0 0;padding:0;font-size:12px;color:var(--muted-foreground)}
+.next-usage .uh-legend li{display:flex;align-items:center;gap:5px}.next-usage .uh-legend i{width:8px;height:8px;border-radius:2px}.next-usage .uh-legend b{color:var(--foreground);font-weight:500}
+.next-usage [data-type=input]{--c:var(--chart-1,#60a5fa)}.next-usage [data-type=cacheRead]{--c:var(--chart-2,#34d399)}.next-usage [data-type=cacheWrite]{--c:var(--chart-4,#fbbf24)}.next-usage [data-type=output]{--c:var(--chart-5,#f472b6)}
+.next-usage .uh-by{display:flex;align-items:center;justify-content:space-between}.next-usage .uh-by [role=group]{margin:6px 0}
+.next-usage .uh-table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.next-usage .uh-table th{text-align:left;font-weight:500;color:var(--muted-foreground);padding:4px 6px;border-bottom:1px solid var(--border)}
+.next-usage .uh-table td{padding:4px 6px;border-bottom:1px solid var(--border)}.next-usage .uh-table td:nth-child(n+3),.next-usage .uh-table th:nth-child(n+3){text-align:right}
+.next-usage .uh-table .dot{display:inline-block;margin-right:6px;vertical-align:middle}
+.next-usage .stats div{display:flex;justify-content:space-between;padding:5px 4px;font-size:12.5px;border-bottom:1px solid var(--border)}
+.next-usage .sm{font-size:12px}.next-usage .muted{color:var(--muted-foreground)}
+.next-usage .empty{margin:24px auto;color:var(--muted-foreground);font-size:13px}
+.next-usage button{font-size:12px;padding:3px 8px;border-radius:6px;color:var(--muted-foreground)}
+.next-usage button:hover,.next-usage button[aria-pressed=true]{color:var(--foreground)}.next-usage button:hover{background:var(--accent)}
+.next-usage .uh-provs li span{white-space:nowrap}
+/* The Limits tab's rows (helpers.mjs paceRow HTML), shell.css's .prow on /next's tokens. */
+[data-page="usage"] .prow{--pc:var(--primary);margin:0 0 10px}[data-page="usage"] .prow[data-hot="1"]{--pc:var(--status-interrupted)}[data-page="usage"] .prow[data-hot="2"]{--pc:var(--destructive)}
+[data-page="usage"] .prow-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;margin-bottom:5px;font-size:12px;color:var(--muted-foreground)}
+[data-page="usage"] .prow-l{min-width:64px}[data-page="usage"] .prow-h b{font-size:15px;font-weight:600;color:var(--foreground);font-variant-numeric:tabular-nums}
+[data-page="usage"] .prow-p{font-size:11.5px}[data-page="usage"] .prow-p span{white-space:nowrap}[data-page="usage"] .prow[data-pace="ahead"] .prow-p{color:var(--status-interrupted)}[data-page="usage"] .prow[data-pace="headroom"] .prow-p{color:var(--success)}
+[data-page="usage"] .prow-r{margin-left:auto;font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+[data-page="usage"] .pbar{position:relative;height:8px;border-radius:999px;background:repeating-linear-gradient(135deg,color-mix(in oklch,var(--border) 80%,transparent) 0 3px,color-mix(in oklch,var(--border) 35%,transparent) 3px 6px)}
+[data-page="usage"] .pbar i{display:block;height:100%;border-radius:inherit;background:var(--pc);transition:width .4s ease}
+[data-page="usage"] .pbar u{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--foreground);box-shadow:0 0 0 1px var(--background)}
