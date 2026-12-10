@@ -215,7 +215,7 @@ test('O6b: a dev window\'s Windows task is its own: unit, task name, query, repa
   // The desktop: wake names the unit's task and repairs only the daily one; Restart and Repair refuse a dev window whose task
   // is missing before any dialog, and pass the unit on. test/local-service.test.mjs runs them.
   // Change the folder's dev-task-missing before any dialog: test/workspace-change.test.mjs runs it.
-  assert.match(await readFile(path.join(root, 'apps', 'web', 'src', 'settings-view.mjs'), 'utf8'), /'dev-task-missing': \["This window runs on a second \(dev\) P9/);
+  assert.match(await readFile(path.join(root, 'apps', 'web', 'src', 'wiz-err.mjs'), 'utf8'), /'dev-task-missing': \["This window runs on a second \(dev\) P9/);
 });
 
 test('The Windows repair runs with only the environment install-windows.ps1 needs (BL8)', () => {

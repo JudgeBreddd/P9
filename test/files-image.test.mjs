@@ -49,7 +49,8 @@ test('Chat Focus Files pane: a workspace image shows read-only through GET /file
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1300, height: 860 }).catch(() => {});
-  await page.locator('#rBell b', { hasText: '1' }).waitFor({ timeout: 15000 });
+  // Two in the bell: the item and the Set up row (setup is not done in this profile).
+  await page.locator('#rBell b', { hasText: '2' }).waitFor({ timeout: 15000 });
   const shot = async (name) => { const out = await page.screenshot({ animations: 'disabled' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + out.toString('base64')); };
   const ask = (payload) => page.evaluate((p) => window.p9.mission('image', p), payload);
 

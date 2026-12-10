@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, readFile as diskRead, symlink, link, mkdir, chmod, unlink, readdir, rename, mkdtemp, realpath } from 'node:fs/promises';
+import { writeFile, readFile as diskRead, symlink, link, mkdir, chmod, unlink, readdir, rename, mkdtemp, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
-import { readFile, guardedSave, createFile, hash, quietFfi, guardFolders, desktopFolders, listDirectory, createDirectory, renameFile } from '../packages/files/index.mjs';
+import { readFile, guardedSave, createFile, hash, quietFfi, guardFolders, desktopFolders, listDirectory, createDirectory, renameFile, moveFile, moveRace } from '../packages/files/index.mjs';
+import { archiveWords } from '../apps/web/src/k9/folder-archive.mjs';
 import { open } from 'node:fs/promises';
 import { fixture, externalEdit, daemon, authenticated, http } from './helpers.mjs';
 
@@ -352,4 +353,71 @@ test('U5: a root holding P9\'s own folders reaches everything but them; a save i
   assert.deepEqual([await diskRead(path.join(state, 'secret.txt'), 'utf8'), await diskRead(path.join(recovery, 'draft.txt'), 'utf8')], ['keep', 'draft']);
   assert.deepEqual(await readdir(state), ['secret.txt']);
   console.log('PASS U5: root holding state and recovery saves outside them; 8 reads/writes inside state and a save into recovery refused, both unchanged');
+});
+
+const linuxMove = { skip: process.platform === 'win32' ? 'renameat2 path; Windows holds its folders by handle' : false };
+// The two folders go when the test ends, and so do the race hooks it set.
+const moveFixture = async (t, name = 'x.md') => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-move-')));
+  const outside = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-move-out-')));
+  t.after(async () => { delete moveRace.beforeMove; delete moveRace.beforeUndo; await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); });
+  await mkdir(path.join(root, 'notes', '_archive'), { recursive: true });
+  await writeFile(path.join(root, 'notes', name), 'mine');
+  return { root, outside };
+};
+
+test('archive move: a folder moved out of the root between the check and the move is refused, the file back in place', linuxMove, async (t) => {
+  const { root, outside } = await moveFixture(t);
+  moveRace.beforeMove = () => rename(path.join(root, 'notes', '_archive'), path.join(outside, '_archive'));
+  await assert.rejects(moveFile(root, 'notes/x.md', 'notes/_archive/x.md'), /path-changed/);
+  assert.equal(await diskRead(path.join(root, 'notes', 'x.md'), 'utf8'), 'mine');
+  assert.deepEqual(await readdir(path.join(outside, '_archive')), []);
+});
+
+test('archive move: a swapped file whose old name is taken again goes back beside it, never left in the archive', linuxMove, async (t) => {
+  const { root } = await moveFixture(t);
+  const at = (...names) => path.join(root, 'notes', ...names);
+  moveRace.beforeMove = async () => { await rename(at('x.md'), at('kept.md')); await writeFile(at('x.md'), 'stranger'); };
+  moveRace.beforeUndo = () => writeFile(at('x.md'), 'newcomer');
+  await assert.rejects(moveFile(root, 'notes/x.md', 'notes/_archive/x.md'), /path-changed/);
+  assert.deepEqual(await readdir(at('_archive')), []);
+  assert.equal(await diskRead(at('x.md'), 'utf8'), 'newcomer');
+  assert.equal(await diskRead(at('kept.md'), 'utf8'), 'mine');
+  const back = (await readdir(at())).filter((name) => name.startsWith('x (moved back '));
+  assert.equal(back.length, 1);
+  assert.match(back[0], /^x \(moved back [0-9a-f]{8}\)\.md$/);
+  assert.equal(await diskRead(at(back[0]), 'utf8'), 'stranger');
+});
+
+test('archive move: a name near 255 bytes whose old name is taken again comes back under a fresh name that fits', linuxMove, async (t) => {
+  const long = 'n'.repeat(120) + 'é'.repeat(60) + '.md'; // 245 bytes, with two-byte characters at the cut
+  const { root } = await moveFixture(t, long);
+  const at = (...names) => path.join(root, 'notes', ...names);
+  moveRace.beforeMove = async () => { await rename(at(long), at('kept.md')); await writeFile(at(long), 'stranger'); };
+  moveRace.beforeUndo = () => writeFile(at(long), 'newcomer');
+  const error = await moveFile(root, 'notes/' + long, 'notes/_archive/' + long).catch((e) => e);
+  assert.match(error?.message, /path-changed/);
+  assert.deepEqual(await readdir(at('_archive')), [], 'never left in the archive folder');
+  const back = (await readdir(at())).find((name) => name.includes(' (moved back '));
+  assert.ok(back && Buffer.byteLength(back) <= 255 && back.endsWith('.md') && back.startsWith('n'.repeat(120)), back);
+  assert.equal(error.movedBack, back, 'the error names the fresh name');
+  assert.equal(await diskRead(at(back), 'utf8'), 'stranger');
+});
+
+test('archive move: an error inside the undo still ends in path-changed, never skipped or reported as its own error', linuxMove, async (t) => {
+  const { root, outside } = await moveFixture(t);
+  await mkdir(path.join(root, 'out'));
+  const at = (...names) => path.join(root, 'notes', ...names);
+  moveRace.beforeMove = async () => { await rename(at('x.md'), path.join(outside, 'kept.md')); await writeFile(at('x.md'), 'stranger'); };
+  // the folder the file came from is gone before the undo: the undo's rename fails with ENOENT
+  moveRace.beforeUndo = async () => { await rm(at(), { recursive: true }); };
+  await assert.rejects(moveFile(root, 'notes/x.md', 'out/x.md'), (e) => e.message === 'path-changed' && !e.movedBack && e.undoFailed === true);
+  assert.match(archiveWords({ status: 404, body: { error: 'not-found', undoFailed: true } }, 'x.md', '_archive').text, /could not be put back, so it may be in _archive\./);
+  assert.equal(await diskRead(path.join(root, 'out', 'x.md'), 'utf8'), 'stranger', 'the swapped-in file stays where the move put it');
+});
+
+test('archive move: when the file comes back under a fresh name, the board says that name', () => {
+  const r = archiveWords({ status: 404, body: { error: 'not-found', movedBack: 'x (moved back 1a2b3c4d).md' } }, 'x.md', '_archive');
+  assert.equal(r.ok, false);
+  assert.match(r.text, /back in the list as x \(moved back 1a2b3c4d\)\.md/);
 });

@@ -38,6 +38,10 @@ export type SidebarThread = {
   pinned?: boolean
   askable?: boolean
   canStop?: boolean
+  /** Steps in under the chat that started it: the row is indented, at most three steps on screen. */
+  depth?: number
+  /** The branch's open pull request, where the screen knows it: its number, draft, checks and hover lines. */
+  pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
 }
 
 function AgentIcon({ agent }: { agent?: string }) {
@@ -64,7 +68,7 @@ function ThreadCard({
 }) {
   const running = thread.state === "running"
   return (
-    <div data-slot="sidebar-thread" className="group/thread relative">
+    <div data-slot="sidebar-thread" data-depth={thread.depth || undefined} className="group/thread relative" style={thread.depth ? { marginLeft: Math.min(thread.depth, 3) * 12 } : undefined}>
     <Button
       type="button"
       variant="ghost"
@@ -97,8 +101,16 @@ function ThreadCard({
             <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
             <span>Working {thread.elapsed ?? "12s"}</span>
           </span>
+        ) : thread.state === "needs-review" ? (
+          <span data-slot="thread-needs" className="shrink-0 text-[11px] font-medium text-ring">Needs you</span>
         ) : (
           <span className="inline-flex shrink-0 items-center gap-1">
+            {thread.pr && (
+              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} title={thread.pr.title}
+                className={cn("text-[11px] tabular-nums", thread.pr.checks === "FAILURE" || thread.pr.checks === "ERROR" ? "text-destructive" : "text-muted-foreground", thread.pr.draft && "opacity-70")}>
+                #{thread.pr.number}
+              </span>
+            )}
             {thread.pinned && <PinIcon data-slot="thread-pinned" className="size-3 text-muted-foreground/80" aria-label="Pinned" />}
             <AgentIcon agent={thread.agent} />
           </span>

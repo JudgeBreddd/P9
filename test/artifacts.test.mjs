@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron, chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, daemon, http, authenticated, shellReady } from './helpers.mjs';
-import { fwd } from '../apps/web/src/chat-files.mjs';
+import { fwd, wsPath } from '../apps/web/src/chat-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const F = '```';
@@ -61,6 +61,12 @@ test('Changes paths: a backslash splits only on Windows', () => {
   assert.equal(fwd('notes\\a.md', { ws: '\\\\server\\share' }), 'notes/a.md');
   assert.equal(fwd('/tmp/a\\b', { ws: null }), '/tmp/a\\b', 'before the workspace is known a POSIX path keeps its backslash');
   assert.equal(fwd('D:\\x\\y.md', { ws: null }), 'D:/x/y.md');
+  // A chat moved from Windows, on a Linux daemon: its drive paths are outside the workspace, so Open in Dev is not offered.
+  assert.equal(wsPath({ ws: '/srv/work' }, 'C:\\work\\proj\\a.md', 'proj'), null);
+  assert.equal(wsPath({ ws: '/srv/work' }, '/srv/work/proj/a.md', 'proj'), 'proj/a.md');
+  assert.equal(wsPath({ ws: 'C:\\work' }, 'C:\\work\\proj\\a.md', 'proj'), 'proj/a.md');
+  assert.equal(wsPath({ ws: '/srv/work' }, 'notes/a.md', 'proj'), 'proj/notes/a.md');
+  assert.equal(wsPath({ ws: '\\\\server\\share' }, '\\\\server\\share\\proj\\a.md', 'proj'), 'proj/a.md');
 });
 
 test('artifacts: the six types render in the sandboxed frame', { timeout: 60000 }, async (t) => {
@@ -351,45 +357,12 @@ test('artifacts: a pinned artifact sits above the black hole; its top right corn
   }
 });
 
-test('artifacts: with an artifact panel open the notification cards sit below its header, so Pin and Full screen are on top', { timeout: 60000 }, async (t) => {
-  const { page, shot, reply } = await launch(t);
-  const cardsTop = () => page.locator('#cards').evaluate(e => Math.round(e.getBoundingClientRect().top));
-  const before = await cardsTop();
-  // '' when the button is the top element at its centre, else what is drawn there.
-  const onTop = names => page.evaluate(names => Object.fromEntries(names.map(n => {
-    const b = [...document.querySelectorAll('#side .art-bar button')].find(x => x.textContent.trim() === n);
-    if (!b) return [n, 'missing'];
-    const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    return [n, b.contains(e) ? '' : (e?.outerHTML ?? 'nothing').slice(0, 160)];
-  })), names);
-  await reply(`${F}html artifact Panel one\n<h1>Panel</h1>\n${F}`);
-  // 733: asks and items that need you are bell rows now; the welcome card is the one card left on the stack, so it is the card placed here.
-  await page.evaluate(() => window.__setup({ writable: false }));
-  for (const theme of ['event-horizon-prime', 'daylight']) {
-    await page.click('#themeBtn'); await page.click('[data-theme-pick="' + theme + '"]'); await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
-    assert.ok(await page.locator('#cards .card').first().isVisible(), theme + ': the cards show');
-    assert.deepEqual(await onTop(['Pin', 'Full screen']), { Pin: '', 'Full screen': '' }, theme + ': Pin and Full screen are on top');
-    const bar = await page.locator('#side .art-bar').boundingBox();
-    assert.ok(await cardsTop() >= bar.y + bar.height, theme + ': the cards start below the panel header');
-    await shot('a3-cards-below-panel-header-' + theme);
-    await page.locator('#side .art-bar button', { hasText: 'Full screen' }).click();
-    await page.waitForFunction(() => document.querySelector('.stage').dataset.sideMode === 'full');
-    assert.deepEqual(await onTop(['Full screen']), { 'Full screen': '' }, theme + ': Full screen (to leave it) is on top in full mode');
-    await page.locator('#side .art-bar button', { hasText: 'Full screen' }).click();
-    await page.waitForFunction(() => document.querySelector('.stage').dataset.sideMode === 'panel');
-  }
-  await page.evaluate(() => window.__side.close('artifact'));
-  assert.equal(await cardsTop(), before, 'with no panel the cards are back where they were');
-});
-
 // Chat files (2026-10-30): the button left of a chat's Running label counts the artifacts it posted and the files it
 // wrote; its side panel lists them newest first, and each opens: the artifact as its chip does, the file read-only through
 // GET /files. Real Electron against a real daemon and the fake agent ("edit <name>" writes the file as Claude's adapter
 // reports it; any other prompt comes back as "echo:<text>", so an artifact block comes back as an artifact).
 // A daemon with the fake agent and a chat in proj, and the desktop on it (the chat files tests).
-// The notification cards float over the right end of the side panel's rows (the wider left panel left it narrower), so a row
-// is clicked near its left end, where a user would see it.
+// A row is clicked near its left end, where its name is.
 const pick = row => row.click({ position: { x: 24, y: 12 }, timeout: 10000 });
 
 async function chatDesktop(t, prompts, prepare, daemonEnv) {
@@ -531,8 +504,7 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   await shot('f10-open-in-dev');
   const focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
   // kept.md is on disk: the shell goes to Dev.
-  // Round 2: plain clicks (they check what is under the pointer) with a notification card showing; the cards sit left of the panel (#608).
-  assert.ok(await page.locator('#cards .card').first().isVisible(), 'a card is showing');
+  // Round 2: plain clicks (they check what is under the pointer).
   await dev('kept.md').click();
   await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
   await page.evaluate(() => document.querySelector('[data-focus-btn="chat"]').click());
@@ -587,7 +559,7 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
   // the owner's way — Settings → Setup, Back to the folder step, the real button — and the dialog closes again before
   // the panel checks click. Main counts the asks, so the wait is on the handler having run, not on a settle guess.
   const change = async ws => {
-    await app.evaluate(({ ipcMain }, ws) => { globalThis.wsAsks = 0; ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => { globalThis.wsAsks = (globalThis.wsAsks || 0) + 1; return typeof ws === 'string' ? { workspace: ws } : ws; }); }, ws);
+    await app.evaluate(({ ipcMain }, ws) => { globalThis.wsAsks = 0; ipcMain.removeHandler('p9:workspace-change'); ipcMain.handle('p9:workspace-change', () => { globalThis.wsAsks = (globalThis.wsAsks || 0) + 1; return typeof ws === 'string' ? { workspace: ws, changed: true } : ws; }); }, ws);
     if (!(await page.locator('#setDlg[open]').count())) await page.click('#setBtn');
     await page.click('[data-set-page="General"]'); // the Setup row is on General; Settings reopens on the page it was left on
     await page.click('#setWel');
@@ -598,12 +570,32 @@ test('F10 B: a changed file opens in Dev at its first changed line; a missing fi
     await page.waitForTimeout(400); // the tree, Mission and the files' rows redraw with the change's answer
     await page.keyboard.press('Escape');
   };
-  await change(instance.workspace);
+  const openKept = async () => {
+    if (await page.locator('#files').isHidden()) await page.locator('#chats > .pane').first().locator('[data-tool=files]').click();
+    if (!(await page.locator('#tree [data-lfile="proj/kept.md"]').count())) await page.locator('#tree [data-ldir="proj"]').click({ timeout: 8000 });
+    await page.locator('#tree [data-lfile="proj/kept.md"]').click({ timeout: 8000 }); await page.locator('#mdlBody textarea').waitFor({ timeout: 8000 });
+  };
+  // An unsaved draft survives a cancelled change (the daemon answers the old folder, not changed).
+  await openKept(); await page.locator('#mdlBody textarea').fill('old folder draft'); await page.keyboard.press('Escape');
+  await change({ workspace: instance.workspace });
   assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'cancelled: the same folder, the button still works');
+  await openKept();
+  assert.equal(await page.locator('#mdlBody textarea').inputValue(), 'old folder draft', 'a cancelled change kept the draft');
+  await page.keyboard.press('Escape');
   const wsB = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ws-b-')), 'work');
   await mkdir(path.join(wsB, 'proj'), { recursive: true }); await writeFile(path.join(wsB, 'proj', 'kept.md'), 'another file\n');
+  // Changed: the old folder's draft is kept, read-only, never as the new folder's file of that name; set aside, that file opens.
   await change(wsB);
   assert.equal(await dev('kept.md').count(), 0, "changed: the old folder's file has no button, though the new folder has one by that name");
+  await openKept();
+  assert.deepEqual([await page.locator('#mdlBody textarea').inputValue(), await page.locator('#mdlBody textarea').evaluate(x => x.readOnly)], ['old folder draft', true], 'the draft is kept, read-only');
+  await shot('folder-change-draft-kept');
+  await page.locator('#mdlFoot [data-before]').click();
+  // The stub answers the window only; the daemon still reads the first folder, so the file read again is that one's.
+  await page.waitForFunction(() => { const v = document.querySelector('#mdlBody textarea')?.value; return v !== undefined && v !== 'old folder draft'; }, null, { timeout: 8000 })
+    .catch(async () => assert.fail('the new folder\'s file did not open: ' + await page.locator('#mdlBody').innerText()));
+  assert.equal(await page.locator('#mdlBody textarea').evaluate(x => x.readOnly), false, "this folder's file is editable");
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('#side li', { hasText: 'kept.md' }).count(), 1, 'the list stays');
   await change(instance.workspace);
   assert.equal((await ask('kept.md')).path, path.join(instance.workspace, 'proj', 'kept.md'), 'back to the first folder: the button at once');
@@ -731,6 +723,8 @@ test('O12 Create PR sends the Changes list as its own message and leaves the box
   assert.equal(got.length, 1, 'the agent got the request once: ' + JSON.stringify(got.map(g => g.slice(0, 90))));
   const block = /```json\n([\s\S]*?)\n```/.exec(got[0]);
   assert.ok(block, 'the files are in a json block: ' + got[0].slice(0, 300));
+  // Owner wants to be asked each time: staged files outside the list and unpushed commits are named and asked about, never decided.
+  assert.match(got[0], /staged files not in the list and unpushed commits: if there are any, name them, ask me whether to include them and wait/, 'the agent is told to ask first');
   const list = JSON.parse(block[1]);
   assert.equal(list.length, shown, 'one entry a Changes row');
   assert.ok(list.every(f => path.isAbsolute(f.path)), 'paths as the Changes tab has them');

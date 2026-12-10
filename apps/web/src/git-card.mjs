@@ -4,7 +4,7 @@
 // Read again: when the card first draws for a chat, when its turn ends, after every action, when the menu opens, and
 // on the next draw after a return to Chat Focus or the window.
 import { esc, svg } from './helpers.mjs';
-import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, newBranchText, prMark, prRow, prTask, METHOD } from './git-state.mjs';
+import { quickAction, menuItems, onDefault, prFor, viewPr, GIT_WHY, failText, gitSaid, prMark, prRow, prTask, METHOD } from './git-state.mjs';
 
 const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const BRANCH = ico('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9a7 7 0 0 1-7 7H6"/>');
@@ -12,6 +12,7 @@ const COMMIT = ico('<circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/>')
 const PUSH = ico('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>');
 const PR = ico('<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8"/><path d="M18 16V9a2 2 0 0 0-2-2h-4"/><path d="m14 5-2 2 2 2"/>');
 const PULL = ico('<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>');
+const WRITE = '<div class="git-write"><button type="button" data-slot="button" data-variant="outline" data-size="sm" data-git-write title="An agent drafts it from the changes (Settings > Git).">Write it</button></div>';
 const ICON = { commit: COMMIT, push: PUSH, pull: PULL, 'view-pr': PR, 'open-pr': PR };
 
 export function installGit(outer, { renderChats }) {
@@ -154,40 +155,22 @@ export function installGit(outer, { renderChats }) {
       return r;
     }
     if (act.action === 'pull') {
-      if (r.status === 200) {
-        g.st = r.body.git ?? g.st;
-        outer.toast({ kind: 'git', txt: r.body.upToDate ? `Already up to date with ${act.branch}'s upstream.` : `Pulled: ${act.branch} is now at ${String(r.body.to).slice(0, 7)}.`, level: 'ok' }, true);
-      } else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
+      if (r.status === 200) g.st = r.body.git ?? g.st;
+      outer.toast({ kind: 'git', ...gitSaid(act, r) }, r.status === 200);
       refresh(s);
       return r;
     }
     if (act.action === 'push') {
-      if (r.status === 200) {
-        g.st = r.body.git ?? g.st;
-        outer.toast({ kind: 'git', txt: `Pushed to ${r.body.ref} on ${r.body.remote}` + (r.body.tracked ? '' : '. Git did not record it as the branch\'s upstream.'), level: r.body.tracked ? 'ok' : 'warn' }, true);
-      } else if (r.body?.error === 'confirm-push') { refresh(s); pushConfirm(s, act, r.body); return r; }
-      else outer.toast({ kind: 'git', txt: failText(r), level: 'warn' });
+      if (r.body?.error === 'confirm-push') { refresh(s); pushConfirm(s, act, r.body); return r; }
+      if (r.status === 200) g.st = r.body.git ?? g.st;
+      outer.toast({ kind: 'git', ...gitSaid(act, r) }, r.status === 200);
       refresh(s);
       return r;
     }
-    if (r.status === 200) {
-      drafts.delete(s.id);
-      const to = r.body.branch ?? act.branch; g.st = r.body.git ?? g.st;
-      outer.toast({ kind: 'git', txt: r.body.moved ? (r.body.branch ? `Committed on the new branch ${to}. The folder moved to another branch meanwhile, so it stays there and its staging was left as it is.` : `Committed to ${to}. The folder is now on another branch, so its staging was left as it is.`)
-        : r.body.branch ? newBranchText(r.body, to) : 'Committed', level: r.body.branch && (r.body.git?.branch !== to || r.body.switched !== true) ? 'warn' : 'ok' }, true);
-    } else {
-      const b = r.body ?? {};
-      outer.toast({ kind: 'git', txt: (b.done?.includes('commit') ? 'Committed. ' : '') + failText(r) + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' });
-    }
+    if (r.status === 200) { drafts.delete(s.id); g.st = r.body.git ?? g.st; }
+    outer.toast({ kind: 'git', ...gitSaid(act, r) }, r.status === 200);
     refresh(s);
     return r;
-  }
-  // A failed step says which and what git said (a push's hook or the remote's refusal is in git's own words).
-  function failText(r) {
-    const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
-    return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
-      : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
-      : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : b.step === 'merge-pr' ? 'GitHub did not merge it: ' + said : b.step === 'ready' ? 'GitHub did not mark it ready: ' + said : `The ${b.step} step failed: ${said}`);
   }
 
   // Every push asks first: the dialog names the remote, its push URL and the branch (and whether it is the default as
@@ -219,12 +202,15 @@ export function installGit(outer, { renderChats }) {
   // What the dialog held is kept until a PR is opened or found, so a refused or failed one reopens with it: for the same
   // source repository and branch only, never on another branch's PR.
   // Kept per chat, source repository and branch, so one branch's PR never clears another's.
+  // Write it loads on its first press.
+  const writeInto = (...a) => import('./git-write.mjs').then(m => m.writeInto(outer, call, failText, ...a));
   const prDrafts = new Map(), draftKey = (s, x) => [s.id, x.source, x.branch].join('\0');
   function prDialog(s, act, c) {
     const dlg = dialog(); if (!dlg) return busyDialog('Open PR');
     const was = prDrafts.get(draftKey(s, c));
     dlg.innerHTML = `<form novalidate><h2 id="gitT">Open a pull request</h2>
       <p class="body2">From <b>${esc(c.source)}</b> <b>${esc(c.branch)}</b> into <b>${esc(c.base)}</b> <b>${esc(c.baseBranch)}</b>${c.isDefault ? `. <b>${esc(act.branch)}</b> is this repository's default branch.` : '.'}</p>
+      ${WRITE}
       <label>Title<input data-slot="input" name="title" maxlength="256" required value="${esc(was?.title ?? c.subject)}"></label>
       <label>Description<textarea data-slot="textarea" name="body" rows="5" maxlength="60000">${esc(was?.body ?? c.text)}</textarea></label>
       <label class="git-check"><input type="checkbox" name="draft"${was?.draft === false ? '' : ' checked'}> Open as a draft</label>
@@ -232,6 +218,8 @@ export function installGit(outer, { renderChats }) {
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>Open pull request</button></div></form>`;
     const f = dlg.querySelector('form'), err = dlg.querySelector('.git-err');
     dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
+    dlg.querySelector('[data-git-write]').onclick = (e) => { const t0 = f.title.value, b0 = f.body.value;
+      writeInto(s, e.currentTarget, { kind: 'pr', base: c.base, baseBranch: c.baseBranch }, (w) => { if (f.title.value === t0 && f.body.value === b0) { f.title.value = w.title; f.body.value = w.body; f.title.focus(); } }); };
     f.onsubmit = e => {
       e.preventDefault();
       // A commit's own text can pass the fields' limits (they hold only typing); said here, not as bad-pr.
@@ -260,6 +248,7 @@ export function installGit(outer, { renderChats }) {
       <p class="body2">On <b>${esc(st.branch)}</b>${st.isDefault ? ', the default branch' : onDefault(st) ? ' (P9 cannot tell whether it is the default branch)' : ''}, in <code class="git-root" title="${esc(st.root)}">${esc(st.root)}</code>. Repository hooks run.</p>
       <fieldset class="git-files"><legend class="eyebrow">${st.files.length}${st.more ? '+' : ''} changed</legend>${st.files.map((f, i) => `<label><input type="checkbox" name="f" value="${i}"${was?.off.includes(f.path) ? '' : ' checked'}><code class="truncate" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}">${esc(f.path)}</code><span class="git-xy"${f.filtered ? ' title="This file goes through a content filter, which P9 does not run when it reads; git may find it unchanged."' : ''}>${esc(f.xy === '??' ? 'new' : f.from ? 'renamed' : f.xy.includes('D') ? 'deleted' : f.filtered ? 'maybe changed' : 'changed')}</span></label>`).join('')}${st.more ? `<p class="note">${st.more} more not shown; they stay out of this commit.</p>` : ''}</fieldset>
       <label>Message<textarea data-slot="textarea" name="msg" rows="3" maxlength="10000" required placeholder="What this commit does">${esc(was?.message ?? '')}</textarea></label>
+      ${WRITE}
       <label>New branch <span class="note">(optional: commit there and switch to it; ${esc(st.branch)} stays where it is)</span><input data-slot="input" name="nb" maxlength="255" autocomplete="off" spellcheck="false" placeholder="Leave empty to commit on ${esc(st.branch)}" value="${esc(was?.nb ?? '')}"></label>
       <p class="git-err" role="alert" hidden></p>
       <div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-git-cancel>Cancel</button><button type="submit" data-slot="button" data-variant="default" data-git-ok>${esc(onDefault(st) ? label + ' to ' + st.branch : label)}</button></div></form>`;
@@ -269,6 +258,12 @@ export function installGit(outer, { renderChats }) {
     const name = () => { const n = f.nb.value.trim(); ok.textContent = n ? 'Commit on ' + n : onDefault(st) ? label + ' to ' + st.branch : label; };
     f.nb.oninput = name; name();
     dlg.querySelector('[data-git-cancel]').onclick = () => dlg.close();
+    // Write it only for an empty message: it never replaces what was typed.
+    const wb = dlg.querySelector('[data-git-write]'), wOn = () => { if (wb.textContent === 'Write it') wb.disabled = !!f.msg.value.trim(); };
+    f.msg.addEventListener('input', wOn); wOn();
+    wb.onclick = () => { const files = [...f.querySelectorAll('[name=f]:checked')].map(x => st.files[+x.value].path);
+      if (!files.length) return say(GIT_WHY['no-files']);
+      writeInto(s, wb, { kind: 'commit', files }, (w) => { if (!f.msg.value.trim()) { f.msg.value = w.message; f.msg.focus(); } wOn(); }); };
     f.onsubmit = async e => {
       e.preventDefault();
       const files = [...f.querySelectorAll('[name=f]:checked')].map(x => st.files[+x.value].path), message = f.msg.value;

@@ -11,7 +11,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
-import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, setProtection, protection, pathAllowed, guardFolders, isGuarded, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, setProtection, protection, pathAllowed, guardFolders, isGuarded, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
@@ -20,6 +20,7 @@ import { SETTINGS, SPACES_DIR, TEMPLATES } from './mission-fields.mjs';
 import { GUIDE, buildPrompt } from './templates/guide.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
+import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { idleStop as stopUnused } from './idle-stop.mjs';
@@ -125,7 +126,7 @@ export const AGENTS_FETCH_MS = 1_300_000;
 // answers as a packaged app would, P9_BUILD runs instead of pnpm build. Outside it both are ignored.
 export const rebuildStandIns = (env) => ({ packaged: !!env.P9_TEST_HOME && env.P9_PACKAGED === '1', build: (env.P9_TEST_HOME && env.P9_BUILD) || null });
 
-export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateTurnMs, polls = {}, accountApi = {} }) {
+export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateTurnMs, polls = {}, accountApi = {} }) {
   // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get AGENTS_FETCH_MS() { return AGENTS_FETCH_MS; }, get AGENT_COMMANDS() { return AGENT_COMMANDS; },
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
@@ -151,10 +152,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Unrestricted mode (v0.1.6 U1): chat is made on the next line; Mission asks only at request time.
   const loose = () => chat.loose();
   let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose, configReadOnly: (file) => readOnly(file) });
-  const chat = createChat({ ledger, workspace, adapterOverride, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
+  const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
-  chat.archived((id) => setImmediate(() => { try { idleStop(id); } catch { /* the 5-minute check tries again */ } })); // #646: archived = done with
+  // archived = done with: stop it once idle. Archives in one turn (the unused-chats check's many) share one pass.
+  let archivedNow = null;
+  chat.archived((id) => {
+    if (archivedNow) return void archivedNow.push(id);
+    archivedNow = [id];
+    setImmediate(() => { const ids = archivedNow; archivedNow = null; try { idleStop(ids); } catch { /* the 5-minute check tries again */ } });
+  });
   const xfer = createXfer({ workspace, ownership, recovery, loose });
   const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, turnLimit: updateTurnMs });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
@@ -184,7 +191,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const macros = createMacros({ db: ledger.db, home: (ownership || state) && path.join(ownership || state, 'projects'), record: chat.projects.record,
     link: chat.macroLink, lifecycle, tmux: terminals.tmux, proc: process.platform !== 'linux' ? createProcessRunner() : null, ensureServer: terminals.ensureServer, serverState: terminals.serverState });
   chat.macroHooks(macros.hooks); // U11 hooks: settle
-  const git = createGit({ link: chat.macroLink }); // Git actions (SECURITY.md § Git actions)
+  const git = createGit({ link: chat.macroLink, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const auth = remote ? createAuth({ ledger, rpID: remote.rpID, origin: remote.origin }) : null;
   // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
@@ -300,26 +307,40 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // path the daemon returned; another path is dev-root-changed, as on the desktop.
   let phoneRoot = null;
   const phoneTarget = (root) => (root === undefined ? { root: workspace } : !phoneRoot ? { status: 409, error: 'dev-root-unset' } : root === phoneRoot ? devCheck(phoneRoot) : { status: 409, error: 'dev-root-changed' });
+  // A file a chat's reply links outside the workspace is read and saved by its absolute path,
+  // the desktop's only, and only in Unrestricted mode, asked again at each read and save. Its folder passes Dev Focus's root
+  // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
+  const absTarget = async (file) => {
+    if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
+    const real = await realpath(file).catch(() => null);
+    if (!real) return { status: 404, error: 'not-found' };
+    if (isGuarded(real) || real.split(path.sep).some((part) => part && lockedName(part))) return { status: 403, error: 'locked-path' };
+    const target = await devCheck(path.dirname(real));
+    return target.error ? target : { root: target.root, file: path.basename(real) };
+  };
+  // Out of Unrestricted mode an absolute path takes the workspace route, which refuses it as before (request-refused).
+  const outsidePath = (c, file) => loose() && !c.get('device') && typeof file === 'string' && path.isAbsolute(file);
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
   const readTarget = async (c) => {
+    if (c.req.query('project') === undefined && outsidePath(c, c.req.query('path'))) return absTarget(c.req.query('path'));
     const project = c.req.query('project');
     if (project !== undefined) {
       if (c.get('device')) return { status: 404, error: 'not-found' };
       // O309: a folder project's tree reads its work folder too (readRoot), not only an In P9 project's files/.
-      const got = await chat.projects?.readRoot?.(project)?.catch((error) => error);
+      const got = await chat.projects?.readRoot?.(project, c.req.query('folder'))?.catch((error) => error);
       if (got instanceof Error) return got.code === 'ENOENT' ? { status: 404, error: 'not-found' } : { status: 400, error: got.message };
       return got ?? { status: 404, error: 'unknown-project' };
     }
     return c.get('device') ? phoneTarget(c.req.query('root')) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceFile(target.root, c.req.query('path'), { privateRoot: target.privateRoot })); }
+    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot })); }
     catch (error) { if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400); throw error; } });
   // A workspace image for the Chat Focus file window (rows 23/26/27 adds): GET /files's walk and target, then row 27's size and
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceImage(target.root, c.req.query('path'), { privateRoot: target.privateRoot })); }
+    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot })); }
     catch (error) {
       if (error.message === 'not-an-image') return c.json({ error: 'not-an-image' }, 415);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
@@ -363,12 +384,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
     const body = await c.req.json(), dev = Boolean(body) && typeof body === 'object' && Object.hasOwn(body, 'root');
-    const target = await (c.get('device') ? phoneTarget(dev ? body.root : undefined) : devTarget(body));
+    const outside = !dev && outsidePath(c, body?.path);
+    const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(dev ? body.root : undefined) : devTarget(body));
     if (target.error) return reply(c, target);
-    const input = parseSave(withoutRoot(body));
+    const input = parseSave(outside ? { ...body, path: target.file } : withoutRoot(body));
     await reloadSettings();
-    // Read-only names are workspace paths; the second root has none.
-    if (!dev && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
+    // Read-only names are workspace paths; the second root and a file outside the workspace have none.
+    if (!dev && !outside && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
     const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
@@ -419,6 +441,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Data tiles (row 70): the client asks only while Mission shows the tile; the daemon holds each tile to one run per 30 s.
   api.get('/mission/data', async (c) => reply(c, await mission.data(c.req.query('id'))));
   api.get('/mission/card', async (c) => reply(c, await mission.card(c.req.query('id'))));
+  // Bento's community catalog (community.mjs): read from GitHub only when the Add panel asks.
+  api.get('/mission/community', async (c) => reply(c, await community()));
   api.post('/mission/data/allow', async (c) => reply(c, await mission.allow(await json(c))));
   api.get('/mission/space-log', async (c) => reply(c, await mission.spaceLog(c.req.query('name'))));
   // Fix with Claude: the daemon reads the file again and seeds a Claude chat with it; the client names only the folder
@@ -736,7 +760,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/macros/:mid/run', async (c) => {
     const body = await json(c).catch(() => ({}));
     const trigger = c.get('device') ? 'phone' : body?.trigger === 'key' ? 'key' : 'click';
-    return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger, body?.rev));
+    return reply(c, await macros.run(c.req.param('id'), c.req.param('mid'), trigger, body?.rev, undefined, undefined, body?.inputs)); // inputs: one per macro input
   });
   api.post('/chat/:id/macros/:mid/stop', async (c) => reply(c, await macros.stop(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run)));
   api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
@@ -1031,7 +1055,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.get('/mission/edit', editing, async (c) => c.json(await mcp.editState()));
   // Bento's board (#661): the user's own layout, saved into the space it was drawn from. File protection refuses it (403) until the
   // user confirms on Bento; the agent lock does not, since the drag is the user's own. base: the board it started from (409 board-changed).
-  const boardLimit = bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'too-large' }, 413) });
+  // The change and its base: a board at every limit (mission-fields BOARD, 200-character keys) is about 4.5 MB of JSON.
+  // ponytail: sized for ASCII tile keys; a board of long non-ASCII keys at every limit can still be over it.
+  const boardLimit = bodyLimit({ maxSize: 12 * 1024 * 1024, onError: (c) => c.json({ error: 'too-large' }, 413) });
   app.post('/mission/board', boardLimit, editing, async (c) => {
     const body = (await json(c)) ?? {};
     const keys = body && typeof body === 'object' ? Object.keys(body) : [];
@@ -1216,6 +1242,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.get('/', (c) => c.redirect('/phone/'));
     remoteApp.get('/phone', (c) => c.redirect('/phone/'));
     remoteApp.get('/phone/', async (c) => c.html(await readAsset(path.join(webRoot, 'phone', 'index.html'), 'utf8')));
+    // A phone's /next: the desktop's build, marked so its chats talk to this listener over HTTP (next/phone-chat.mjs). Behind
+    // the same session as every other page here; the routes it calls are the ones the phone page already may.
+    remoteApp.get('/next', (c) => c.redirect('/next/'));
+    remoteApp.get('/next/', async (c) => c.html((await readAsset(path.join(webRoot, 'next', 'index.html'), 'utf8'))
+      .replace('<head>', '<head><meta name="p9-remote" content="1">')));
     remoteApp.get('/manifest.webmanifest', async (c) => c.body(await readAsset(path.join(webRoot, 'manifest.webmanifest')), 200,
       { 'content-type': types['.webmanifest'] }));
     remoteApp.get('/sw.js', async (c) => c.body(await readAsset(path.join(webRoot, 'sw.js')), 200,

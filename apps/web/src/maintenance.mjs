@@ -22,10 +22,12 @@ const UPDATE_TEXT = {
 };
 // Updates off (a source checkout, or a build with no updater): Check now opens GitHub's newest release instead (threat
 // model row 28), and the row says how to update from there.
-const opens = u => u.state === 'off' && !!window.p9.openUpdates;
+export const opens = u => u.state === 'off' && !!window.p9.openUpdates;
 const openText = () => " Check now opens GitHub's newest release in your browser; if its number is higher, " + (/Windows/.test(navigator.userAgent)
   ? 'download its .exe there and run it. Your workspace and settings stay.' : "update as the README's Update section says (git pull, build, restart).");
-const updatesRow = u => `<div class="set-row"><span><strong>Updates</strong><span class="muted sm" id="mtUpdText">You have P9 ${esc(u.current || window.p9.version || '?')}. ${esc((UPDATE_TEXT[u.state] || UPDATE_TEXT.error)(u) + (opens(u) ? openText() : ''))}</span></span><span class="spacer"></span>`
+// The Updates row's line, shared with /next's Settings.
+export const updateLine = u => 'You have P9 ' + (u.current || window.p9.version || '?') + '. ' + (UPDATE_TEXT[u.state] || UPDATE_TEXT.error)(u) + (opens(u) ? openText() : '');
+const updatesRow = u => `<div class="set-row"><span><strong>Updates</strong><span class="muted sm" id="mtUpdText">${esc(updateLine(u))}</span></span><span class="spacer"></span>`
   + (u.state === 'ready' ? '<button data-slot="button" data-variant="default" id="mtUpdInstall">Restart to update</button>'
     : opens(u) ? '<button data-slot="button" data-variant="outline" id="mtUpdOpen">Check now</button>'
     : `<button data-slot="button" data-variant="outline" id="mtUpdCheck" ${['off', 'checking', 'downloading'].includes(u.state) ? 'disabled' : ''}>Check now</button>`)
@@ -33,7 +35,8 @@ const updatesRow = u => `<div class="set-row"><span><strong>Updates</strong><spa
   + nightlyRow(u);
 // O2 (0.1.8): the Nightly switch, only where updates are on. Off goes back to stable releases from the next one newer than
 // the nightly installed; it never installs an older version.
-const nightlyRow = u => u.state === 'off' ? '' : `<label class="set-row"><input type="checkbox" id="mtUpdNightly" ${u.nightly ? 'checked' : ''}><span><strong>Nightly builds</strong><span class="muted sm">Also installs P9's test builds between releases. They can break.</span></span><span class="spacer"></span>`
+export const NIGHTLY_NOTE = "Also installs P9's test builds between releases. They can break.";
+const nightlyRow = u => u.state === 'off' ? '' : `<label class="set-row"><input type="checkbox" id="mtUpdNightly" ${u.nightly ? 'checked' : ''}><span><strong>Nightly builds</strong><span class="muted sm">${NIGHTLY_NOTE}</span></span><span class="spacer"></span>`
   + info("Updates take GitHub pre-releases (P9's nightlies) as well as stable releases. Turning this off keeps the nightly you have until a newer stable release is out.", 'updates') + '</label>';
 
 // updates: the last answer from window.p9.updates(), or null when this build has no updater (then the off row, if this

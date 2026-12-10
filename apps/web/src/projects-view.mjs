@@ -19,7 +19,14 @@ const fmt = t => { if (!t) return ''; const m = Math.floor((Date.now() - t) / 60
 
 export function installProjects(o, api) {
   const I = PANEL_ICONS, $ = s => document.querySelector(s), page = $('#projPage'), chats = $('#chats');
-  const call = (action, body, opts) => o.liveChat.call(action, body, opts);
+  // A reply carrying the project (a read, a rename's answer) that was asked before an Instructions save was confirmed holds
+  // the instructions as they were then: the shown ones are kept, so a late reply never puts older text back.
+  let instrGen = 0;
+  const call = async (action, body, opts) => {
+    const g = instrGen, r = await o.liveChat.call(action, body, opts), p = r?.body?.project;
+    if (p && g !== instrGen && cur?.id === p.id && !(body && 'instructions' in body)) p.instructions = cur.instructions;
+    return r;
+  };
   const find = id => o.S.sessions.find(s => s.id === id);
   // cur: the shown project as GET /projects/<id> gives it (instructions, files, agentFiles, sharedWith).
   // instrDrafts: project id -> Instructions typed and not yet saved there. Kept through a refused save (the box may be gone,
@@ -445,6 +452,7 @@ export function installProjects(o, api) {
     const id = cur.id, text = box.value; if (text === (cur.instructions ?? '')) { instrDrafts.delete(id); return; }
     instrDrafts.set(id, text); const r = await call('updateProject', { id, instructions: text }); if (r.status !== 200) { failed(r); return false; }
     if (instrDrafts.get(id) === text) instrDrafts.delete(id); /* typed on meanwhile: that newer text stays a draft */
+    instrGen++;
     if (cur?.id === id) { cur = { ...cur, instructions: r.body.project.instructions }; if (!instrDrafts.has(id)) $('[data-pj-draft]')?.remove(); } /* the page may have moved on meanwhile */ const s = $('#pjSaved'); s?.classList.add('on'); setTimeout(() => s?.classList.remove('on'), 1200); };
   // Leaving the page by the side panel (a chat, another project, Archived): Instructions typed and not yet saved are sent
   // now, while the box is still there to read; the 600 ms timer would find it gone.

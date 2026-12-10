@@ -22,6 +22,7 @@
 /apps/web/src/components/ui/panel.tsx text eol=lf
 /apps/web/src/components/ui/status-glyph.tsx text eol=lf
 /apps/web/src/components/ui/tag.tsx text eol=lf
+/apps/web/src/components/ui/toast.tsx text eol=lf
 /apps/web/src/components/ui/tool-steps.tsx text eol=lf
 /apps/web/src/components/ui/turn-status.tsx text eol=lf
 /apps/web/src/components/ui/button.tsx text eol=lf
@@ -48,3 +49,4 @@
 /apps/web/src/components/ui/project-switcher.tsx text eol=lf
 /apps/web/src/components/ui/workspace-panel.tsx text eol=lf
 /apps/web/src/components/ui/context-menu.tsx text eol=lf
+/apps/web/src/components/ui/checkbox.tsx text eol=lf

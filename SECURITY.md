@@ -162,8 +162,13 @@ refused, never replaced, and the file is never made executable on Linux or macOS
 as a page: the file view reads it as text, and only image bytes are drawn as an image. On Windows a kept `.exe` is still
 an `.exe` to the file manager, as a downloaded one is. A folder list with `archive` can move one file it lists into that
 subfolder and back (`POST /mission/folder/archive`), never over a name: on Linux one `renameat2` with
-`RENAME_NOREPLACE` between the two opened folders, each first checked to still be its path in the root, so the move is
-atomic and a file swapped in meanwhile is put back where it was if that name is still free (if not, the move is refused and the swapped file stays in the archive folder, a known gap left for a follow-up). Only a file directly in the list's folder archives (the
+`RENAME_NOREPLACE` between the two opened folders, each checked before and after the move to still be its path in the
+root, so the move is atomic. Linux cannot stop another program moving a folder as Windows' handles do, so a folder moved
+in that window, or a file swapped in at the old name, is found after the move: the file goes back to the folder it came
+from and the move is refused. If its old name was taken again meanwhile, it goes back beside that name as
+`<name> (moved back <8 letters>)<extension>`, never left in the archive folder. A program racing on purpose that also
+takes that fresh name in the instant before the second rename leaves the file under its name in the archive folder, not
+lost; P9 cannot close that instant without a rename-by-handle call, which Linux does not have. Only a file directly in the list's folder archives (the
 list marks those `archive: true`), and a file comes back only if it passes the same pattern and `match` line. A Quick
 note file or an archive move into a named root needs the root as `allow_folder` saved it, still its own real path, with
 no part of it a name File protection keeps; and neither touches the space or registry while File protection is on. The
@@ -254,6 +259,13 @@ Claude can still reach the rest of the workspace under its permission rules). Th
 it lives in `test/sample-data.mjs`, which the packaged build leaves out. The one test-only path is `window.p9.sample`: the desktop
 fills it from that file only when unpackaged and `P9_SAMPLE_DATA=1` is set, answers only the main window, and loads no other
 path; otherwise it is `null`. There is no sender bypass.
+
+The new Chat screen (`/next`, `p9://app/next/index.html`) is the window's one page instead of the shell when the
+installed app's Settings switch "New Chat screen" is on (`nextChat` in `p9-settings.json`, read once at startup;
+`P9_NEXT=1` does the same in a source checkout). Only one page is ever loaded, and every check above still compares
+against that one page's exact URL; `/next` gets only the chat calls in `NEXT_ACTIONS` and the few calls named in its own
+sections below. `p9.nextChat(on)` takes one boolean from the open page, saves the switch, and restarts the app on the
+other page; nothing else crosses with it.
 
 Tests launch real Electron with chromiumSandbox:true (Playwright otherwise defaults
 to disabling it on Linux), check renderer seccomp and preferences, reject a separate
@@ -352,6 +364,12 @@ enrollment mutation; a missing or different Origin is 403.
   control (one opened while it was starting, or a hard reload) asks it to take over with a `claim` message. Only a
   page of P9's own origin can send that, and taking over changes only where that page's `/_astro/` files come from,
   so a forged `claim` gains nothing.
+- **A phone's /next.** The remote listener serves `/next/` (the desktop's new chat screen) to a signed-in phone, behind
+  the same session, Host and Origin checks as `/phone/`; with no session a browser is sent to `/login`. The page is the
+  desktop's own build with one `<meta name="p9-remote">` added, under the phone's CSP (`script-src 'self'`, no inline
+  script). Its chats call the routes the phone page already may, with the cookie, `x-p9-csrf` and an `x-p9-op` on every
+  write; it limits itself to `/next`'s actions, but that list is for tidiness, not a boundary: the daemon checks each
+  request as it checks the phone page's, and refuses a phone the desktop-only routes itself. It gains no new route.
 - **Phone errors in the server's log (threat model row O128).** The phone sends the shape of its own errors to the
   server's log through `POST /phone-error`, behind the same sign-in, Origin and CSRF checks as the rest of the phone:
   the error's type name, the page, build names, a failed file's path and up to 5 stack frames of P9's own origin as
@@ -1614,6 +1632,27 @@ on), in the chat's In P9 project files, or, only in Unrestricted mode, anywhere 
 (state, recovery, ownership) are never answered, in any mode. A click asks again, so a file moved or a mode changed since
 is not opened. Opening is reading: text, code and scripts open in the editor and never run.
 
+What a click opens, by kind (F10 b reopened, 2026-12-06):
+
+- Only listed document and media kinds (docx, xlsx, pptx, OpenDocument, rtf, epub, common audio and video, fonts and
+  archives; no format that can carry macros) go to a default app. Everything else, including every script and program
+  type and any unknown kind, opens as words in P9's editor, where a binary file shows as not readable.
+- A picture or an `.svg` shows in an `<img>`, so an svg's scripts never run and it fetches nothing. The daemon only
+  calls a file an svg when its name ends `.svg`, it has no zero byte and its first 4 KB hold an `<svg` tag.
+- A pdf opens in its own window with the built-in viewer. That window has no preload, its own session (`p9-pdf`), every
+  permission refused, no navigation and no new windows.
+- A listed document or media file opens in this computer's default app. Desktop main asks the daemon again for the chat's path (the page
+  sends only the chat and the words), then refuses anything that is not a regular file, has a program's name or has an
+  execute bit (outside Windows).
+- A chat running on a remote daemon has the file on that server, so a pdf or another kind is refused there, with a
+  message that says why.
+- A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
+  `mailto:`) stays dead text.
+- A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
+  absolute path through `GET`/`PUT /files`, which ask for Unrestricted mode again at every read and save. The folder
+  passes the same checks as a Dev Focus folder, P9's own folders and a locked name on the way are refused, and a save
+  keeps the hash guard, so a file changed meanwhile is a conflict, not an overwrite.
+
 ## Files you send in a chat
 
 Since v0.1.9 (A2 step 1) a file of any type sent with a chat message is saved on your computer, in
@@ -1704,11 +1743,20 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   `macros-file-invalid`) rather than drop what it could not read. Fields are type-checked, never coerced.
 - **Who changes them (S10).** The list is on both listeners; saving and deleting one are desktop-only (403 on the phone
   listener). A macro's id comes from the route and its `by` is set by the daemon, never taken from the body.
+  `/next`'s macro form saves and deletes through the same desktop bridge calls (`saveMacro`, `deleteMacro` in
+  `apps/desktop/main.mjs` `NEXT_ACTIONS`), so the same routes and checks apply.
 - **The phone (S10, PR6c).** Every project chat on the phone has a Macros chip; its sheet lists the project's command
   macros with their whole command and runs or stops them through the same run and stop routes (the rev and the run it
   showed). Saving and deleting stay desktop-only; prompt macros are not offered there. The sheet's reads and presses end
   at the phone's 30 s send deadline. A live run whose macro was deleted keeps a row with Stop; a chat moved to another
   project closes the old project's sheet; a press whose answer is lost says P9 may have acted and reads the list again.
+- **Inputs (O334).** A command macro may ask for up to 4 inputs (`args`: a label, or `{label, choices}`), asked for on a
+  click, key, phone or agent run; a hook has no one to ask, so `args` with settle or another hook switch is refused
+  (`args-trigger`). A run needs exactly one value per input, each one line of at most 1,000 characters, a choice one of
+  its list (`inputs-needed`, `bad-input`). Values never enter the shell text: under tmux each is an argument of octal
+  escapes only (so none can end a tmux argument with `;`), which the run's `/bin/sh` decodes with `printf %b` into its own
+  word; the command reads them as `$1`.. or `"$@"` (fish: `$argv`). Without tmux they are the shell's own arguments; on
+  Windows they come through the environment (`P9_INPUT_1`..) into `$args`. An agent's run shows the values in its approval.
 - **A file changed outside P9 (S3).** P9 keeps each entry's hash (its `rev`, a SHA-256 of the entry) as P9 last saved
   it in its database (`prefs`, `macros-hash:<project>`, a map of macro id to hash), not in the file, so an agent's file
   tools cannot forge it. The list gives each macro its `rev` and `trusted: false` when the entry no longer matches.
@@ -1781,7 +1829,7 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   its stored tail only. A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
-- **The preview (S8).** A macro's Preview panel is a separate view (`p9:preview`, sender checked as `p9:cards`). It loads
+- **The preview (S8).** A macro's Preview panel is a separate view (`p9:preview`, sender checked as the window's own page). It loads
   only http(s) on localhost, 127.0.0.1 or [::1] (the store's own check, `previewUrl`), runs with the sandbox on and no
   preload in a non-persist partition of its own open (`p9-preview-<n>`: each new address or Reload gets a fresh one, its
   storage cleared on close and never reused), and denies every permission, `window.open`, downloads and `<webview>`. The
@@ -1855,7 +1903,10 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 
 The chat card's git rows show the chat folder's branch and changes and commit there on the current branch
 (`apps/server/git-actions.mjs`, `apps/web/src/git-card.mjs`). They run git as the person would in a terminal in that
-folder.
+folder. The `/next` Workspace card (`apps/web/src/next/git-actions.tsx`) sends the same commit, push, pull, Open PR,
+Ready and Merge, and reads the same branch PR, through the same desktop bridge (`gitAct` and `gitPr` in its allowed
+actions, `apps/desktop/main.mjs` `NEXT_ACTIONS`). View PR opens the link through the same `p9:open-link` check, which
+answers whichever screen the window loaded (https or http only).
 
 - **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
   hook starts one: only a click on the card or the command list, which go through the desktop window's own bridge.
@@ -2044,6 +2095,20 @@ folder.
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
   so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.
+- **Written text.** Write it, in the Commit and Open PR dialogs, has an agent write the message, or the PR's title and
+  body (`action: 'write'`, `kind` `commit` or `pr`). Who writes it is one P9-wide choice in Settings > Git (prefs
+  `git-writer`, `GET`/`POST /git-writer`, desktop only): an agent or provider profile P9 offers, with a model and effort
+  from its own lists, or none, the chat's own agent, model and effort; and the person's own words on how to write it, at
+  most 2,000 characters. The daemon reads, on the frozen config as the status does (no filter, textconv or external diff
+  runs): for a commit, the picked files' `git diff` against `HEAD` (a new file against the null device, a rename with its
+  old name), at most 60,000 characters; for a PR, the commits past the branch the Open PR dialog targets (a
+  fork's parent, else the source's default; this clone's copy under the remote with that repository's URL, refused when
+  there is none), their diff, and a PR template from `HEAD`'s tree. These go, marked as data and not instructions, to one hidden session (chat.mjs
+  `writeOnce`): started in the agent's no-write mode, refused if the agent does not confirm it; no MCP server; every
+  permission refused and every question cancelled; ended after its one answer or 3 minutes; refused while the agent lock
+  is on. A profile runs with its own key, as its chats do. The answer only fills the dialog's fields (the commit box only
+  while empty; fields typed in since the press are kept): nothing is staged, committed, pushed or opened by it. The
+  writer does not see the chat's history. One write at a time per chat.
 
 ## Repository checks
 
@@ -2097,6 +2162,13 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   icon must be a PNG, JPEG, WebP or ICO by its bytes, is cached in P9's state folder (7 days, a miss 1 day) and is
   shown as an image only. Your own pictures (the Picture button in Edit names and icons) are saved beside your
   registry only after you confirm, at most 256 KB, and agents cannot set them.
+- **Bento's community widgets.** Opening Bento's Add panel (or its Try again) has the daemon read
+  `community/widgets` on P9's GitHub main branch: main's commit and the folder list from `https://api.github.com` (no
+  token, 2 calls, kept 5 minutes), then each widget's `widget.json` and `card.html` at that commit from
+  `https://raw.githubusercontent.com` (16 KB and 200 KB at most). Never at startup, never on a timer; with Bento off the
+  panel never opens, so nothing is read. An installed widget is the copy read at that commit, kept in the browser until you press Update. Widget code is
+  untrusted: it runs only in the card frame every widget uses (sandboxed, no network, no storage, no `window.p9`), and
+  only widgets merged into the repo are listed, so the PR review is the approval. GitHub learns your IP address and when.
 - **Your name.** The name cards use ("needs <name>") comes from Settings (or your account's
   first name, once, if the file is new); it is shown as text on your own screen and never sent
   anywhere.

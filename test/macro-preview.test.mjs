@@ -30,7 +30,7 @@ test('U11 PR5: Open preview on run opens the Preview panel; the view denies perm
   const errors = []; page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR ' + e.message); });
   await shellReady(page, { timeout: 15000 });
   await page.evaluate(() => window.__setup({ writable: false }));
-  await page.addStyleTag({ content: '#toasts,#cards{display:none!important}' });
+  await page.addStyleTag({ content: '#toasts{display:none!important}' });
   await sizeTo(app, 1600, 900);
   const MACROS = [{ id: SERVE, name: 'Serve', kind: 'command', command: 'pnpm dev', icon: 'play', url: origin + '/', openPreview: true, rev: 'r1', trusted: true },
     { id: BUILD, name: 'Build', kind: 'command', command: 'pnpm build', rev: 'r2', trusted: true }];
