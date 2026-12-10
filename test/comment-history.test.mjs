@@ -90,7 +90,7 @@ const ALLOW = {
   'apps/web/src/mission-view.mjs': 20,
   'apps/web/src/morph.mjs': 4,
   'apps/web/src/move-fx.mjs': 1,
-  'apps/web/src/panel.mjs': 20,
+  'apps/web/src/panel.mjs': 19,
   'apps/web/src/phone-errors.ts': 1,
   'apps/web/src/phone-projects.mjs': 2,
   'apps/web/src/phone.ts': 121,

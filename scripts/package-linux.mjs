@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { access, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { bundleDaemon } from './bundle-daemon.mjs';
+import { pingAddress } from '../apps/desktop/ping.mjs';
 import { EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { TMUX_SHA256, TMUX_URL } from '../apps/server/deps.mjs';
 
@@ -75,6 +76,10 @@ run('strip', [path.join(runtime, 'bin', 'node')]);
 if (!process.env.npm_execpath) throw new Error('run-with-pnpm-package-linux');
 pnpm(['build']);
 // The same notices as the Windows installer, in resources/licenses.
+// The usage ping's address, only when the release sets P9_PING_URL; the folder always exists, empty without it.
+await mkdir(path.join(build, 'ping'), { recursive: true });
+if (process.env.P9_PING_URL) await writeFile(path.join(build, 'ping', 'url'), pingAddress(process.env.P9_PING_URL) + '\n');
+else await rm(path.join(build, 'ping', 'url'), { force: true }); // an earlier release build's address never ships in a build without one
 const licenses = path.join(build, 'licenses');
 await mkdir(path.join(licenses, 'fonts'), { recursive: true });
 for (const file of ['LICENSE', 'LICENSES.md', 'third-party/DUWOP-LICENSE.md', 'third-party/SOLID-GLASS-LICENSE.md']) await copyFile(path.join(root, file), path.join(licenses, path.basename(file)));

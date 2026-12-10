@@ -4,7 +4,7 @@
 // close handling lives in the shell (settings-view), so it works with no chunk loaded at all. Everything it reads from the shell comes
 // in as arguments — outer (controller.mjs mountShell's live state) and api (settings-view's wizard state and helpers) —
 // and its render goes back through outer.wizRender, which settings-view's wizRefresh calls. No new globals.
-import { esc, copy } from './helpers.mjs';
+import { esc, copy, PING_NOTE } from './helpers.mjs';
 import { morph } from './morph.mjs';
 import { PATH_KEYS } from './mission-files.mjs';
 export function install(outer, api) {
@@ -130,7 +130,9 @@ export function install(outer, api) {
       title = 'You';
       body = `<label class="set-row"><span><strong>Your name</strong><span class="muted sm">Cards waiting on you put this name after "needs". Empty: no name.</span></span><span class="spacer"></span><input data-slot="input" id="welName" maxlength="40" autocomplete="off" spellcheck="false" value="${esc(W.name ?? outer.settings.name ?? '')}"></label>`
         // Issue #4 item 4, option C: Skipper ships as the default; petdex.dev has more.
-        + row('Pets', 'Skipper is your System pet. Find more at <a id="welPetdex" href="https://petdex.dev" target="_blank" rel="noopener">petdex.dev</a>, then add them in Settings → Pets.', '', btn('pets', 'Open Settings → Pets'));
+        + row('Pets', 'Skipper is your System pet. Find more at <a id="welPetdex" href="https://petdex.dev" target="_blank" rel="noopener">petdex.dev</a>, then add them in Settings → Pets.', '', btn('pets', 'Open Settings → Pets'))
+        // The usage ping, asked here once and off unless ticked; Settings → Privacy changes it later. No address in this build: no row.
+        + (outer.ping?.address ? `<label class="set-row"><input type="checkbox" id="welPing" ${outer.ping.on ? 'checked' : ''}><span><strong>Send a usage ping</strong><span class="muted sm">${PING_NOTE}</span></span></label>` : '');
     } else {
       title = Object.values(d).includes(false) ? 'Almost there' : 'You are set';
       body = Object.entries(STEP_NAMES).filter(([k]) => k !== 'mission' && (k !== 'terminal' || s.tmux !== null)).map(([k, name]) => row(name[0].toUpperCase() + name.slice(1), '', yes(d[k], 'Done', 'Not done yet'))).join('')
@@ -146,6 +148,7 @@ export function install(outer, api) {
     if (e.target.dataset.path) W.paths = { ...wizPaths(), [e.target.dataset.path]: e.target.value.trim() }; });
   $('#welDlg').addEventListener('change', e => { if (e.target.dataset.path) wizRefresh(); });
   $('#welDlg').addEventListener('toggle', e => { if (e.target.matches?.('[data-have]')) W.have = e.target.open; }, true);
+  $('#welDlg').addEventListener('change', async e => { if (e.target.id === 'welPing') { outer.ping = await window.p9.ping(e.target.checked).catch(() => outer.ping); wizRender(); } });
   $('#welDlg').addEventListener('change', e => { if (e.target.id === 'welName') saveSettings({ ...outer.settings, name: e.target.value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 40) }); });
   $('#welDlg').addEventListener('click', async e => {
     if (e.target.id === 'welPetdex' && window.p9?.openPetdex) { e.preventDefault(); return window.p9.openPetdex(); }

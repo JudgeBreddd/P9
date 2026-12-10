@@ -485,6 +485,12 @@ A source checkout never updates itself:
 | the user journal (`journalctl --user -u p9-foundation`) | daemon log lines, including auth events | some |
 | the clone (`~/p9`) | the app itself and its `node_modules` | no |
 
+**Usage ping (off unless you say yes).** An installed release asks once: in the setup wizard, or, for an install
+from before the ping, in the What's new window after the update (closing it is No). Yes sends exactly three things,
+at startup and at most once a day: a random ID for this install, the P9 version, and the system (linux, windows, mac
+or other). Nothing else. Settings > Privacy turns it off, which also forgets the ID. A build from source has no ping.
+Details: `SECURITY.md` § Usage ping.
+
 ## Develop and test
 
 ```sh

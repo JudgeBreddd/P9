@@ -310,6 +310,7 @@
   "usage-catalog.test.mjs": 1,
   "usage-history.test.mjs": 3,
   "usage-pace.test.mjs": 15,
+  "usage-ping.test.mjs": 34,
   "usage-stop.test.mjs": 8,
   "usage-tabs.test.mjs": 27,
   "usage-turns.test.mjs": 18,
