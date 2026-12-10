@@ -209,6 +209,8 @@ async function mutate(path: string, body: Json, deadline = 0, op = '') {
   return { status: response.status, body: result };
 }
 let openId = ''; // the chat on the chat screen; '' is the Chats list
+// When the composer's button last turned from Send into Stop: a tap within STOP_GUARD ms of that was meant for Send.
+let stopSince = 0; const STOP_GUARD = 700;
 // O269: an automatic read waits while the page is hidden or offline, as the live poll does; a chat's, while Chat is not on screen.
 const awake = (view?: string) => !document.hidden && navigator.onLine && (!view || document.body.dataset.view === view);
 // #618 CI: a link to a chat not listed yet (made a moment ago elsewhere) waits, and opens when the list next has it. show()
@@ -548,7 +550,7 @@ function foldBlocks(now: Folded, events: Json[]) {
     }
     else if (kind === 'question') add('ask', data.message, { id: data.request, form: ((data.form as Json | null)?.fields as Json[] | undefined) ?? null });
     else if (kind === 'resumed' && Array.isArray(data.restoreNotice) && data.restoreNotice.length) add('note', 'Could not restore ' + data.restoreNotice.join(', '));
-    else if (kind === 'turn-end') { settle(); if (data.stopReason !== 'end_turn') add('note', 'Turn ended · ' + data.stopReason); }
+    else if (kind === 'turn-end') { settle(); if (data.stopReason !== 'end_turn') add('note', data.reason === 'escape-key' ? 'Stopped by Escape.' : 'Turn ended · ' + data.stopReason + (data.reason ? ' (' + data.reason + ')' : '')); }
     else if (kind === 'error') add('error', data.message);
     else if (kind === 'auto-allowed') add('note', 'P9 answered Yes · ' + (data.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files") + ' · ' + ((data.toolCall as Json | undefined)?.title || 'a tool call'));
     else if (kind === 'steer-lost') add('note', 'This message may not have reached the agent · ' + data.text);
@@ -1166,7 +1168,7 @@ async function macroPress(button: HTMLButtonElement) {
 // only when the box is empty and nothing is queued). The route is the composer's and the desktop's: POST /chat/:id/cancel.
 async function stopChat(id: string) {
   if (!id) return;
-  const result = await mutate('/chat/' + encodeURIComponent(id) + '/cancel', {});
+  const result = await mutate('/chat/' + encodeURIComponent(id) + '/cancel', { reason: 'phone-bar-stop' });
   if (result.status !== 200 && result.body.error !== 'no-turn') note(`Not stopped: ${result.body.error ?? result.status}`);
   await fetchEvents(); render();
 }
@@ -1427,6 +1429,7 @@ function label() {
     const to = stuck ? chat.scrollHeight : top; if (chat.scrollTop !== to) chat.scrollTop = to;
   }
   // O262 round 3: Stop stays while a send has no answer (the agent may be working on it); its card's Send again is the retry.
+  if (busy && empty && send.dataset.stop !== 'true') stopSince = Date.now();
   send.dataset.stop = String(busy && empty);
   one('#send .vh').textContent = busy && empty ? 'Stop' : again ? 'Send again' : busy ? 'Steer' : local ? 'Queue message' : 'Send message';
   // P18: the slim card over the box says a send goes into a running turn, and how (Steer is the arrow's default).
@@ -1542,7 +1545,9 @@ async function submitFromBox(event: Event) {
   // O21: Stop only when the box is empty at the tap. data-stop is from the last redraw, and text can reach the box with
   // no input event (a keyboard's own insert, dictation): that tap then stopped the turn, or did nothing, and sent nothing.
   if (id && stop && art === null && !input.value.trim() && !images.length && !qs.length) {
-    const result = await mutate('/chat/' + encodeURIComponent(id) + '/cancel', {}, SEND_DEADLINE);
+    // The button turned from Send into Stop under the finger (a second tap on Send, or a run that just started): not a stop.
+    if (Date.now() - stopSince < STOP_GUARD) return;
+    const result = await mutate('/chat/' + encodeURIComponent(id) + '/cancel', { reason: 'phone-stop' }, SEND_DEADLINE);
     if (result.body.error === 'no-turn') note('Nothing to stop: the turn had already ended.');
     else if (result.status !== 200) note(`Not stopped: ${result.body.error ?? result.status}`);
     void fetchEvents().then(render, () => {}); return; // not awaited: the one-submit guard must not wait on a read

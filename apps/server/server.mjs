@@ -712,7 +712,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/note', async (c) => { const body = await json(c);
     return reply(c, body && typeof body === 'object' && Object.keys(body).join() === 'text' && typeof body.text === 'string' && body.text.trim() && body.text.length <= 20000
       ? taken(c.req.param('id'), await chat.note(c.req.param('id'), body.text, 'user', 'You, from the Sprint View')) : { status: 400, error: 'request-refused' }); });
-  api.post('/chat/:id/cancel', async (c) => reply(c, await chat.cancel(c.req.param('id'))));
+  // reason: what sent the stop (a client's 'escape-key', 'stop-button', ...), written on the turn's end; none is 'unnamed'.
+  api.post('/chat/:id/cancel', async (c) => { const reason = (c.req.header('content-type') ? await json(c) : null)?.reason ?? 'unnamed';
+    return reply(c, typeof reason === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(reason) ? await chat.cancel(c.req.param('id'), undefined, undefined, reason) : { status: 400, error: 'request-refused' }); });
   api.post('/chat/:id/unhold', async (c) => reply(c, await chat.unhold(c.req.param('id'), await json(c))));
   // A2 step 3: desktop only. The phone has no editor, and an edit keeps the sender's authority, so a phone revoked later must not have worded it.
   api.post('/chat/:id/held-text', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op')))));

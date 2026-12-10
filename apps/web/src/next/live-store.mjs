@@ -862,7 +862,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       let end; const st = { done: new Promise(r => { end = r; }) };
       st.end = () => { if (stops.get(chatId) !== st) return; stops.delete(chatId); clearTimeout(st.t); end(); if (!stopped) emit(); };
       stops.set(chatId, st); refused.delete(chatId); emit();
-      call('cancel', { id: chatId }).then(r => {
+      call('cancel', { id: chatId, reason: 'next-stop' }).then(r => {
         if (r?.status === 200) { if (stops.get(chatId) === st) st.t = setTimeout(st.end, STOP_WAIT); return; }
         if (r?.status === 409 && r.body?.error === 'no-turn') { const c = chats.get(chatId); if (c && !sending.get(chatId)) { c.working = c.prompted = false; c.pending = null; } }
         else refused.set(chatId, 'Not stopped (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + '). The turn may still be running.');

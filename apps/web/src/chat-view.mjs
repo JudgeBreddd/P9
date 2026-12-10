@@ -3,7 +3,7 @@ import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from '.
 import { shownInput, pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
-import { strip, chip, turnKey } from './composer.mjs';
+import { strip, chip, turnKey, escapeMeant } from './composer.mjs';
 import { applyEvent, toBox, mergeRun, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from './chat-events.mjs';
 import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
@@ -743,7 +743,7 @@ function paint(root, ss, only) {
     // CP1: mid-turn, when says how (composer.mjs): Enter or Steer steers it in after the current step, Tab or Queue sends it after the turn,
     // Ctrl Enter or Interrupt (when 'now') stops the turn and sends it.
     const go = (now, when) => { const typed = ta.value.trim(), cmd = (n => !!n && (s.commands || outer.lastCommands[s.agent] || []).some(c => c.name === n))(/^\/(\S+)/.exec(typed)?.[1]), t = cmd ? typed : quoted(s.quotes, typed); if (t.length > MAX_TEXT) { s.boxSay = `Not sent: the message is ${t.length.toLocaleString()} characters with its quotes, over the ${MAX_TEXT.toLocaleString()} one message can hold. It is still in the box.`; return renderChats(); } if (adding.has(s.id)) return outer.toast({ kind: 'not sent', txt: 'Still attaching a file. Send again in a moment.', level: 'warn' }, true); if (!canSend(s, t, now)) return; s.draft = ''; s.boxSay = null; s.recall = null; const from = !cmd && s.quotes?.length ? { draft: typed, quotes: s.quotes } : undefined; if (from) { from.quotes.forEach(q => quoteSent.set(q, from)); s.quotes = []; } sendText(s, t, now, when, from); if (s.waiting?.length) { nextWaiting(s); renderChats(); } if (bare && outer.settings.closeOnSend) outer.closeModal(); };
-    const stopTurn = () => { cancelTurn(s); outer.renderTabs(); renderChats(); };
+    const stopTurn = (reason) => { cancelTurn(s, false, reason); outer.renderTabs(); renderChats(); };
     ta.onkeydown = e => {
       plainPaste = !e.isComposing && e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === 'KeyV' ? ta : null;
       if ((e.key === 'Tab' || e.key === 'Enter' && ta.value !== '/' + slash.querySelector('[data-cmd]')?.dataset.cmd) && !e.shiftKey && !slash.hidden) { e.preventDefault(); slash.querySelector('[data-cmd]').onmousedown(e); return; }
@@ -764,13 +764,19 @@ function paint(root, ss, only) {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyS') { e.preventDefault(); return ta.value.trim() || s.quotes?.length ? putAside(s, ta) : draftsOf(s, p); }
       // Tab with an empty box still moves focus on.
       const key = busy(s) && !s.readonly && turnKey(e);
-      if (key === 'cancel') { e.preventDefault(); e.stopPropagation(); return stopTurn(); }
+      if (key === 'cancel') {
+        e.preventDefault(); e.stopPropagation();
+        if (escapeMeant(e, { focused: document.hasFocus(), popup: !slash.hidden || !!document.querySelector('dialog[open], .pop:not([hidden])'), acted: lastActed, now: Date.now() })) return stopTurn('escape-key');
+        // Not surely meant: this press counts as the user's act, so a second Escape now stops the turn.
+        if (!e.isComposing) { lastActed = Date.now(); s.boxSay = 'Press Esc again to stop this turn.'; renderChats(); }
+        return;
+      }
       if (key === 'steer' || key === 'queue' && (ta.value.trim() || s.quotes?.length)) { e.preventDefault(); return go(false, key); }
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(e.ctrlKey || e.metaKey); }
     };
     p.querySelector('[data-send]').onclick = e => go(e.ctrlKey || e.metaKey);
     p.querySelectorAll('[data-when]').forEach(b => b.onclick = () => go(b.dataset.when === 'now', b.dataset.when));
-    p.querySelectorAll('[data-cancel]').forEach(b => b.onclick = stopTurn);
+    p.querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => stopTurn('stop-button'));
     CARD?.wire?.(p, s, bare); // U11: the card's buttons, menu, goal line and sprint rows (macro-card.mjs)
     p.querySelectorAll('[data-restart-p9]').forEach(b => b.onclick = () => outer.restartP9(b));
     // PH5: the daemon stops the chat and opens a terminal with the command typed in; the dock shows that terminal.
@@ -1054,12 +1060,12 @@ function interrupt(s, t, _, from) {
   if (!busy(s) || s.live) return outer.startTurn(s, t, s.live && 'now', from);
   cancelTurn(s); outer.startTurn(s, t, undefined, from);
 }
-function cancelTurn(s, quiet) {
+function cancelTurn(s, quiet, reason) { // reason: what sent the stop, written on the turn's end by the daemon
   // CP7: no turn to cancel (it ended, or its end never came) means idle: the chat stops showing working and an
   // interrupt's message, queued first, goes now.
   // Review rounds 7-8: a turn started since the cancel (its count moved, or a prompt still in flight) keeps its Working
   // state and sends the queue at its end. The count is kept outside the chat, so a jump's rebuild cannot set it back.
-  if (s.live) { const t = turnsOf.get(s.id); if (!quiet) s.stops = {}, outer.liveChat.call('cancel', { id: s.id }).then(r => { if (r.status === 409 && r.body?.error === 'no-turn' && turnsOf.get(s.id) === t && !s.sending) { s.working = s.prompted = false; turnEnd(s, free(s)); } }); return; }
+  if (s.live) { const t = turnsOf.get(s.id); if (!quiet) s.stops = {}, outer.liveChat.call('cancel', { id: s.id, ...(reason && { reason }) }).then(r => { if (r.status === 409 && r.body?.error === 'no-turn' && turnsOf.get(s.id) === t && !s.sending) { s.working = s.prompted = false; turnEnd(s, free(s)); } }); return; }
   s.turn = (s.turn || 0) + 1; s.streaming = false; // stale timers see a new turn number and stop
   s.events = s.events.filter(e => !(e.t === 'tool' && e.status === 'in_progress'));
   if (!quiet) s.events.push({t:'notice', text:'Turn cancelled.'});
@@ -1079,6 +1085,10 @@ function finished(s) {
 // run's end never reaches it, a refused prompt leaves Working on): the send goes as when 'queue', so the daemon holds it
 // for a turn running there and sends it at that turn's end, and starts it when none runs.
 let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 step 1)
+// escapeMeant's last act: any key but Escape, or a pointer press, in this window.
+let lastActed = 0;
+addEventListener('keydown', e => { if (e.key !== 'Escape') lastActed = Date.now(); }, true);
+addEventListener('pointerdown', () => { lastActed = Date.now(); }, true);
 // Hand-backs waiting (s.waiting): one fits when the box with it stays within what one message may carry. After a send the
 // first ones come into the emptied box, as many as fit together, in the order handed back. An empty box (filled false) takes
 // the next one whole even over a limit (a refused 100k paste comes back to be cut, not out of reach), and a box emptied

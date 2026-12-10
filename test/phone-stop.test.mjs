@@ -70,3 +70,24 @@ for (const target of ['stopTurn', 'modelBtn']) {
     console.log('PASS O108: focus on #' + target + ' stayed through the bar redraw');
   });
 }
+
+// O405: the composer's Send turns into Stop when the box empties mid-turn, so a second tap meant for Send landed on Stop and
+// stopped the turn. A tap within the guard after the swap is not a stop; a later one is, and says it came from the phone.
+test('O405: a tap on Stop just after Send turned into it does not stop the turn; a later tap does', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  seedChat(server, { running: true });
+  const { page } = await phone(t, server);
+  const bodies = [];
+  await page.route('**/chat/*/cancel', (route) => { bodies.push(route.request().postDataJSON()); return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }); });
+  await openChat(page, server);
+  const stop = (on) => page.waitForFunction((v) => document.querySelector('#send')?.dataset.stop === v, String(on), { timeout: 10000 });
+  await page.fill('#prompt', 'x'); await stop(false);
+  await page.fill('#prompt', ''); await stop(true); // Send turns into Stop under the finger
+  await page.click('#send', { force: true });
+  await page.waitForTimeout(1000);
+  assert.deepEqual(bodies, [], 'a tap as Send turned into Stop stopped the turn');
+  await page.click('#send', { force: true });
+  for (let i = 0; i < 50 && !bodies.length; i++) await page.waitForTimeout(100);
+  assert.deepEqual(bodies, [{ reason: 'phone-stop' }], 'a tap on Stop well after the swap did not stop the turn, or did not say it came from the phone');
+  console.log('PASS O405: a tap in the guard after the swap was ignored; a later Stop sent reason phone-stop');
+});
