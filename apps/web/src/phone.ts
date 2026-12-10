@@ -2410,7 +2410,7 @@ async function showBoard() {
   const mine = board = { stop() {} };
   try {
     const m = await import('./k9-board.mjs');
-    if (board === mine) Object.assign(mine, m.startBoard({ focusNames: { mission: missionName(bentoOn(), false, true) } }, box, { bridge: boardBridge, framePage: '/frame/', readOnly: true, openChat: null, startChat: null, openFolder: null, openFile: null,
+    if (board === mine) Object.assign(mine, m.startBoard({}, box, { bridge: boardBridge, framePage: '/frame/', readOnly: true, openChat: null, startChat: null, openFolder: null, openFile: null,
       shown: () => awake('mission') }));
   } catch (e) { console.error('the board did not load', e); if (board === mine) box.textContent = 'The widget board did not load. Open Mission again to try again, or turn Bento off in Settings for the Mission list.'; }
 }
