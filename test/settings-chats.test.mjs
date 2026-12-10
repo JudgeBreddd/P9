@@ -650,15 +650,17 @@ test('Models and slash commands: the Model pill lists the agent\'s own models, t
   if (process.env.P9_EVIDENCE) await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, 'slash-menu-long.png') });
   await menu.evaluate((m) => [...m.children].slice(3).forEach((b) => b.remove()));
   assert.ok(rows.min >= 20 && rows.scrolls, '43 commands: shortest row ' + rows.min + 'px, ' + JSON.stringify(rows));
-  // A redraw keeps where the open menu was scrolled: a chat event while it was open sent it back to the top.
+  // A redraw while the menu is open keeps its rows and where it was scrolled: every chat event rebuilt every row.
   const short = await page.addStyleTag({ content: '[data-slash] { max-height: 40px !important; overflow-y: auto !important; }' });
   const low = await menu.evaluate((m) => { m.scrollTop = m.scrollHeight; m.firstElementChild.old = 1; return m.scrollTop; });
+  const sent = await pane.locator('.msg.user').count();
   await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
-  await page.waitForFunction(() => !document.querySelector('[data-slash] [data-cmd]').old, null, { timeout: 15000 });
-  const kept = await menu.evaluate((m) => m.scrollTop);
+  await page.waitForFunction(([pid, n]) => document.querySelectorAll('.pane[data-id="' + pid + '"] .msg.user').length > n, [id, sent], { timeout: 15000 });
   await page.locator('#navList .rowwrap[data-live]:not(:has([data-busy])) .row[data-chat="' + id + '"]').waitFor({ timeout: 15000 });
+  const after = await menu.evaluate((m) => ({ top: m.scrollTop, old: m.firstElementChild?.old, hidden: m.hidden }));
   await short.evaluate((el) => el.remove());
-  assert.ok(low > 0 && kept === low, 'menu scrolled to ' + low + ' px, after the redraw ' + kept + ' px');
+  assert.deepEqual(after, { top: low, old: 1, hidden: false }, 'menu scrolled to ' + low + ' px; after the redraw: same rows, same scroll');
+  assert.ok(low > 0, 'the short menu scrolls');
   await page.keyboard.type('co');
   assert.deepEqual(await menu.locator('[data-cmd]').evaluateAll((b) => b.map((x) => x.dataset.cmd)), ['compact', 'context']);
   if (process.env.P9_EVIDENCE) await page.screenshot({ path: path.join(process.env.P9_EVIDENCE, 'slash-menu.png') });
