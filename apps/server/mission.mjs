@@ -15,8 +15,8 @@ import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataS
 const windows = process.platform === 'win32';
 
 const ITEM = /^[\w.-]{1,120}\.md$/;
-// The answer line: empty "A.", or "A:" holding only an _italic placeholder_ (some live _tyler items use that form).
-const EMPTY_ANSWER = /^A[.:][ \t]*(?:_[^_\n]*_[ \t]*)?$/m;
+// The answer line: empty "A." or "Answer:", "Answer: (not answered)", or "A:" holding only an _italic placeholder_.
+const EMPTY_ANSWER = /^(?:Answer:|A[.:])[ \t]*(?:_[^_\n]*_|\(not answered\))?[ \t]*$/m;
 // Every argument: no control characters (a NUL ends the C string the program gets).
 const CONTROL = /[\x00-\x1f\x7f]/;
 // Only a batch file (cmd.exe parses its line again) or ssh (its remote shell parses the command) can read these as syntax;
@@ -376,7 +376,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       if (entry.dir || !entry.name.endsWith('.md') || ['AGENTS.md', 'CLAUDE.md'].includes(entry.name)) continue;
       let file;
       try { file = await readFile(workspace, `${settings.waiting}/${entry.name}`); } catch { continue; }
-      if (/^A\.[ \t]*\S/m.test(file.content)) continue; // answered: an agent wires it in and removes the file
+      if (/^(?:A[.:]|Answer:)[ \t]*(?!\(not answered\)[ \t]*$|_[^_\n]*_[ \t]*$)\S/m.test(file.content)) continue; // answered: an agent wires it in and removes the file
       const title = file.content.split('\n').find((line) => line.trim())?.replace(/^#+\s*/, '').trim() || entry.name.slice(0, -3);
       // O181: the project a waiting item came from is a "**Project:** <name>" line in the file, never the file's own
       // name (that showed as a slug on the mission list). No line, no project: the row shows only its age.
@@ -952,7 +952,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       return { status: 409, kind: 'conflict', reason: 'hash-conflict', diskContent: current.content, diskHash: current.hash };
     }
     if (!EMPTY_ANSWER.test(current.content)) return { status: 409, error: 'no-empty-answer-line' };
-    const content = current.content.replace(EMPTY_ANSWER, () => `A. ${body.answer.trim()}`);
+    const content = current.content.replace(EMPTY_ANSWER, (line) => `${line.startsWith('Answer:') ? 'Answer:' : 'A.'} ${body.answer.trim()}`);
     stillAuthorized();
     const result = await guardedSave(workspace, relative, body.hash, content, recovery, stillAuthorized);
     return { status: result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : 500, ...result };
