@@ -1,9 +1,9 @@
-# Community widgets (Ekiben)
+# Community widgets
 
-Widgets anyone can add to Mission Control's widget board. Each one is a folder here, reviewed in a pull request like
+Widgets anyone can add to Bento's widget board. Each one is a folder here, reviewed in a pull request like
 any other change, and ships with P9: nothing is fetched from the internet at run time.
 
-The board shows them in its **Add widget** panel under **Ekiben** (the station bentos, one from every place), with
+The board shows them in its **Add widget** panel under **Community**, with
 their name, author, what they show and a live preview. Nothing from this folder is on a board until someone adds it.
 
 ## A widget is a folder with two files
@@ -22,7 +22,7 @@ community/widgets/<slug>/
 {
   "name": "Clock",
   "about": "The time and date where you are, big enough to read across the room",
-  "author": "K9",
+  "author": "P9",
   "size": { "w": 3, "h": 3 }
 }
 ```
@@ -83,7 +83,7 @@ preview.
 
 ## Adding one
 
-1. Make the folder and its two files (Mission Control's **Share to Ekiben** on a widget you made writes them for you,
+1. Make the folder and its two files (Bento's **Share to Community** on a widget you made writes them for you,
    with this pull request's text).
 2. Open a pull request that adds only that folder.
 
