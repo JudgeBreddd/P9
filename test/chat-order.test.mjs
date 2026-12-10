@@ -88,10 +88,10 @@ test('raised: a run the agent started on its own lifts the chat when it ends', {
 });
 
 // A self-started run ends once, whichever end comes first: unpromptedEnd is its one writer (in process, short timers).
-async function inProcess(t, name, provider) {
+async function inProcess(t, name, provider, quietMs = 1000) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-' + name + '-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  Object.assign(process.env, { P9_TEST_HOME: dir, P9_UNPROMPTED_QUIET_MS: '1000' });
+  Object.assign(process.env, { P9_TEST_HOME: dir, P9_UNPROMPTED_QUIET_MS: String(quietMs) });
   const chat = createChat({ ledger: openLedger(path.join(dir, 'ledger.db')), workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), instance: name + '-' + process.pid, lifecycle: createLifecycle() });
   delete process.env.P9_TEST_HOME; delete process.env.P9_UNPROMPTED_QUIET_MS;
   t.after(() => chat.shutdown());
@@ -117,13 +117,30 @@ test('a self-started run ends once: a Codex turn of its own (a steer past the tu
   console.log('PASS ghost once: the Codex run of its own ended once');
 });
 
-test('a self-started run ends once: Stop on a marked Claude run gives one end, the Stop\'s own', { timeout: 60000 }, async (t) => {
+test('a self-started run ends once: Stop on a marked Claude run ends it once, and the agent\'s closing tool result and end mark after the Stop start nothing', { timeout: 60000 }, async (t) => {
   const { chat, id, seen, read, until } = await inProcess(t, 'stop-marked-once', 'claude');
   assert.equal((await chat.prompt(id, { text: 'bg-marked-open' })).status, 202);
   await until((e) => e.type === 'update' && e.data?.content?.text === 'bg-marked-open working', 'the marked run is working');
   assert.equal((await chat.cancel(id)).status, 200);
+  await until((e) => e.type === 'update' && e.data?.toolCallId === 'resume-1' && e.data.status === 'failed', 'the agent closed the stopped tool call');
   await pause(3000); // past the 1 s quiet time
   await read();
   assert.deepEqual(own(seen).map((e) => e.data.stopReason), ['cancelled'], 'the stopped run ended other than once, by the Stop');
   console.log('PASS stop once: the marked run ended once, cancelled');
+});
+
+test('a self-started run ends once: a Codex turn of its own with a silent command past 10 s ends after the command, not before', { timeout: 60000 }, async (t) => {
+  const { chat, dir, id, seen, read, until } = await inProcess(t, 'ghost-tool', 'codex', 15000);
+  assert.equal((await chat.prompt(id, { text: 'tools 1' })).status, 202);
+  await until((e) => e.type === 'update' && e.data?.sessionUpdate === 'tool_call' && e.data.status === 'in_progress', 'a tool is running');
+  await writeFile(path.join(dir, 'steer-wait'), '1500'); // the steer reaches the agent after its turn ended: startedNewTurn
+  assert.equal((await chat.prompt(id, { text: 'ghost-tool' })).when, 'steer');
+  await until((e) => e.type === 'update' && e.data?.toolCallId === 'ghost-1' && e.data.status === 'in_progress', 'the turn of its own runs a command');
+  await until((e) => e.type === 'update' && e.data?.toolCallId === 'ghost-1' && e.data.status === 'completed', 'the command finished');
+  const done = seen.find((e) => e.type === 'update' && e.data?.toolCallId === 'ghost-1' && e.data.status === 'completed');
+  assert.equal(own(seen).filter((e) => e.cursor < done.cursor).length, 0, 'the run was ended while its command was still running');
+  await pause(12000); // past the 10 s ghost timer after the last update, under the 15 s quiet time
+  await read();
+  assert.equal(own(seen).length, 1, 'the run Codex started on its own ended ' + own(seen).length + ' times');
+  console.log('PASS ghost tool: the Codex run of its own ended once, after its command');
 });

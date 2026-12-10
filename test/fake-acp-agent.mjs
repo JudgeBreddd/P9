@@ -183,7 +183,15 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('steer-wait')) await new Promise((resolve) => setTimeout(resolve, Number(readFileSync('steer-wait', 'utf8')) || 1500));
     if (!turns.has(params.sessionId) && process.argv[2] === 'codex') {
       const text = textOf(params.prompt);
-      setTimeout(() => connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'got:' + text } } }), 300);
+      const update = (u) => connection.sessionUpdate({ sessionId: params.sessionId, update: u });
+      // "ghost-tool": that turn runs a silent command for 12 s first.
+      if (text === 'ghost-tool') setTimeout(async () => {
+        await update({ sessionUpdate: 'tool_call', toolCallId: 'ghost-1', title: 'Silent command', kind: 'execute', status: 'in_progress' });
+        await new Promise((resolve) => setTimeout(resolve, 12000));
+        await update({ sessionUpdate: 'tool_call_update', toolCallId: 'ghost-1', status: 'completed' });
+        await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'got:' + text } });
+      }, 300);
+      else setTimeout(() => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'got:' + text } }), 300);
       return { outcome: 'startedNewTurn' };
     }
     if (!turns.has(params.sessionId)) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
@@ -242,11 +250,13 @@ const connection = acp.connectAgent(stream, {
       return existsSync('quiet-config') ? {} : answer;
     } finally { inflight -= 1; }
   },
-  // A Stop on a marked run that is still open ("bg-marked-open") ends its task as the adapter does: the interrupted
-  // run's final state comes with the cancel.
+  // A Stop on a marked run that is still open ("bg-marked-open") ends it as the adapter does, after P9's Stop (P9 does
+  // not wait on a cancel): the open tool call's interrupted result, then the run's final state.
   async cancel(params) {
     cancelled.add(params.sessionId);
-    if (openMarks.delete(params.sessionId) && asyncTasks) await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'async_task_state_update', asyncTaskId: 'autonomous-turn-1', state: 'stopped' } });
+    if (!openMarks.delete(params.sessionId)) return;
+    await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'resume-1', status: 'failed' } });
+    if (asyncTasks) await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'async_task_state_update', asyncTaskId: 'autonomous-turn-1', state: 'stopped' } });
   },
   async setOne(params) {
     // #540 review 10: slow-config holds every setting 3 s (or the ms the file says: review 12, past P9's 5 s wait), and
@@ -800,13 +810,13 @@ const connection = acp.connectAgent(stream, {
       }
       return { stopReason: 'end_turn' };
     }
-    // "bg-marked-open": a marked run started 1 s after its end, one tool call and a line, then open until a Stop.
+    // "bg-marked-open": a marked run started 1 s after its end, a line and one tool call left running, open until a Stop.
     if (text === 'bg-marked-open') {
       setTimeout(async () => {
         if (asyncTasks) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'async_task_spawned', asyncTaskId: 'autonomous-turn-1', name: 'Claude is working', taskType: 'turn', description: 'A background task finished.', showInTranscript: false, canStop: true } });
         openMarks.add(sessionId);
-        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'resume-1', title: 'Resumed tool', kind: 'execute', status: 'completed' } });
         await say(text + ' working');
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'resume-1', title: 'Resumed tool', kind: 'execute', status: 'in_progress' } });
       }, 1000);
       await say(text + ' reply');
       return { stopReason: 'end_turn' };

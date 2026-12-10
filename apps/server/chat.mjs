@@ -1077,7 +1077,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const UNPROMPTED_QUIET_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_QUIET_MS) > 0 ? Number(process.env.P9_UNPROMPTED_QUIET_MS) : 60000;
   const unpromptedOn = (id) => { const session = live.get(id); return !!session && !session.turn && !!(session.quiet || session.ghost); };
   // ended: the run ended (its quiet time, its end mark, or Codex's ghost timer), and this is the one place its turn-end is
-  // written: every timer that could end it again is cleared. Not while a Stop is pending (it writes its own cancelled end),
+  // written: every timer that could end it again is cleared. Not while a Stop's cancel is still being sent (the Stop writes the
+  // cancelled end once it is; what the agent sends after that is kept from opening a run by unprompted()),
   // an ask is open (the ask moved the chat already), or a compaction holds the run (a compaction's end runs the hooks only).
   const unpromptedEnd = (session, id, ended = false) => {
     if (ended) { clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null; }
@@ -1103,8 +1104,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }, ms());
     session.quiet.unref?.();
   };
+  // afterStop: a self-started run was stopped. The agent still closes its open tool calls after the cancel (the Claude
+  // adapter sends the interrupted tool results); those are the stopped run's last words, not a new run. A new tool call or
+  // message is a new run, and a prompt clears the flag.
   const unprompted = (session, id, update) => {
     if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
+    if (session.afterStop && update?.sessionUpdate !== 'tool_call' && update?.sessionUpdate !== 'agent_message_chunk') return;
+    session.afterStop = false;
     if (!session.quiet && !['tool_call', 'tool_call_update', 'agent_message_chunk'].includes(update?.sessionUpdate)) return;
     quiet(session, id);
   };
@@ -2077,11 +2083,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (held?.length) crashAt('steer-taken');
     emit(id, 'user', user());
     // CP8: Codex started a turn of its own that P9 never prompted, so no end comes for it. ponytail: it is taken as
-    // ended after 10 s with no update from the agent; a long silent tool call ends it early (the next update shows anyway).
+    // ended after 10 s with no update from the agent and no tool call open.
     if (result.outcome === 'startedNewTurn' && !session.ghost) session.ghost = setTimeout(function ended() {
       // O253: during a Stop's pending cancel the run stays open; the cancel sends its one end, or a failed cancel leaves
-      // it open for a retry (checked again in 1 s).
-      if (session.unstop) { session.ghost = setTimeout(ended, 1000); return; }
+      // it open for a retry. An open tool call (a silent command) holds it like the quiet time. Checked again in 1 s.
+      if (session.unstop || session.tools.size) { session.ghost = setTimeout(ended, 1000); return; }
       unpromptedEnd(session, id, true);
     }, 10000);
     return { status: 202, steered: true };
@@ -2766,6 +2772,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       clearTimeout(session.ghost); session.ghost = null; // this turn's own end comes; no unprompted one to wait for
       clearTimeout(session.quiet); session.quiet = null; // O192: likewise for a resumed run
       session.marked = null; // O194: the prompt ends a marked run too (the adapter ends its mark as it takes the prompt)
+      session.afterStop = false;
       compacted.end(session, id, false);
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
@@ -2910,6 +2917,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const open = !!(session.quiet || session.ghost);
           clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null;
           emit(id, 'turn-end', { stopReason: 'cancelled', unprompted: true });
+          session.afterStop = true;
           if (open) unpromptedEnd(session, id);
         })();
         await session.unstop;
