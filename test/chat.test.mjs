@@ -403,7 +403,7 @@ test('approvals and questions are answered only with options and fields the agen
   console.log('PASS chat answers: unknown option 400, unknown request 404, unknown field 400; allow and colour reached the agent; busy 409; cancel; codex agent (Auto review)');
 });
 
-// O406: a failed prompt's error line ends its asks on every screen, so the agent's wait on them ends too (cancelled, as
+// A failed prompt's error line ends its asks on every screen, so the agent's wait on them ends too (cancelled, as
 // a stop does), for Claude and Codex alike; the daemon then holds no open ask for the chat.
 test('O406: a prompt that fails with an approval open answers that approval cancelled', async (t) => {
   const instance = await start(t);

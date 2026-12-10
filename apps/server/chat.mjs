@@ -1763,7 +1763,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (kind === 'approval' && (locked || session.solo)) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
-      session.pending.set(id, { kind, request, form, turn: session.turn, resolve: (answer) => {
+      session.pending.set(id, { kind, request, form, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
@@ -1949,9 +1949,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
   }
 
-  // The agent's open asks answered cancelled (an approval's cancelled outcome, a question's cancel), so its wait on them
-  // ends. turn: only the asks that turn raised (a failed prompt); without it, every one.
-  const cancelAsks = (session, turn) => { for (const p of session.pending.values()) if (turn === undefined || p.turn === turn) p.resolve(null); };
+  // The agent's open asks answered cancelled (an approval's cancelled outcome, a question's cancel), so its wait on them ends.
+  const cancelAsks = (session) => { for (const pending of session.pending.values()) pending.resolve(null); };
 
   // contracts.md rule 3, timed to finish inside 5 s: close the session, close stdin, then end the whole scope.
   async function stopSession(id, session) {
@@ -2844,12 +2843,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // A decline is a cancel the user chose, so it ends the same way; any other failure still shows its error.
           if (session.planDeclined === turn && /\[ede_diagnostic\][^]*stop_reason=tool_use/.test(String(error?.message))) return done({ stopReason: 'cancelled' });
           untake(id, turn); // O214: a failed turn is not a message that arrived
-          // The error line ends this turn's asks on every screen, so the agent's wait on them ends too, as on a stop.
-          cancelAsks(session, turn);
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
-          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) emit(id, 'error', { message: profileError(error, session), ends: true }); },
+          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session); emit(id, 'error', { message: profileError(error, session), ends: true }); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
         if (session.turn !== turn) return;
         session.turn = null; session.turnEdits = null;
