@@ -824,7 +824,7 @@ test('big files: a finish that cannot save answers 507 with its reason and remov
   assert.equal((await up({ upload, offset: 0, data: Buffer.from('whole').toString('base64') })).status, 200);
   await writeFile(path.join(attachments, id), 'not a folder'); // the chat's folder can't be made, like a full disk: claim throws
   const done = await up({ upload, name: 'big.bin', bytes: 5 });
-  assert.deepEqual([done.status, done.body.error, done.body.message], [507, 'file-not-saved', 'big.bin could not be saved on this computer; nothing was sent.']);
+  assert.deepEqual([done.status, done.body.error, done.body.message], [507, 'file-not-saved', 'big.bin could not be saved on the computer P9 runs on; nothing was sent.']);
   assert.deepEqual(await readdir(staging), [], 'the stage is removed, not left for a day');
   console.log('PASS big files: finish that throws -> 507 file-not-saved with its message, stage removed');
 });
@@ -844,6 +844,20 @@ test('big files: a stage over a day old is removed when P9 starts, not only at t
   await restart(t, instance, 'state-2');
   assert.deepEqual(await readdir(staging), [`${id}-${fresh}`], 'the old stage went at start; the fresh one stays');
   console.log('PASS big files: a 2-day-old stage removed at start, a fresh one kept');
+});
+
+test('big files: a stage over a day old is removed by the hourly sweep, with no restart or upload', async (t) => {
+  const instance = await start(t, { P9_TMP_SWEEP_MS: '300' });
+  const id = await create(instance), upload = randomUUID(), fresh = randomUUID();
+  const staging = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments', '.uploading');
+  const up = (body) => json(call(instance, `/chat/${id}/upload`, 'POST', body));
+  assert.equal((await up({ upload, offset: 0, data: Buffer.from('half').toString('base64') })).status, 200);
+  assert.equal((await up({ upload: fresh, offset: 0, data: Buffer.from('new').toString('base64') })).status, 200);
+  const old = new Date(Date.now() - 2 * 86_400_000), stale = path.join(staging, `${id}-${upload}`);
+  await utimes(stale, old, old);
+  for (let i = 0; i < 50 && existsSync(stale); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await readdir(staging), [`${id}-${fresh}`], 'the old stage went at the sweep; the fresh one stays');
+  console.log('PASS big files: a 2-day-old stage removed by the timed sweep, a fresh one kept');
 });
 
 test('big files: where a hard link fails the stage is moved, or copied across file systems, never over a taken name', async (t) => {

@@ -1701,7 +1701,8 @@ and its size: the size must match the stage (409 otherwise), the name passes the
 hard-linked into the chat's folder under that name or a tagged one (copied where links do not work: another file system,
 or one without them), never over a taken name or through a link. The stage is removed whether that works or not: a failed
 last call answers 409 `file-name-taken` (the name and 8 tagged ones taken) or 507 `file-not-saved` (a full disk, no chat folder).
-A stage left by a send never finished is removed a day after its last piece, at the next upload's start and at P9's start. The old phone page
+A stage left by a send never finished is removed a day after its last piece, at the next upload's start, at P9's start or within the hour after (an hourly sweep). Only inside the
+attachments folder itself: one swapped for a link is never swept. A refused piece or last call says why in the chat. The old phone page
 keeps attached files in its own store and still refuses a file over 6 MiB, saying the desktop app sends up to 512 MiB.
 
 ## Files sent to the server

@@ -518,7 +518,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   });
   // SECURITY.md § Files you send in a chat: a file over the message's 6 MiB comes in pieces (pieces.mjs), staged in
   // <attachments>/.uploading/<chat>-<upload> (never the agent's folder), then linked (or copied, linkOrCopy) into the chat's folder by claim. The
-  // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start and at P9's start.
+  // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start, P9's start or the hourly sweep.
   const uploading = new Set();
   const upload = async (id, body) => {
     if (!(ID.test(id) && row(id))) return refused(404, 'unknown-conversation');
@@ -531,7 +531,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const r = await appendPiece(stage, body.offset, body.data, MAX_BIG, uploading, 'file-too-large');
         if (r.status === 413) { rmSync(stage, { force: true }); return { ...r, message: 'A file is over 512 MiB; nothing was sent.' }; }
         return r;
-      } catch { rmSync(stage, { force: true }); return refused(507, 'file-not-saved'); }
+      } catch { rmSync(stage, { force: true }); return { ...refused(507, 'file-not-saved'), message: 'A file could not be saved on the computer P9 runs on; nothing was sent.' }; }
     }
     if (!fileName(body.name) || !Number.isSafeInteger(body.bytes)) return refused(400, 'request-refused');
     const size = lstatSync(stage, { throwIfNoEntry: false })?.size;
@@ -540,14 +540,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // reason, and the stage goes either way: the client uploads again under a new id, so a kept stage only holds disk.
     try { return { status: 200, file: claim(id, body.name, (target) => linkOrCopy(stage, target)), size }; } catch (error) {
       return error.taken ? { ...refused(409, 'file-name-taken'), message: `${body.name} and 8 names like it are taken in this chat's folder; rename it and send again.` }
-        : { ...refused(507, 'file-not-saved'), message: `${body.name} could not be saved on this computer; nothing was sent.` };
+        : { ...refused(507, 'file-not-saved'), message: `${body.name} could not be saved on the computer P9 runs on; nothing was sent.` };
     } finally { rmSync(stage, { force: true }); }
   };
-  // A stage over a day old (a send never finished) goes at the next upload's start and at P9's start, so a
-  // stage left before a quiet spell does not stay until the next big file.
+  // A stage over a day old (a send never finished) goes at the next upload's start, at P9's start and at the hourly
+  // sweep, so a stage left before a quiet spell does not stay until the next big file. Only inside a real attachments
+  // folder (rootOk, as filesOf checks): one swapped for a link is never swept.
   const sweepStages = () => {
     const stages = attachDir && path.join(attachDir, '.uploading');
-    if (!stages || !lstatSync(stages, { throwIfNoEntry: false })?.isDirectory()) return;
+    if (!stages || !rootOk() || !lstatSync(stages, { throwIfNoEntry: false })?.isDirectory()) return;
     for (const name of readdirSync(stages)) { const at = path.join(stages, name); if (Date.now() - (lstatSync(at, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 86_400_000) rmSync(at, { force: true }); }
   };
   // What an event shows of a message's images and files: photos by hash (keep), files by name and size.
@@ -3325,6 +3326,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   try { sweepTmp(); } catch {} // #633: never stops P9 starting
   try { sweepStages(); } catch {} // never stops P9 starting either
-  setInterval(() => { try { sweepTmp(); } catch {} }, process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
+  setInterval(() => { try { sweepTmp(); } catch {} try { sweepStages(); } catch {} },process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
   return api;
 }
