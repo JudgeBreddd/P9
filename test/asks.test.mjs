@@ -137,7 +137,7 @@ test('asks store: a failed delivery opens the Ask again and says so; meanwhile a
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT)');
   let alive = true, fail = null, made = 0;
   const pushed = [], sent = [];
-  const info = (id) => (id === 'c1' && alive ? { id, provider: 'claude', folder: '/w', title: 'One', state: 'idle', mode: 'Plan', asks: [] } : id === 'n1' && made ? { id, state: 'idle', archived: false } : null);
+  const info = (id) => (id === 'c1' ? { id, provider: 'claude', folder: '/w', title: 'One', state: 'idle', mode: 'Plan', asks: [], archived: !alive } : id === 'n1' && made ? { id, state: 'idle', archived: false } : null);
   const chat = { db, info, note: async () => ({}), askChanged: (id, ask) => pushed.push([id, ask.state]),
     create: async () => { made += 1; return { status: 201, conversation: 'n1' }; },
     prompt: async (id, body) => { sent.push([id, body]); return fail ? fail : { status: 202 }; } };
@@ -161,5 +161,5 @@ test('asks store: a failed delivery opens the Ask again and says so; meanwhile a
   assert.deepEqual(done.delivered, { chat: 'n1', opened: true });
   assert.equal(made, 1, 'the chat opened for the failed delivery is used again');
   assert.equal(sent.at(-1)[1].mode, 'Plan');
-  assert.deepEqual(pushed.at(-1), ['n1', 'answered']);
+  assert.deepEqual(pushed.slice(-2), [['c1', 'answered'], ['n1', 'answered']], 'the archived asker and the new chat both end answered');
 });

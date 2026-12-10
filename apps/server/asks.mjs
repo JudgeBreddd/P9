@@ -110,7 +110,8 @@ export function createAsks({ chat, now = () => Date.now() }) {
       return { status: delivered.status ?? 409, error: delivered.error };
     }
     db.prepare("UPDATE asks SET state = 'answered' WHERE id = ?").run(id);
-    push(id, delivered.opened ? delivered.chat : undefined);
+    push(id); // the asker's own history ends answered too, archived or not
+    if (delivered.opened) push(id, delivered.chat);
     return { ask: shown(get(id)), delivered };
   }
 
