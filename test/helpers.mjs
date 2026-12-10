@@ -38,10 +38,10 @@ export async function fixture() {
   if (base !== os.tmpdir()) {
     if (!moved.size) {
       process.once('exit', () => { for (const d of moved) try { rmSync(d, { recursive: true, force: true }); } catch {} });
-      // A killed run skips that, and the base may be RAM (/run/user): a fixture folder over a day old there is a leftover.
+      // A killed run skips that, and the base may be RAM (/run/user): a fixture folder over a week old there is a leftover.
       for (const name of readdirSync(base)) {
         const old = path.join(base, name);
-        if (name.startsWith('p9-test-')) try { if (statSync(old).mtimeMs < Date.now() - 86400000) rmSync(old, { recursive: true, force: true }); } catch {}
+        if (name.startsWith('p9-test-')) try { if (statSync(old).mtimeMs < Date.now() - 7 * 86400000) rmSync(old, { recursive: true, force: true }); } catch {}
       }
     }
     moved.add(directory);

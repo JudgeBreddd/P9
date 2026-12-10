@@ -252,7 +252,7 @@ jobs:
           # A renamed (d) or (d2) matches no test, and node passes 0 tests: count them.
           grep -q '^ℹ pass 2$' "$RUNNER_TEMP/webkit.log" || { echo "expected 2 passing tests, (d) and (d2)"; exit 1; }
       - name: WebKit result (not blocking)
-        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' && (steps.webkit.outcome == 'failure' || steps.webkit-tests.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' && (steps.webkit.outcome != 'success' && steps.webkit.outcome != 'skipped' || steps.webkit-tests.outcome != 'success' && steps.webkit-tests.outcome != 'skipped') }}
         env:
           INSTALL: ${{ steps.webkit.outcome }}
           TESTS: ${{ steps.webkit-tests.outcome }}
