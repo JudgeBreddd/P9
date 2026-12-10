@@ -165,3 +165,46 @@ test('O310: a typed /goal with a parked note waiting: the note goes first in a t
   for (let i = 0; i < 100 && (await goal())?.objective !== 'ship N'; i += 1) await pause(100);
   assert.equal((await goal())?.objective, 'ship N', 'the agent\'s goal and the line differ');
 });
+
+// What P9 cut is told first too: another chat's stop_chat leaves a cut line due, and it goes in the context turn.
+test('O310: a typed /goal after another chat cut the turn: the cut line goes first, the /goal alone; Stop in that turn hands the /goal back', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
+  const a = await agent(t, instance);
+  const made = await a.tool('open_chat', { text: 'slow', title: 'Worker' });
+  const dir = path.resolve(instance.workspace, made.folder ?? '.');
+  fs.writeFileSync(path.join(dir, 'log-prompts'), '');
+  const now = async () => (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  const sent = () => fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const goal = async () => (await rows(instance)).find((c) => c.id === made.chat).goal;
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'user', 0);
+  assert.equal((await a.tool('stop_chat', { chat: made.chat })).action, 'interrupted');
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', 0);
+  let from = await now();
+  assert.ok((await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: '/goal ship K' })).status < 300);
+  const user = (await until(instance, (e) => e.conversation === made.chat && e.type === 'user' && e.data?.text === '/goal ship K', from)).hit;
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', user.cursor);
+  const at = sent().findIndex((blocks) => blocks[0] === '/goal ship K');
+  assert.ok(at > 0, 'the /goal did not open its prompt: ' + JSON.stringify(sent()));
+  assert.ok(sent().slice(0, at).some((blocks) => blocks.some((b) => b.includes('cut short by stop_chat')) && blocks.some((b) => b.includes('context for the user'))), 'the cut line did not go first: ' + JSON.stringify(sent()));
+  assert.ok(!sent()[at].some((b) => b.includes('cut short')), 'the cut line went in again with the /goal');
+  for (let i = 0; i < 100 && (await goal())?.objective !== 'ship K'; i += 1) await pause(100);
+  assert.equal((await goal())?.objective, 'ship K', 'the agent\'s goal and the line differ');
+  // The user's Stop during the context turn: the /goal waiting behind it is handed back, never sent.
+  // Another cut first, so a context turn is due again.
+  from = await now();
+  assert.equal((await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'slow' })).status, 202);
+  await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text === 'working', from);
+  assert.equal((await a.tool('stop_chat', { chat: made.chat })).action, 'interrupted');
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', from);
+  fs.writeFileSync(path.join(dir, 'slow-context'), '');
+  from = await now();
+  assert.ok((await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: '/goal ship S' })).status < 300);
+  await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text === 'context held', from);
+  assert.equal((await call(instance, `/chat/${made.chat}/cancel`, 'POST', {})).status, 200);
+  await until(instance, (e) => e.conversation === made.chat && e.type === 'unheld' && e.data?.text === '/goal ship S' && e.data?.why === 'cancelled', from);
+  await pause(1000);
+  assert.ok(!sent().some((blocks) => blocks[0] === '/goal ship S'), 'the /goal went after the Stop');
+  assert.equal((await goal())?.objective, 'ship K', 'the goal changed after the Stop');
+});

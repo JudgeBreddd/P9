@@ -715,6 +715,13 @@ const connection = acp.connectAgent(stream, {
     if (text === 'rate-limit-nested') throw new acp.RequestError(-32603, 'Request failed', { code: 'rate_limit_exceeded' });
     if (text === 'context-429') throw new acp.RequestError(-32603, 'context limit reached (429 tokens)');
     if (text === 'slow fail') { await say('working'); await new Promise((resolve) => setTimeout(resolve, 4000)); throw new Error('slow fail'); }
+    // slow-context: P9's context turn before a typed /goal runs until it is stopped (a Stop during it).
+    if (existsSync('slow-context') && text.includes('[P9: context for the user')) {
+      cancelled.delete(sessionId);
+      await say('context held');
+      while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 20));
+      return { stopReason: 'cancelled' };
+    }
     if (text === 'slow') {
       cancelled.delete(sessionId);
       await say('working');

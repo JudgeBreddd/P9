@@ -2417,8 +2417,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // prompt's first text block, and a steer went in under P9's label, so the agent changed its goal with P9 never told.
       // It waits for the turn's end (repicks, below) and goes as the next prompt. "/goal status" (show, ?) only asks: sent
       // as is, the agent took it as a new goal named "status", so it goes as a bare /goal, which the agent answers.
-      // ponytail: it still goes the ordinary way, so a note P9 puts in front of it (project instructions, a move note, a
-      // repeat or cut label) hides it from the adapter as on main; sending those apart from the /goal is the O308 line.
+      // What P9 would put in front of it goes first as a turn of its own (GOAL_CONTEXT, below), and it never takes the
+      // restart label (a second copy of a goal changes nothing).
       // A body P9 sends itself (api.command: Set again's saved objective) is not typed: it goes as it is (cut review).
       const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && !commands.has(body) && GOAL_LINE.test(body.text);
       if (goalLine && GOAL_ASK.test(body.text)) body.text = '/goal';
@@ -2510,11 +2510,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // The adapter reads a goal only from a prompt's first text block, so a typed /goal goes first in its prompt.
       // What P9 has due in front of it (parked notes, a move note, a cut line, the project's instructions) goes first as a
       // P9 turn of its own; the /goal then waits for that turn's end (repicks) and goes alone. contexted: once per message.
+      // That turn only starts in an idle chat: it is never steered into a turn another window started meanwhile, nor kept
+      // for a paused sprint's Resume. Refused, the /goal goes the ordinary way (a drain's resend gets its own try).
+      // ponytail: in a paused sprint that leaves the context in front of the /goal, so the goal line misses that goal.
       if (goalLine && !contexted.has(body) && await goalContextDue(id, conversation)) {
         release();
         contexted.add(body);
-        const first = await api.prompt(id, { text: GOAL_CONTEXT }, undefined, 'p9');
-        if (first.status >= 300) return first;
+        const first = await api.prompt(id, { text: GOAL_CONTEXT, when: 'idle' }, undefined, 'p9');
+        if (first.status >= 300 && first.error !== 'turn-running' && first.error !== 'sprint-paused') return first;
         return api.prompt(id, body, held, from, solo, parts);
       }
       // #638: the agent's own unprompted work takes a prompt in at its next step, so an idle-only one is refused there too.
@@ -2654,7 +2657,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // With notes in front, the message itself says who sent it too (O109): the user's is not left to read as the last note's.
       const shared = told.length > 0 && !mixed.has(body);
       const cutLine = bare ? null : takeCut(id);
-      const prompt = bare ? [...(goalLine ? [] : again(body)), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
+      const prompt = bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n) ? fromFor(n) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body) ? [{ type: 'text', text: lineFor(body) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body) ? [{ type: 'text', text: fromFor(body) + (solo ? ASK_NOTE : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
