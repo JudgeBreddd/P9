@@ -583,6 +583,13 @@ test('in Claude bypass an ask with no reason is answered Yes; one with a reason,
   const monitor = { title: 'Monitor', kind: 'other', rawInput: { description: 'CI done-states', command: 'gh pr checks 1' } };
   assert.equal(await perm(claude, 'Bypass permissions', monitor), 'auto', 'no reason in bypass: answered Yes');
   assert.equal(await perm(claude, 'Bypass permissions', { ...monitor, requestMeta: reason }), 'asked', 'a reason still asks');
+  // O366 r1 #2/#3: why Claude Code asked, from the patched adapter (_meta.claudeCode). A real Monitor ask in Bypass carries
+  // decisionReasonType 'safetyCheck' and no reason text, and is still answered; a user's own ask rule never is.
+  const why = (claudeCode, extra) => ({ ...monitor, requestMeta: { claudeCode, ...extra } });
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' })), 'auto', "Monitor's real ask: answered Yes");
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'rule' })), 'asked', 'an ask rule still asks');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck', matchedAskRule: { source: 'userSettings', toolName: 'Bash', ruleContent: 'rm:*' } })), 'asked', 'a matched ask rule still asks');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' }, reason)), 'asked', 'a safety check with a reason still asks');
   // Codex's Full access asks nothing of its own (approval 'never'); what still arrives is an MCP server's question with no
   // reason (codex-acp's URL elicitation), which the user must see.
   assert.equal(await perm(codex, 'Full access', { title: 'Open a sign-in page for the docs server', kind: 'other', rawInput: { url: 'https://example.test/login' } }), 'asked', "Codex full access still shows an MCP server's question");
