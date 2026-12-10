@@ -107,7 +107,7 @@ export function chatFailed(action, body, ms, macro) {
 }
 // The cache clock (the old screen's meters, /next's Usage & Pace): minutes since the agent's last output against its
 // 1-hour prompt cache, as [text, state]; null minutes is not known.
-export const cacheClock = min => { const left = min == null ? null : 60 - min; return left == null ? ['—', ''] : left <= 0 ? ['cold', 'cold'] : [left + ' min', left < 20 ? 'cooling' : 'warm']; };
+export const cacheClock = min => { if (min == null) return ['—', '']; const left = 60 - min; return left <= 0 ? ['cold', 'cold'] : [left + ' min', left < 20 ? 'cooling' : 'warm']; };
 // Only Claude keeps the 1-hour prompt cache: its clock starts at the chat's last output (null until one); undefined = no clock.
 export const cacheFrom = s => s.agent === 'claude' ? s.lastEnd ?? null : undefined;
 export const CACHE_WHY = 'How long the agent keeps this chat saved for a cheaper next message (the 1-hour prompt cache, from its last output)';

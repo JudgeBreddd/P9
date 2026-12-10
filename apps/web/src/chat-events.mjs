@@ -128,7 +128,7 @@ export function applyEvent(s, ev, into, on = {}) {
   if (!NOT_USE.includes(ev.type)) s.used = Math.max(s.used || 0, ev.at);
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
-  const settle = () => { s.working = s.prompted = false; s.turnAt = null; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
+  const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   switch (ev.type) {
     case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.turnAt ??= ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
@@ -220,7 +220,7 @@ export function applyEvent(s, ev, into, on = {}) {
     // An error that ends a prompt (ends: the daemon's prompt-error and refused-setting paths, which send no
     // turn-end) closes the turn the same way. Any other (a refused hand-off mid-turn) keeps the turn and its ask; it clears
     // Working as before, which the agent's next output sets again, and an older ledger's errors (no ends) still clear it.
-    case 'error': s.events.push({ t: 'error', text: d.message }); s.working = false; if (d.ends) s.turnAt = null; if (d.ends && s.prompted && !into) { settle(); return s; } break;
+    case 'error': s.events.push({ t: 'error', text: d.message }); s.working = false; if (d.ends) { s.turnAt = null; if (s.prompted && !into) { settle(); return s; } } break;
     // The daemon's word on a chat's project, title, archive and removal, for every window (apps/server/projects.mjs).
     case 'project': s.project = d.project ?? null; s.folderAsked = false; break;
     case 'folder': if (folderTakes(ev.cursor, s.folderAt)) { s.folderAt = ev.cursor; s.cwd = d.folder ?? 'Folder unavailable'; s.branch = d.branch ?? null; } break;
