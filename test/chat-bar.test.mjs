@@ -664,6 +664,28 @@ test('Default saves: two held and released in reverse order, the later pick wins
   assert.deepEqual(errors, []);
 });
 
+// #1003 review: a throw inside one queued Default save (here renderChats, made to throw through document.hasFocus, its first call)
+// must lose only that save. Before, the queue stayed rejected and every later pick was skipped until a reload.
+test('Default saves: a save that throws does not block the next pick', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
+  const { app, instance, page } = await setup(t, 'save-throw');
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Chat Focus"]');
+  await page.locator('[data-default-effort="claude"] option[value="low"]').waitFor({ state: 'attached', timeout: 15000 });
+  await app.evaluate(({ ipcMain }) => {
+    const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); globalThis.answered = 0;
+    ipcMain.handle('p9:chat', async (e, ...args) => { const r = await h(e, ...args); if (args[0] === 'newChatDefaults' && args[1]?.set?.claude?.effort) globalThis.answered++; return r; });
+  });
+  // Every renderChats throws from just before the High pick until 1 s after its save answered, so the save's own one surely does.
+  await page.evaluate(() => { document.hasFocus = () => { throw new Error('held throw'); }; });
+  await page.selectOption('[data-default-effort="claude"]', 'high');
+  await until(async () => await app.evaluate(() => globalThis.answered) >= 1, 'the High save answered');
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await page.evaluate(() => { delete document.hasFocus; });
+  assert.equal((await call(instance, '/start-defaults')).claude.effort, 'high', 'the throwing save still reached the daemon');
+  await page.selectOption('[data-default-effort="claude"]', 'low');
+  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'low', 'the next pick reaches the daemon', 10000);
+  console.log('PASS a throwing Default save does not block the next pick');
+});
+
 // O32: a chat on Opus, High and Plan is still on them after the daemon restarts and the app restarts (an update does both):
 // the pills show the chat's own, and the next message runs on them. Since then another chat was last put in Manual, so a
 // new chat would start in Manual: this one does not.

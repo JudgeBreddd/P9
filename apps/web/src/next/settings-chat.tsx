@@ -107,6 +107,9 @@ function Chats() {
 // the model and effort are the daemon's (newChatDefaults), which the live store reads at each New chat.
 type Opt = { value: string; name: string }
 type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
+// One save out at a time, in the order picked: the daemon could apply two sent at once in the other order (controller.mjs
+// saveStarts). Module scope, so closing and reopening Settings keeps one queue; it never stays rejected.
+let startsQueue: Promise<unknown> = Promise.resolve()
 function StartsIn() {
   const [starts, setStarts] = React.useState<Starts | null>(null)
   const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a) || ""])))
@@ -119,14 +122,14 @@ function StartsIn() {
   const rev = React.useRef(-1)
   const take = (b: Starts) => { if (Number.isSafeInteger(b?.rev) ? b.rev! >= rev.current : true) { rev.current = b.rev ?? rev.current; setStarts(b) } }
   React.useEffect(() => { p9().chat("newChatDefaults", {}).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }, () => {}) }, [])
-  // One save out at a time, in the order picked: the daemon could apply two sent at once in the other order (controller.mjs saveStarts).
-  const queue = React.useRef(Promise.resolve())
   const save = (a: string, kind: string, v: string) => {
     setNote("")
-    queue.current = queue.current.then(async () => {
+    const run = startsQueue.then(async () => {
       const r = await p9().chat("newChatDefaults", { set: { [a]: { [kind]: v } } }).catch(() => null)
       if (r?.status === 200 && r.body) take(r.body); else setNote(CHATS.notSaved)
     })
+    startsQueue = run.catch(() => {})
+    return run
   }
   const setStart = (a: string, m: string) => {
     m ? localStorage.setItem("p9-mode-default:" + a, m) : localStorage.removeItem("p9-mode-default:" + a)
