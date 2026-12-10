@@ -860,6 +860,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.get('/profiles', (c) => reply(c, chat.profiles.list()));
   app.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
   app.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
+  // A linked pdf or document in pieces, for desktop main to open on its own machine (desktop only, never the phone).
+  app.post('/chat/:id/found-piece', async (c) => reply(c, await chat.foundPiece(c.req.param('id'), await json(c))));
   app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
   app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
   app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));

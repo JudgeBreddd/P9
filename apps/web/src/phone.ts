@@ -423,7 +423,7 @@ function history(id: string) {
 }
 // One readable block per message: streamed chunks are joined, a tool call keeps its latest status, and bookkeeping
 // updates (usage, commands, titles) are left out. Each block is one <article data-kind=…> in #events.
-type Block = { kind: string; text: string; at?: string; id?: unknown; status?: string; detail?: string; exit?: string; request?: string; options?: Json[]; closed?: boolean; images?: string[]; files?: string[]; plan?: string; form?: Json[] | null; sent?: string[]; who?: Json; pinned?: boolean };
+type Block = { kind: string; text: string; at?: string; id?: unknown; status?: string; detail?: string; exit?: string; request?: string; options?: Json[]; closed?: boolean; images?: string[]; files?: string[]; plan?: string; why?: string; input?: string; form?: Json[] | null; sent?: string[]; who?: Json; pinned?: boolean };
 // K8: Open lists chats this server runs; one moving or moved to another machine is history here.
 function isOpen(item: { state?: unknown }) { return !['stopped', 'moving', 'moved'].includes(String(item.state)); }
 type Attached = { mimeType?: string; data: string; name: string; file?: true; id?: string }; // A2 step 1: file marks one that is not a photo; O264: id, given when attached (not sent)
@@ -538,7 +538,7 @@ function foldBlocks(now: Folded, events: Json[]) {
       // O712: each worker report is also a row in the chat (the desktop's 'report' events), so a closed or older one stays readable.
       if (kind === 'card' && isReport(String(data.id))) add('report', data.text, { id: String(data.id) });
     }
-    else if (kind === 'approval') add('approval', (data.toolCall as Json | undefined)?.title || 'Tool call', { request: String(data.request), options: Array.isArray(data.options) ? data.options as Json[] : [], plan: artPlan((data.toolCall ?? {}) as Json) });
+    else if (kind === 'approval') add('approval', (data.toolCall as Json | undefined)?.title || 'Tool call', { request: String(data.request), options: Array.isArray(data.options) ? data.options as Json[] : [], plan: artPlan((data.toolCall ?? {}) as Json), why: data.why ? String(data.why) : undefined, input: data.input ? String(data.input) : undefined });
     else if (kind === 'answered') {
       const index = blocks.findIndex((block) => block.request === data.request), asked = blocks[index], answer = (data.answer ?? {}) as Json, outcome = answer.outcome as Json | undefined;
       if (asked) own(index).request = undefined;
@@ -550,6 +550,7 @@ function foldBlocks(now: Folded, events: Json[]) {
     else if (kind === 'resumed' && Array.isArray(data.restoreNotice) && data.restoreNotice.length) add('note', 'Could not restore ' + data.restoreNotice.join(', '));
     else if (kind === 'turn-end') { settle(); if (data.stopReason !== 'end_turn') add('note', 'Turn ended · ' + data.stopReason); }
     else if (kind === 'error') add('error', data.message);
+    else if (kind === 'auto-allowed') add('note', 'P9 answered Yes · ' + (data.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files") + ' · ' + ((data.toolCall as Json | undefined)?.title || 'a tool call'));
     else if (kind === 'steer-lost') add('note', 'This message may not have reached the agent · ' + data.text);
     // #540 review 16, as the window: a held message handed back that does not go into the box (another chat's or P9's, or
     // refused) is told as not sent. The user's own taken back, cancelled or stopped goes into the box instead (fetchEvents).
@@ -585,7 +586,8 @@ function blockHtml(block: Block) {
     const open = kind === 'ask' ? !block.closed : !!block.request;
     // phone-2: an open plan approval shows the plan itself above its choices (rendered as a reply is), and opens whole.
     const plan = block.request && block.plan ? `<div class="ask-plan msg md">${mdReply.parse(block.plan) as string}</div><button type="button" class="open-plan" data-art-plan="${escape(block.plan)}">Open plan</button>` : '';
-    return `<article data-kind="${kind}" class="msg ask${open ? ' open' : ''}"><div>${escape(block.text)}</div>${plan}${block.request ? `<div class="actions start">${(block.options ?? []).map((option) =>
+    const more = block.why || block.input ? `<details class="ask-more"><summary>${escape(block.why || 'Input')}</summary>${block.input ? `<pre>${escape(block.input)}</pre>` : ''}</details>` : '';
+    return `<article data-kind="${kind}" class="msg ask${open ? ' open' : ''}"><div>${escape(block.text)}</div>${more}${plan}${block.request ? `<div class="actions start">${(block.options ?? []).map((option) =>
       `<button class="${String(option.kind).startsWith('reject') ? 'quiet' : ''}" data-request="${escape(block.request)}" data-option="${escape(option.optionId)}">${escape(option.name || option.optionId)}</button>`).join('')}</div>` : ''}</article>`;
   }
   return `<article data-kind="${kind}" class="note">${escape(block.text)}</article>`;
@@ -1990,7 +1992,7 @@ async function attachNow(id: string, files: Iterable<File>) {
   for (const file of files) {
     const full = attachFull(file, boxFiles(id)); if (full) { ok = false; say('Not attached: ' + full.toLowerCase() + '.'); continue; }
     // the list as it is now: a send answered meanwhile took its own files from it
-    try { const got: Attached = { ...await readAttachment(file, boxFiles(id)), id: crypto.randomUUID() }; attached.set(id, [...attached.get(id) ?? [], got]); } catch (error) { ok = false; say(`Not attached: ${file.name}: ${(error as Error)?.message ?? error}.`); }
+    try { const got: Attached = { ...await readAttachment(file, boxFiles(id), true), id: crypto.randomUUID() }; attached.set(id, [...attached.get(id) ?? [], got]); } catch (error) { ok = false; say(`Not attached: ${file.name}: ${(error as Error)?.message ?? error}.`); }
   }
   renderAttached(); return ok;
 }

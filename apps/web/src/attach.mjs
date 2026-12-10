@@ -29,13 +29,13 @@ const NAME_BAD = /[\x00-\x1f/\\:*?"<>|]|[. ]$|^(con|prn|aux|nul|com[0-9\u00b9\u0
 export const tooBig = (got, list) => list.reduce((n, a) => n + a.data.length, got.data.length) > MAX_SENT ? 'with the others it would be over 12 MiB, the most one message can carry' : '';
 // A file over 6 MiB does not ride the message: it is kept as the File (big, data '') and, at send, goes to the chat's own folder
 // on the machine its agent runs on, in pieces (POST /chat/:id/upload: over the tunnel from the desktop app, over HTTP from the
-// phone's /next); the message then names the saved file. bigOk: the caller sends that way (sendBigFiles). The old phone
+// phone's /next); the message then names the saved file. small: the caller cannot send that way (no sendBigFiles). The old phone
 // page keeps its attached files in its own store, which holds no File, so there a file stays up to 6 MiB.
 export const MAX_BIG = 512 * 1024 * 1024;
-export async function readAttachment(file, list, bigOk = false) {
+export async function readAttachment(file, list, small = false) {
   if (!IMG_OK.includes(file.type) && (NAME_BAD.test(file.name) || new TextEncoder().encode(file.name).length > 200)) throw new Error('its name cannot have / \\ : * ? " < > |, end in a dot or space, be over 200 bytes or be a Windows device name such as CON; rename it and attach it again');
   if (!IMG_OK.includes(file.type) && file.size > MAX_FILE * 3 / 4) {
-    if (!bigOk) throw new Error('over 6 MiB, the most this page can send; the P9 desktop app sends files up to 512 MiB');
+    if (small) throw new Error('over 6 MiB, the most this page can send; the P9 desktop app sends files up to 512 MiB');
     if (file.size > MAX_BIG) throw new Error('over 512 MiB, the most a file can be');
     return { file: true, name: file.name, size: file.size, big: file, data: '', ...(file.type && { mimeType: file.type }) };
   }
@@ -73,4 +73,14 @@ export async function sendBigFiles(list, upload, share = () => {}) {
     a.sent = { file: r.body.file, size: r.body.size };
   }
   return null;
+}
+// The desktop's send with files, here so the startup JS does not carry it: big files up first (s.sendShare is the working row's
+// "Sending… n%", render redraws it), then the prompt with the rest. call(action, payload) is liveChat.call, which toasts a
+// daemon refusal; a file that could not be read is toasted here. Answers the failed reply or the prompt's.
+export async function promptWith(s, list, body, call, render, toast) {
+  try {
+    const failed = await sendBigFiles(list, p => call('upload', { id: s.id, ...p }), n => { s.sendShare = 'Sending… ' + n + '%'; render(); });
+    if (failed?.status === 0) toast({ kind: 'chat', txt: failed.body.message, level: 'bad' }, true);
+    return failed ?? await call('prompt', { ...body, ...attachBody(list) });
+  } finally { s.sendShare = null; }
 }

@@ -158,6 +158,10 @@ test('Settings → Mission Control files: rows save to settings.json and survive
   };
   await page.click('#setBtn'); await page.click('[data-set-page="Mission Control"]');
   await page.locator('#setMission').waitFor({ timeout: 10000 });
+  // Mission Control and Bento both turn on and off here: one Focus modes box holds both, never the heading twice.
+  const modes = page.locator('.set-page[data-page="Mission Control"] fieldset', { has: page.locator('legend', { hasText: 'Focus modes' }) });
+  assert.equal(await modes.count(), 1);
+  assert.deepEqual(await modes.locator('input[type="checkbox"]').evaluateAll((all) => all.map((i) => i.id)), ['setF-mission', 'setF-bento']);
   assert.deepEqual(await boxes(), keys.map((key) => [key, MISSION_FILES[key] ?? '']));
   // Each row has the "i" that opens its guide section, and every path row but scripts_root (a full path) has Pick.
   assert.equal(await page.locator('#setMission [data-docs="mission-control-files"]').count(), keys.length + 1);

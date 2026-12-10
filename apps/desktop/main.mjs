@@ -29,6 +29,7 @@ import { offReason, startUpdater, updateAction } from './updater.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
+import { copyName } from '../server/path-links.mjs';
 import { updatedFrom } from './whats-new.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, openFolder } from './dev-folder.mjs';
 import { PET_NAME, addPet } from './pet-files.mjs';
@@ -1563,14 +1564,63 @@ export async function createDesktop({ state, open } = {}) {
   // words as written; the daemon finds the file again now (POST /chat/:id/paths, its access rules), never a path the page
   // gives. A pdf shows in its own window (the built-in viewer: no preload, its own session, no navigation, no new windows);
   // the rest opens in this computer's default app. Programs never run on a click: an executable file or a program's kind is
-  // refused here even when the daemon calls it 'other'. A chat on a remote has the file there, not here: refused, named.
+  // refused here even when the daemon calls it 'other'. A chat on a remote has the file there: it comes over the tunnel first
+  // (fromServer), then opens as a file here does.
+  // The copies: in this app's own folder, kept while P9 runs (the default app may read its file late), cleared at the next start.
+  const opened = path.join(app.getPath('userData'), 'opened');
+  const cleared = rm(opened, { recursive: true, force: true }).catch(() => {});
+  const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file (each one) is refused rather than copied; raise when someone links one
+  // One copy per chat and words: a click while it comes waits for the same copy, and a later click reuses it while the
+  // server's file has the same size, mtime and inode (one empty piece asks), so clicks never pile up copies or pulls.
+  const copies = new Map();
+  const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
+  function fromServer(chat, text) {
+    const key = chat + '\0' + text, was = copies.get(key);
+    if (was?.busy) return was.busy;
+    const busy = copyOver(chat, text, was?.done).catch(() => ({ why: 'gone' }));
+    copies.set(key, { busy });
+    busy.then((f) => copies.set(key, f.why ? {} : { done: f }));
+    return busy;
+  }
+  async function copyOver(chat, text, had) {
+    await cleared;
+    let out, at, offset = had?.size ?? 0;
+    try {
+      do {
+        const r = await daemonRequest(state, 'POST', `/chat/${chat}/found-piece`, { text, offset }, undefined, 120_000).catch(() => null), b = r?.body;
+        if (r?.status === 403 && b?.error === 'program') return { why: 'program' };
+        if (r?.status !== 200) return { why: r ? 'gone' : 'daemon-unavailable' };
+        const bytes = typeof b.data === 'string' ? Buffer.from(b.data, 'base64') : null, now = { size: b.size, mtimeMs: b.mtimeMs, ino: b.ino };
+        if (!at) {
+          // The server's name and kind are its word only: copyName works the kind out here again (a .js called a
+          // document is refused, never copied) and makes the name one Windows can hold.
+          const name = copyName(b.name, b.type);
+          if (!bytes || !Number.isSafeInteger(b.size) || b.size < 0 || b.size > OPEN_MAX || !name) return { why: 'gone' };
+          if (had) {
+            if (same(had, now) && (await stat(had.real).catch(() => null))?.size === had.size) return had;
+            return await copyOver(chat, text, null);
+          }
+          at = { ...now, type: b.type };
+          await mkdir(opened, { recursive: true, mode: 0o700 });
+          out = path.join(await mkdtemp(path.join(opened, 'f-')), name);
+          await writeFile(out, '', { mode: 0o600 });
+        }
+        // The file changed or was swapped on the server while it came: not opened half old, half new.
+        if (!bytes || !same(now, at) || (!bytes.length && offset < at.size)) return { why: 'gone' };
+        await appendFile(out, bytes); offset += bytes.length;
+      } while (offset < at.size);
+      const done = { real: out, ...at }; out = null;
+      return done;
+    } finally { if (out) await rm(path.dirname(out), { recursive: true, force: true }).catch(() => {}); }
+  }
   ipcMain.handle('p9:open-found', async (event, ...args) => {
     const [chat, text] = args;
     if (!fromPage(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
-    if (serverHost) return { opened: false, why: 'remote' };
-    if (!state) return { opened: false, why: 'daemon-unavailable' };
-    const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
-    const f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null;
+    if (!state || serverHost && !server) return { opened: false, why: 'daemon-unavailable' };
+    let f;
+    if (serverHost) { f = await fromServer(chat, text); if (f.why) return { opened: false, why: f.why }; }
+    else { const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
+      f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null; }
     if (!f || typeof f.real !== 'string' || !path.isAbsolute(f.real) || !['pdf', 'other'].includes(f.type)) return { opened: false, why: 'gone' };
     const info = await stat(f.real).catch(() => null);
     if (!info?.isFile() || PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return { opened: false, why: 'program' };
