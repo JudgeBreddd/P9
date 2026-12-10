@@ -276,7 +276,7 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
   console.log('PASS path links window, every kind: markdown link, svg picture, outside file read and saved, pdf and zip opened by main');
 });
 
-// O371: a chat on a remote daemon. The file is there, not here, so desktop main brings a pdf or a listed document over the
+// A chat on a remote daemon. The file is there, not here, so desktop main brings a pdf or a listed document over the
 // tunnel into its own folder and opens that copy; a file the server can run (its execute bit) is refused there, not copied.
 test('path links: in Server mode a pdf and a listed document come over the tunnel and open here; one the server can run does not', { skip: process.platform === 'win32' ? 'Unix sockets and sh' : false, timeout: 150000 }, async (t) => {
   const local = await daemon(t);
