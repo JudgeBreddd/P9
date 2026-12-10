@@ -15,7 +15,7 @@ export const ASK_MAX = 500;
 // Omakase offers the prompt to copy. Which one Omakase uses is picked in Edit layout and kept in this browser.
 export const AGENTS = [];
 // Every catalog agent's short name by id, installed or not (a usage window can belong to either), filled with AGENTS.
-export const NAMES = {};
+export const NAMES = { claude: 'Claude', codex: 'Codex' }; // the seed until GET /agents answers, as the other name maps
 export async function loadAgents(bridge) {
   const read = (action) => Promise.resolve().then(() => bridge.chat(action, {})).catch(() => null);
   const [r, setup] = await Promise.all([read('agents'), read('setup')]);

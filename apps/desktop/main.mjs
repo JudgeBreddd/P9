@@ -83,6 +83,31 @@ const checkPet = p => p && typeof p === 'object' && !Array.isArray(p) && PET_KEY
   && typeof p.on === 'boolean' && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128
   && [p.system, ...AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => p[a])].every(petName) && spot(p.top) && spot(p.pane)
   && { on: p.on, size: p.size, ...Object.fromEntries(AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => [a, p[a]])), system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
+// Review #990: every released P9 refuses a settings file whose pet blocks hold any key but claude, codex and system (its
+// check is exact) and starts from defaults, then overwrites the file on the next save. So p9-settings.json keeps that shape,
+// and the other catalog agents' pets live in p9-pets.json, { focus: { agent: pet } }, which older versions never read. Main
+// merges the two on load and splits them on save; a key with no pet is not written.
+const FILE_ROLES = ['claude', 'codex', 'system'];
+export function splitPets(settings) {
+  const side = {}, pet = {};
+  for (const [focus, p] of Object.entries(settings.pet)) {
+    const extra = Object.fromEntries(AGENT_IDS.filter(a => !FILE_ROLES.includes(a) && p[a] != null).map(a => [a, p[a]]));
+    if (Object.keys(extra).length) side[focus] = extra;
+    pet[focus] = { on: p.on, size: p.size, claude: p.claude ?? null, codex: p.codex ?? null, system: p.system, top: p.top, pane: p.pane };
+  }
+  return [{ ...settings, pet }, side];
+}
+// A side file that is missing, unreadable or holds a bad name adds nothing; it never costs the settings file.
+export function mergePets(file, side) {
+  if (!file?.pet || typeof file.pet !== 'object' || !side || typeof side !== 'object' || Array.isArray(side)) return file;
+  const pet = { ...file.pet };
+  for (const focus of ['chat', 'dev', 'mission']) {
+    const extra = side[focus], p = pet[focus];
+    if (!p || typeof p !== 'object' || Array.isArray(p) || !extra || typeof extra !== 'object' || Array.isArray(extra)) continue;
+    pet[focus] = { ...p, ...Object.fromEntries(AGENT_IDS.filter(a => !FILE_ROLES.includes(a) && Object.hasOwn(extra, a) && typeof extra[a] === 'string' && PET_NAME.test(extra[a])).map(a => [a, extra[a]])) };
+  }
+  return { ...file, pet };
+}
 export function checkSettings(file) {
   // nextChat (the Settings switch that opens /next for Chat at startup) is optional and off when missing, as bento is.
   const { nextChat, ...value } = file && typeof file === 'object' && !Array.isArray(file) ? file : {};
@@ -146,9 +171,9 @@ export async function createDesktop({ state, open } = {}) {
   app.commandLine.appendSwitch('enable-features', 'DocumentPolicyIncludeJSCallStacksInCrashReports');
   await app.whenReady();
   // F3 (list 21): these reads start together, beside appSite() below (accountName runs 'net user' on Windows); each is awaited where it was.
-  const settingsFile = path.join(app.getPath('userData'), 'p9-settings.json'), serverFile = path.join(app.getPath('userData'), 'p9-server.json');
+  const settingsFile = path.join(app.getPath('userData'), 'p9-settings.json'), sidePetsFile = path.join(app.getPath('userData'), 'p9-pets.json'), serverFile = path.join(app.getPath('userData'), 'p9-server.json');
   const petsFolder = path.join(app.getPath('userData'), 'pets');
-  const nameSoon = accountName(), settingsSoon = readFile(settingsFile, 'utf8'), savedSoon = readFile(serverFile, 'utf8'), petsSoon = lstat(petsFolder).catch(() => null);
+  const nameSoon = accountName(), settingsSoon = readFile(settingsFile, 'utf8'), sidePetsSoon = readFile(sidePetsFile, 'utf8').then(JSON.parse).catch(() => null), savedSoon = readFile(serverFile, 'utf8'), petsSoon = lstat(petsFolder).catch(() => null);
   settingsSoon.catch(() => {}); savedSoon.catch(() => {}); // read below; a missing file is handled there
   let rebuilding = false;
   // AU4: the AppImage's mount goes when it quits, so its daemon is copied out and the service installed, or restarted onto
@@ -191,8 +216,22 @@ export async function createDesktop({ state, open } = {}) {
   };
   protocol.handle('p9', serve('app', 'frame'));
   const name = await nameSoon;
-  let settings = checkSettings(await settingsSoon.then(text => upgradeSettings(JSON.parse(text), name)).catch(() => null)) ?? { ...structuredClone(DEFAULT_SETTINGS), name };
+  const sidePets = await sidePetsSoon;
+  let settings = checkSettings(await settingsSoon.then(text => mergePets(upgradeSettings(JSON.parse(text), name), sidePets)).catch(() => null)) ?? { ...structuredClone(DEFAULT_SETTINGS), name };
   let settingsSaving = Promise.resolve();
+  // One save at a time: saves share the .tmp files, and Ctrl = held down sends many at once. The side file goes first, so
+  // a crash between the two never leaves a pet only in neither file.
+  const writeSettings = (next) => {
+    const [file, side] = splitPets(next);
+    const saved = settingsSaving.then(async () => {
+      await writeFile(sidePetsFile + '.tmp', JSON.stringify(side, null, 2) + '\n', { mode: 0o600 });
+      await rename(sidePetsFile + '.tmp', sidePetsFile);
+      await writeFile(settingsFile + '.tmp', JSON.stringify(file, null, 2) + '\n', { mode: 0o600 });
+      await rename(settingsFile + '.tmp', settingsFile);
+    });
+    settingsSaving = saved.catch(() => {});
+    return saved;
+  };
   // Server mode (remote.mjs, threat model row 50): while a host is chosen, state is that server's forward, else this machine's
   // daemon. Both daemons keep running; switching reloads the window onto the other. The choice is kept in p9-server.json.
   const localState = state;
@@ -1349,13 +1388,7 @@ export async function createDesktop({ state, open } = {}) {
     if (!args.length) return settings;
     const next = checkSettings(args[0]);
     if (!next) throw new Error('settings-refused');
-    // One save at a time: saves share the .tmp file, and Ctrl = held down sends many at once.
-    const saved = settingsSaving.then(async () => {
-      await writeFile(settingsFile + '.tmp', JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-      await rename(settingsFile + '.tmp', settingsFile);
-    });
-    settingsSaving = saved.catch(() => {});
-    await saved;
+    await writeSettings(next);
     settings = next;
     window.webContents.setZoomFactor(settings.zoom);
     devView?.webContents.setZoomFactor(settings.zoom);
@@ -1366,12 +1399,7 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:next-chat', async (event, ...args) => {
     if (!fromPage(event) || args.length !== 1 || typeof args[0] !== 'boolean') throw new Error('ipc-sender-refused');
     const next = checkSettings({ ...settings, nextChat: args[0] });
-    const saved = settingsSaving.then(async () => {
-      await writeFile(settingsFile + '.tmp', JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-      await rename(settingsFile + '.tmp', settingsFile);
-    });
-    settingsSaving = saved.catch(() => {});
-    await saved;
+    await writeSettings(next);
     settings = next;
     // Not a quit: "Dies with app" stops chats only when the user leaves P9, so before-quit's Stop All is skipped.
     stoppingBeforeQuit = true;
