@@ -58,7 +58,7 @@ const JS_OWN = new RegExp(`(?:\\.style\\.\\w+\\s*=|\\b(?:fillStyle|strokeStyle|s
 // and scripts. url() and var() are taken out (a file or token name is no colour).
 const noRefs = (text) => text.replace(/\b(?:url|var)\([^()]*\)/gi, '');
 const ownColours = (html) => [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style[^>]*>/gi)].map(([, css]) => css)
-  .concat((html.replace(/<!--[\s\S]*?-->/g, '').match(/<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi) ?? []).flatMap((tag) => [...tag.matchAll(/\s(style|fill|stroke|color|stop-color|flood-color|lighting-color)\s*=\s*(?:(["'])([\s\S]*?)\2|([^\s>"'`=]+))/gi)]
+  .concat((html.match(/<!--[\s\S]*?-->|<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi) ?? []).filter((t) => !t.startsWith('<!--')).flatMap((tag) => [...tag.matchAll(/\s(style|fill|stroke|color|stop-color|flood-color|lighting-color)\s*=\s*(?:(["'])([\s\S]*?)\2|([^\s>"'`=]+))/gi)]
     .map(([, name, , q, u]) => (/^style$/i.test(name) ? ';' : ';fill:') + (q ?? u)))).some((css) => CSS_OWN.test(noRefs(css)))
   || [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].some(([, js]) => JS_OWN.test(noRefs(js)));
 
