@@ -121,7 +121,8 @@ function StartsIn() {
   // The daemon counts up rev with each save it applies: the highest answer is what it kept, whatever order they arrive in.
   const rev = React.useRef(-1)
   const take = (b: Starts) => { if (Number.isSafeInteger(b?.rev) ? b.rev! >= rev.current : true) { rev.current = b.rev ?? rev.current; setStarts(b) } }
-  React.useEffect(() => { p9().chat("newChatDefaults", {}).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }, () => {}) }, [])
+  // Read behind any save still out from before Settings was closed, so it shows what that save kept.
+  React.useEffect(() => { startsQueue = startsQueue.then(() => p9().chat("newChatDefaults", {})).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }).catch(() => {}) }, [])
   const save = (a: string, kind: string, v: string) => {
     setNote("")
     const run = startsQueue.then(async () => {

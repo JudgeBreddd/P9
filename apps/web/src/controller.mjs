@@ -178,7 +178,7 @@ const takeStarts = (n, body) => { const rev = Number.isSafeInteger(body?.rev) ? 
 // One save out at a time, in the order picked: two sent at once go on sockets of their own and the daemon reads each body on its
 // own time, so it could apply them in the other order and keep the older pick. The queue never stays rejected: a throw loses only its own save.
 let startsQueue = Promise.resolve();
-function saveStarts(a, kind, v) { const n = ++startsSeq; startsOut++; const run = startsQueue.then(async () => { const r = await window.p9?.chat?.('newChatDefaults', { set: { [a]: { [kind]: v } } }).catch(none).finally(() => startsOut--); if (r?.status === 200 && takeStarts(n, r.body)) renderChats(); return r?.status === 200; }); startsQueue = run.catch(none); return run; } // the open chats' "(Default)" pills follow at once
+function saveStarts(a, kind, v) { const n = ++startsSeq; startsOut++; const run = startsQueue.then(async () => { const r = await window.p9?.chat?.('newChatDefaults', { set: { [a]: { [kind]: v } } }).catch(none).finally(() => startsOut--); if (r?.status === 200 && takeStarts(n, r.body)) renderChats(); return r?.status === 200; }); return startsQueue = run.catch(none); } // the open chats' "(Default)" pills follow at once
 const fresh = [];
 // O48 provider profiles (threat model "Provider profiles"): what the daemon lists, never a key: { id, name, baseUrl, models,
 // secret: 'key' | 'command' | 'none' }. Read at the first chat list and after each Settings change.
