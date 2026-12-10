@@ -664,7 +664,7 @@ test('Default saves: two held and released in reverse order, the later pick wins
   assert.deepEqual(errors, []);
 });
 
-// #1003 review: a throw inside one queued Default save (here renderChats, made to throw through document.hasFocus, its first call)
+// A throw inside one queued Default save (here renderChats, made to throw through document.hasFocus, its first call)
 // must lose only that save. Before, the queue stayed rejected and every later pick was skipped until a reload.
 test('Default saves: a save that throws does not block the next pick', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
   const { app, instance, page } = await setup(t, 'save-throw');
