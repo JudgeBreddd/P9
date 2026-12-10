@@ -95,7 +95,7 @@ test('chat-events: a question form\'s reply leaves out untouched optional fields
   assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' ' }, new Set(['f0'])), { n: '' }, 'a required number of spaces is sent blank for the daemon to refuse');
 });
 
-// O336: a long tool call reads in full: the call's input on the row, and a long output's start and end with the cut said.
+// A long tool call reads in full: the call's input on the row, and a long output's start and end with the cut said.
 test('chat-events: a long call keeps its whole command and its output\'s first and last lines, the cut marked', () => {
   const command = ('grep -rn "needle" ' + 'src/'.repeat(80)).slice(0, 300) + ' # end';
   const lines = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')} ` + 'x'.repeat(40)), output = lines.join('\n'); // 20,000 characters

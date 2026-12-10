@@ -1124,7 +1124,7 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   assert.deepEqual(errors, []);
 });
 
-// O336: a long call opens to its whole command and its output's first and last lines, the cut said, as on the old screen.
+// A long call opens to its whole command and its output's first and last lines, the cut said, as on the old screen.
 test('/next opens a long call to its whole command and its output\'s first and last lines, the cut said', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);

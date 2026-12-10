@@ -268,7 +268,7 @@ test('O221: a Codex notice reaches the window and phone as the warning line, nev
   assert.ok(said.every((m) => m.params.update.sessionUpdate === 'agent_message_chunk' && m.params.update.messageId === undefined));
 });
 
-// O266 review 6: a tool row keeps a run of streamed pieces as one update, cut as the row cuts it (O336), so a command that
+// A tool row keeps a run of streamed pieces as one update, cut as the row cuts it, so a command that
 // streams thousands of pieces keeps one; any other update ends the run and is kept as it came.
 test('O266: a tool row keeps a run of streamed output pieces as one update', () => {
   const bit = (text) => ({ sessionUpdate: 'tool_call_update', toolCallId: 't', content: [{ type: 'content', content: { type: 'text', text } }], _meta: { 'p9/append': true } });

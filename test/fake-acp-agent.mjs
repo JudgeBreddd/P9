@@ -320,7 +320,7 @@ const connection = acp.connectAgent(stream, {
       await think('c'); await think('d'); await say('e'); await say('f'); await think('g');
       return { stopReason: 'end_turn' };
     }
-    // O336 "long call": a 300-character command with 20,000 characters of output, its input sent after the call as Claude's
+    // "long call": a 300-character command with 20,000 characters of output, its input sent after the call as Claude's
     // adapter does; then a call whose update is over the daemon's 64 KB (its output and rawOutput), its input still small.
     if (text === 'long call') {
       const command = ('grep -rn "needle" ' + 'src/'.repeat(80)).slice(0, 300) + ' # end';

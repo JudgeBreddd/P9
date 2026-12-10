@@ -1,4 +1,4 @@
-// O336: a long tool call reads in full on the desktop. The fake agent runs a 300-character command with 20,000 characters of
+// A long tool call reads in full on the desktop. The fake agent runs a 300-character command with 20,000 characters of
 // output: the opened row shows the whole command and the output's first and last lines, the cut said between them. A call
 // whose update is over the daemon's 64 KB keeps its input in the ledger. Real daemon, fake v1 agent, the desktop window.
 import test from 'node:test';
