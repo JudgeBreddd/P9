@@ -68,6 +68,12 @@ test('the widget checks flag fixed colours, and every community widget passes th
   assert.equal(cardNotes('<style>b{background:rgb(1 2 3)}</style>').length, 1);
   assert.deepEqual(cardNotes('<style>#face{color:var(--p9-text)}</style><b id="face"></b>'), []);
   assert.deepEqual(cardNotes('<style>p:not(#bad), h1, #face span{color:var(--p9-text)}</style>'), [], 'an id selector is not a colour');
+  // A colour word inside a file name, a variable's name or the card's own text is not a colour the card writes.
+  assert.deepEqual(cardNotes('<style>b{background:url(gold.png);color:var(--brand-red)}</style><p>Set color: red in the settings.</p>'), []);
+  assert.equal(cardNotes('<b style="color: red">x</b>').length, 1, 'a colour name the card writes still counts');
+  assert.equal(cardNotes('<svg><path fill="#e11" d="M0 0h4v4z"/></svg>').length, 1, 'an SVG fill="" writes a colour too');
+  assert.equal(cardNotes('<svg><stop stop-color="crimson"/><path stroke="rgb(1 2 3)"/></svg>').length, 1);
+  assert.deepEqual(cardNotes('<svg><path fill="currentColor" stroke="none"/><path fill="url(#red)" data-fill="#e11"/></svg>'), [], 'currentColor, none and a gradient follow the theme');
   const dir = path.join(root, 'community/widgets');
   for (const w of readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
     assert.deepEqual(cardNotes(readFileSync(path.join(dir, w.name, 'card.html'), 'utf8')), [], w.name);
@@ -99,6 +105,67 @@ test('one theme observer serves every card frame, and a frame gone from the page
   } finally {
     globalThis.document = saved.document; globalThis.getComputedStyle = saved.getComputedStyle; globalThis.MutationObserver = saved.mo;
   }
+});
+
+test('a pop-up opening is no theme switch: a frame followed before its box is in the page still hears the next real switch', async () => {
+  const { kitFollow } = await import('../apps/web/src/k9/kit.mjs');
+  const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle, mo: globalThis.MutationObserver };
+  let dark = false, changed = () => {};
+  globalThis.MutationObserver = class { constructor(fn) { changed = fn; } observe() {} disconnect() {} };
+  globalThis.document = { documentElement: { dataset: {}, classList: { contains: (c) => c === 'dark' && dark } } };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  try {
+    const f = { isConnected: false, got: [], contentWindow: { postMessage: (m) => f.got.push(m) } };
+    const stop = kitFollow(f);
+    changed(); // another class on html (a modal opening) while the card's box is not attached yet
+    f.isConnected = true;
+    dark = true; changed();
+    assert.equal(f.got.filter((m) => m.p9 === 'theme').length, 2, 'it stays followed and gets the real switch');
+    stop();
+  } finally {
+    globalThis.document = saved.document; globalThis.getComputedStyle = saved.getComputedStyle; globalThis.MutationObserver = saved.mo;
+  }
+});
+
+test('AMOLED set as a bare attribute is a theme switch: a frame never in the page is dropped on it', async () => {
+  const { kitFollow } = await import('../apps/web/src/k9/kit.mjs');
+  const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle, mo: globalThis.MutationObserver };
+  let amoled = false, changed = () => {};
+  globalThis.MutationObserver = class { constructor(fn) { changed = fn; } observe() {} disconnect() {} };
+  globalThis.document = { documentElement: { dataset: {}, hasAttribute: (a) => a === 'data-amoled' && amoled, classList: { contains: () => true } } };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  try {
+    const f = { isConnected: false, got: [], contentWindow: { postMessage: (m) => f.got.push(m) } };
+    const stop = kitFollow(f); // never in the page: a real switch drops it, as it does for dark
+    amoled = true; globalThis.document.documentElement.dataset = { amoled: '' }; changed();
+    assert.equal(f.got.length, 0, 'turning AMOLED on counts as a switch');
+    stop();
+  } finally {
+    globalThis.document = saved.document; globalThis.getComputedStyle = saved.getComputedStyle; globalThis.MutationObserver = saved.mo;
+  }
+});
+
+test('a card frame already taken out when it is followed does not keep the theme observer alive', async () => {
+  const { kitFollow } = await import('../apps/web/src/k9/kit.mjs');
+  const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle, mo: globalThis.MutationObserver };
+  let live = 0, dark = false, changed = () => {};
+  globalThis.MutationObserver = class { constructor(fn) { live++; changed = fn; } observe() {} disconnect() { live--; } };
+  globalThis.document = { documentElement: { classList: { contains: (c) => c === 'dark' && dark } } };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  try {
+    const gone = { isConnected: false, got: [], contentWindow: { postMessage: (m) => gone.got.push(m) } };
+    kitFollow(gone); // its card was replaced before this ran: nobody calls its stop
+    dark = true; changed(); // the next theme switch
+    assert.equal(gone.got.length, 0, 'it hears nothing');
+    assert.equal(live, 0, 'and the observer is let go with no frame left in the page');
+  } finally {
+    globalThis.document = saved.document; globalThis.getComputedStyle = saved.getComputedStyle; globalThis.MutationObserver = saved.mo;
+  }
+});
+
+test('the community line when GitHub is out of reach says what the Add panel still lists', async () => {
+  const { catalogProblem } = await import('../apps/web/src/k9/catalog.mjs');
+  assert.equal(catalogProblem({ error: 'offline' }), 'P9 could not reach GitHub, so only the widgets that come with P9 are listed. Widgets you added keep working.');
 });
 
 test('a theme switch between mounting a Mission card and its first draw is in the first draw', async () => {

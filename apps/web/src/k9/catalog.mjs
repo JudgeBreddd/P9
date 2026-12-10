@@ -9,7 +9,7 @@ const time = (reset) => new Date(reset * 1000).toLocaleTimeString([], { hour: 'n
 // One plain line for each way the read can fail.
 export function catalogProblem(body) {
   const e = body?.error;
-  if (e === 'offline') return `P9 could not reach GitHub, so the community list is not shown. ${KEEP}`;
+  if (e === 'offline') return `P9 could not reach GitHub, so only the widgets that come with P9 are listed. ${KEEP}`;
   if (e === 'rate-limit') return `GitHub's hourly limit for P9 is used up${Number.isFinite(body.reset) ? `; try again after ${time(body.reset)}` : '; try again later'}. ${KEEP}`;
   if (e === 'not-found') return `The community folder was not found on GitHub. ${KEEP}`;
   return `GitHub did not give the community list${Number.isInteger(body?.code) ? ` (${body.code})` : ''}; try again later. ${KEEP}`;

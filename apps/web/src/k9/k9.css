@@ -92,7 +92,9 @@
 .k9-omk-agent b { font-weight: 600; color: var(--foreground); }
 /* The Omakase agent picker sits at the end of Edit layout's tray. */
 .k9-agent { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: var(--foreground); }
-.k9-agent select.k9-input { width: auto; padding-right: 10px; }
+/* A dropdown, not a pill: square-ish corners, its own arrow, and room for the text's full height. */
+.k9-agent select.k9-input { width: auto; min-height: 0; padding: 0.4em 0.6em; border-radius: calc(var(--radius, 0.75rem) * 0.5);
+  line-height: 1.4; appearance: auto; cursor: pointer; }
 .k9-refused { flex-basis: 100%; color: var(--foreground); }
 .k9-refused ul { margin: 4px 0 0; padding-left: 18px; }
 .k9-refused b { font-weight: 600; }
@@ -564,6 +566,8 @@
 @media (min-width: 700px) {
   .k9-grid .grid-stack-item[data-view="norm"] > .grid-stack-item-content > .k9-wait-list { flex: 1 1 auto; min-height: 96px; display: flex; flex-direction: column; gap: 8px; }
   .k9-grid .grid-stack-item[data-view="norm"] .k9-wait-list > * { flex: none; }
+  /* Nothing waiting: one line, so the room kept for rows would only scroll a short tile. */
+  .k9-grid .grid-stack-item[data-view="norm"] > .grid-stack-item-content > .k9-wait-list:not(:has(> .k9-wait-rows)) { min-height: 0; }
   .k9-grid .grid-stack-item[data-view="norm"] .k9-wait-list > .k9-wait-rows { flex: 1 1 auto; min-height: 44px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; margin: -2px -8px; padding: 2px 8px; } /* room for the rows' hover and focus ring, which hang 8px out */
 }
 .k9-side-proj { display: flex; flex-direction: column; gap: 12px; padding-top: 6px; border-top: 1px solid var(--k9-line); }
