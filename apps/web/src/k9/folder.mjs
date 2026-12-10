@@ -22,6 +22,7 @@ const str = (v, lo, hi) => typeof v === 'string' && v.trim().length >= lo && v.t
 const cells = (v) => Number.isInteger(v) && v >= 1 && v <= 12;
 const GROUP = /^[\w-]{1,32}$/;
 export const handKeyOf = (name) => 'folder:tezukuri:hand-' + slug(name);
+export const communityKeyOf = (from) => 'folder:ekiben:' + slug(from); // the key loadFolders gives a community widget
 export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'widget';
 
 // widget.json (text or parsed) + card.html -> { widget } or { error } with a sentence saying what to fix.

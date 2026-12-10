@@ -83,6 +83,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
+import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat } from "./phone-chat.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE } from "../helpers.mjs"
@@ -101,6 +102,7 @@ type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
+const NewProject = React.lazy(() => import("./new-project"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
@@ -229,6 +231,7 @@ type ChatMessage = {
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
   held?: { id: string; back: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box
+  userAsk?: UserAsk // an Ask an agent put without stopping (ask-block.tsx), drawn where it was asked
   ask?: {
     question: string
     detail?: string
@@ -607,6 +610,10 @@ export default function NextApp() {
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
   const [showArtifacts, setShowArtifacts] = React.useState(false)
+  const [showAsks, setShowAsks] = React.useState(false)
+  // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
+  const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
+  const answerAsk = (id: string, text: string, via: "chat" | "list") => (store as { answerAsk?: (id: string, text: string, via: string) => boolean }).answerAsk?.(id, text, via)
   const [cardHidden, setCardHidden] = React.useState<CardSection[]>(readCardHidden)
   // The Git rows (as the old screen's git-card.mjs commands()); a row opens the side cards and the Git card runs it.
   const [gitAsk, setGitAsk] = React.useState<string | null>(null)
@@ -650,8 +657,9 @@ export default function NextApp() {
   const liveReady = (snap as { live?: { ready?: boolean } }).live?.ready ?? true
   // Live: the daemon itself not reached (a refused New chat also fills liveError, and is not offline).
   const liveOffline = !!(snap as { live?: { offline?: boolean } }).live?.offline
-  // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
+  // Live: chats come from the daemon. Add project opens the old screen's New project dialog (next/new-project.tsx).
   const isLive = "live" in snap
+  const [newProject, setNewProject] = React.useState(false)
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: those stay text.
@@ -742,9 +750,10 @@ export default function NextApp() {
   const [lastRemote, setLastRemote] = React.useState("")
   const [MoveFx, setMoveFx] = React.useState<null | typeof import("./move").default>(null)
   const [movePress, setMovePress] = React.useState<{ id: string; n: number } | null>(null)
+  const [filesPress, setFilesPress] = React.useState<{ folder: string; done: (ran: boolean) => void } | null>(null)
   const moveLoad = React.useRef<Promise<boolean> | null>(null)
   const loadMove = () => (moveLoad.current ??= import("./move").then((m) => { setMoveFx(() => m.default); return true }, () => false))
-  type MoveBridge = { sendToServer?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
+  type MoveBridge = { sendToServer?: unknown; xferPlan?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
   const moveBridge = (window as { p9?: MoveBridge }).p9
   React.useEffect(() => {
     if (!isLive || !moveBridge?.sendToServer) return
@@ -762,6 +771,9 @@ export default function NextApp() {
     moves.setLeaving?.(id, true) // the button is off while move.tsx loads
     void loadMove().then((ok) => { if (ok) setMovePress({ id, n: Date.now() }); else { moves.setLeaving?.(id, false); moves.moveNote?.(id, NO_LOAD) } })
   }
+  // The Files panel's Send files: the local desktop window only (the old screen's #xferBtn); move.tsx asks and sends.
+  const sendFiles = moveBridge?.xferPlan && !daemon?.remote
+    ? (folder: string) => loadMove().then((ok) => ok ? new Promise<boolean>((done) => setFilesPress({ folder, done })) : null) : undefined
   const moveView = isLive && activeChat && moveBridge?.sendToServer && !remote ? moves.moveOf?.(activeChat.id) : undefined
   // A chat moving to the remote, or moved there, is frozen here with the old screen's words (chat-view.mjs): it carries on
   // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
@@ -774,7 +786,7 @@ export default function NextApp() {
   }
   const messageCount = activeChat?.messages.length ?? 0
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
-  const anyCard = showFiles || showArtifacts || showWorkspace || !!preview
+  const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
   const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage") && !isPhone
@@ -1509,7 +1521,7 @@ export default function NextApp() {
         onValueChange={(id) => store.setSelectedProject(id)}
         onAddProject={
           isLive
-            ? undefined
+            ? () => { setMobileDrawer(null); setNewProject(true) }
             : () => {
                 const created = store.addProject({ name: `Project ${snap.projects.length + 1}` })
                 store.setSelectedProject(created.id)
@@ -1705,7 +1717,7 @@ export default function NextApp() {
                 }
                 className={panelClass}
               >
-                {(on("macros") || on("session") || on("artifacts")) && (
+                {(on("macros") || on("session") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
                   <MacroCard
                     className="border-t border-border pt-3"
                     macros={on("macros") ? snap.macros : undefined}
@@ -1724,6 +1736,8 @@ export default function NextApp() {
                     sessionLabel={on("session") ? `Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}` : undefined}
                     artifactCount={on("artifacts") ? snap.artifacts.length : undefined}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
+                    askCount={openAsks.filter((a) => a.state === "open").length}
+                    onOpenAsks={() => setShowAsks((v) => !v)}
                   />
                 )}
                 {showUsage && (
@@ -1744,7 +1758,7 @@ export default function NextApp() {
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
             </React.Suspense>
           </div>
         )}
@@ -1768,6 +1782,26 @@ export default function NextApp() {
                 <div className="next-scroll next-fade-b flex max-h-[196px] flex-col overflow-y-auto pb-5">
                   {renderFileNodes(snap.files as FileNode[])}
                 </div>
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        {showAsks && (
+          <div className={wrapClass}>
+            <Panel data-slot="asks-panel" title="Asks" onClose={() => setShowAsks(false)} className={panelClass}>
+              <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
+                {openAsks.length ? openAsks.map((ask) => {
+                  // Its block in the chat, when the chat's loaded page holds it (Show earlier may not have reached it).
+                  const inChat = activeChat?.messages.some((m) => m.userAsk?.id === ask.id)
+                  return (
+                    <AskBlock key={ask.id} ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "list")}
+                      onJump={inChat ? () => {
+                        if (!floatStack) closeCards()
+                        document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
+                      } : undefined} />
+                  )
+                }) : <p className="text-xs text-muted-foreground">No open Asks in this chat.</p>}
               </div>
             </Panel>
           </div>
@@ -2014,6 +2048,14 @@ export default function NextApp() {
                 )
               })()}
               {(activeChat?.messages ?? []).map((msg) => {
+                if (msg.userAsk) {
+                  const ask = msg.userAsk
+                  return (
+                    <div key={msg.id} data-ask-block={ask.id} className="min-w-0">
+                      <AskBlock ask={ask} onAnswer={(text) => answerAsk(ask.id, text, "chat")} />
+                    </div>
+                  )
+                }
                 if (msg.role === "steps") {
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
@@ -2655,6 +2697,12 @@ export default function NextApp() {
         )}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
+        {newProject && (
+          <React.Suspense fallback={null}>
+            <NewProject store={store as unknown as import("./new-project").NewProjectStore} projects={snap.projects} chats={chats}
+              made={(id) => { setNewProject(false); setPage(null); setProjectPage(id) }} close={() => setNewProject(false)} />
+          </React.Suspense>
+        )}
         {inputsAsk && <React.Suspense fallback={null}><MacroInputs macro={inputsAsk.macro} done={inputsAsk.done} /></React.Suspense>}
         {macroEdit && (
           <React.Suspense fallback={null}>
@@ -2674,7 +2722,7 @@ export default function NextApp() {
               close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
           </React.Suspense>
         )}
-        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
+        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} files={filesPress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
           openSetting={(k) => { setSettingsAt({ page: "Remote Connect", id: "xfer-" + k }); setSettingsOpen(true) }} />}
       </footer>
       {/* A phone's bottom nav: Chat is the chat (no page), the others are pages drawn in the reading column. Hidden while a

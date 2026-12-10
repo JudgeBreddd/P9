@@ -334,6 +334,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   }
   // A widget that comes with P9: its folder in this checkout's community/widgets, which the board's build takes in.
   const bundled = (slug) => lstat(new URL('../../community/widgets/' + slug + '/card.html', import.meta.url)).then(() => true, () => false);
+  // Whether the shown space's board already holds a community copy of slug (the user pressed Update in Bento): read only, never made.
+  const pinned = async (slug) => {
+    try { const pins = JSON.parse(stripBom((await files()).space?.content ?? '{}'))?.board?.pins; return !!pins && Object.hasOwn(pins, slug); } catch { return false; }
+  };
   // A community widget into the board's pins (or out): main's copy as the catalog (community.mjs) reads it; a bad board is named, never replaced.
   async function communityWidget({ slug, remove, update, hash }) {
     if (typeof slug !== 'string' || !COMMUNITY.slug.test(slug) || [remove, update].some((b) => b !== undefined && typeof b !== 'boolean')) return { error: 'request-refused', detail: 'slug: a community widget\'s folder name; remove and update: true or false' };
@@ -342,7 +346,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       // The lock and File protection first, so a refused agent spends none of GitHub's hourly reads (edit checks them again).
       if (chat.lock().on) return { error: 'agent-lock-on', detail: 'The agent lock is on: the user turns it off on the desktop.' };
       if (protection()) return { error: 'registry-read-only', detail: 'File protection is on: P9 writes no space file then. The user turns it off on the desktop.' };
-      if (!update && await bundled(slug)) return { unchanged: true, slug, detail: slug + ' comes with P9 and uses its own copy, as Bento\'s Add does; update: true takes main\'s copy instead.' };
+      // A space that already holds main's copy of a bundled widget gets it refreshed, since that copy is the one the board draws.
+      if (!update && await bundled(slug) && !await pinned(slug)) return { unchanged: true, slug, detail: slug + ' comes with P9 and uses its own copy, as Bento\'s Add does; update: true takes main\'s copy instead.' };
       const answer = await community?.();
       if (!answer?.widgets) return { error: 'catalog-unavailable', detail: 'The community list did not load from GitHub' + (answer?.error ? ' (' + answer.error + ')' : '') + '; try again later.' };
       const w = answer.widgets.find((x) => x.slug === slug);
@@ -377,6 +382,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       const wrong = boardProblem(data.board);
       if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
     }
+    if ((data.board === undefined || data.board === null) && !make) return { error: 'request-refused', detail: 'The space has no board yet: place_tile or Bento makes it first.' };
     const board = data.board ?? newBoard();
     const name = boardNameKey(layout ?? board.active ?? board.layouts[0].name);
     let at = board.layouts.find((entry) => boardNameKey(entry.name) === name);
@@ -412,8 +418,13 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       const { board, at, name } = got;
       const listed = (at.sections ?? []).find((entry) => entry.id === section);
       if (section !== 'main' && !listed) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
-      if (folded !== undefined && !listed) return { error: 'request-refused', detail: name + ' has no board sections to fold; main folds only once the layout has sections.' };
-      if (folded !== undefined) at.sections = at.sections.map((entry) => (entry.id === section ? { ...entry, folded } : entry));
+      if (folded !== undefined) {
+        // Bento draws a section band only with 2 sections or more, main (Everything else) counted, as cleanSections adds it.
+        // main gets its own entry only when it is folded; a missing main is already open (the board check leaves it room).
+        const own = at.sections ?? [], hasMain = own.some((entry) => entry.id === 'main');
+        if (own.length + (hasMain ? 0 : 1) < 2) return { error: 'request-refused', detail: name + ' has no section of its own, so the board draws no section band to fold; add a section first.' };
+        at.sections = (section === 'main' && !hasMain && folded ? [...own, { id: 'main', name: 'Everything else', folded: false }] : own).map((entry) => (entry.id === section ? { ...entry, folded } : entry));
+      }
       if (view !== undefined) putView(board, at, 'secs', section, view === 'norm' ? null : view);
       const wrong = boardProblem(board);
       if (wrong) return { error: 'request-refused', detail: wrong };
@@ -783,7 +794,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       : result.error ? result : { error: result.reason ?? 'save-failed', code: result.code };
   }
 
-  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
+  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, ownerAsks, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
     ...(macros && createMacroTools({ chat, macros, allowed, protection })),
@@ -995,5 +1006,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     const reg = read(registry), spc = read(space), lists = (data, key) => (Array.isArray(data[key]) ? data[key].filter(object) : []);
     return { registry: registry.hash, space: space?.hash ?? null, protection: protection(), records: { scripts: lists(reg, 'scripts'), apps: lists(reg, 'apps'), pages: lists(reg, 'pages'), sections: lists(spc, 'sections') } };
   }
-  return { handle, update, patch, move, saveBoard, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, scriptSay };
+  return { handle, update, patch, move, saveBoard, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, ownerAsks, scriptSay };
 }

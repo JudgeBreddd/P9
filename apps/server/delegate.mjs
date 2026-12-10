@@ -9,6 +9,7 @@ import { childEnv } from './child-env.mjs';
 import { card } from './artifacts.mjs';
 const git = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
+import { createAsks, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX } from './asks.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport } from './limits.mjs';
@@ -54,6 +55,8 @@ export const DELEGATE_TOOLS = (input) => {
     sprint_event: 'Do not report a merge, a red run or a gate that is not happening; do not merge after a refusal.',
     schedule_prompt: 'Do not schedule work the user did not ask for.', remove_schedule: 'Do not remove a schedule another chat relies on without saying so.',
     list_schedules: 'Do not poll it to wait for a run; a scheduled prompt arrives as a message.',
+    ask_user: 'Do not use it for a destructive action (deleting, overwriting, force-pushing): ask in your reply and wait for the yes.',
+    withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike.',
     resume_sprint: 'Do not resume a sprint the user paused unless the user asked you to.',
   };
   return [
@@ -77,6 +80,15 @@ export const DELEGATE_TOOLS = (input) => {
       at: { type: 'string', description: 'When it first goes, an ISO time like 2026-11-17T09:30:00Z. Left out: one every from now.' },
       every: { type: 'integer', minimum: 1, maximum: EVERY_MAX, description: 'Minutes between runs. Left out: once, at at.' },
       paused: { type: 'boolean' }, id: { type: 'string', description: 'A schedule of yours to change, from schedule_prompt or list_schedules.' } })],
+    // Every provider gets these: they are served by the one P9 MCP server every chat is given (chat.mjs mcpServers).
+    ['ask_user', 'Ask the user a question without stopping: it returns { askId } at once, and the answer comes into this chat later as the user\'s message '
+      + '("Answer to your Ask: ..."). Keep working on everything the question does not touch. Research first, and ask only what only the user can decide '
+      + '(a preference, a trade-off, a call outside your brief), with the answer you recommend and why. options: short choices to pick from; the user can '
+      + 'always answer in their own words, or none of these. At most ' + OPEN_MAX + ' open per chat. Refused with asks-off unless Settings turns Asks on.',
+    input({ question: { type: 'string', maxLength: QUESTION_MAX }, recommended: { type: 'string', maxLength: OPTION_MAX, description: 'The answer you recommend.' },
+      options: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } }, why: { type: 'string', maxLength: WHY_MAX, description: 'Why it needs the user, and what it blocks.' } }, ['question'])],
+    ['withdraw_ask', 'Withdraw one of your open Asks once you no longer need its answer: it leaves the user\'s list. Only the chat that asked withdraws it; '
+      + 'one already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
     ['list_schedules', 'The prompts you scheduled, soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result.', input({})],
     ['remove_schedule', 'Delete one of your scheduled prompts by id.', input({ id: { type: 'string' } }, ['id'])],
     ['set_rules', 'Replace your sprint rules: one text, at most ' + MAX_RULES + ' characters, that P9 sends along with every message you send a chat you started, so a worker '
@@ -103,7 +115,7 @@ export const DELEGATE_TOOLS = (input) => {
     input({ chat, after: { type: 'integer', minimum: 0 }, view: { type: 'string', enum: ['messages', 'activity'] } }, ['chat'])],
     ['stop_chat', 'Interrupt the running turn of a chat you started, and of the chats it started. With close: true they are stopped altogether, which frees their places, and archived (archive_chat with archived: false brings one back). A chat the user stops takes the chats it started with it.',
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
-    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted: the user can open or unarchive it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working.',
+    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted: the user can open or unarchive it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
     ['compact_chat', 'Compact a chat you started once its work is finished, so restarting it later is cheap when its cache has gone cold. P9 sends that agent its own /compact as the whole message, with nothing in front. Only while it is idle: a chat in a turn or waiting on an answer is refused (turn-running).',
       input({ chat }, ['chat'])],
@@ -1065,6 +1077,8 @@ export function createDelegate({ chat, allowed, usage }) {
     return sent.status === 202 || sent.status === 200 ? { sent: sent.when === 'pause' ? 'kept for the sprint\'s resume' : true } : { error: sent.error ?? 'refused' };
   } }) : null;
   const NO_SCHEDULES = { error: 'schedules-unavailable' };
+  // Asks (asks.mjs): no database, none, as for schedules.
+  const userAsks = chat.db ? createAsks({ chat }) : null, NO_ASKS = { error: 'asks-unavailable' };
   // The Macro card (server.mjs /chat/:id/schedules): the person's own schedules for a chat, and its agent's, each marked
   // by who set it. They set, change, pause and remove their own; of the agent's they pause, resume or remove (by: agent).
   const ownerOf = (id, by) => (by === 'agent' ? id : USER + id);
@@ -1249,13 +1263,24 @@ export function createDelegate({ chat, allowed, usage }) {
     }
     return { archived, ...(kept.length && { kept }) };
   };
-  async function stopChat(caller, args) {
+  // archive_chat's busy check for each chat its close takes. A chat whose stop P9 could not confirm (cleanup-failed) does
+  // not block it: the close stops that chat again, and only a confirmed stop is archived. null when the close may go on.
+  const blocks = (id) => {
+    const info = chat.info(id), no = info && unsettled(info);
+    return no && !(no.error === 'chat-not-settled' && stateOf(info) === 'failed') ? { ...no, chat: id } : null;
+  };
+  // settled (archive_chat only): every chat in the list is checked again before each stop, as chat.stop(id) also stops the
+  // chats below id; one that started a turn while an earlier stop was awaited (even one already stopped) is refused, not
+  // cut off. The chats already stopped are listed, stopped and not archived.
+  async function stopChat(caller, args, settled = false) {
     const found = reach(caller, args.chat, true);
     if (!found) return { error: reach(caller, args.chat) ? 'not-a-descendant' : 'chat-not-found' };
     if (args.close !== undefined && typeof args.close !== 'boolean') return { error: 'request-refused' };
     // The chats it started first, deepest last in the list, so they end before the one that would restart them.
     const all = [...below(found.family, args.chat).reverse(), args.chat], stopped = [];
     for (const id of all) {
+      const no = settled && all.map(blocks).find(Boolean);
+      if (no) return { ...no, stopped };
       const result = args.close ? await chat.stop(id) : await chat.cancel(id, `stop_chat from another chat's agent, "${String(chat.info(caller)?.title ?? 'a chat').replace(/[\[\]"\n\r]/g, ' ').slice(0, 80)}" (chat ${caller})`);
       if (result.status === 200) stopped.push(id);
       else if (args.close) return { error: 'stop-failed', chat: id, stopped };
@@ -1277,12 +1302,15 @@ export function createDelegate({ chat, allowed, usage }) {
     // An archived worker holds no place, so it must not run on: one still running is stopped first, as stop_chat close does.
     // That stop takes the chats it started too, so each of them gets the same busy check first.
     if (archived && !['stopped', 'moved'].includes(chat.info(args.chat)?.state)) {
-      for (const id of below(chat.family(), args.chat)) { const busy = chat.info(id) && unsettled(chat.info(id)); if (busy) return { ...busy, chat: id }; }
-      const done = await stopChat(caller, { chat: args.chat, close: true });
-      if (!done.archived?.includes(args.chat)) return { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? done.error ?? 'archive-failed' };
+      for (const id of below(chat.family(), args.chat)) { const no = blocks(id); if (no) return no; }
+      const done = await stopChat(caller, { chat: args.chat, close: true }, true);
+      // stop-failed, or a chat that started a turn meanwhile: the reply names it (chat) and what was already stopped.
+      if (done.error) return done;
       const others = (list) => (list ?? []).filter((c) => (c.chat ?? c) !== args.chat);
       const stopped = others(done.chats), also = others(done.archived), kept = others(done.kept);
-      return { chat: args.chat, action: 'archived', ...(stopped.length && { stopped }), ...(also.length && { archived: also }), ...(kept.length && { kept }) };
+      const lists = { ...(stopped.length && { stopped }), ...(also.length && { archived: also }), ...(kept.length && { kept }) };
+      if (!done.archived?.includes(args.chat)) return { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? 'archive-failed', chat: args.chat, ...lists };
+      return { chat: args.chat, action: 'archived', ...lists };
     }
     // An archived worker that is not stopped takes its place back, so it passes the cap check a new worker does.
     const back = !archived && shelved(args.chat) ? chat.family().find((c) => c.id === args.chat) : null;
@@ -1648,6 +1676,8 @@ export function createDelegate({ chat, allowed, usage }) {
     },
     schedule_prompt: (args, caller) => schedulePrompt(caller, args),
     list_schedules: (args, caller) => (schedules ? { schedules: schedules.list(caller) } : NO_SCHEDULES),
+    ask_user: (args, caller) => (userAsks ? userAsks.ask(caller, args) : NO_ASKS),
+    withdraw_ask: (args, caller) => { if (!userAsks) return NO_ASKS; const { status, ...r } = userAsks.withdraw(args.askId, 'agent', caller); return r; },
     remove_schedule: (args, caller) => (chat.lock(caller).on ? { error: 'agent-lock-on' } : schedules ? schedules.remove(caller, args.id) : NO_SCHEDULES),
     wait_chat: (args, caller, signal) => waitChat(caller, args, signal),
     read_chat: (args, caller) => readChat(caller, args),
@@ -1685,6 +1715,8 @@ export function createDelegate({ chat, allowed, usage }) {
     ownerPause: (sprint) => pauseSprint(sprint, true),
     // Not tools: the Macro card's scheduled prompts, the person's own.
     ownerSchedules,
+    // Not tools: the Asks list's answer, dismiss and Settings switch (server.mjs /asks).
+    ownerAsks: userAsks,
     ownerResume: (sprint) => resumeSprint(sprint, true),
     // Not a tool: the desktop's Start button (setup-routes.mjs), the owner's press.
     ownerStart: (sprint, signal, hooksHash) => startSprint(sprint, null, signal, hooksHash),

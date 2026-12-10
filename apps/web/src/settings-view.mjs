@@ -193,8 +193,9 @@ function settingsPages() {
   group('General', 'General', info('The docs, zoom, your name, and how P9 opens.', 'settings'), loose.filter(c => !chatRows.includes(c)));
   if (chatRows.length) group('Chat Focus', 'Chat windows', info('How a chat window opened from a card or the Notification Center behaves.', 'settings'), chatRows);
   for (const g of [...body.children]) {
-    // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip.
-    if (legend(g) === 'Focus modes') { for (const row of [...g.querySelectorAll('.set-row')]) { const one = g.cloneNode(false); one.append(g.querySelector('legend').cloneNode(true), row); (pages[outer.focusNames[row.querySelector('input').id.slice(5)]] ?? pages['Mission Control']).append(one); } continue; }
+    // Focus modes: each mode's on/off row goes to that mode's page, under the same heading and tip. Modes on one page share
+    // one box: its rows (every child after the legend) come in focusNames order, so a new box starts only when the page changes.
+    if (legend(g) === 'Focus modes') { let last, one; for (const row of [...g.children].slice(1)) { const page = pages[outer.focusNames[row.control.id.slice(5)]] ?? pages['Mission Control']; if (page !== last) (last = page).append(one = g.cloneNode()), one.append(g.firstChild.cloneNode(true)); one.append(row); } continue; }
     pages[SET_PAGE_OF[legend(g)] ?? 'General'].append(g);
   }
   for (const p of Object.values(pages)) if (!p.children.length) p.innerHTML = '<p class="muted sm">Nothing to set here in this window.</p>';
@@ -276,6 +277,8 @@ function noticesGroup() {
 let archive = null, archiveNote = '', archiveNone = '', archiveAsking = false;
 // #646: "Stop idle chats after", in the same group: GET and POST /idle-stop (desktop only), read with the hours.
 let idle = null, idleNote = '';
+// Asks: "Agents can ask without stopping", in the same group: GET /asks (its on) and POST /asks/setting.
+let asksOn = null, asksNote = '';
 function archiveGroup() {
   if (!window.p9?.chat || !outer.liveChat?.on) return '';
   return `<fieldset class="set-group" id="setArchive"><legend>Chats ${info(CHATS.info, 'settings')}</legend>`
@@ -283,20 +286,27 @@ function archiveGroup() {
     + `<select data-slot="input" data-archive-after aria-label="Archive unused chats after" style="width:9em;flex:none"${archive ? '' : ' disabled'}>${(archive?.choices ?? [0]).map(h => `<option value="${h}"${h === (archive?.hours ?? 0) ? ' selected' : ''}>${hoursText(h)}</option>`).join('')}</select></label>`
     + `<label class="set-row"><span><strong>Stop idle chats after</strong><span class="muted sm">${CHATS.idle}</span></span><span class="spacer"></span>`
     + `<select data-slot="input" data-stop-after aria-label="Stop idle chats after" style="width:9em;flex:none"${idle ? '' : ' disabled'}>${(idle?.choices ?? [61]).map(m => `<option value="${m}"${m === (idle?.minutes ?? 61) ? ' selected' : ''}>${minutesText(m)}</option>`).join('')}</select></label>`
-    + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? CHATS.none : archiveNone ? CHATS.failed : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + (idleNote ? `<p class="muted sm" data-stop-note>${esc(idleNote)}</p>` : '') + '</fieldset>';
+    + box('setAsks', 'Agents can ask without stopping', asksOn === true, CHATS.asks, asksOn === null)
+    + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? CHATS.none : archiveNone ? CHATS.failed : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + (idleNote ? `<p class="muted sm" data-stop-note>${esc(idleNote)}</p>` : '') + (asksNote ? `<p class="muted sm" data-asks-note>${esc(asksNote)}</p>` : '') + '</fieldset>';
 }
 // ask: only Settings' own draw reads the hours; the row's redraw after an answer never does (a P9 without the route, or
 // one that failed, is asked once per opening of Settings, not in a loop).
 function drawArchive() { const el = outer.$('#setArchive'); if (el) { el.outerHTML = archiveGroup(); bindArchive(false); } }
 function bindArchive(ask = true) {
   const el = outer.$('#setArchive'); if (!el) return;
-  if (ask && (!archive || !idle) && !archiveAsking) { archiveAsking = true; archiveNone = '';
+  if (ask && (!archive || !idle || asksOn === null) && !archiveAsking) { archiveAsking = true; archiveNone = '';
     Promise.all([archive || window.p9.chat('autoArchive', {}).then(r => { if (r?.status === 200) archive = r.body; else archiveNone = r?.status === 404 ? 'none' : 'failed'; }, () => { archiveNone = 'failed'; }),
+      asksOn !== null || window.p9.chat('asks', {}).then(r => { if (r?.status === 200) { asksOn = r.body.on === true; asksNote = ''; } else asksNote = r?.status === 404 ? CHATS.asksNone : CHATS.asksFailed; }, () => { asksNote = CHATS.asksFailed; }),
       idle || window.p9.chat('idleStop', {}).then(r => { if (r?.status === 200) { idle = r.body; if (!idleNote.startsWith('Not saved')) idleNote = ''; } else idleNote = r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed; }, () => { idleNote = CHATS.idleFailed; })]).then(() => { archiveAsking = false; drawArchive(); }); }
   el.querySelector('[data-archive-after]').onchange = async e => {
     const r = await window.p9.chat('autoArchive', { hours: +e.target.value }).catch(none);
     if (r?.status === 200) { archive = r.body; archiveNote = r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : ''; }
     else archiveNote = CHATS.notSaved;
+    drawArchive();
+  };
+  el.querySelector('#setAsks').onchange = async e => {
+    const r = await window.p9.chat('asksSetting', { on: e.target.checked }).catch(none);
+    if (r?.status === 200) { asksOn = r.body.on; asksNote = ''; } else asksNote = CHATS.notSaved;
     drawArchive();
   };
   el.querySelector('[data-stop-after]').onchange = async e => {

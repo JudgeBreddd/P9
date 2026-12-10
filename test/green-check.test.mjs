@@ -175,6 +175,18 @@ test('green check: any red or cancelled run on the commit refuses, even a differ
   refused(run({ runs: [green, { ...green, id: 2 }], jobsOf, logs: { 11: LOG, 21: other } }), 'beta works matches 2 passed tests');
 });
 
+// The retry reruns a failed test's whole file, so a sibling that passed first passes again in the same job.
+// One place (`file:line:col`) passing twice is one test; two places with one title in one job are still ambiguous.
+test('green check counts places per job: one place passing twice is green, two places with one title are refused', () => {
+  const green = { id: 1, name: 'Tests', workflow_id: 7, event: 'pull_request', status: 'completed', conclusion: 'success' };
+  const jobsOf = { 1: [{ id: 11, name: 'linux (0)', conclusion: 'success' }] };
+  const at = (place) => `P9_PASS test/b.test.mjs:${place} :: beta works when idle`;
+  const log = (...places) => LOG.replace('P9_PASS test/b.test.mjs :: beta works when idle', places.map(at).join('\n'));
+  const twice = run({ runs: [green], jobsOf, logs: { 11: log('5:1', '5:1') } });
+  assert.equal(twice.status, 0, twice.out);
+  refused(run({ runs: [green], jobsOf, logs: { 11: log('5:1', '9:1') } }), 'beta works matches 2 passed lines in one CI job');
+});
+
 // #574 round 2 blocker: a run by hand (workflow_dispatch: named files, bare, evidence) shares the Tests workflow with the PR's
 // run. It diagnoses; it is not the PR's CI, so it neither replaces the PR's run nor adds to it.
 test('green check ignores runs by hand: a green named run after red PR CI refuses, a bare run after green PR CI passes', () => {
