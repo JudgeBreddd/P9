@@ -3,7 +3,7 @@
 // turn(s) a user turn counted, macroList(s, project) the macro card's list, modes(s, modes) the agent's mode list,
 // lists(agent, at, model, pickers) the newest model lists, commands(agent, list) its slash commands, usage() and
 // queue() after a turn, deleted(s) the chat removed.
-import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cutText, grow, inputText } from './helpers.mjs';
+import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cutText, grow, inputText, textIn } from './helpers.mjs';
 import { applyCard, isReport } from './pinned.mjs';
 import { diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
 import { NOT_USE, TAIL_MAX } from '../../../packages/protocol/index.mjs';
@@ -76,7 +76,6 @@ const editFiles = (d, tool) => {
   const line = p => { const c = diffs.find(c => c.path === p); return c ? diffLine(c, at(p)) : was(p)?.line ?? at(p); };
   return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), ...(typeof from(p) === 'string' && { from: from(p) }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
 };
-const textIn = content => (content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n');
 const toolText = content => cutText(textIn(content));
 // Plan view: Claude's plan-mode plan (ExitPlanMode: the adapter's "Approve Plan" call, kind switch_mode), kept whole.
 const planText = d => d?.kind === 'switch_mode' && (d.content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(0, 200000) || undefined;
