@@ -18,6 +18,7 @@ export function createAsks({ chat, now = () => Date.now() }) {
     via TEXT, closed INTEGER, withdrawnBy TEXT, mode TEXT, opened TEXT) STRICT`);
   // An answer is 'delivering' between its claim and the chat taking it. A restart in that gap leaves the answer unknown:
   // open again, so the user can answer once more (at worst the chat gets it twice; never not at all).
+  const reopened = db.prepare("SELECT id FROM asks WHERE state = 'delivering'").all().map((r) => r.id);
   db.exec("UPDATE asks SET state = 'open', answer = NULL, answeredAt = NULL, via = NULL, closed = NULL WHERE state = 'delivering'");
   const get = (id) => (typeof id === 'string' ? db.prepare('SELECT * FROM asks WHERE id = ?').get(id) : undefined);
   // opened and mode are internal (deliver); the rest is the Ask as the routes and the 'ask' event show it.
@@ -27,6 +28,7 @@ export function createAsks({ chat, now = () => Date.now() }) {
     ...(r.answeredAt && { answeredAt: new Date(r.answeredAt).toISOString() }), ...(r.via && { via: r.via }), ...(r.withdrawnBy && { withdrawnBy: r.withdrawnBy }) });
   // The live update (event 'ask', the Ask as shown) goes on the asking chat, or on the new chat an answer opened in its place.
   const push = (id, opened) => { const r = get(id); const at = opened ?? (chat.info(r.chat) ? r.chat : null); if (at) chat.askChanged(at, shown(r)); };
+  for (const id of reopened) push(id); // an open window still shows it as being sent: its 'ask' event says it is open again
   const prune = () => db.prepare("DELETE FROM asks WHERE state IN ('answered', 'withdrawn') AND closed < ?").run(now() - KEEP_MS);
   const OPEN = "state IN ('open', 'delivering')";
   // Not claimed: being delivered is retryable (it opens again if delivery fails), answered or withdrawn is final.
