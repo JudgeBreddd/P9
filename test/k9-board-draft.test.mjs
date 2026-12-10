@@ -48,10 +48,10 @@ async function mount(page, url, { overviews, store = {}, answers, setup = false,
       if (action !== 'board') return { status: 404, body: {} };
       sent.push(structuredClone(body));
       const a = answers[Math.min(sent.length - 1, answers.length - 1)];
-      if (a === 'hold') await new Promise((resolve) => { window.release = resolve; });
-      return a === 'hold' ? { status: 200, body: { action: 'board' } } : a;
+      if (a === 'hold' || a?.hold) await new Promise((resolve) => { window.release = resolve; });
+      return a === 'hold' ? { status: 200, body: { action: 'board' } } : a?.hold ?? a; // { hold: answer }: that answer, held
     } };
-    const openSetup = setup ? () => { window.setupOpened = (window.setupOpened ?? 0) + 1; } : null;
+    const openSetup = setup ? () => { window.setupOpened = (window.setupOpened ?? 0) + 1; return true; } : null;
     await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, openSetup, widgets });
   }, { overviews, store, answers, setup, width, widgets });
 }
@@ -738,7 +738,7 @@ test('Bento phone column: a short tile takes its content height, not the taller 
 test('Bento browser pins: a widget removed in the file stays removed, and a merge too big for the file keeps the file\'s pins', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
-  const json = JSON.stringify({ name: 'Tide', size: { w: 3, h: 2 } });
+  const json = JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } });
   const mine = { tide: { commit: 'a'.repeat(40), tree: 'b'.repeat(40), json, html: '<p>tide</p>' } };
   const drawn = (page) => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].map((e) => e.gridstackNode?.id));
   let page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -767,4 +767,150 @@ test('Bento views: a file that already holds views marks this browser\'s views a
   assert.equal((await page.evaluate(() => window.sent)).length, 0, 'and nothing sent');
   // The file's views win over this browser's different ones: the file's Expanded is drawn, never this browser's Minimal.
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.dataset.view), 'exp');
+});
+
+// "Set up this space" in the real app: the setup is Mission Control's, so with Mission Control turned off the button says
+// so in place (it used to do nothing), and with it on the button opens Mission Control's setup.
+test('Bento empty space in P9: Set up this space opens Mission Control\'s setup, and with Mission Control off says how to reach it', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t);
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-setup-')), 'profile');
+  await mkdir(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
+  const win = await app.firstWindow();
+  await win.locator('#rChat').waitFor();
+  await win.keyboard.press('Escape');
+  const focusSet = async (id, on) => {
+    await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
+    await win.locator('#' + id).evaluate((e, on) => { e.checked = on; e.dispatchEvent(new Event('change', { bubbles: true })); }, on);
+    await win.click('#setClose');
+  };
+  await focusSet('setF-bento', true);
+  await win.locator('#rBento').click();
+  const setUp = win.locator('.k9-empty-note').getByRole('button', { name: 'Set up this space' });
+  await setUp.click({ timeout: 20000 });
+  await win.locator('#fMission [data-onboard]').waitFor({ timeout: 15000 });
+  await focusSet('setF-mission', false);
+  await win.waitForFunction(() => document.querySelector('[data-focus-btn="mission"]')?.hidden, null, { timeout: 10000 });
+  await win.locator('#rBento').click();
+  await setUp.click({ timeout: 10000 });
+  const said = 'The setup is in Mission Control, which is turned off. Turn it on in Settings, Focus modes, to set up this space.';
+  await win.locator('.k9-empty-note').filter({ hasText: said }).waitFor({ timeout: 5000 });
+  assert.equal(await setUp.count(), 0, 'the words take the button\'s place');
+  assert.equal(await win.locator('#fMission').isVisible(), false, 'still in Bento');
+});
+
+// A quiet save (a fold) in flight when an Edit layout change is made: File protection refusing the fold says Not saved,
+// since the change made meanwhile is not saved either.
+test('Bento save: an edit made while a fold is being saved gets the Not saved note when File protection refuses', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview(twoSecs())], answers: [{ hold: { status: 403, body: { error: 'registry-read-only' } } }] });
+  await page.locator('[data-sec="main"] [data-k9="fold"]').click();
+  await until(page, () => window.sent.length > 0 && !!window.release);
+  await page.locator('[data-sec="main"] [data-k9="fold"]').click(); // open again, so the tile is there to resize
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await resize(page, 10);
+  await page.waitForTimeout(1500); // the edit's save timer fires while the fold's save is still out
+  await page.evaluate(() => window.release());
+  await note(page).filter({ hasText: /Not saved/ }).waitFor({ timeout: 5000 });
+});
+
+// The phone column, out of sight: a tile whose content changes while Bento is not shown keeps its height (it measured 0
+// there and dropped to one row).
+test('Bento phone column: a tile changed while the board is hidden keeps its height', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 10 } }, hidden: [], sections: [] }] };
+  await mount(page, url, { overviews: [overview(board)], answers: [{ status: 200, body: { action: 'board' } }], width: 360 });
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  const h = () => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.h);
+  await until(page, () => { const el = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops'); return el && el.gridstackNode.grid.getColumn() === 1 && el.gridstackNode.h < 10; });
+  await page.waitForTimeout(500);
+  const was = await h();
+  assert.ok(was > 1, 'a two-line section is more than one row: ' + was);
+  await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops');
+    document.getElementById('o').style.display = 'none';
+    el.querySelector('.grid-stack-item-content').append(document.createElement('span'));
+  });
+  await page.waitForTimeout(600);
+  assert.equal(await h(), was, 'out of sight: nothing to measure, the height stays');
+});
+
+// The legacy import: this browser's earlier layouts placing a widget only this browser kept bring that widget along.
+test('Bento legacy import: this browser\'s layouts bring this browser\'s widgets they place, into the file\'s pins', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const json = JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } });
+  const mine = { tide: { commit: 'a'.repeat(40), tree: 'b'.repeat(40), json, html: '<p>tide</p>' } };
+  const old = layout(18); old.layouts[0].items['folder:ekiben:tide'] = { x: 0, y: 6, w: 3, h: 2 };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await mount(page, url, { overviews: [overview(layout(24))], store: { 'k9.layouts.v3.main': JSON.stringify(old), 'k9.community.v1': JSON.stringify(mine) }, answers: [{ status: 200, body: { action: 'board' } }] });
+  await note(page).getByRole('button', { name: 'Replace the file’s layouts' }).click({ timeout: 5000 });
+  await until(page, () => window.sent.length > 0);
+  assert.deepEqual(Object.keys(await page.evaluate(() => window.sent[0].board.pins ?? {})), ['tide'], 'the widget goes into the file with the layout placing it');
+  assert.equal(await until(page, () => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === 'folder:ekiben:tide')), true, 'and is drawn');
+});
+
+// Install from Community then Remove, on a widget that comes with P9: the tile stays where it was, on P9's own copy.
+test('Bento community widget that comes with P9: Remove after Install keeps its spot, on the copy that comes with P9', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:tide', one = 'a'.repeat(40);
+  const json = JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } });
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 3, h: 2 } }, hidden: [], sections: [] }] };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(url);
+  await page.evaluate(async ({ overview, board, cat, widgets }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    window.board = board;
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action, body) => {
+      if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
+      if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
+      if (action === 'community') return structuredClone(cat);
+      return { status: 404, body: {} };
+    } };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+  }, { overview: overview(null), board, cat: { status: 200, body: { commit: one, widgets: [{ slug: 'tide', tree: 'b'.repeat(40), json, html: '<p>tide</p>\n' }] } },
+    widgets: [{ from: 'tide', json, html: '<p>tide</p>\n', group: 'ekiben' }] });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  const item = page.locator(`.k9-add-item[data-key="${KEY}"]`);
+  await item.getByRole('button', { name: 'Install Tide from Community' }).click({ timeout: 5000 });
+  await until(page, () => window.board?.pins?.tide);
+  await item.getByRole('button', { name: 'Remove Tide' }).click({ timeout: 5000 });
+  await until(page, () => !window.board?.pins?.tide);
+  assert.deepEqual(await page.evaluate((k) => window.board.layouts[0].items[k], KEY), { x: 6, y: 0, w: 3, h: 2 }, 'its spot is kept');
+  assert.equal(await until(page, () => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === 'folder:ekiben:tide')), true, 'and it is drawn');
+  assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /uses the copy that comes with P9 again/);
+});
+
+// Look checks, styled as P9 draws the board: the agent picker is a dropdown that fits its text, and an empty Waiting on
+// you tile does not scroll. The ask's example names no product.
+test('Bento looks: the agent picker fits its text and is no pill, an empty Waiting on you does not scroll, the ask\'s example names no product', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const wait = { id: 'w', title: 'Waiting on you', text: '', logs: [], folders: [], refs: [], widget: 'waiting' };
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, 'p9:waiting': { x: 6, y: 0, w: 4, h: 2 } }, hidden: [], sections: [] }] };
+  await mount(page, url, { overviews: [{ ...overview(board), space: [section, wait] }], answers: [{ status: 200, body: { action: 'board' } }] });
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  await page.waitForTimeout(500);
+  const waiting = await page.evaluate(() => { const box = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'p9:waiting')?.querySelector('.grid-stack-item-content'); return box && { scroll: box.scrollHeight, client: box.clientHeight }; });
+  assert.ok(waiting && waiting.scroll <= waiting.client, 'empty Waiting on you fits: ' + JSON.stringify(waiting));
+  await page.locator('.k9-bar [data-k9="omakase"]').click();
+  assert.doesNotMatch(await page.locator('#k9-ask').getAttribute('placeholder', { timeout: 5000 }), /Perkhound/);
+  await page.locator('.k9-bar [data-k9="omakase"]').click();
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  const pick = page.locator('.k9-agent select');
+  const got = await pick.evaluate((s) => ({ scroll: s.scrollHeight, client: s.clientHeight, radius: parseFloat(getComputedStyle(s).borderTopLeftRadius), h: s.offsetHeight }));
+  assert.ok(got.scroll <= got.client, 'the text fits: ' + JSON.stringify(got));
+  assert.ok(got.radius < got.h / 2, 'square-ish corners, not a pill: ' + JSON.stringify(got));
 });

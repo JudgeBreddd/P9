@@ -110,7 +110,8 @@ export async function mountK9(outer, opts = {}) {
   // startChat({ agent, title, text }): the host's way to start a chat and send it a prompt (P9's New chat path, k9-board.mjs);
   // without one, Omakase uses P9's chat calls (omakase.mjs askAgent).
   // saveDraft(draft) -> { where }: the host keeps a Share to Ekiben draft (files + PR text); without one, K9 shows it to copy.
-  // openSetup(): the host's way to show P9's own setup for an empty space (templates or blank); without one, the board only says so.
+  // openSetup(): the host's way to show P9's own setup for an empty space (templates or blank): true once it is open, else the
+  // words saying why not. Without one, the board only says the space is empty.
   const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null, openSetup = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
@@ -151,7 +152,8 @@ export async function mountK9(outer, opts = {}) {
   // Only a widget the file's board still places (on a layout or taken off one) comes from this browser, so one removed in the
   // file (its tile goes with it) is not brought back (a file with no board yet removed nothing, so all of them come); a merge
   // too big for the file keeps the file's pins alone.
-  const placed = (slug) => !data.board || typeof data.board !== 'object' || (Array.isArray(data.board.layouts) ? data.board.layouts : []).some((l) => Object.hasOwn(l?.items ?? {}, communityKeyOf(slug)) || (Array.isArray(l?.hidden) && l.hidden.includes(communityKeyOf(slug))));
+  const holds = (layouts, slug) => (Array.isArray(layouts) ? layouts : []).some((l) => Object.hasOwn(l?.items ?? {}, communityKeyOf(slug)) || (Array.isArray(l?.hidden) && l.hidden.includes(communityKeyOf(slug))));
+  const placed = (slug) => !data.board || typeof data.board !== 'object' || holds(data.board.layouts, slug);
   const merged = () => { const own = Object.fromEntries(Object.entries(pinLoad(storage)).filter(([slug]) => placed(slug))), all = { ...own, ...filePins }; return pinsTooBig(all) ? filePins : all; };
   let pins = early?.born === (deletes.get(space ?? '') ?? 0) && early.pins ? early.pins
     : !Object.hasOwn(data, 'board') || typeof bridge.mission !== 'function' ? pinLoad(storage) : pinsMoved() ? filePins : merged();
@@ -247,6 +249,7 @@ export async function mountK9(outer, opts = {}) {
   const addEl = outer.querySelector('.k9-add');
   const live = outer.querySelector('[aria-live]'), bandsEl = outer.querySelector('.k9-bands');
   const say = (t) => { live.textContent = t; };
+  const NO_SETUP = 'P9 could not open the setup. Open the space in P9 to set it up.';
   // A short line on screen for a few seconds (a pop-up that closed on save says where it went).
   let toastEl = null, toastTimer = 0;
   const toast = (t) => {
@@ -305,6 +308,9 @@ export async function mountK9(outer, opts = {}) {
     if (act === 'skip') { setLegacyDone(); drawNote(null, null, true); return; }
     if (act === 'legacy') { // drawn, then saved over the file's board like any change
       drawNote(null, null, true); fromLegacy = true; edited = true; st = loadLayouts(storage, space, sq());
+      // This browser's widgets those layouts place come with them (the file's board may not have had them), if the file has room.
+      const more = { ...Object.fromEntries(Object.entries(pinLoad(storage)).filter(([slug]) => holds(st.layouts, slug))), ...pins };
+      if (!pinsTooBig(more)) pins = more;
       remount('Bento now shows this browser’s earlier layouts.'); return;
     }
     if (act === 'over') boardSeen = boardText(theirs); // the user's own yes over the file's board, now seen
@@ -336,16 +342,16 @@ export async function mountK9(outer, opts = {}) {
       if (!viewsMoved()) { try { storage.setItem(viewsMovedKey(), '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
       if (!pinsMoved()) { try { storage.setItem(pinsMovedKey(), '1'); } catch { /* storage blocked: this browser's pins are read again, the file's still win */ } }
     }
-    const h = stopped ? held.get(mine) : null; // redrawn meanwhile: the next mount reads what this save left
+    const h = stopped ? held.get(mine) : null, shout = said || loud; // loud: a change made in Edit layout while this one was on its way
     if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(formOf(h.st, h.views, h.pins)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
     else if (h && error === 'board-changed') { h.why = 'changed'; h.theirs = r.body.board ?? null; }
-    else if (h && r?.status === 403 && said) h.why = 'protected';
+    else if (h && r?.status === 403 && shout) h.why = 'protected';
     pendingKey = null; landed();
     if (stopped) return;
     for (const b of noteEl.querySelectorAll('button')) b.disabled = false;
     if (r?.status === 200) drawNote(null);
     else if (error === 'board-changed') { theirs = r.body.board ?? null; drawNote('changed'); }
-    else if (r?.status === 403) { if (said || noteEl.dataset.why) drawNote('protected'); }
+    else if (r?.status === 403) { if (shout || noteEl.dataset.why) drawNote('protected'); }
     else if (error === 'no-space') drawNote('no-space');
     else if (error === 'space-changed') void refresh(); // Mission shows another space or file now: draw it
     else drawNote('failed', error ?? 'no answer');
@@ -473,6 +479,7 @@ export async function mountK9(outer, opts = {}) {
     box.style.height = 'auto'; box.style.bottom = 'auto';
     const px = box.offsetHeight;
     box.style.cssText = was;
+    if (!px) return; // the board is out of sight (another focus or tab): nothing to measure, the tile keeps its size
     if (Math.abs((fitPx.get(key) ?? -99) - px) < 4) return;
     fitPx.set(key, px);
     place(b, target(b));
@@ -1296,14 +1303,21 @@ export async function mountK9(outer, opts = {}) {
         return say(`${c.inst.title} is on the board.`);
       }
       case 'cat-again': loadCat(); return drawAdd();
-      case 'setup': return void Promise.resolve().then(() => openSetup?.()).catch(() => say('P9 could not open the setup. Open the space in P9 to set it up.'));
-      // Removes an installed community widget: its kept copy and its spot on every layout (one that came with P9 goes back to the panel).
-      // A copy that does not load has no tile: only its kept copy goes.
+      // openSetup answers true once the setup is open, or what to tell the user when it cannot be opened: that takes the
+      // button's place in the note, so it is seen as well as read out.
+      case 'setup': { const why = (r) => { const text = typeof r === 'string' ? r : NO_SETUP; say(text); b.replaceWith(text); };
+        return void Promise.resolve().then(() => openSetup?.()).then((r) => r === true || why(r), why); }
+      // Removes an installed community widget: its kept copy and its spot on every layout. One that comes with P9 keeps its
+      // spot and goes back to P9's own copy. A copy that does not load has no tile: only its kept copy goes.
       case 'unpin': {
         const name = b.dataset.slug, gone = b.dataset.key ? byKey.get(b.dataset.key) : null;
         if (!Object.hasOwn(pins, name) || (gone && gone.pin?.slug !== name)) return;
         pins = { ...pins }; delete pins[name];
         if (!fileBoard) pinSave(storage, name); // a file's pins are its own; this browser's copy stays for the spaces still reading it
+        if (gone && (Array.isArray(widgets) ? widgets : []).some((w) => w?.group === 'ekiben' && w.from === name)) {
+          if (fileBoard) persist();
+          return remount(`${gone.title ?? name} uses the copy that comes with P9 again.`);
+        }
         if (gone) {
           st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; delete items[gone.key]; return { ...l, items, hidden: l.hidden.filter((k) => k !== gone.key) }; }) };
           setViews(dropTile(views, gone.key)); // saves the board (or the browser's views) with it

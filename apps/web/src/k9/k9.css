@@ -93,7 +93,7 @@
 /* The Omakase agent picker sits at the end of Edit layout's tray. */
 .k9-agent { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: var(--foreground); }
 /* A dropdown, not a pill: square-ish corners, its own arrow, and room for the text's full height. */
-.k9-agent select.k9-input { width: auto; min-height: 0; padding: 6px 8px; border-radius: calc(var(--radius, 12px) * 0.5);
+.k9-agent select.k9-input { width: auto; min-height: 0; padding: 0.4em 0.6em; border-radius: calc(var(--radius) * 0.5);
   line-height: 1.4; appearance: auto; cursor: pointer; }
 .k9-refused { flex-basis: 100%; color: var(--foreground); }
 .k9-refused ul { margin: 4px 0 0; padding-left: 18px; }

@@ -466,8 +466,8 @@ const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Opti
       + 'Bento\'s Add panel (Add, Update, Remove), community_widget and the file all use this field. Left out, only the community widgets that come with P9 are there.',
       propertyNames: { pattern: COMMUNITY.slug.source },
       additionalProperties: { type: 'object', required: ['commit', 'tree', 'json', 'html'], additionalProperties: false, properties: { commit: { type: 'string', pattern: COMMUNITY.sha.source }, tree: { type: 'string', pattern: COMMUNITY.sha.source },
-        json: { type: 'string', maxLength: COMMUNITY.bytes['widget.json'], description: 'widget.json as text, ' + COMMUNITY.bytes['widget.json'] / 1024 + ' KB at most.' },
-        html: { type: 'string', maxLength: COMMUNITY.bytes['card.html'], description: 'card.html as text, ' + COMMUNITY.bytes['card.html'] / 1024 + ' KB at most.' } } } } },
+        json: { type: 'string', maxLength: COMMUNITY.bytes['widget.json'], description: 'widget.json as text, ' + COMMUNITY.bytes['widget.json'] / 1024 + ' KB of UTF-8 at most (maxLength counts characters, so it is only an upper bound: text with non-ASCII letters is refused sooner).' },
+        html: { type: 'string', maxLength: COMMUNITY.bytes['card.html'], description: 'card.html as text, ' + COMMUNITY.bytes['card.html'] / 1024 + ' KB of UTF-8 at most (maxLength counts characters, so it is only an upper bound: text with non-ASCII letters is refused sooner).' } } } } },
   example: BOARD_EXAMPLE };
 // The space templates (M4, threat model row 72): files shipped with the app, sections with text and https links only.
 export const TEMPLATES = Object.entries({ icm, obsidian, homelab, blank }).map(([name, template]) => ({ name, ...template }));
