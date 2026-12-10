@@ -1192,7 +1192,14 @@ const archiveFamily = (states, { fail, hold } = {}) => {
   const held = new Promise((resolve) => { release = resolve; }), reached = new Promise((resolve) => { holding = resolve; });
   const chat = { lock: () => ({ on: false }), family: () => family.map((c) => ({ ...c, state: state.get(c.id) })), list: () => family.map((c) => ({ ...c, archived: archived.includes(c.id) })),
     info: (id) => ({ ...family.find((c) => c.id === id), state: state.get(id), asks: [] }),
-    stop: async (id) => { stops.push(id); if (id === hold) { holding(); await held; } if (id === fail) return { status: 500 }; state.set(id, 'stopped'); return { status: 200 }; },
+    // Like chat.stop: it first stops every chat below id that is not stopped, then id (held, if asked, between the two).
+    stop: async (id) => {
+      stops.push(id);
+      for (const c of family) if (c.parent === id && state.get(c.id) !== 'stopped') state.set(c.id, 'stopped');
+      if (id === hold) { holding(); await held; }
+      if (id === fail) return { status: 500 };
+      state.set(id, 'stopped'); return { status: 200 };
+    },
     projects: { chats: { archive: (id) => { archived.push(id); return { status: 200 }; } } },
     gauge: () => ({}), note: async () => {}, pin: () => {}, turnEnded: () => {}, settled: () => {}, restarted: async () => ({ chats: [], storm: false }) };
   const tools = createDelegate({ chat });
@@ -1232,6 +1239,19 @@ test('Delegate O350 r3: a sub-worker that starts a turn while an earlier stop is
   g.release();
   assert.deepEqual(await later, { chat: mid, action: 'archived', stopped: [e2, e1], archived: [e1], kept: [{ chat: e2, error: 'chat-working', state: 'turn' }] });
   console.log('PASS O350 r3 race: a sub-worker busy at its own stop refused the archive by name; one busy after it was kept');
+});
+test('Delegate O350 r4: a sub-worker that starts again after its own stop, while a later one is awaited, refuses the archive and is not cut off by its parent', async () => {
+  const f = archiveFamily({}, { hold: '00000000-0000-0000-0000-0000000000b3' }), { mid, d1, d2 } = f.ids;
+  const closing = f.archive();
+  await f.reached;
+  f.state.set(d2, 'turn'); // d2 was stopped first; a scheduled prompt starts it while d1's stop is awaited
+  f.release();
+  const no = await closing;
+  assert.equal(no.error, 'chat-working', JSON.stringify(no));
+  assert.deepEqual([no.chat, no.stopped], [d2, [d2, d1]]);
+  assert.equal(f.state.get(d2), 'turn', 'the parent\'s stop cut off the restarted sub-worker');
+  assert.ok(!f.stops.includes(mid) && !f.archived.length, 'the worker was stopped or something archived');
+  console.log('PASS O350 r4 restart: a sub-worker restarted after its own stop refused the archive by name, kept its turn, nothing archived');
 });
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.
