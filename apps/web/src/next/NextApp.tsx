@@ -1767,7 +1767,8 @@ export default function NextApp() {
     )
   }
 
-  const dev = snap.focus === "dev"
+  // A phone has no editor view: its Dev stays the placeholder with the way back to the old screen (Terminal is there).
+  const dev = snap.focus === "dev" && !isPhone
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       {dev && (
@@ -1924,7 +1925,7 @@ export default function NextApp() {
             ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
                 <div className="text-[14px] font-medium text-foreground">
-                  Mission / Bento migrates in a later phase
+                  {snap.focus === "dev" ? "Dev Focus opens in the P9 desktop app" : "Mission / Bento migrates in a later phase"}
                 </div>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
                   Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
