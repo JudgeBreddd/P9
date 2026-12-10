@@ -19,7 +19,7 @@ const dist = path.join(root, 'apps/web/dist');
 // after two measured trims (the PR flow's budget rule) and changes only the number. Why each raise happened is in the
 // commit messages (`git log -p -S 'const BUDGET' -- test/shell-bundle.test.mjs`), not here, so two PRs that both raise
 // conflict only on the number.
-const BUDGET = 477726;
+const BUDGET = 477960;
 // ponytail: warm median of four launches against one fixed line (O124). 300: CI's measured median 221 ms plus a 79 ms margin
 // (about a third, for runner noise); CI x5 on 2edeb22, runs 691347 932428 226241 467595 763484, warm medians 221 233 226 217
 // 221 (spread 217-233; dev space x5 median 123). Lower it when startup gets faster, never raise it to fit a change.

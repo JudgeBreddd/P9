@@ -34,7 +34,7 @@ import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
-import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
+import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -287,6 +287,24 @@ function agentImages(update) {
 // (measured) for the ledger to store, so a streamed update is serialized once (finding 16). An oversized one keeps the
 // call's input: whole up to MAX_INPUT as JSON, else its command (a Codex list as its shell line) as { command } (or the JSON as text), cut to fit MAX_INPUT.
 const measured = new WeakMap();
+// What an approval card says beside the tool's name: why (the tool's own description of the call and, when a hook or a
+// rule asked, its reason) and input (the whole command or input, shown on expand). Plain text; empty parts are left out.
+export function askText(call, reason) {
+  const raw = call?.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}, title = String(call?.title ?? '');
+  const said = (v) => typeof v === 'string' && v.trim() && v.trim() !== title.trim() ? v.trim() : '';
+  const why = [said(raw.description), said(reason)].filter(Boolean).join('\n');
+  // A command is the input: one the title already shows is not repeated as JSON either.
+  const input = typeof raw.command === 'string' ? said(raw.command) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2)) : '';
+  return { ...(why && { why: why.slice(0, 4000) }), ...(input && { input: input.slice(0, 20000) }) };
+}
+
+// Why the agent asked, when it said: Claude's adapter puts Claude Code's reason (a hook's, a safety check's) on the
+// request's AIR meta, the Codex translator puts the request's description on the tool call's.
+export const askReason = (request) => {
+  const v = request?._meta?.jetbrains?.air?.permission?.description ?? request?.toolCall?._meta?.description;
+  return typeof v === 'string' ? v.trim() : '';
+};
+
 const MAX_INPUT = 16 * 1024;
 export const inputKept = (raw) => {
   const json = JSON.stringify(raw) ?? '';
@@ -1226,6 +1244,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     emit(id, 'auto-allowed', { toolCall: trim(call) });
     return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   };
+  // A chat in Bypass permissions answers Yes to an ask that gives no reason: Claude Code's own bypass did not cover
+  // that tool (Monitor). An ask with a reason (a hook's, most safety checks', as on writes to .git or .claude) still reaches
+  // the user. Only an agent whose catalog entry says bypassAsks (Claude): Codex's Full access asks nothing itself, so an MCP
+  // server's question there still shows. Never with the lock on, in a solo turn (ask() refuses those) or while a mode set is
+  // in flight (session.mode may be about to drop).
+  // ponytail: a user's own ask rule, and a safety check that could not finish, give no reason either (the adapter drops the
+  // ask's type), so they are answered Yes here too; the chat shows a note line for each.
+  const bypassed = (id, session, request) => {
+    const allow = request?.options?.find((o) => o?.kind === 'allow_once');
+    if (locked || session.solo || session.setWaits || !BYPASS_ASKS[session.provider] || tierOf(session.provider, session.mode) !== 4 || askReason(request) || typeof allow?.optionId !== 'string') return null;
+    emit(id, 'auto-allowed', { toolCall: trim(request.toolCall), by: 'bypass' });
+    return { outcome: { outcome: 'selected', optionId: allow.optionId } };
+  };
   // NARROW (catalog): each agent's no-write mode, the lock's and a turn answering another chat's question.
   const modeFor = (provider) => locked ? NARROW[provider] : START[provider];
   // One set at a time per session (mode, model, effort), sent in the order asked: a set that answers late can never land
@@ -1706,7 +1737,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
       } });
       emit(conversation.id, kind, kind === 'approval'
-        ? { request: id, toolCall: trim(request.toolCall), options: request.options }
+        ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)) }
         : { request: id, message: request.message, schema: request.requestedSchema, form });
       if (signal?.aborted) withdraw(); else signal?.addEventListener('abort', withdraw, { once: true });
       if (!session.solo && session.pending.has(id)) for (const hook of askedHooks) { try { hook(conversation.id, { kind, request: id, text: String(kind === 'approval' ? request.toolCall?.title ?? '' : request.message ?? ''), options: request.options, form }); } catch {} }
@@ -1768,7 +1799,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (message?.type !== 'result' || !OWN_RUNS.includes(message.origin?.kind) || !u || typeof u !== 'object' || session.turn || session.solo || live.get(conversation.id) !== session) return;
         emit(conversation.id, 'usage', { usage: { inputTokens: n(u.input_tokens), outputTokens: n(u.output_tokens), cachedReadTokens: n(u.cache_read_input_tokens), cachedWriteTokens: n(u.cache_creation_input_tokens) }, origin: message.origin.kind });
       },
-      requestPermission: async (request) => (await ownRead(conversation.id, request).catch(() => null)) ?? session.approve(request),
+      requestPermission: async (request) => (await ownRead(conversation.id, request).catch(() => null)) ?? bypassed(conversation.id, session, request) ?? session.approve(request),
       createElicitation: ask('question'),
     };
     session.agent = pool ? pool.agent : acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), session.handlers);

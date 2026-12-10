@@ -887,9 +887,11 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     // perm-json <toolCall>: a permission request in claude-agent-acp's real shape (0.88.0 and 0.104.1 alike) (its options as recorded in
-    // test/fixtures/acp/claude.json), for step 1d's own-project reads.
+    // test/fixtures/acp/claude.json), for step 1d's own-project reads. requestMeta: the request's own _meta, where the
+    // adapter puts the reason Claude Code gave for asking.
     if (text.startsWith('perm-json ')) {
-      const result = await connection.requestPermission({ sessionId, toolCall: { toolCallId: 'perm-' + Date.now(), status: 'pending', ...JSON.parse(text.slice(10)) },
+      const { requestMeta, ...call } = JSON.parse(text.slice(10));
+      const result = await connection.requestPermission({ sessionId, ...(requestMeta && { _meta: requestMeta }), toolCall: { toolCallId: 'perm-' + Date.now(), status: 'pending', ...call },
         options: [{ optionId: 'allow-once', name: 'Yes', kind: 'allow_once' }, { optionId: 'allow-with-updates', name: 'Yes, allow reading from this folder during this session', kind: 'allow_always' },
           { optionId: 'reject', name: 'No', kind: 'reject_once' }] });
       await say('permission:' + (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled'));
