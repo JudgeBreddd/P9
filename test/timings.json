@@ -160,6 +160,7 @@
   "o274-small-fixes.test.mjs": 6,
   "o313-redraw-keeps-reader.test.mjs": 41,
   "o335-chunk-flood.test.mjs": 64,
+  "o336-long-tool.test.mjs": 15,
   "o57-connecting.test.mjs": 7,
   "o653-uncapped.test.mjs": 1,
   "o73-sender.test.mjs": 24,

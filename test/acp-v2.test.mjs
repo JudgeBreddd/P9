@@ -7,7 +7,7 @@ import path from 'node:path';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { acpAsk } from '../apps/server/chat.mjs';
 import { diffs, v1Stream } from '../apps/server/acp-v2.mjs';
-import { agentWarning, upKept } from '../apps/web/src/helpers.mjs';
+import { agentWarning, upKept, cutText } from '../apps/web/src/helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-v2-agent.mjs');
 const start = (t, env = {}) => daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], env }));
@@ -268,7 +268,7 @@ test('O221: a Codex notice reaches the window and phone as the warning line, nev
   assert.ok(said.every((m) => m.params.update.sessionUpdate === 'agent_message_chunk' && m.params.update.messageId === undefined));
 });
 
-// O266 review 6: a tool row keeps a run of streamed pieces as one update, its last 4,000 characters, so a command that
+// A tool row keeps a run of streamed pieces as one update, cut as the row cuts it, so a command that
 // streams thousands of pieces keeps one; any other update ends the run and is kept as it came.
 test('O266: a tool row keeps a run of streamed output pieces as one update', () => {
   const bit = (text) => ({ sessionUpdate: 'tool_call_update', toolCallId: 't', content: [{ type: 'content', content: { type: 'text', text } }], _meta: { 'p9/append': true } });
@@ -277,7 +277,7 @@ test('O266: a tool row keeps a run of streamed output pieces as one update', () 
   upKept(ups, status); upKept(ups, bit('a')); upKept(ups, bit('b'));
   assert.equal(ups.length, 3, 'one update per run, and the update between them');
   const text = (d) => d.content[0].content.text, all = Array.from({ length: 3000 }, (_, i) => i + ' ').join('');
-  assert.equal(text(ups[0]), all.slice(-4000), 'the run keeps its last 4,000 characters');
+  assert.equal(text(ups[0]), cutText(all), 'the run keeps its first 2,000 and last 4,000 characters, the cut said, as one cut of the whole would');
   assert.deepEqual(ups[0]._meta, { 'p9/append': true }, 'and is still a piece to add');
   assert.equal(ups[1], status);
   assert.equal(text(ups[2]), 'ab');
