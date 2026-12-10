@@ -13,13 +13,14 @@ import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
 import { tileMenu } from '../apps/web/src/k9/menu.mjs';
 
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
+const proto = path.join(root, 'packages/protocol/index.mjs'); // ekiben.mjs reads its limits from here
 const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
 async function serve(t) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x').pathname;
-    const file = url === '/gs.js' ? gs : url === '/gs.css' ? gsCss : url.startsWith('/k9/') ? path.join(k9, path.normalize(url.slice(4))) : null;
+    const file = url === '/gs.js' ? gs : url === '/gs.css' ? gsCss : url === '/packages/protocol/index.mjs' ? proto : url.startsWith('/k9/') ? path.join(k9, path.normalize(url.slice(4))) : null;
     if (url === '/') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><div id="o" style="width:1200px"></div><script src="/gs.js"></script>'); }
-    if (!file || !file.startsWith(k9 + path.sep) && file !== gs && file !== gsCss) { res.statusCode = 404; return res.end(); }
+    if (!file || !file.startsWith(k9 + path.sep) && file !== gs && file !== gsCss && file !== proto) { res.statusCode = 404; return res.end(); }
     try { const body = await readFile(file); res.setHeader('content-type', file.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(body); } catch { res.statusCode = 404; res.end(); }
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -550,4 +551,27 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   await until(crlf, () => window.asked.includes('community') && !/Looking on GitHub/.test(document.querySelector('.k9-add').innerText));
   assert.equal(await item(crlf).locator('[data-k9="add-one"]').count(), 1, 'the copy that came with P9 is listed when the stored one does not load');
   assert.equal(await item(crlf).locator('[aria-label^="Update"]').count(), 0, 'line ends alone are no Update');
+  // The stored copy that does not load is still listed, with Remove, so it can leave the file.
+  await crlf.locator('[data-k9="unpin"][aria-label="Remove tide"]').click();
+  await until(crlf, () => window.asked.includes('board'));
+  assert.equal(await crlf.evaluate(() => window.board?.pins?.tide), undefined, 'the file does not keep it');
+  assert.equal(await crlf.locator('[aria-label="Remove tide"]').count(), 0);
+
+  // This browser's pins from before the file kept them: drawn beside the file's own (an agent wrote the file's pins first),
+  // taken into the file once; Remove there leaves this browser's copy for the spaces still reading it.
+  const fromHere = { tide: { commit: one, tree: 'b'.repeat(40), json: tide('From this browser'), html: '<p>tide</p>' } };
+  const moon = { commit: one, tree: 'c'.repeat(40), json: JSON.stringify({ name: 'Moon', size: { w: 3, h: 2 } }), html: '<p>moon</p>' };
+  const mix = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await start(mix, { store: { 'k9.community.v1': JSON.stringify(fromHere) }, board: { ...board, pins: { moon } }, cat: catalog(one, 'b'.repeat(40), 'High and low tide today') });
+  assert.equal(await onBoard(mix), true, 'the browser\'s widget still draws once the file has pins of its own');
+  await mix.locator('.k9-bar [data-k9="edit"]').click();
+  await mix.locator('.k9-bar [data-k9="add"]').click();
+  await item(mix).locator('[aria-label="Remove Tide"]').click();
+  await until(mix, (key) => window.board?.pins?.moon && !window.board.pins.tide && !window.board.layouts[0].items[key], KEY);
+  const left = await mix.evaluate(() => ({ ...window.mem }));
+  assert.deepEqual(JSON.parse(left['k9.community.v1']), fromHere, 'this browser\'s copy stays: other spaces may still read it');
+  assert.ok(Object.keys(left).some((k) => k.startsWith('k9.pins.moved.v1.')), 'the file took this browser\'s pins once');
+  const later = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await start(later, { store: left, board: await mix.evaluate(() => window.board), cat: catalog(one, 'b'.repeat(40), 'High and low tide today') });
+  assert.equal(await onBoard(later), false, 'removed stays removed: the browser\'s copy is not read for this file again');
 });

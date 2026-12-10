@@ -6,7 +6,7 @@ import obsidian from './templates/obsidian.json' with { type: 'json' };
 import homelab from './templates/homelab.json' with { type: 'json' };
 import blank from './templates/blank.json' with { type: 'json' };
 // A section's parts, in the order they draw when its order field names none; the page and the phone read the same list.
-import { PARTS, WIDGETS as WIDGET_LIST } from '../../packages/protocol/index.mjs';
+import { PARTS, WIDGETS as WIDGET_LIST, PINS_BYTES } from '../../packages/protocol/index.mjs';
 
 export const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export function relativePath(value) {
@@ -275,13 +275,13 @@ export const SECTION = {
 
 // The Bento board (#661): its named layouts, kept in the space so the board follows the space to another machine. The
 // board is 24 columns wide; a tile is named by its key (BOARD_KEYS). Bento, place_tile and the file all use this shape.
-export const BOARD = { columns: 24, layouts: 20, name: 40, tiles: 500, sections: 8, maxH: 80, maxY: 2000 };
-export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, waiting, apps or primary>, '
-  + 'folder:<group>:<widget folder> (folder:ekiben:<slug> a community widget, folder:tezukuri:<slug> one made here)';
-export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
 // Community widgets (community/widgets on P9's main): a folder name, how many are read, and each file's size limit in bytes.
 // An installed one is kept in the board's optional pins field, so every machine and editor of the space has the same copy.
-export const COMMUNITY = { slug: /^[a-z0-9][a-z0-9-]{0,39}$/, sha: /^[0-9a-f]{40}$/, widgets: 100, bytes: { 'widget.json': 16 * 1024, 'card.html': 200 * 1024 } };
+export const COMMUNITY = { key: 'folder:ekiben:', slug: /^[a-z0-9][a-z0-9-]{0,39}$/, sha: /^[0-9a-f]{40}$/, widgets: 100, bytes: { 'widget.json': 16 * 1024, 'card.html': 200 * 1024 } };
+export const BOARD = { columns: 24, layouts: 20, name: 40, tiles: 500, sections: 8, maxH: 80, maxY: 2000 };
+export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card id>, p9:<P9 panel: usage, waiting, apps or primary>, '
+  + 'folder:<group>:<widget folder> (' + COMMUNITY.key + '<slug> a community widget, folder:tezukuri:<slug> one made here)';
+export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
 function pinsProblem(pins) {
   if (!pins || typeof pins !== 'object' || Array.isArray(pins) || Object.keys(pins).length > COMMUNITY.widgets) return 'pins is an object of at most ' + COMMUNITY.widgets + ' community widgets';
   for (const [slug, p] of Object.entries(pins)) {
@@ -290,6 +290,7 @@ function pinsProblem(pins) {
       && Buffer.byteLength(p.json) <= COMMUNITY.bytes['widget.json'] && Buffer.byteLength(p.html) <= COMMUNITY.bytes['card.html'];
     if (!ok) return 'pins maps a community widget folder name to { commit, tree, json, html }: two 40-character shas, widget.json and card.html as text (16 KB and 200 KB at most)';
   }
+  if (Buffer.byteLength(JSON.stringify(pins)) > PINS_BYTES) return 'pins: the installed community widgets come to more than ' + PINS_BYTES / 1024 / 1024 + ' MB together, too much for the space file; remove one first';
   return undefined;
 }
 export const BOARD_EXAMPLE = { active: 'Main', layouts: [
@@ -462,7 +463,7 @@ const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Opti
           secs: { type: 'object', description: 'Section id (main or s1, s2, ...) to the view its tiles take.', additionalProperties: { type: 'string', enum: BOARD_VIEWS } },
           mins: { type: 'object', description: 'Tile key to its Minimal width.', additionalProperties: { type: 'object', required: ['w'], properties: { w: { type: 'integer', minimum: 1, maximum: BOARD.columns } } } } } } } } },
     pins: { type: 'object', maxProperties: COMMUNITY.widgets, description: 'Optional. The community widgets installed in this space, by folder name: each the copy read from P9\'s main at that commit, '
-      + 'used until Update replaces it, so every machine draws the same one, offline too. A widget is on a layout once it has a place there (folder:ekiben:<name>). '
+      + 'used until Update replaces it, so every machine draws the same one, offline too. A widget is on a layout once it has a place there (' + COMMUNITY.key + '<name>). At most ' + PINS_BYTES / 1024 / 1024 + ' MB together. '
       + 'Bento\'s Add panel (Add, Update, Remove), community_widget and the file all use this field. Left out, only the community widgets that come with P9 are there.',
       additionalProperties: { type: 'object', required: ['commit', 'tree', 'json', 'html'], properties: { commit: { type: 'string', pattern: COMMUNITY.sha.source }, tree: { type: 'string', pattern: COMMUNITY.sha.source },
         json: { type: 'string', description: 'widget.json as text.' }, html: { type: 'string', description: 'card.html as text.' } } } } },

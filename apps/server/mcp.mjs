@@ -130,9 +130,10 @@ export const TOOLS = [
       view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null], description: 'The tile\'s own view on this layout; null drops it, so the tile follows its section\'s view.' },
       min_w: { type: ['integer', 'null'], minimum: 1, maximum: BOARD.columns, description: 'The tile\'s width while its view is min; null goes back to the default width.' }, space: spaceField, hash: hashField }, ['tile'])],
   ['community_widget', 'Install a community widget (community/widgets/<slug> on P9\'s main, read from GitHub) into the space\'s board pins field, or take one out with remove. '
-    + 'Install keeps main\'s copy at its current commit, replacing an older one; the widget\'s tile key is folder:ekiben:<slug>, and place_tile puts it on a layout. '
-    + 'remove drops the copy and the tile from every layout (a widget that comes with P9 goes back to Bento\'s Add panel).',
-    input({ slug: { type: 'string', description: 'The widget\'s folder name under community/widgets.' }, remove: { type: 'boolean' }, space: spaceField, hash: hashField }, ['slug'])],
+    + 'Install keeps main\'s copy at its current commit, replacing an older one; a widget that comes with P9 keeps its own copy, as Bento\'s Add does, unless update is true. '
+    + 'The widget\'s tile key is ' + COMMUNITY.key + '<slug>, and place_tile puts it on a layout. remove drops the copy and the tile from every layout (a widget that comes with P9 goes back to Bento\'s Add panel).',
+    input({ slug: { type: 'string', description: 'The widget\'s folder name under community/widgets.' }, remove: { type: 'boolean' },
+      update: { type: 'boolean', description: 'For a widget that comes with P9: take main\'s copy instead of its own (Bento\'s Update).' }, space: spaceField, hash: hashField }, ['slug'])],
   ['run_script', 'Run a Mission Control script or space button by ID, after the user allows it in this chat. Waits up to 45 s; follow a longer run with status.',
     input({ id: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'The values for the script\'s args, in order.' } }, ['id'])],
   ['list_needs_you', 'The needs-you items waiting for the user, with each one\'s hash and whether it has an empty answer line.', input({})],
@@ -343,11 +344,17 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         view: at.views?.tiles?.[tile] ?? null, min_w: at.views?.mins?.[tile]?.w ?? null }, accepted: (all) => all.board !== null };
     });
   }
+  // A widget that comes with P9: its folder in this checkout's community/widgets, which the board's build takes in.
+  const bundled = (slug) => lstat(new URL('../../community/widgets/' + slug + '/card.html', import.meta.url)).then(() => true, () => false);
   // A community widget into the board's pins (or out): main's copy as the catalog (community.mjs) reads it; a bad board is named, never replaced.
-  async function communityWidget({ slug, remove, hash }) {
-    if (typeof slug !== 'string' || !COMMUNITY.slug.test(slug) || (remove !== undefined && typeof remove !== 'boolean')) return { error: 'request-refused', detail: 'slug: a community widget\'s folder name; remove: true or false' };
+  async function communityWidget({ slug, remove, update, hash }) {
+    if (typeof slug !== 'string' || !COMMUNITY.slug.test(slug) || [remove, update].some((b) => b !== undefined && typeof b !== 'boolean')) return { error: 'request-refused', detail: 'slug: a community widget\'s folder name; remove and update: true or false' };
     let pin = null;
     if (!remove) {
+      // The lock and File protection first, so a refused agent spends none of GitHub's hourly reads (edit checks them again).
+      if (chat.lock().on) return { error: 'agent-lock-on', detail: 'The agent lock is on: the user turns it off on the desktop.' };
+      if (protection()) return { error: 'registry-read-only', detail: 'File protection is on: P9 writes no space file then. The user turns it off on the desktop.' };
+      if (!update && await bundled(slug)) return { unchanged: true, slug, detail: slug + ' comes with P9 and uses its own copy, as Bento\'s Add does; update: true takes main\'s copy instead.' };
       const answer = await community?.();
       if (!answer?.widgets) return { error: 'catalog-unavailable', detail: 'The community list did not load from GitHub' + (answer?.error ? ' (' + answer.error + ')' : '') + '; try again later.' };
       const w = answer.widgets.find((x) => x.slug === slug);
@@ -358,7 +365,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     return edit('space', hash, (data) => {
       const wrong = data.board === undefined || data.board === null ? null : boardProblem(data.board);
       if (wrong) return { error: 'invalid-board', detail: 'The space\'s board is not one Bento can draw (' + wrong + '); fix it in the file first (validate_space names it).' };
-      const board = data.board ?? newBoard(), pins = { ...board.pins }, key = 'folder:ekiben:' + slug;
+      const board = data.board ?? newBoard(), pins = { ...board.pins }, key = COMMUNITY.key + slug;
       if (pin) pins[slug] = pin;
       else {
         if (!Object.hasOwn(pins, slug)) return { error: 'not-installed', detail: slug + ' is not installed in this space.' };

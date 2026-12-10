@@ -810,14 +810,16 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
 
 // Installed community widgets live in the board's pins field, so the p9 tools see and change them as Bento does: community_widget
 // installs main's copy (from a loopback stand-in for GitHub) and removes one with its tile; the schema and describe text name the field.
-test('community_widget: installs main\'s copy into the board\'s pins, removes it with its tile, and describe_mission names the field', { timeout: 60000 }, async (t) => {
+test('community_widget: installs main\'s copy into the board\'s pins, removes it with its tile, keeps a bundled one\'s own copy, and describe_mission names the field', { timeout: 60000 }, async (t) => {
   const commit = 'a'.repeat(40), tree = 'b'.repeat(40);
+  let asked = 0;
   const gh = createServer((req, res) => {
+    asked++;
     const send = (body) => { res.writeHead(200); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (req.url.endsWith('/git/ref/heads/main')) return send({ object: { sha: commit } });
-    if (req.url.includes('/contents/community/widgets?ref=' + commit)) return send([{ name: 'tide', type: 'dir', sha: tree }]);
-    if (req.url.endsWith('/community/widgets/tide/widget.json')) return send('{"name":"Tide"}');
-    if (req.url.endsWith('/community/widgets/tide/card.html')) return send('<p>tide</p>');
+    if (req.url.includes('/contents/community/widgets?ref=' + commit)) return send([{ name: 'tide', type: 'dir', sha: tree }, { name: 'clock', type: 'dir', sha: tree }]);
+    const [, name, part] = req.url.match(/\/community\/widgets\/(tide|clock)\/(widget\.json|card\.html)$/) ?? [];
+    if (name) return send(part === 'widget.json' ? `{"name":"${name === 'tide' ? 'Tide' : 'Clock'}"}` : `<p>${name}</p>`);
     res.writeHead(404); res.end('{}');
   });
   await new Promise((resolve) => gh.listen(0, '127.0.0.1', resolve));
@@ -825,7 +827,14 @@ test('community_widget: installs main\'s copy into the board\'s pins, removes it
   const instance = await start(t, '', SETTINGS, '', { P9_GITHUB_API: 'http://127.0.0.1:' + gh.address().port });
   const { tool } = await agent(t, instance);
   const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  assert.equal((await tool('community_widget', { slug: 'tide' })).error, 'registry-read-only');
+  assert.equal(asked, 0, 'File protection refused it before any GitHub read');
   await call(instance, '/file-protection', 'POST', { on: false });
+  const own = await tool('community_widget', { slug: 'clock' });
+  assert.deepEqual([own.isError, own.unchanged, asked, (await space()).board], [false, true, 0, undefined], 'a widget that comes with P9 keeps its own copy, as Add does');
+  assert.equal((await tool('community_widget', { slug: 'clock', update: true })).action, 'installed', 'update takes main\'s copy');
+  assert.equal((await space()).board.pins.clock.html, '<p>clock</p>');
+  assert.equal((await tool('community_widget', { slug: 'clock', remove: true })).action, 'removed');
   const got = await tool('community_widget', { slug: 'tide' });
   assert.deepEqual([got.isError, got.action, got.tile, got.commit], [false, 'installed', 'folder:ekiben:tide', commit]);
   assert.deepEqual((await space()).board.pins, { tide: { commit, tree, json: '{"name":"Tide"}', html: '<p>tide</p>' } }, 'a space with no board gets one holding the copy');

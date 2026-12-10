@@ -90,6 +90,11 @@ test('one theme observer serves every card frame, and a frame gone from the page
     changed();
     assert.equal(made, 1, 'one observer for all three frames');
     assert.deepEqual([a.got.length, b.got.length, c.got.length], [1, 0, 1], 'the switch reaches the frames in the page only');
+    const d = frame(); d.isConnected = false; // followed before its box is in the page
+    stops.push(kitFollow(d), kitFollow(frame()));
+    d.isConnected = true;
+    changed();
+    assert.equal(d.got.length, 1, 'a frame followed before it was attached still hears the switch');
     for (const stop of stops) stop();
   } finally {
     globalThis.document = saved.document; globalThis.getComputedStyle = saved.getComputedStyle; globalThis.MutationObserver = saved.mo;
@@ -108,9 +113,10 @@ test('a Mission card whose style kit does not load stops with an error, as a car
   assert.deepEqual(states, [['error', 'The style kit did not load']], 'the card says why instead of staying blank');
 });
 
-test('the widget colour check also finds #hex in a script\'s strings and colour names', () => {
+test('the widget colour check also finds a colour a script sets, #hex or a name, and colour names in CSS', () => {
   for (const html of ['<style>b{color:red}</style>', '<p style="border:1px solid tomato">x</p>', '<script>el.style.color = "#ff0000"</script>',
-    "<script>ctx.strokeStyle = '1px solid #333'</script>", "<script>el.style.background = 'navy'</script>"]) assert.equal(cardNotes(html).length, 1, html);
+    "<script>ctx.strokeStyle = '1px solid #333'</script>", "<script>el.style.background = 'navy'</script>", "<script>el.style.setProperty('color', 'teal')</script>"]) assert.equal(cardNotes(html).length, 1, html);
   for (const html of ["<script>document.querySelector('#bad').hidden = true</script>", '<a href="#add">add</a>', '<style>p{white-space:nowrap;color:GrayText}</style>',
+    "<script>a.href = '#add'; if (location.hash === '#face') b.classList.add('red'); el.style.display = 'block'</script>",
     '<style>i{color:Canvas;background:transparent;border-color:currentColor}</style>']) assert.deepEqual(cardNotes(html), [], html);
 });

@@ -29,7 +29,7 @@ import primary from './widgets/primary.mjs';
 import apps from './widgets/apps.mjs';
 import { frameWithData } from './widgets/card.mjs';
 import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml } from './folder.mjs';
-import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad } from './ekiben.mjs';
+import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad, pinsTooBig } from './ekiben.mjs';
 import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
@@ -138,11 +138,16 @@ export async function mountK9(outer, opts = {}) {
   if (wasStopped) return null;
   if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return fail(Number(r?.status) || 'no answer from P9');
   const data = r.body, space = data.spaceName, seen = keyOf(data);
-  // Installed community widgets (ekiben.mjs): the space file's board pins once it has the field, else this browser's; a board
-  // held from the last redraw brings its own (a change the file has not taken yet).
+  // Installed community widgets (ekiben.mjs): with the board in the file, the file's pins plus, until this browser's first save
+  // to that file, this browser's own (the file's win by slug; the same mark as views below); else this browser's. A board held
+  // from the last redraw brings its own (a change the file has not taken yet).
   const early = held.get(heldKey(space, data.spaceId ?? null));
   let pinsInFile = Boolean(data.board && typeof data.board === 'object' && Object.hasOwn(data.board, 'pins')); // kept as an empty field once all are removed
-  let pins = early?.born === (deletes.get(space ?? '') ?? 0) && early.pins ? early.pins : pinsInFile ? data.board.pins : pinLoad(storage);
+  const pinsMovedKey = 'k9.pins.moved.v1.' + spaceKey(space);
+  const pinsMoved = () => { try { return Boolean(storage.getItem(pinsMovedKey)); } catch { return true; } };
+  const filePins = pinsInFile && data.board.pins && typeof data.board.pins === 'object' ? data.board.pins : {};
+  let pins = early?.born === (deletes.get(space ?? '') ?? 0) && early.pins ? early.pins
+    : !Object.hasOwn(data, 'board') || typeof bridge.mission !== 'function' ? pinLoad(storage) : pinsMoved() ? filePins : { ...pinLoad(storage), ...filePins };
   const folders = loadFolders([...withPins(Array.isArray(widgets) ? widgets : [], pins), ...handList(storage, space)]);
   data[FOLDERS] = folders.ok;
   data[WAIT_LIMIT] = loadLimit(storage, space); // Waiting on you: decide after N days (round 5a), per space
@@ -315,6 +320,7 @@ export async function mountK9(outer, opts = {}) {
       if (r.body && Object.hasOwn(r.body, 'spaceId')) fileNow = r.body.spaceId; // a first save makes Main's file: the next one names it
       if (fromLegacy) { setLegacyDone(); fromLegacy = false; }
       if (!viewsMoved()) { try { storage.setItem(viewsMovedKey, '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
+      if (!pinsMoved()) { try { storage.setItem(pinsMovedKey, '1'); } catch { /* storage blocked: this browser's pins are read again, the file's still win */ } }
     }
     const h = stopped ? held.get(mine) : null; // redrawn meanwhile: the next mount reads what this save left
     if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(formOf(h.st, h.views, h.pins)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
@@ -689,7 +695,7 @@ export async function mountK9(outer, opts = {}) {
     if (open && !cat) loadCat();
     const there = (i) => onBoard(cur, i) && !hidden.has(i.key);
     const found = open && cat?.items ? cat.items : [];
-    const sig = open ? JSON.stringify([insts.map(there), shared, cat?.loading ?? null, cat?.say ?? null, found.map((c) => [c.key, byKey.has(c.key), moved(c)])]) : '';
+    const sig = open ? JSON.stringify([insts.map(there), shared, cat?.loading ?? null, cat?.say ?? null, Object.keys(pins), found.map((c) => [c.key, byKey.has(c.key), moved(c)])]) : '';
     if (sig === addSig) return;
     addSig = sig;
     for (const stop of previews) stop();
@@ -704,8 +710,8 @@ export async function mountK9(outer, opts = {}) {
         : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
         : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
       const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
-      const remove = i.pin ? `<button type="button" class="k9-action" data-k9="unpin" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
-      const gone = i.pin && cat?.items && !cat.items.some((x) => i.key === 'folder:ekiben:' + x.slug) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
+      const remove = i.pin ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
+      const gone = i.pin && cat?.items && !cat.items.some((x) => x.key === i.key) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
       const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
       const needs = [i.settings?.length ? 'Settings: ' + i.settings.map((x) => x.label).join(', ') : '', i.data ? `Needs the data tile or card "${i.data}" in your space` : ''].filter(Boolean).join(' · ');
       if (i.type === 'folder') prevs.push(i);
@@ -717,12 +723,15 @@ export async function mountK9(outer, opts = {}) {
     const EMPTY = { makunouchi: 'Everything built in is on the board.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets yet.' };
     const catOf = (i) => found.find((c) => c.key === i.key) ?? null;
     const newOnes = found.filter((c) => c.inst && !byKey.has(c.key)), broken = found.filter((c) => !c.inst).length;
+    // An installed copy that no longer loads (withPins left it out): listed so it can still be removed from the file.
+    const dead = Object.keys(pins).filter((s) => !insts.some((i) => i.pin?.slug === s)).map((s) => `<li class="k9-add-item"><div class="k9-add-head"><h4>${esc(s)}</h4></div>`
+      + `<p class="k9-add-about">This installed copy does not load.</p><div class="k9-omk-row"><button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(s)}" aria-label="Remove ${esc(s)}">${icon('x')}Remove</button></div></li>`);
     const catNote = cat?.loading ? '<p class="k9-note" role="status">Looking on GitHub for community widgets…</p>'
       : cat?.say ? `<p class="k9-note" role="status">${esc(cat.say)} <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>`
       : broken ? `<p class="k9-note">${broken === 1 ? 'One community widget' : broken + ' community widgets'} on GitHub did not load. <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>` : '';
     const lists = GROUPS.map((g) => {
       const mine = insts.filter((i) => groupOf(i) === g.id && (g.id !== 'makunouchi' || !there(i)));
-      const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? newOnes.map((c) => item(c.inst, c)) : [])];
+      const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? [...newOnes.map((c) => item(c.inst, c)), ...dead] : [])];
       return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>` + (g.id === 'ekiben' ? catNote : '')
         + (rows.length ? `<ul class="k9-add-list">${rows.join('')}</ul>` : g.id === 'ekiben' && cat?.loading ? '' : `<p class="k9-note">${EMPTY[g.id]}</p>`) + '</section>';
     }).join('');
@@ -1243,8 +1252,10 @@ export async function mountK9(outer, opts = {}) {
       case 'get': {
         const c = cat?.items?.[+b.dataset.c];
         if (!c?.inst) return;
+        const more = { ...pins, [c.slug]: { commit: c.commit, tree: c.tree, json: c.json, html: c.html } };
+        if (pinsTooBig(more)) return say('The installed community widgets would be too big for the space file together. Remove one first.');
         if (!fileBoard && !pinSave(storage, c)) return say('This browser would not store the widget (storage full or blocked).');
-        pins = { ...pins, [c.slug]: { commit: c.commit, tree: c.tree, json: c.json, html: c.html } };
+        pins = more;
         const old = byKey.get(c.key);
         if (old) { for (const k of Object.keys(old)) if (!Object.hasOwn(c.inst, k)) delete old[k]; Object.assign(old, c.inst); repaint(old.key); drawAdd(); if (fileBoard) persist(); return say(`${old.title} is updated to the newest copy.`); }
         insts.push(c.inst); byKey.set(c.key, c.inst); data[FOLDERS].push(c.inst);
@@ -1255,15 +1266,18 @@ export async function mountK9(outer, opts = {}) {
       }
       case 'cat-again': loadCat(); return drawAdd();
       // Removes an installed community widget: its kept copy and its spot on every layout (one that came with P9 goes back to the panel).
+      // A copy that does not load has no tile: only its kept copy goes.
       case 'unpin': {
-        const gone = byKey.get(b.dataset.key), name = gone?.key.slice('folder:ekiben:'.length);
-        if (!gone?.pin || !Object.hasOwn(pins, name)) return;
+        const name = b.dataset.slug, gone = b.dataset.key ? byKey.get(b.dataset.key) : null;
+        if (!Object.hasOwn(pins, name) || (gone && gone.pin?.slug !== name)) return;
         pins = { ...pins }; delete pins[name];
-        pinSave(storage, name); // the browser's copy too, so it never comes back from there
-        st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; delete items[gone.key]; return { ...l, items, hidden: l.hidden.filter((k) => k !== gone.key) }; }) };
-        setViews(dropTile(views, gone.key)); // saves the board (or the browser's views) with it
-        if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked */ } }
-        return remount(`Removed the ${gone.title} widget.`);
+        if (!fileBoard) pinSave(storage, name); // a file's pins are its own; this browser's copy stays for the spaces still reading it
+        if (gone) {
+          st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; delete items[gone.key]; return { ...l, items, hidden: l.hidden.filter((k) => k !== gone.key) }; }) };
+          setViews(dropTile(views, gone.key)); // saves the board (or the browser's views) with it
+          if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked */ } }
+        } else if (fileBoard) persist();
+        return remount(`Removed the ${gone?.title ?? name} widget.`);
       }
       case 'share': {
         const inst = insts[+b.dataset.i];

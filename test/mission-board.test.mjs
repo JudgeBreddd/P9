@@ -112,6 +112,7 @@ async function fakeGitHub(t) {
     if (gh.mode === 'limit') return send(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1900000000' });
     if (gh.mode === '404') return send(404, { message: 'Not Found' });
     if (gh.mode === 'raw' && req.url.endsWith('/card.html')) return send(500, 'no');
+    if (gh.mode === 'big' && req.url.endsWith('/card.html')) return send(200, 'x'.repeat(200 * 1024 + 1));
     if (req.url === `/repos/${REPO}/git/ref/heads/main`) return send(200, { object: { sha: gh.commit } });
     if (req.url === `/repos/${REPO}/contents/community/widgets?ref=${gh.commit}`) return send(200, [{ name: 'README.md', type: 'file', sha: 'c'.repeat(40) }, { name: 'tide', type: 'dir', sha: gh.tree }]);
     if (req.url === `/${REPO}/${gh.commit}/community/widgets/tide/widget.json`) return send(200, JSON.stringify({ name: 'Tide', about: 'High and low tide today' }));
@@ -152,16 +153,27 @@ test('community catalog: read from main only when asked, each widget pinned to t
   assert.equal(later.widgets[0].tree, gh.tree);
 });
 
-test('community catalog: an answer with a widget that did not load is not kept, so Try again reads it again', { timeout: 10000 }, async (t) => {
+test('community catalog: a widget that did not load is marked and the rest kept; a failure that may pass is read again after half a minute, a lasting one after the whole keep', { timeout: 10000 }, async (t) => {
   const gh = await fakeGitHub(t);
-  const read = createCommunity({ api: gh.base, raw: gh.base, now: () => 0 });
+  let at = 0;
+  const read = createCommunity({ api: gh.base, raw: gh.base, now: () => at });
   gh.mode = 'raw';
   assert.equal((await read()).widgets[0].error, 'its files did not load');
   gh.mode = 'ok';
-  assert.equal((await read()).widgets[0].html, '<p>tide</p>', 'read again at once, not kept for minutes');
-  const calls = gh.seen.length;
-  await read();
-  assert.equal(gh.seen.length, calls, 'a whole answer is kept');
+  let calls = gh.seen.length;
+  assert.equal((await read()).widgets[0].error, 'its files did not load', 'kept a moment: no GitHub call');
+  assert.equal(gh.seen.length, calls);
+  at = 30_001;
+  assert.equal((await read()).widgets[0].html, '<p>tide</p>', 'read again after half a minute');
+  const big = createCommunity({ api: gh.base, raw: gh.base, now: () => at });
+  gh.mode = 'big'; at = 0;
+  assert.equal((await big()).widgets[0].error, 'its files did not load');
+  calls = gh.seen.length; at = 60_000;
+  await big();
+  assert.equal(gh.seen.length, calls, 'a file that is too big is not read again for the whole keep');
+  at = 5 * 60_000 + 1;
+  await big();
+  assert.ok(gh.seen.length > calls);
 });
 
 test('board pins: an optional field of installed community widgets, checked like the rest of the board and kept by the space file', () => {
@@ -172,4 +184,6 @@ test('board pins: an optional field of installed community widgets, checked like
     assert.match(boardProblem({ ...BOARD_EXAMPLE, pins: bad }) ?? '', /^pins /, JSON.stringify(bad).slice(0, 80));
   }
   assert.deepEqual(parseSpace(JSON.stringify({ sections: [], board: { ...BOARD_EXAMPLE, pins: { tide: pin } } })).board.pins, { tide: pin });
+  const big = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((s) => [s, { ...pin, html: '"'.repeat(100 * 1024) }])); // each fine alone; escaped, past the cap together
+  assert.match(boardProblem({ ...BOARD_EXAMPLE, pins: big }) ?? '', /^pins: .*too much for the space file; remove one first$/);
 });
