@@ -1,7 +1,7 @@
 // The side panel (specs/side-panel.md, v0.1.6 chunk 12): the shared drag helper, the panel's slots, width, narrow mode, where it
-// puts Dev Focus's native editor view, the cards overlay above that view, and the Dev Focus layout (chat beside the editor, swap,
+// puts Dev Focus's native editor view, and the Dev Focus layout (chat beside the editor, swap,
 // on/off). The phone's full sheet is in phone-shell.test.mjs; the editable file modal is in file-edit.test.mjs.
-// The shell runs in real Electron with the test sample data; the editor and cards views are read from the window's native
+// The shell runs in real Electron with the test sample data; the editor view is read from the window's native
 // children (window.p9 is frozen and cannot be stubbed). The dev space keeps no files: pictures go out in the log as
 // "P9_SHOT <name> <base64>" and are written to P9_SCREENSHOTS when that is set.
 import test from 'node:test';
@@ -26,7 +26,7 @@ async function launch(t) {
   const size = (w, h) => app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), [w, h]);
   await size(1400, 900);
   const reset = async () => { await size(1400, 900); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1)); await page.evaluate(() => localStorage.clear()); await page.goto('p9://app/'); await shellReady(page); await page.waitForFunction(() => !!window.__side); };
-  // The window's native children (Dev Focus's editor view, then the cards overlay), in window pixels.
+  // The window's native children (Dev Focus's editor view), in window pixels.
   const native = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.map(c => ({ ...c.getBounds(), visible: c.getVisible(), url: c.webContents.getURL() })));
   const box = async sel => page.locator(sel).boundingBox();
   const shot = async (name, withViews = false) => {
@@ -55,7 +55,7 @@ async function launch(t) {
 }
 const mid = b => ({ x: b.x + b.width / 2, y: b.y + 250 });
 
-test('side panel: the drag bar, slots, narrow mode, the editor view beside it, swap, toggle, cards over the view, the Chat split bar (A/B)', { timeout: 240000 }, async (t) => {
+test('side panel: the drag bar, slots, narrow mode, the editor view beside it, swap, toggle, the Chat split bar (A/B)', { timeout: 240000 }, async (t) => {
   const { app, page, reset, native, box, shot, drag, size, frames } = await launch(t);
   const goDev = async () => { await page.click('#rDev'); if (await page.evaluate(() => window.__side.current()?.slot !== 'dan-chat')) await page.click('#sideToggle'); await page.locator('#side').waitFor(); await page.waitForFunction(() => window.__side.current()?.slot === 'dan-chat');
     // The left panel shrinks to its strip with a short animation; the side panel takes its width again once that ends.
@@ -107,7 +107,7 @@ test('side panel: the drag bar, slots, narrow mode, the editor view beside it, s
     assert.equal(log.slot, 'artifact'); assert.equal(log.text, 'artifact'); assert.deepEqual(log.now, { slot: 'artifact', mode: 'panel' });
   });
 
-  await t.test('3. Dev Focus: the editor view ends 8 px or more left of the panel, and the cards do not make it narrower', async () => {
+  await t.test('3. Dev Focus: the editor view ends 8 px or more left of the panel', async () => {
     await reset(); await goDev();
     await page.waitForFunction(() => document.querySelector('#side').getBoundingClientRect().width > 0);
     const side = await box('#side'), [view] = await native();
@@ -180,58 +180,6 @@ test('side panel: the drag bar, slots, narrow mode, the editor view beside it, s
     await page.click('#rChat'); assert.equal(await page.locator('#side').isHidden(), true, 'Chat Focus has no side chat');
   });
 
-  await t.test('7. cards float over the Dev view in their own overlay view and never resize a pane', async () => {
-    await reset(); await goDev();
-    // 733: asks and items that need you are bell rows now; the welcome card is the one card left on the stack, so it is the card placed here.
-    await page.evaluate(() => window.__setup({ writable: false }));
-    await page.waitForFunction(() => document.querySelector('#cards .card'));
-    await page.waitForFunction(() => true);
-    const views = async () => { for (let i = 0; i < 40; i++) { const v = await native(); if (v.length === 2 && v[1].visible && v[1].height > 20) return v; await new Promise(r => setTimeout(r, 150)); } return native(); };
-    const [dev, cards] = await views();
-    assert.match(cards.url, /^p9:\/\/cards/); assert.ok(cards.visible && cards.height > 20 && cards.width > 100, 'the overlay is shown: ' + JSON.stringify(cards));
-    const stage = await box('.stage');
-    assert.ok(cards.x + cards.width <= stage.x + stage.width + 1 && cards.y >= stage.y, 'inside the stage');
-    const side = await box('#side'), over = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-    assert.ok(over(cards, dev) || over(cards, side), 'the cards are drawn over a pane (the stack is at the stage right: over the chat panel)');
-    near(dev.x + dev.width, side.x - 8, 'the editor view is as wide as without cards');
-    assert.ok(await page.locator('#cards').evaluate(c => getComputedStyle(c).visibility === 'hidden'), 'the page keeps its own stack hidden, so nothing is drawn twice');
-    await shot('cards-over-dev', true);
-    // F10 B1: in Dev the cards keep their place at the stage's right (over the panel) whatever the panel's width, so the overlay
-    // never covers the editor's activity bar or title actions. No editor tab and the file list hidden (O294 files-only, as the
-    // editor page says it) leaves the editor its icon strip and the chat the rest; then the panel is dragged narrower.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:dev-files', { tabs: 0, list: 0, rest: 48 }));
-    await page.waitForFunction(() => document.querySelector('#side').getBoundingClientRect().width > document.querySelector('.stage').clientWidth - 120);
-    const stack = () => page.locator('#cards').evaluate(c => { const r = c.getBoundingClientRect(); return { x: Math.round(r.x), width: Math.round(r.width) }; });
-    for (let i = 0; i < 40 && Math.abs((await native())[1].x - (await stack()).x) > 1; i++) await new Promise(r => setTimeout(r, 150));
-    const [, wide] = await native(), st = await box('.stage'), sk = await stack();
-    near(sk.x + sk.width, st.x + st.width - 14, 'the stack keeps its place at the stage right: ' + JSON.stringify({ sk, st, side: await box('#side') }));
-    near(wide.x, sk.x, 'the overlay sits where the stack is');
-    const strip = (await native())[0];
-    assert.ok(wide.x >= strip.x + strip.width, 'no card over the editor strip: ' + JSON.stringify({ wide, strip }));
-    await shot('cards-over-dev-icon-strip', true);
-    // Dragged narrower, a card would fit beside the panel (the review's case: just past it, it would sit on the activity bar);
-    // in Dev it stays at the stage's right all the same, and the overlay with it, clear of the editor view.
-    for (const dx of [100, 400]) {
-      await drag(mid(await box('#side .handle-v')), dx);
-      if (dx === 400) await page.waitForFunction(() => document.querySelector('.stage').hasAttribute('data-cards-beside')); // a card fits beside it now
-      await frames();
-      const [devB, back] = await native(), sk2 = await stack();
-      near(sk2.x + sk2.width, st.x + st.width - 14, 'Dev keeps the stack at the stage right after a drag of ' + dx);
-      near(back.x, sk2.x, 'the overlay with it'); assert.ok(back.x >= devB.x + devB.width, 'clear of the editor view: ' + JSON.stringify({ back, devB }));
-    }
-    await shot('cards-over-dev-beside-side', true);
-    // A click in the overlay reaches the shell: the x skips the welcome card, so it leaves the stack.
-    const n = await page.locator('#cards .card').count();
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[1].webContents.executeJavaScript("document.querySelector('.x').click()"));
-    await page.waitForFunction(count => document.querySelectorAll('#cards .card').length === count - 1, n);
-    // An empty list hides the overlay (cards-ipc) instead of redrawing it, so with the one welcome card the check is that it hides.
-    if (n > 1) assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[1].webContents.executeJavaScript("document.querySelectorAll('.card').length")), n - 1, 'the overlay drew the shorter list');
-    else { for (let i = 0; i < 40 && (await native())[1]?.visible; i++) await new Promise(r => setTimeout(r, 150)); assert.equal((await native())[1]?.visible ?? false, false, 'the emptied overlay hides'); }
-    // Other focuses: the overlay hides, the page's own cards show again.
-    await page.click('#rChat'); await page.waitForFunction(() => document.querySelector('#cards').checkVisibility({ visibilityProperty: true }));
-    assert.equal((await native())[1]?.visible ?? false, false);
-  });
-
   await t.test('8. Chat Focus: the split bar drags (and ArrowRight adds 24), and the pane beside keeps room', async () => {
     await reset(); await page.locator('#chats > .pane').first().locator('[data-tool=split]').click({ timeout: 10000 });
     await page.waitForFunction(() => document.querySelector('#chats').dataset.split === 'true');
@@ -291,21 +239,4 @@ test('side panel: the drag bar, slots, narrow mode, the editor view beside it, s
     await shot('split-chat-full');
   });
 
-  await t.test('9. what the overlay view costs: this reports the memory of its renderer', async () => {
-    await reset();
-    const metrics = () => app.evaluate(({ app }) => app.getAppMetrics().map(m => ({ pid: m.pid, type: m.type, name: m.name ?? '', ws: m.memory.workingSetSize, priv: m.memory.privateBytes ?? 0 })));
-    const sum = list => list.reduce((a, m) => a + m.ws, 0);
-    await goDev();
-    // cards snoozed: the editor view exists, the overlay does not
-    for (let i = 0; i < 5 && await page.locator('#cards .card').count(); i++) { await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[1]?.webContents.executeJavaScript("document.querySelector('.x')?.click()")); await new Promise(r => setTimeout(r, 400)); }
-    await new Promise(r => setTimeout(r, 2500));
-    const before = await metrics(), pids = new Set(before.map(m => m.pid));
-    await page.reload(); await shellReady(page); await page.evaluate(() => window.__setup({ writable: false })); await page.click('#rDev'); // a card on the stack again, so the overlay is made
-    for (let i = 0; i < 40 && (await native()).length < 2; i++) await new Promise(r => setTimeout(r, 150));
-    await new Promise(r => setTimeout(r, 2500));
-    const after = await metrics(), added = after.filter(m => !pids.has(m.pid));
-    console.log('P9_MEM before ' + JSON.stringify({ processes: before.length, workingSetKB: sum(before) }) + ' after ' + JSON.stringify({ processes: after.length, workingSetKB: sum(after) })
-      + ' new processes ' + JSON.stringify(added) + ' delta workingSetKB ' + (sum(after) - sum(before)));
-    assert.ok(after.length >= before.length, 'the overlay adds a process, never removes one');
-  });
 });

@@ -5,7 +5,7 @@
 // notice. A set_config_option without v2's `type`, or a session whose MCP server has none, is refused. Files in the working directory: v1-only answers
 // initialize with protocol 1 (and then speaks v1), refuse-v2 answers a v2 initialize with an error.
 import { createInterface } from 'node:readline';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const update = (sessionId, body) => send({ method: 'session/update', params: { sessionId, update: body } });
@@ -134,7 +134,13 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       return update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions(params.sessionId) });
     case 'session/prompt': return void turn(id, params);
     case 'session/cancel': ended.add(params.sessionId); late(params.sessionId); return cancels.get(params.sessionId)?.();
-    case 'session/close': ended.add(params.sessionId); late(params.sessionId); return send({ id, result: {} });
+    case 'session/close': {
+      // "close-delay" in the folder: the close answers after that many ms, or never when it says "never".
+      const delay = existsSync('close-delay') ? readFileSync('close-delay', 'utf8').trim() : '';
+      if (delay === 'never') return;
+      if (delay) await new Promise((resolve) => setTimeout(resolve, Number(delay)));
+      ended.add(params.sessionId); late(params.sessionId); return send({ id, result: {} });
+    }
     default: if (id !== undefined) fail(-32601, 'Method not found: ' + method);
   }
 });

@@ -220,17 +220,14 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
   assert.equal(await dev.locator('#status').textContent(), '');
   stage('const config = await dev.evalu'); // The view sits exactly over the shell's Dev pane (Playwright screenshots one WebContents, so this is the overlay's proof).
-  // It draws above the shell and hides while a dialog is open (the chat toast was missing in Dev). Since 0.1.6 the cards float
-  // over it in their own overlay view, drawn after it, so the editor runs the pane's full width (O293).
-  const pane = await shell.evaluate(() => { const r = document.querySelector('#fDev').getBoundingClientRect(), c = document.querySelector('#cards').getBoundingClientRect();
-    return { x: Math.round(r.x), y: Math.round(r.y), height: Math.round(r.height), cardsLeft: c.height > 0 ? Math.round(c.left) : null, right: Math.round(r.right) }; });
+  // It draws above the shell and hides while a dialog is open (the chat toast was missing in Dev); the editor runs the pane's
+  // full width (O293).
+  const pane = await shell.evaluate(() => { const r = document.querySelector('#fDev').getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), height: Math.round(r.height), right: Math.round(r.right) }; });
   const devBounds = () => app.evaluate(({ BrowserWindow }) => { const child = BrowserWindow.getAllWindows()[0].contentView.children[0]; return { bounds: child.getBounds(), visible: child.getVisible() }; });
   const view = await devBounds();
-  assert.ok(pane.cardsLeft !== null, 'the test profile shows cards (Set up)');
   assert.deepEqual({ x: view.bounds.x, y: view.bounds.y, height: view.bounds.height, visible: view.visible }, { x: pane.x, y: pane.y, height: pane.height, visible: true });
   assert.equal(view.bounds.x + view.bounds.width, pane.right, 'the editor runs to the pane\'s right edge: ' + JSON.stringify({ view, pane }));
-  const overlay = await app.evaluate(({ BrowserWindow }) => { const c = BrowserWindow.getAllWindows()[0].contentView.children[1]; return c && { x: c.getBounds().x, visible: c.getVisible() }; });
-  assert.deepEqual(overlay, { x: pane.cardsLeft, visible: true }, 'the cards overlay shows above the editor, at the cards\' column');
   await shell.locator('#setBtn').click();
   await shell.waitForFunction(() => document.querySelector('#setDlg').open);
   await new Promise(resolve => setTimeout(resolve, 300));

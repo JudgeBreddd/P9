@@ -276,6 +276,13 @@ body {
 /* The status bar under /next (the old bar's look, shell.css .statusbar). */
 .next-status { display: flex; height: 24px; flex-shrink: 0; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); min-width: 0; white-space: nowrap; }
 .next-status [data-slot="button"] { height: 20px; padding: 0 6px; font-size: 11px; }
+/* A phone's bottom nav (the old phone page's tab bar): one even column a tab, the home indicator's room under it, gone while
+   a keyboard is up (body.kbd, next.astro). */
+.next-phone-nav { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; flex-shrink: 0; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--border); background: var(--background); }
+.next-phone-nav [data-slot="button"] { height: auto; min-height: 3rem; flex-direction: column; gap: 2px; border-radius: 0; font-size: 11px; font-weight: 500; color: var(--muted-foreground); }
+.next-phone-nav [data-slot="button"] svg { width: 1.25rem; height: 1.25rem; }
+.next-phone-nav [aria-current="page"] { color: var(--ring); }
+body.kbd .next-phone-nav { display: none; }
 
 /* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later). */
 [data-slot="toast-viewport"] {

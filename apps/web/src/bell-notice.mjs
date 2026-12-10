@@ -20,6 +20,6 @@ export function notice(cards, began, toast, go, outer) {
     toast({ kind: c.sub, txt: c.title, level: 'ok' }, true); // done: the bell row is the kept copy, not an alert
     const f = c.open.kind === 'review' && c.key.slice(8); // 'reviews:<file>', one file
     document.getElementById('toasts').lastElementChild.onclick = () => { const i = f && outer.S.reviews.findIndex(r => r.file === f);
-      go(f ? { key: '', open: i < 0 ? { kind: 'center' } : { kind: 'review', i } } : c, 'open'); };
+      go(f ? { key: '', open: i < 0 ? { kind: 'center' } : { kind: 'review', i } } : c); };
   }
 }

@@ -11,7 +11,7 @@ import { root } from './helpers.mjs';
 // Values still declared later in the shell function, after the install calls: a getter for one
 // of these stays unset until then. No install function reads or sets one of these while it runs;
 // taking a name off this list means moving its declaration above the install calls.
-const LATE = new Set(['CTP', 'FRAME', 'FX', 'IND', 'S', 'cmds', 'bottoms', 'chatImgs', 'chatOn', 'closedChats', 'danChat', 'defaultMode', 'edSave', 'files', 'focusNames', 'focusOn', 'fx', 'fxFiles', 'guide', 'hideSteps', 'lastArt', 'lastCards', 'takeLists', 'isDefault', 'defaultModel', 'profiles', 'usedAgent', 'lastOverview', 'leave', 'live', 'liveChat', 'looseOk', 'maintain', 'mdOf', 'mdl', 'mirror', 'missionFiles', 'names', 'needsLabel', 'lastAgent', 'petSpots', 'petTimer', 'queueTimer', 'setPage', 'settings', 'setupMode', 'side', 'sideSession', 'spaceMenuHtml', 'spacePop', 'startMode', 'still', 'topAt', 'usageSoon', 'wins', 'wiredBars', 'wizRender']);
+const LATE = new Set(['CTP', 'FRAME', 'FX', 'IND', 'S', 'cmds', 'bottoms', 'chatImgs', 'chatOn', 'closedChats', 'danChat', 'defaultMode', 'edSave', 'files', 'focusNames', 'focusOn', 'fx', 'fxFiles', 'guide', 'hideSteps', 'lastArt', 'takeLists', 'isDefault', 'defaultModel', 'profiles', 'usedAgent', 'lastOverview', 'leave', 'live', 'liveChat', 'looseOk', 'maintain', 'mdOf', 'mdl', 'mirror', 'missionFiles', 'names', 'needsLabel', 'lastAgent', 'petSpots', 'petTimer', 'queueTimer', 'setPage', 'settings', 'setupMode', 'side', 'sideSession', 'spaceMenuHtml', 'spacePop', 'startMode', 'still', 'topAt', 'usageSoon', 'wins', 'wiredBars', 'wizRender']);
 
 const src = readFileSync(path.join(root, 'apps/web/src/controller.mjs'), 'utf8');
 
