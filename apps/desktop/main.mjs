@@ -29,6 +29,7 @@ import { offReason, startUpdater, updateAction } from './updater.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
+import { copyName } from '../server/path-links.mjs';
 import { updatedFrom } from './whats-new.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, openFolder } from './dev-folder.mjs';
 import { PET_NAME, addPet } from './pet-files.mjs';
@@ -1533,26 +1534,50 @@ export async function createDesktop({ state, open } = {}) {
   // (fromServer), then opens as a file here does.
   // The copies: in this app's own folder, kept while P9 runs (the default app may read its file late), cleared at the next start.
   const opened = path.join(app.getPath('userData'), 'opened');
-  rm(opened, { recursive: true, force: true }).catch(() => {});
-  const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file is refused rather than copied; raise when someone links one
-  async function fromServer(chat, text) {
-    let out, size = 0, type, offset = 0;
-    do {
-      const r = await daemonRequest(state, 'POST', `/chat/${chat}/found-piece`, { text, offset }, undefined, 120_000).catch(() => null), b = r?.body;
-      if (r?.status === 403) return { why: 'program' };
-      if (r?.status !== 200) return { why: r ? 'gone' : 'daemon-unavailable' };
-      const bytes = typeof b?.data === 'string' ? Buffer.from(b.data, 'base64') : null, name = typeof b?.name === 'string' ? path.basename(b.name) : '';
-      if (!out) {
-        if (!bytes || !Number.isSafeInteger(b.size) || b.size < 0 || b.size > OPEN_MAX || !['pdf', 'other'].includes(b.type) || !name || name === '.' || name === '..') return { why: 'gone' };
-        await mkdir(opened, { recursive: true, mode: 0o700 });
-        out = path.join(await mkdtemp(path.join(opened, 'f-')), name); size = b.size; type = b.type;
-        await writeFile(out, '', { mode: 0o600 });
-      }
-      // The file changed on the server while it came: not opened half old, half new.
-      if (!bytes || b.size !== size || (!bytes.length && offset < size)) return { why: 'gone' };
-      await appendFile(out, bytes); offset += bytes.length;
-    } while (offset < size);
-    return { real: out, type };
+  const cleared = rm(opened, { recursive: true, force: true }).catch(() => {});
+  const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file (each one) is refused rather than copied; raise when someone links one
+  // One copy per chat and words: a click while it comes waits for the same copy, and a later click reuses it while the
+  // server's file has the same size, mtime and inode (one empty piece asks), so clicks never pile up copies or pulls.
+  const copies = new Map();
+  const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
+  function fromServer(chat, text) {
+    const key = chat + '\0' + text, was = copies.get(key);
+    if (was?.busy) return was.busy;
+    const busy = copyOver(chat, text, was?.done).catch(() => ({ why: 'gone' }));
+    copies.set(key, { busy });
+    busy.then((f) => copies.set(key, f.why ? {} : { done: f }));
+    return busy;
+  }
+  async function copyOver(chat, text, had) {
+    await cleared;
+    let out, at, offset = had?.size ?? 0;
+    try {
+      do {
+        const r = await daemonRequest(state, 'POST', `/chat/${chat}/found-piece`, { text, offset }, undefined, 120_000).catch(() => null), b = r?.body;
+        if (r?.status === 403 && b?.error === 'program') return { why: 'program' };
+        if (r?.status !== 200) return { why: r ? 'gone' : 'daemon-unavailable' };
+        const bytes = typeof b.data === 'string' ? Buffer.from(b.data, 'base64') : null, now = { size: b.size, mtimeMs: b.mtimeMs, ino: b.ino };
+        if (!at) {
+          // The server's name and kind are its word only: copyName works the kind out here again (a .js called a
+          // document is refused, never copied) and makes the name one Windows can hold.
+          const name = copyName(b.name, b.type);
+          if (!bytes || !Number.isSafeInteger(b.size) || b.size < 0 || b.size > OPEN_MAX || !name) return { why: 'gone' };
+          if (had) {
+            if (same(had, now) && (await stat(had.real).catch(() => null))?.size === had.size) return had;
+            return await copyOver(chat, text, null);
+          }
+          at = { ...now, type: b.type };
+          await mkdir(opened, { recursive: true, mode: 0o700 });
+          out = path.join(await mkdtemp(path.join(opened, 'f-')), name);
+          await writeFile(out, '', { mode: 0o600 });
+        }
+        // The file changed or was swapped on the server while it came: not opened half old, half new.
+        if (!bytes || !same(now, at) || (!bytes.length && offset < at.size)) return { why: 'gone' };
+        await appendFile(out, bytes); offset += bytes.length;
+      } while (offset < at.size);
+      const done = { real: out, ...at }; out = null;
+      return done;
+    } finally { if (out) await rm(path.dirname(out), { recursive: true, force: true }).catch(() => {}); }
   }
   ipcMain.handle('p9:open-found', async (event, ...args) => {
     const [chat, text] = args;

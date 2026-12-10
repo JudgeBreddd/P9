@@ -2342,7 +2342,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 200, found: found.filter(Boolean) };
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
-    // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and opened without following a link.
+    // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
+    // following a link. Size, mtime and inode come with each piece, so main sees a file swapped between two pieces.
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
     async foundPiece(id, body) {
       const { text, offset } = body ?? {};
@@ -2356,7 +2357,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const info = await file.stat();
         if (!info.isFile()) return refused(404, 'gone');
         if (PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return refused(403, 'program');
-        return { ...await readPiece(file, offset), size: info.size, type: f.type, name: path.basename(f.real) };
+        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
       } finally { await file.close(); }
     },
     // Delegate lineage is supplied internally.

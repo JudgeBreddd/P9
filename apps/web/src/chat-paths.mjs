@@ -83,7 +83,10 @@ async function openPath(s, text) {
   if (!f?.type) return outer.toast({ kind: 'chat', txt: missWords(text, f), level: 'warn' }, true);
   if (f.type === 'dir') return openFilesAt(outer, f.rel);
   if (f.type === 'pdf' || f.type === 'other') {
+    // A big file on a remote's server is copied here first: say so when it takes a while, so nobody clicks again.
+    const slow = setTimeout(() => outer.toast({ kind: 'chat', txt: text + ' is opening: a file on the server is copied here first.', level: 'ok' }, true), 1500);
     const r = await window.p9.openFound(s.id, text).catch(() => null);
+    clearTimeout(slow);
     return r?.opened || outer.toast({ kind: 'chat', txt: text + (r?.why === 'no-app' ? ' has no app on this computer to open it.'
       : r?.why === 'program' ? ' did not open: P9 never runs a program from a link.' : ' did not open.'), level: 'warn' }, true);
   }
