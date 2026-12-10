@@ -1084,7 +1084,7 @@ liveChat.prompt = async (s, text, images = [], when, from, macro) => { usedAgent
   // waits for that Interrupt's answer too (nowsOf: every 'now' not answered yet), read when its turn comes.
   // Review 12: read again after each wait, so an Interrupt made while it waited (still unanswered) is waited for too.
   const prev = Promise.resolve(lines[s.id]).catch(() => {}), go = async (barrier) => { for (let seen; barrier && seen !== nowsOf[s.id];) await (seen = nowsOf[s.id]); if (s.stops !== stops) return {};
-    const m = images.length && await import('./attach.mjs'), failed = m && await m.sendBigFiles(images, p => liveChat.call('upload', { id: s.id, ...p }), n => { s.sendShare = n; renderChats(); }); // a big file goes up first (Sending… n%)
+    const m = images.length ? await import('./attach.mjs') : null, failed = m && await m.sendBigFiles(images, p => liveChat.call('upload', { id: s.id, ...p }), n => { s.sendShare = n; renderChats(); }); // a big file goes up first (Sending… n%)
     if (failed?.status === 0) toast({ kind: 'chat', txt: failed.body.message, level: 'bad' }, true); // a daemon refusal toasted already (liveChat.call)
     return failed ?? liveChat.call('prompt', { ...body, ...(m && m.attachBody(images)) }); };
   const mine = when === 'now' ? go() : prev.then(() => go(true)); lines[s.id] = when === 'now' ? Promise.all([prev, mine]) : mine;
