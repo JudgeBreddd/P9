@@ -1682,7 +1682,8 @@ its exact size (a lost answer gets 409 `offset` with the size that landed), one 
 piece in memory. The upload id is a UUID and the chat must exist (404) before anything is written. The stage stops at 512 MiB
 (413 `file-too-large`, the stage removed); a full disk removes it too (507 `file-not-saved`). The last call names the file
 and its size: the size must match the stage (409 otherwise), the name passes the same rule as above, and the stage is
-hard-linked into the chat's folder under that name or a tagged one, never over a taken name or through a link, then removed.
+hard-linked into the chat's folder under that name or a tagged one (copied where links do not work: another file system,
+or one without them), never over a taken name or through a link, then removed.
 A stage left by a send never finished is removed a day after its last piece, at the next upload's start. The old phone page
 keeps attached files in its own store and still refuses a file over 6 MiB, saying the desktop app sends up to 512 MiB.
 

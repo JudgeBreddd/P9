@@ -110,6 +110,30 @@ test('A2 step 1: the desktop paperclip attaches any file; the agent gets its pat
   console.log('PASS A2 step 1 desktop: report.docx attached as a file beside a photo, saved in attachments/<chat>/, edited there by the agent, named in the sent message; an empty file went and was edited too; CON.txt refused with the reason when attached');
 });
 
+// A file over the message's 6 MiB goes to the daemon in pieces before its message (attach.mjs sendBigFiles); the working
+// row says how much has gone (Sending… n%), and the agent gets the whole file in the chat's folder, as for a small one.
+test('big file: the desktop paperclip sends a 7 MiB file in pieces, showing Sending… with its share, and the agent edits it on disk', { timeout: 90000 }, async (t) => {
+  const { instance, id, page, pane, send, errors } = await setup(t, 'big-file');
+  const big = Buffer.alloc(7 * 1024 * 1024 + 5, 7);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), pane.locator('[data-attach]').click()]);
+  await chooser.setFiles([{ name: 'big.bin', mimeType: 'application/octet-stream', buffer: big }]);
+  await pane.locator('.attach .att-file', { hasText: 'big.bin' }).waitFor({ timeout: 10000 });
+  await page.evaluate(() => { window.seenShares = []; new MutationObserver(() => { for (const w of document.querySelectorAll('.working')) { const m = /Sending… (\d+)%/.exec(w.textContent); if (m) window.seenShares.push(Number(m[1])); } }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
+  await send('edit attached');
+  let reply;
+  await until(async () => (reply = (await said(instance, id, 'update')).map((e) => e.data.content?.text).find((text) => text?.startsWith('edited:'))), 'the agent edited the file');
+  const edited = Object.fromEntries(reply.slice('edited:'.length).split(',').map((pair) => pair.split('=')));
+  assert.deepEqual(Object.keys(edited), ['big.bin']);
+  assert.match(edited['big.bin'], new RegExp('/attachments/' + id + '/big\\.bin$'), 'saved in the chat\'s own folder');
+  const disk = await readFile(fileURLToPath(edited['big.bin']));
+  assert.ok(disk.subarray(0, big.length).equals(big) && disk.subarray(big.length).toString() === ' edited by the agent', 'the whole file reached the agent');
+  const shares = await page.evaluate(() => window.seenShares);
+  assert.ok(shares.length && shares.every((n, i) => n >= 0 && n <= 100 && (i === 0 || n >= shares[i - 1])), 'Sending… n% shown, rising: ' + shares.join(','));
+  assert.deepEqual((await said(instance, id, 'user')).at(-1).data.files, [{ name: 'big.bin', size: big.length }]);
+  assert.deepEqual(errors, []);
+  console.log('PASS big file desktop: 7 MiB through the paperclip in pieces, Sending… ' + [...new Set(shares)].join('%, ') + '%, edited whole in attachments/<chat>/');
+});
+
 // A2 step 1: a big paste of text attaches as a file, so a long log does not fill the box; a short one, or Ctrl Shift V, stays text.
 test('A2 step 1: a big paste of text attaches as pasted.txt; a short paste or Ctrl Shift V stays text', { timeout: 90000 }, async (t) => {
   const { instance, id, page, pane, type, errors } = await setup(t, 'a2-paste');

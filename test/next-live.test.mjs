@@ -832,7 +832,8 @@ test('live store: a send carries its pictures and files, files alone send, and a
 // it uploaded, so sending again does not carry it twice.
 test('live store: a big file goes up in pieces before its message, which names it; a refused send does not upload it twice', async (t) => {
   let refuse = false, size = 0;
-  const b = bridge({ act: (a, body) => a === 'upload' ? (body.data !== undefined ? { status: 200, body: { size: size = body.offset + Buffer.from(body.data, 'base64').length } } : { status: 200, body: { file: 'big-1.bin', size } })
+  const shown = [], share = () => store.getState().chats.find(c => c.id === A).sendShare;
+  const b = bridge({ act: (a, body) => a === 'upload' ? (shown.push(share()), body.data !== undefined ? { status: 200, body: { size: size = body.offset + Buffer.from(body.data, 'base64').length } } : { status: 200, body: { file: 'big-1.bin', size } })
     : a === 'prompt' && (refuse ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} }) });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
@@ -844,6 +845,7 @@ test('live store: a big file goes up in pieces before its message, which names i
   assert.ok(ups.every(x => x.id === A && x.upload === ups[0].upload), 'one upload id, to its own chat');
   assert.deepEqual(sends(b)[0].images, [{ file: 'big-1.bin', size: 2 * MiB + 3 }]);
   assert.equal('files' in sends(b)[0], false, 'its bytes are not in the message');
+  assert.deepEqual([...shown, share()], [null, 49, 99, 100, null], 'Sending… n% after each piece, gone when the send is answered');
   refuse = false;
   await store.sendMessage(A, 'again', 'user', { files: [doc] });
   assert.equal(b.calls.filter(([a]) => a === 'upload').length, 4, 'sent again, not uploaded again');

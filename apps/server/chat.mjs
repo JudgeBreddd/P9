@@ -3,11 +3,11 @@
 // agent-first-workspace (_engine/acp-connection.ts, os-process.ts, provider-service.ts); the adapter
 // versions and the rules followed here are pinned in contracts.md.
 import { execFile } from 'node:child_process';
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { found } from './deps.mjs';
-import { appendPiece, validPiece } from './pieces.mjs';
+import { appendPiece, linkOrCopy, validPiece } from './pieces.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -502,7 +502,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return { file, size: bytes.length };
   });
   // SECURITY.md § Files you send in a chat: a file over the message's 6 MiB comes in pieces (pieces.mjs), staged in
-  // <attachments>/.uploading/<chat>-<upload> (never the agent's folder), then linked into the chat's folder by claim. The
+  // <attachments>/.uploading/<chat>-<upload> (never the agent's folder), then linked (or copied, linkOrCopy) into the chat's folder by claim. The
   // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start.
   const uploading = new Set();
   const upload = async (id, body) => {
@@ -521,7 +521,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!fileName(body.name) || !Number.isSafeInteger(body.bytes)) return refused(400, 'request-refused');
     const size = lstatSync(stage, { throwIfNoEntry: false })?.size;
     if (size !== body.bytes || uploading.has(stage)) return { ...refused(409, 'offset'), size: size ?? 0 };
-    const file = claim(id, body.name, (target) => linkSync(stage, target));
+    const file = claim(id, body.name, (target) => linkOrCopy(stage, target));
     rmSync(stage, { force: true });
     return { status: 200, file, size };
   };

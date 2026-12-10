@@ -54,19 +54,21 @@ export const attachBody = list => {
 // null, or the failed reply, which the caller treats as the send's refusal (the message and its files go back in the box).
 const PIECE = 1024 * 1024; // ponytail: 1 MiB a call keeps a slow phone link well inside a request's idle timeout; 512 calls at most
 const piece64 = async blob => { const u = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
-async function sendBig(a, upload) {
+async function sendBig(a, upload, landed) {
   const id = crypto.randomUUID();
   for (let offset = 0, again = 0; offset < a.size;) {
     const r = await upload({ upload: id, offset, data: await piece64(a.big.slice(offset, offset + PIECE)) });
-    if (r?.status === 200 && r.body?.size > offset) { offset = r.body.size; again = 0; continue; }
+    if (r?.status === 200 && r.body?.size > offset) { offset = r.body.size; again = 0; landed(offset); continue; }
     if (r?.status === 409 && r.body?.error === 'offset' && Number.isSafeInteger(r.body.size) && again++ < 2) { offset = r.body.size; continue; } // a lost answer: go on from what landed
     return r ?? {};
   }
   return upload({ upload: id, name: a.name, bytes: a.size });
 }
-export async function sendBigFiles(list, upload) {
-  for (const a of list.filter(x => x.big && !x.sent)) {
-    const r = await sendBig(a, upload).catch(() => ({ status: 0, body: { error: 'file-unreadable', message: a.name + ' could not be read; attach it again.' } }));
+// share(n): the whole percent of every big file's bytes landed so far, after each piece (Sending… n%).
+export async function sendBigFiles(list, upload, share = () => {}) {
+  const big = list.filter(x => x.big && !x.sent), total = big.reduce((n, a) => n + a.size, 0);
+  for (let i = 0, before = 0; i < big.length; before += big[i++].size) {
+    const a = big[i], r = await sendBig(a, upload, at => share(Math.floor((before + at) * 100 / total))).catch(() => ({ status: 0, body: { error: 'file-unreadable', message: a.name + ' could not be read; attach it again.' } }));
     if (r?.status !== 200) return r ?? {};
     a.sent = { file: r.body.file, size: r.body.size };
   }
