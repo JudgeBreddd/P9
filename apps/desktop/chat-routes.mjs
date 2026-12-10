@@ -7,6 +7,7 @@ export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]
 // The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
 // macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
 // New chat's saved defaults are read with no fields and saved one field at a time with set; onlyEmpty stays the old screen's.
+// One action per line: add a new one beside related actions, not at the end, so two PRs that each add one do not conflict.
 export const NEXT_ACTIONS = [
   'list',
   'asks',
