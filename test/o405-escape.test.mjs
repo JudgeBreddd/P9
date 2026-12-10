@@ -17,5 +17,6 @@ test('O405: Escape with no recent act asks again; the second stops the turn and 
   await page.keyboard.press('Escape');
   await until(async () => (await said(instance, id, 'turn-end')).some((e) => e.data.stopReason === 'cancelled' && e.data.reason === 'escape-key'), 'the turn ended with reason escape-key', 10000);
   await pane.getByText('Stopped by Escape.').waitFor({ timeout: 10000 });
+  assert.equal(await pane.locator('[data-box-say]', { hasText: 'Press Esc again' }).count(), 0, 'the ask for a second Escape stayed after the stop');
   console.log('PASS O405: a lone stale Escape asked again; the second stopped the turn and the chat said Stopped by Escape');
 });

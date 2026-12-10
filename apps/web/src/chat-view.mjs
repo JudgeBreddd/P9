@@ -766,9 +766,9 @@ function paint(root, ss, only) {
       const key = busy(s) && !s.readonly && turnKey(e);
       if (key === 'cancel') {
         e.preventDefault(); e.stopPropagation();
-        if (escapeMeant(e, { focused: document.hasFocus(), popup: !slash.hidden || !!document.querySelector('dialog[open], .pop:not([hidden])'), acted: lastActed, now: Date.now() })) return stopTurn('escape-key');
+        if (escapeMeant(e, { focused: document.hasFocus(), popup: !slash.hidden || !!document.querySelector('dialog[open], .pop:not([hidden])'), acted: lastActed, now: Date.now() })) { if (s.boxSay === ESC_AGAIN) s.boxSay = null; return stopTurn('escape-key'); }
         // Not surely meant: this press counts as the user's act, so a second Escape now stops the turn.
-        if (!e.isComposing) { lastActed = Date.now(); s.boxSay = 'Press Esc again to stop this turn.'; renderChats(); }
+        if (!e.isComposing) { lastActed = Date.now(); s.boxSay = ESC_AGAIN; renderChats(); }
         return;
       }
       if (key === 'steer' || key === 'queue' && (ta.value.trim() || s.quotes?.length)) { e.preventDefault(); return go(false, key); }
@@ -1086,7 +1086,7 @@ function finished(s) {
 // for a turn running there and sends it at that turn's end, and starts it when none runs.
 let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 step 1)
 // escapeMeant's last act: any key but Escape, or a pointer press, in this window.
-let lastActed = 0;
+let lastActed = 0; const ESC_AGAIN = 'Press Esc again to stop this turn.';
 addEventListener('keydown', e => { if (e.key !== 'Escape') lastActed = Date.now(); }, true);
 addEventListener('pointerdown', () => { lastActed = Date.now(); }, true);
 // Hand-backs waiting (s.waiting): one fits when the box with it stays within what one message may carry. After a send the
