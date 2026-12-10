@@ -1114,7 +1114,7 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   console.log('PASS Delegate Settings: Ask me first asked once in Unrestricted (reject made nothing), Off gave delegate-off, Worker 3 ran on its row (opus/high), haiku, opus/low and codex from the call were refused by field with nothing made, opus/high from the call opened on Worker 4, an unlisted pick was passed over, a sixth worker was refused at 5, a stopped worker freed its row for a Codex worker, a profile row gave its worker the profile');
 });
 
-test('Delegate: an archived worker holds no place under Workers per chat, whatever its state; too-many-chats names the chats it counted', { timeout: 180000 }, async (t) => {
+test('Delegate: an archived worker holds no place under Workers per chat, whatever its state, and takes one back only under the cap; too-many-chats names the chats it counted', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
@@ -1130,7 +1130,13 @@ test('Delegate: an archived worker holds no place under Workers per chat, whatev
   const room = await a.tool('open_chat', { text: 'hello', title: 'Room', model: opus.model, effort: opus.effort });
   assert.equal(room.error, undefined, 'an archived worker still held a place: ' + JSON.stringify(room));
   await a.done(room.chat);
-  console.log('PASS O350: at Workers per chat 2 the refusal named both workers; archiving one freed its place and its Settings row');
+  // Brought back at the cap, the archived worker would make three: refused, and it stays archived. With a place free it comes back.
+  const back = await a.tool('archive_chat', { chat: kids[1], archived: false });
+  assert.equal(back.error, 'too-many-chats', JSON.stringify(back));
+  assert.equal((await a.tool('send_chat', { chat: kids[1], text: 'still away?' })).error, 'chat-archived');
+  assert.equal((await a.tool('stop_chat', { chat: room.chat, close: true })).action, 'stopped');
+  assert.equal((await a.tool('archive_chat', { chat: kids[1], archived: false })).action, 'unarchived');
+  console.log('PASS O350: at Workers per chat 2 the refusal named both workers; archiving one freed its place and its Settings row; bringing it back at the cap was refused, and allowed once a place was free');
 });
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.

@@ -258,9 +258,15 @@ export function createDelegate({ chat, allowed, usage }) {
   // daemon-7: a stopped worker started again (send_chat, ask_chat) takes a place under Workers per chat from the check
   // until its start is through, held like open_chat's, so two starts at once never pass the limit together. Its own row
   // is the one held. Returns tooMany, or the place with its release.
-  const take = (parent, id) => {
-    const set = chat.delegation(), row = chat.slot(id), lead = sprintLead(parent);
+  // The cap check every new place passes: a start, a stopped worker started again, an archived worker brought back.
+  const full = (parent) => {
+    const set = chat.delegation(), lead = sprintLead(parent);
     if (running(parent, chat.family()) + (holding.get(parent)?.length ?? 0) >= (lead ? MAX_CHILDREN : Math.min(set.max, MAX_CHILDREN))) return lead ? tooManySprint(parent) : tooMany(set, parent);
+    return null;
+  };
+  const take = (parent, id) => {
+    const row = chat.slot(id), over = full(parent);
+    if (over) return over;
     holding.set(parent, [...(holding.get(parent) ?? []), row]);
     return { release: () => { const left = holding.get(parent); left.splice(left.indexOf(row), 1); if (!left.length) holding.delete(parent); } };
   };
@@ -1266,6 +1272,10 @@ export function createDelegate({ chat, allowed, usage }) {
     if (args.archived !== undefined && typeof args.archived !== 'boolean') return { error: 'request-refused' };
     const archived = args.archived ?? true, no = archived && unsettled(chat.info(args.chat));
     if (no) return no;
+    // An archived worker that is not stopped takes its place back, so it passes the cap check a new worker does.
+    const back = archived ? null : chat.family().find((c) => c.id === args.chat);
+    const over = back?.parent && !['stopped', 'moved'].includes(back.state) && full(back.parent);
+    if (over) return over;
     const result = chat.projects.chats.archive(args.chat, { archived });
     return result.status === 200 ? { chat: args.chat, action: archived ? 'archived' : 'unarchived' } : { error: result.error };
   }
