@@ -62,7 +62,7 @@ test('O145 step 2: blocks changed by a later poll are drawn again, same as a fre
   await page.goto(server.origin + '/phone/#chat=' + A);
   await page.waitForSelector('#events :text("mark 1")', { timeout: 15000 });
   // Each poll ends with a new mark: it is drawn whether or not the blocks before it are, so the wait never decides the result.
-  // The mark is a steer-lost note, not an error: an error ends the turn's open asks (O404 r1), as the server's ENDS says.
+  // The mark is a steer-lost note, not an error: an error ends the turn's open asks, as the server's ENDS says.
   let poll = async (n, events) => { append(server, [...events, ['steer-lost', { text: 'mark ' + n }]]); await page.waitForSelector(`#events :text("mark ${n}")`, { timeout: 30000 }); };
   // Poll 2: the reply streams on after a note, one tool of the group finishes, an approval waits.
   await poll(2, [['update', { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed' }],
@@ -94,7 +94,7 @@ test('O145 step 2: blocks changed by a later poll are drawn again, same as a fre
   console.log('PASS O145 step 2: streamed reply, group tool, unanswered request drawn again; poll by poll = fresh ' + JSON.stringify({ mid, blocks: (live.html.match(/<article/g) ?? []).length }));
 });
 
-// O404: an open approval or question is drawn after the transcript, so it stays in reach while the chat keeps working (a
+// An open approval or question is drawn after the transcript, so it stays in reach while the chat keeps working (a
 // subagent's ask with the parent still going); an answered one stays where it was asked.
 test('O404: open asks are drawn after the later blocks, an answered ask stays at its place', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, {});
@@ -119,7 +119,7 @@ test('O404: open asks are drawn after the later blocks, an answered ask stays at
   console.log('PASS O404: open asks last, the answered one at its place');
 });
 
-// O404 r1: a turn that fails (an error event, no turn-end) ends its open ask, as the ledger's openAsk does: the card is not
+// A turn that fails (an error event, no turn-end) ends its open ask, as the server's ENDS counts it: the card is not
 // pinned at the bottom with live buttons after the chat says nothing waits.
 test('O404: an ask whose turn failed is not drawn open or last', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, {});
