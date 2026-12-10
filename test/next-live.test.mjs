@@ -381,6 +381,28 @@ test('live store: live events apply to the open chat, new chats come in, a delet
   assert.equal(store.getState().chats.find(c => c.id === 'new-chat').loading, false, 'a chat made here has no history to load');
 });
 
+// MIGRATION-PLAN Part 2 chat order: the list sorts as the old screen's panel does (pinned first, then said, the time the
+// user last sent, or when the chat was made). Two running chats' output never swaps them; a send or a new chat goes on top.
+test('live store: two running chats emitting output keep their order; a send moves that chat to the top; a new chat is on top', async (t) => {
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555', P = '66666666-6666-4666-8666-666666666666';
+  const list = [...LIST, { id: D, provider: 'claude', title: 'Said last', folder: '/w', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'turn' },
+    { id: E, provider: 'codex', title: 'Said before', folder: '/w', created: T0 - 9000, used: T0 - 3000, said: T0 - 3000, state: 'turn' },
+    { id: P, provider: 'claude', title: 'Pinned', folder: '/w', created: T0 - 9e6, used: T0 - 9e6, said: T0 - 9e6, state: 'idle', pinned: true }];
+  const b = bridge({ list }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const ids = () => store.getState().chats.map(c => c.id).filter(id => [D, E, 'new-one'].includes(id));
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  assert.deepEqual(ids(), [D, E], 'the chat the user wrote in last first');
+  b.push(chunk(9, E, 'working'), chunk(10, D, 'working'), chunk(11, E, 'still working')); await b.polled(11);
+  assert.deepEqual(ids(), [D, E], 'agent output moves no row');
+  b.push(ev(12, E, 'user', { text: 'and this' })); await b.polled(12);
+  assert.deepEqual(ids(), [E, D], 'the chat the user just wrote to goes to the top');
+  b.push(chunk(13, D, 'more')); await b.polled(13);
+  assert.deepEqual(ids(), [E, D], 'output after it still moves nothing');
+  b.push(ev(14, 'new-one', 'created', { provider: 'codex', title: 'Fresh', folder: '/w' })); await b.polled(14);
+  assert.deepEqual(store.getState().chats.slice(0, 3).map(c => c.id), [P, 'new-one', E], 'a new chat is on top, under the pinned one');
+});
+
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
 // the current state (head, list, the open chat's tail) instead of every page of the gap, as the old phone page's jump does.
 // Reload chats reads it again on demand; the page shown again asks a new poll at once instead of waiting on one a sleep cut.
