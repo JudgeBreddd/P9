@@ -41,7 +41,7 @@ test('O219 desktop: a streamed command\'s pieces read once, whole, in the tool\'
   await page.locator('#nav .row[data-chat="' + id + '"]').click();
   const pane = page.locator('.pane[data-id="' + id + '"]');
   await pane.locator('details.tool', { hasText: 'make' }).waitFor({ timeout: 15000 });
-  assert.equal(await pane.locator('details.tool', { hasText: 'make' }).locator('pre').textContent(), 'one\ntwo\nthree\n');
+  assert.equal(await pane.locator('details.tool', { hasText: 'make' }).locator('pre:not([data-input])').textContent(), 'one\ntwo\nthree\n');
   assert.deepEqual(errors, []);
   console.log('PASS O219 desktop: output one/two/three once');
 });

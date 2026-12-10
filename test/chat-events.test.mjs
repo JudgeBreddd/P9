@@ -94,3 +94,27 @@ test('chat-events: a question form\'s reply leaves out untouched optional fields
   assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' 7 ' }, new Set(['f0'])), { n: 7 }, 'a number is read trimmed');
   assert.deepEqual(answerContent([{ ...fields[3], required: true }], { f0: ' ' }, new Set(['f0'])), { n: '' }, 'a required number of spaces is sent blank for the daemon to refuse');
 });
+
+// O336: a long tool call reads in full: the call's input on the row, and a long output's start and end with the cut said.
+test('chat-events: a long call keeps its whole command and its output\'s first and last lines, the cut marked', () => {
+  const command = ('grep -rn "needle" ' + 'src/'.repeat(80)).slice(0, 300) + ' # end';
+  const lines = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')} ` + 'x'.repeat(40)), output = lines.join('\n'); // 20,000 characters
+  assert.equal(output.length, 19999);
+  const text = (t) => [{ type: 'content', content: { type: 'text', text: t } }];
+  // Every agent's shape: a command string (Claude), a command list (Codex), anything else as its JSON; whole output, or streamed pieces.
+  for (const [rawInput, shown, pieces] of [[{ command, description: 'find it' }, command, false], [{ command: ['bash', '-lc', command], cwd: '/w' }, 'bash -lc ' + command, true], [{ query: command }, JSON.stringify({ query: command }, null, 2), false]]) {
+    const s = chat();
+    applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't9', title: command.slice(0, 60), kind: 'execute', status: 'in_progress', rawInput: {} }));
+    applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', rawInput }));
+    if (pieces) for (let i = 0; i < output.length; i += 1000) applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', content: text(output.slice(i, i + 1000)), _meta: { 'p9/append': true } }));
+    else applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', content: text(output) }));
+    applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', status: 'completed' }));
+    const row = s.events.find((e) => e.t === 'tool');
+    assert.equal(row.input, shown, 'the whole input is on the row');
+    assert.ok(row.output.startsWith(lines[0] + '\n'), 'the first line is kept');
+    assert.ok(row.output.endsWith('\n' + lines.at(-1)), 'the last line is kept');
+    const cut = /\n… ([\d,]+) characters cut …\n/.exec(row.output);
+    assert.ok(cut, 'the cut is said');
+    assert.equal(row.output.length - cut[0].length + Number(cut[1].replace(/,/g, '')), output.length, 'the count is what was cut');
+  }
+});

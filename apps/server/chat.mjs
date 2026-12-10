@@ -282,13 +282,21 @@ function agentImages(update) {
 }
 
 // Event payloads are stored as sent by the adapter, minus oversized tool output. The text made to measure one is kept
-// (measured) for the ledger to store, so a streamed update is serialized once (finding 16).
+// (measured) for the ledger to store, so a streamed update is serialized once (finding 16). An oversized one keeps the
+// call's input (O336): whole up to MAX_INPUT as JSON, else its command (or JSON) as text cut to MAX_INPUT.
 const measured = new WeakMap();
+const MAX_INPUT = 16 * 1024;
+const inputKept = (raw) => {
+  const json = JSON.stringify(raw) ?? '';
+  if (json.length <= MAX_INPUT) return raw;
+  const text = typeof raw?.command === 'string' ? raw.command : typeof raw === 'string' ? raw : json;
+  return text.length <= MAX_INPUT ? text : text.slice(0, MAX_INPUT) + '…';
+};
 function trim(update) {
   const text = JSON.stringify(update);
   if (text.length <= MAX_EVENT) { if (update && typeof update === 'object') measured.set(update, text); return update; }
   const { _meta, rawOutput, rawInput, ...rest } = update;
-  return { ...rest, truncated: text.length };
+  return { ...rest, ...(rawInput !== undefined && { rawInput: inputKept(rawInput) }), truncated: text.length };
 }
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.

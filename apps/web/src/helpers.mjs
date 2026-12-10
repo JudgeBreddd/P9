@@ -234,7 +234,7 @@ export const pastedFiles = (data, plain) => { const files = [...data.files], tex
 export const imgSrc = b => b?.type === 'image' && IMG_OK.includes(b.mimeType) && (typeof b.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(b.data) ? `data:${b.mimeType};base64,${b.data}`
   : typeof b.shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(b.shot) ? 'shot:' + b.shot : null) || null; // O249: shot: a place, fetched when seen (agentImgs)
 // O266 review 6: a tool row's own updates (chat-view.mjs ups), with a run of streamed output pieces (acp-v2.mjs: only text,
-// marked p9/append) kept as one piece of their last 4,000 characters, all a row shows, so a noisy command keeps one update.
+// marked p9/append) kept as one piece, cut as a row cuts it (grow), so a noisy command keeps one update.
 const piece = d => d._meta?.['p9/append'] === true && Object.keys(d._meta).length === 1 && Object.keys(d).every(k => ['sessionUpdate', 'toolCallId', 'content', '_meta'].includes(k));
 const textOf = d => (d.content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n');
 // Review 7: an update of only output text that is not a piece replaces the row's whole content (toolUpdate), so the
@@ -242,9 +242,31 @@ const textOf = d => (d.content || []).filter(c => c.type === 'content' && c.cont
 // whose content carries a diff or anything but text stay, so a file it brought is still there when Show earlier merges.
 const only = d => Object.keys(d).every(k => ['sessionUpdate', 'toolCallId', 'content', '_meta'].includes(k)) && (d._meta === undefined || piece(d))
   && (d.content || []).every(c => c.type === 'content' && c.content?.type === 'text');
+// O336: a long tool text keeps its first 2,000 and last 4,000 characters, a line in between saying how many were cut, so
+// both its start (the command's first lines, an error's cause) and its end read. grow adds streamed text to a kept one: the
+// cut line, always just after the first part, carries the count on.
+const HEAD = 2000, TAIL = 4000, CUT = /^\n… ([\d,]+) characters cut …\n/;
+const cutSaid = n => `\n… ${n.toLocaleString('en-US')} characters cut …\n`;
+export const cutText = t => t.length <= HEAD + TAIL ? t : t.slice(0, HEAD) + cutSaid(t.length - HEAD - TAIL) + t.slice(-TAIL);
+export function grow(kept, more) {
+  const m = CUT.exec(kept.slice(HEAD));
+  if (!m) return cutText(kept + more);
+  const tail = kept.slice(HEAD + m[0].length) + more, over = Math.max(0, tail.length - TAIL);
+  return kept.slice(0, HEAD) + cutSaid(Number(m[1].replace(/,/g, '')) + over) + tail.slice(over);
+}
+// O336: what a tool call was asked to do, from its rawInput, for every agent: a command string (Claude), a command list
+// (Codex), a text the daemon cut to size (chat.mjs trim), else the input as JSON.
+export function inputText(raw) {
+  const c = raw?.command, t = typeof raw === 'string' ? raw : typeof c === 'string' ? c : Array.isArray(c) && c.every(x => typeof x === 'string') ? c.join(' ')
+    : raw && typeof raw === 'object' && Object.keys(raw).length ? JSON.stringify(raw, null, 2) : '';
+  return cutText(t);
+}
+// The input an opened tool row shows: none on an edit (its diff says it) or a plan. Shown even when the title is the same
+// command (Claude's), as the title is cut to one line.
+export const shownInput = e => e.input && !e.diff && !e.plan ? e.input : '';
 export function upKept(ups, d) {
   const last = ups.at(-1);
-  if (piece(d) && last && piece(last)) ups[ups.length - 1] = { ...d, content: [{ type: 'content', content: { type: 'text', text: (textOf(last) + textOf(d)).slice(-4000) } }] };
+  if (piece(d) && last && piece(last)) ups[ups.length - 1] = { ...d, content: [{ type: 'content', content: { type: 'text', text: grow(textOf(last), textOf(d)) } }] };
   else { if (Array.isArray(d.content) && d._meta === undefined && only(d)) while (ups.length && only(ups.at(-1))) ups.pop(); ups.push(d); }
 }
 export const toolImages = content => (content || []).map(c => imgSrc(c?.type === 'content' ? c.content : c)).filter(Boolean).slice(0, 4);
