@@ -79,7 +79,7 @@ export const forgetPassword = (host) => { if (host === undefined) held.clear(); 
 export const holdsPassword = (host) => held.has(host);
 
 // SSH_ASKPASS (row 78). ssh runs the helper, this app run as Node; it sends ssh's prompt and a newline to P9 over a socket
-// with a random name (a Unix socket, 0600, in the owner-only folder; Windows: a named pipe) and writes the answer on its
+// with a random name (a Unix socket, 0600, in this user's own folder; Windows: a named pipe) and writes the answer on its
 // stdout, a pipe to ssh. No answer: it exits 1, which stops ssh asking. P9 answers only after the newline, so a client that
 // can only read (another Windows user's default access to a pipe) gets nothing. Windows runs a .cmd, and cmd reads its
 // command line as commands, so ssh's prompt is never given to it there (ASKING keeps keyboard-interactive text away too).
