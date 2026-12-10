@@ -60,7 +60,7 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
     if (!note) return;
     note.textContent = `P9 asks before it runs ${what}. `; note.hidden = false;
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'k9-action'; b.textContent = 'Allow';
+    b.type = 'button'; b.className = 'k9-action'; b.textContent = 'Allow'; b.dataset.k9Allow = '';
     b.onclick = async () => {
       b.disabled = true;
       const r = await Promise.resolve().then(() => bridge.mission('dataAllow', { id: dataId })).catch(() => null);

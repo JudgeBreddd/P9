@@ -18,7 +18,8 @@ const community = Object.entries(files).filter(([p]) => p.endsWith('/widget.json
 // Test hooks (window.k9, data-k9-ready, data-k9) only when localStorage k9.test is '1' (dropin/run.mjs sets it).
 const testing = () => { try { return localStorage.getItem('k9.test') === '1'; } catch { return false; } };
 
-export function startBoard(outer, pane) {
+// opts: mountK9 options that replace the desktop's (the phone passes its own bridge, frame page and readOnly).
+export function startBoard(outer, pane, opts = {}) {
   pane.style.cssText = 'display:block;overflow:auto';
   const root = document.createElement('main');
   root.className = 'k9-root';
@@ -54,8 +55,8 @@ export function startBoard(outer, pane) {
   let retryT = 0; // a retry waiting to run, cleared when Bento is turned off
   const start = async (n = 0) => {
     try {
-      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME.page, widgets: community, openChat, startChat, openFolder, openFile,
-        shown: () => !document.hidden && pane.classList.contains('on') });
+      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets: community, openChat, startChat, openFolder, openFile,
+        shown: () => !document.hidden && pane.classList.contains('on'), ...opts });
       if (!root.isConnected) return void root.dispatchEvent(new Event('k9:stop')); // Bento was turned off meanwhile
       if (!k9) {
         mark('retry');
