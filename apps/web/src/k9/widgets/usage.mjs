@@ -3,8 +3,7 @@
 import { esc } from '../html.mjs';
 import { limitLines, windowState } from '../limits.mjs';
 import { head, minLine, panel, poll, shapeHtml } from './data.mjs';
-
-const NAMES = { claude: 'Claude', codex: 'Codex' };
+import { NAMES } from '../omakase.mjs'; // the catalog's names, read when the board mounts
 const WINDOWS = [['fiveHour', '5 h'], ['sevenDay', '7 days'], ['daily', 'Daily'], ['monthly', 'Monthly'], ['budget', 'Budget'], ['credits', 'Credits']];
 
 function collectStates(u, now = Date.now()) {

@@ -246,6 +246,7 @@
   "settings-looks.test.mjs": 98,
   "settings-modes.test.mjs": 120,
   "settings-pages.test.mjs": 41,
+  "settings-side-pets.test.mjs": 5,
   "settings-wizard.test.mjs": 241,
   "setup-step.test.mjs": 1,
   "setup-wizard.test.mjs": 64,

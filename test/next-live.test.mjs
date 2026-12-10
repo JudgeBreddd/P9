@@ -579,6 +579,18 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
 });
 
+// A chat by an agent the catalog added (not one of the two built in) shows the catalog's short name as its agent and as
+// its replies' author, not its id.
+test('live store: a chat by a catalog agent shows its short name, not its id', async (t) => {
+  const list = [{ ...LIST[0], provider: 'extra' }];
+  const b = bridge({ list, act: (action) => action === 'agents' ? { status: 200, body: { agents: [{ id: 'extra', name: 'Extra Agent CLI', short: 'Extra', modes: [] }] } } : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const s = await until(store, s => s.chats.find(c => c.id === A)?.agent === 'Extra' && s.chats.find(c => c.id === A).messages.some(m => m.role === 'assistant'));
+  const a = s.chats.find(c => c.id === A);
+  const replies = a.messages.filter(m => m.role === 'assistant');
+  assert.ok(replies.length && replies.every(m => m.author === 'Extra'), JSON.stringify(a.messages.map(m => [m.role, m.author])));
+});
 test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
   let names = 'first', count = 3;
   const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }], seen: () => count });
@@ -4768,13 +4780,16 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
 
   // Connected after a password login, first time on a slim Temporary P9: one window asks all three.
   await page.evaluate(() => { window.__key = { error: 'key-not-accepted' }; });
-  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'] });
+  await set(page, { status: 'ok', ...box, background: true, slim: true, ask: true, keyOffer: { id: 1 }, agentsAsk: ['claude'],
+    agentsCan: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'later', name: 'Later' }] });
   await layer.waitFor({ state: 'detached' });
   const keep = page.locator('[data-slot="keep-ask"]');
   await keep.getByText('How should P9 run on box?', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.__up), 1, 'p9:remote-up once, on the first answer');
   assert.equal(await keep.getByRole('checkbox', { name: 'Claude' }).isChecked(), true);
   assert.equal(await keep.getByRole('checkbox', { name: 'Codex' }).isChecked(), false);
+  // Every downloadable agent main names gets a box, a third catalog agent included.
+  assert.equal(await keep.getByRole('checkbox', { name: 'Later' }).isChecked(), false);
   assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), true);
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-keep ' + (await page.screenshot()).toString('base64')); }
   await keep.getByRole('button', { name: 'Always on' }).click();

@@ -3,8 +3,6 @@ import { esc, svg } from './helpers.mjs';
 
 export function installCards(outer) {
 const centerCount = () => outer.cardList().length + outer.S.alerts.length;
-const PET_ROLES = ['system', 'claude', 'codex'];
-const DEFAULT_PET ={ on: true, size: 48, claude: null, codex: null, system: null, top: null, pane: null };
 async function petLook(name) {
   const pet = await window.p9.loadPet(name).catch(() => null), img = new Image();
   if (pet) { img.src = pet.sprite; await img.decode().catch(() => {}); }
@@ -18,7 +16,7 @@ async function petLook(name) {
 async function loadPetLook() {
   if (!window.p9?.loadPet) return;
   // O123: only the focus modes with pets on: a sheet for a focus with pets off was decoded at startup and never drawn.
-  for (const name of new Set(Object.values(outer.settings.pet).filter(f => f.on).flatMap(f => [f.claude, f.codex, f.system]).filter(Boolean))) if (!outer.IND.looks.has(name)) outer.IND.looks.set(name, await petLook(name));
+  for (const name of new Set(Object.values(outer.settings.pet).filter(f => f.on).flatMap(Object.values).filter(v => typeof v == 'string'))) if (!outer.IND.looks.has(name)) outer.IND.looks.set(name, await petLook(name));
   renderIndicator();
 }
 const petOf = (f, agent) => { const name = f.on && (f[agent] || f.system); return name && outer.IND.looks.get(name) ? name : null; };
@@ -138,5 +136,5 @@ const raiseToasts = () => {
   if (box.parentElement !== into) into.append(box);
   if (box.children.length && box.showPopover) { box.hidePopover(); box.showPopover(); }
 };
-  return { PET_ROLES, DEFAULT_PET, petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts };
+  return { petLook, loadPetLook, renderIndicator, petCanvas, tickPets, petBox, cardAct, renderCards, sizes, groupOf, openModal, closeModal, outside, askNow, toast, raiseToasts };
 }
