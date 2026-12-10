@@ -1121,12 +1121,15 @@ test('Delegate: an archived worker holds no place under Workers per chat, whatev
   const a = await agent(t, instance, { project }), kids = [];
   // Row 1 runs on the parent's settings, row 2 starts opus on high: the archived worker's row must be free again too.
   await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: five(ROW, opus) });
-  for (const title of ['One', 'Two']) { const k = await a.tool('open_chat', { text: 'hello', title }); assert.equal((await a.done(k.chat)).state, 'idle'); kids.push(k.chat); }
+  // Two leaves a background command running, so the idle stop never takes it once archived: it stays running.
+  for (const [title, text] of [['One', 'hello'], ['Two', 'bg-hold']]) { const k = await a.tool('open_chat', { text, title }); assert.equal((await a.done(k.chat)).state, 'idle'); kids.push(k.chat); }
   const over = await a.tool('open_chat', { text: 'hello', title: 'Over' });
   assert.equal(over.error, 'too-many-chats', JSON.stringify(over));
   for (const [i, id] of kids.entries()) assert.match(over.detail, new RegExp(id + ' \\(' + ['One', 'Two'][i] + ', '), 'the refusal did not name ' + id);
   // An idle worker keeps its process (its state is not stopped) when archived; it still gives up its place.
   assert.equal((await a.tool('archive_chat', { chat: kids[1] })).action, 'archived');
+  await pause(500);
+  assert.ok(!['stopped', 'stopping'].includes((await rows(instance)).find((c) => c.id === kids[1]).state), 'the archived worker was stopped, so this does not test O350');
   const room = await a.tool('open_chat', { text: 'hello', title: 'Room', model: opus.model, effort: opus.effort });
   assert.equal(room.error, undefined, 'an archived worker still held a place: ' + JSON.stringify(room));
   await a.done(room.chat);
