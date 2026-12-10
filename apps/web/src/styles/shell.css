@@ -154,31 +154,6 @@ select option::checkmark{color:var(--primary)}
 .shell[data-focus="chat"] .focus-title{display:none}
 .soon{display:grid;place-content:center;text-align:center;gap:6px;color:var(--muted-foreground)}
 .soon h2{margin:0;color:var(--foreground);font-size:22px}
-/* Cards float top-right over the page as their own items. They never resize a pane;
-   in Dev Focus the editor is a native view above the page, so there the cards are drawn by their own overlay view instead. */
-.stage{--card-w:208px;--card-gap:24px}
-.stage:has(.card) #fMission{padding-right:calc(var(--card-w) + var(--card-gap))} /* K11: the Mission page makes room for the cards */
-.stage:has(.card) #projPage{padding-right:calc(var(--card-w) + var(--card-gap))} /* O49: so does the Projects page */
-.cards{position:absolute;top:50px;right:14px;width:var(--card-w);display:flex;flex-direction:column;gap:8px;z-index:20;pointer-events:none}
-.cards>*{pointer-events:auto}
-/* An artifact in the side panel (any mode, or over the Dev chat): the cards start below its header (the 30 px side head and
-   the artifact bar), so Pin and Full screen stay clickable. ponytail: fixed heights; the artifacts test checks both themes. */
-.stage:has(>.side:not([hidden]) .art)>.cards{top:72px}
-/* F10 B1: a side panel docked right is beside the page, so the cards sit at the page's top right, left of the panel, as they do
-   with no panel; the panel's tabs and row buttons stay clickable. Only when a whole card fits beside the panel (data-cards-beside,
-   set by the side panel's resize hook in controller.mjs), and not in Dev Focus: there the overlay view would sit over the editor's
-   activity bar or title actions, so the cards keep their place over the panel (review round 1 of the redesign).
-   ponytail: a full-screen panel (narrow windows) and Dev's side chat are still under them, as before. */
-.shell:not([data-focus=dev]) .stage[data-side=right][data-cards-beside]>.cards{right:calc(var(--side-w) + 14px)}
-.shell[data-focus=dev] .cards{visibility:hidden} /* Dev Focus: the overlay view draws them above the editor */
-.card{position:relative;border-radius:11px;background:color-mix(in oklch,var(--popover) 95%,transparent);border:1px solid var(--border);backdrop-filter:blur(8px)}
-.card .open{display:grid;grid-template-columns:auto 1fr;gap:3px 9px;align-items:center;width:100%;padding:7px 28px 7px 10px;border:0;background:none;color:var(--foreground);font:inherit;font-size:12px;text-align:left;cursor:pointer;border-radius:inherit}
-.card .open:focus-visible{outline:2px solid var(--ring)}
-.card .sub{grid-column:2;font-size:10.5px;color:var(--muted-foreground)}
-.card .n{min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--primary);color:var(--primary-foreground);font-size:10.5px;font-weight:600;line-height:18px;text-align:center}
-.card .x{position:absolute;right:4px;bottom:4px;width:20px;height:20px;padding:3px;border:0;border-radius:6px;background:none;color:var(--muted-foreground);cursor:pointer}
-.card .x:hover{background:var(--accent);color:var(--foreground)}
-.card .x svg{width:14px;height:14px}
 /* Modals (D03-D06): resizable, size remembered per type, state kept on close */
 .mdl{resize:both;overflow:hidden;max-width:94vw;max-height:90vh;min-width:360px;min-height:240px;border-radius:11px}
 .mdl[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr)}
@@ -227,7 +202,7 @@ select option::checkmark{color:var(--primary)}
 /* A data tile, card or placed section whose script printed level warn or bad */
 .dtile[data-l="bad"],.mpanel[data-l="bad"]{box-shadow:inset 0 0 0 1px var(--destructive);background:color-mix(in oklab,var(--destructive) 14%,transparent)}
 .dtile[data-l="warn"],.mpanel[data-l="warn"]{box-shadow:inset 0 0 0 1px var(--warn);background:color-mix(in oklab,var(--warn) 12%,transparent)}
-/* Popups: bottom right, under the card gutter; fade unless hovered (D07) */
+/* Popups: bottom right; fade unless hovered (D07) */
 .toasts{position:fixed;right:14px;bottom:34px;width:var(--card-w,232px);display:flex;flex-direction:column;gap:8px;z-index:40}
 /* Desktop item 1, D1: a toast shows its whole message, never cut to one line (a click opens it in the panel too) */
 .toast .truncate{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
@@ -354,6 +329,7 @@ select option::checkmark{color:var(--primary)}
 .git-dlg [hidden]{display:none!important}
 .git-dlg .git-err{margin:0;font-size:12.5px;color:var(--destructive)}
 .git-dlg form>label.git-check{display:flex;align-items:center;gap:8px;color:var(--foreground)}.git-dlg .git-check>input{margin:0;width:15px;height:15px;accent-color:var(--primary)}
+.git-dlg .git-write{display:flex;justify-content:flex-end;margin-top:-4px}.git-dlg .git-write>button{font-size:12px}
 .pcard .sp-body>:last-child{margin-bottom:6px}
 .pcard .pc-run{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:10px;padding:6px 8px;border-radius:calc(var(--radius) - 2px)}
 .pcard .pc-sch{grid-template-columns:minmax(0,1fr);gap:2px}.pcard .pc-sch-acts{display:flex;justify-content:flex-end;gap:2px}
@@ -504,8 +480,8 @@ details.agent-warn code{display:block;margin:4px 0 0 22px;font-size:11.5px;overf
 .tuck{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:3;display:flex;flex-direction:column;justify-content:flex-end;pointer-events:none}
 .tuck>.card-pin{pointer-events:auto;background:var(--card);box-shadow:0 -6px 18px color-mix(in oklch,var(--background) 70%,transparent);padding:4px 14px}
 .tuck .tab{display:flex;align-items:center}
-/* FIX1: the title and its x sit together at the left, clear of what floats over the pane's top right (the cards stack, the
-   sprint card): on a short window with tall pins there is no free height above the bottom to move the row into. */
+/* FIX1: the title and its x sit together at the left, clear of what floats over the pane's top right (the sprint
+   card): on a short window with tall pins there is no free height above the bottom to move the row into. */
 .tuck .tab .eyebrow{flex:none;margin:0;padding:4px 0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .tuck .tab .eyebrow::after{content:' ▴';opacity:.6}.tuck[data-tuck-open=true] .tab .eyebrow::after{content:' ▾'}
 .tuck .tab .card-close{position:static;margin-left:6px}
@@ -714,37 +690,7 @@ canvas.pet{image-rendering:pixelated;cursor:grab;touch-action:none;pointer-event
 .brand#brandBtn{padding:4px 6px;margin-left:-6px;border-radius:8px}
 /* a ring, not a fill: the Event Horizon theme paints the name as a background clipped to the text, so a hover fill hid it */
 .brand#brandBtn:hover,.brand#brandBtn:focus-visible{box-shadow:0 0 0 1px color-mix(in oklch,var(--primary) 55%,transparent),0 0 14px color-mix(in oklch,var(--primary) 25%,transparent)}
-/* Send to server (item 25): the chat blurs and falls into the black hole drawn over its pane; P9 turns in the hole like the
-   logo, a light runs round its orbit, the bar (theme colour) and its % sit under it. Reduced motion: the bar only. */
-.pane[data-pulled]{animation:move-pull 1.5s cubic-bezier(.55,0,.75,.2) forwards;pointer-events:none}
-@keyframes move-pull{25%{filter:blur(2px);transform:none;opacity:1}100%{filter:blur(12px);opacity:0;transform:scale(.04) rotate(-150deg)}}
-.move-fx{--ink:oklch(0.96 0.01 255);--dim:oklch(0.76 0.03 262);position:fixed;z-index:60;overflow:hidden;color:var(--ink);pointer-events:none}
-.move-fx[hidden]{display:none}
-#moveSky{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity 1.3s .2s ease-in;background:radial-gradient(closest-side circle at 50% 40%,#000 52%,oklch(0.9 0.09 80/.9) 56%,oklch(0.6 0.15 280/.35) 64%,transparent 82%),radial-gradient(120% 80% at 50% 40%,oklch(0.18 0.06 275),#000 70%)}
-.move-fx[data-on] #moveSky{opacity:1}
-.move-mark{position:absolute;left:50%;top:40%;width:min(52%,300px);translate:-50% -50%;overflow:visible;opacity:0;transition:opacity .8s 1.2s;perspective:600px}
-.move-fx[data-on] .move-mark{opacity:1}
-.move-mark text{font:700 124px/1 "Space Grotesk",sans-serif;letter-spacing:-6px;filter:drop-shadow(0 0 14px oklch(0.7 0.14 265/.45))}
-.move-mark .orbit{fill:none;stroke:url(#moveOrbit);stroke-width:2.4;stroke-linecap:round}
-.move-mark .back{opacity:.5}
-.move-p9{transform-box:fill-box;transform-origin:center;animation:move-turn 3.6s cubic-bezier(.6,0,.4,1) infinite}
-@keyframes move-turn{0%{transform:scaleX(1)}25%{transform:scaleX(.08)}50%{transform:scaleX(-1)}75%{transform:scaleX(.08)}100%{transform:scaleX(1)}}
-.move-info{position:absolute;left:50%;bottom:9%;translate:-50% 0;width:min(80%,380px);display:grid;justify-items:center;gap:7px;text-align:center;pointer-events:auto}
-.move-info p{margin:0}
-.move-info [hidden]{display:none}
-#moveWhat{font-weight:600;text-shadow:0 1px 6px #000}
-.move-fx[data-wait] #moveWhat{color:var(--warn)}
-.move-bar{width:100%;height:8px;border-radius:99px;background:color-mix(in oklch,var(--primary) 22%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklch,var(--primary) 40%,transparent);overflow:hidden}
-.move-bar>i{display:block;height:100%;width:var(--p,0%);background:var(--primary);box-shadow:0 0 12px var(--primary);transition:width .4s ease-out}
-.move-pct{font-variant-numeric:tabular-nums;color:var(--dim)}.move-pct b{color:var(--ink);font-size:15px}
 #moveNeverRow{padding-top:0}
-@media (prefers-reduced-motion:reduce){
-  .pane[data-pulled]{animation:none;filter:blur(6px)}
-  #moveSky,.move-mark{display:none}
-  .move-fx{color:var(--foreground);--ink:var(--foreground);--dim:var(--muted-foreground)}
-  .move-info{top:50%;bottom:auto;translate:-50% -50%;padding:16px;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px var(--border)}
-  #moveWhat{text-shadow:none}.move-bar>i{transition:none}
-}
 /* Sprint tracker: one ring per chunk; the colour is the chunk's state (green merged, amber waiting, blue running, red blocked). */
 .springs{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .spr{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:11px;background:color-mix(in oklch,var(--card) 60%,transparent)}

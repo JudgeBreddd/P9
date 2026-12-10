@@ -36,8 +36,8 @@ const titleHtml = (x) => web(x.link)
 
 export function shapeHtml(a, what = 'tile') {
   if (!a) return '<p class="k9-note">Loading…</p>';
-  if (a.allow) return `<p class="k9-note">Runs ${esc(a.allow)} every ${esc(a.every ?? 30)} s while Mission Control shows this ${what}.</p>`
-    + '<button type="button" class="k9-action" data-k9="allow">Allow</button>';
+  if (a.allow) return `<p class="k9-note">Runs ${esc(a.allow)} every ${esc(a.every ?? 30)} s while Bento shows this ${what}.</p>`
+    + '<button type="button" class="k9-action" data-k9="allow" data-k9-allow>Allow</button>';
   if (a.error) return `<p class="k9-note">Could not run it: ${esc(a.error)}</p>`;
   if (a.why) return `<p class="k9-note">This ${what}'s script ${esc(a.why)}${a.printed ? ':' : '.'}</p>${a.printed ? `<pre class="k9-printed">${esc(a.printed)}</pre>` : ''}`;
   const s = a.shape;
@@ -53,7 +53,7 @@ export function shapeHtml(a, what = 'tile') {
   if (s.type === 'rings') return `<div class="k9-rings">${list(s.rings).map((x) => { const p = Math.max(0, Math.min(100, Math.round(Number(x?.percent) || 0)));
     return `<figure><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.9" pathLength="100"/>`
       + `<circle cx="18" cy="18" r="15.9" pathLength="100" stroke-dasharray="${p} 100"/></svg><b>${p}%</b><figcaption>${esc(x?.label)}</figcaption></figure>`; }).join('')}</div>`;
-  return '<p class="k9-note">This tile drew a shape K9 does not know yet.</p>';
+  return '<p class="k9-note">This tile drew a shape Bento does not know yet.</p>';
 }
 
 // One instance per item of a section's data[] or cards[] (key kind:id); the first carries the section's text if it folds.

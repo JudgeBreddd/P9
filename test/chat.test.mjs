@@ -16,7 +16,7 @@ import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelc
 import { zElicitationSchema } from '../node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/zod.gen.js';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
-const userBus = process.env.XDG_RUNTIME_DIR && existsSync(path.join(process.env.XDG_RUNTIME_DIR, 'bus'))
+const userBus = process.env.XDG_RUNTIME_DIR && existsSync(path.join(process.env.XDG_RUNTIME_DIR, 'systemd', 'private'))
   && spawnSync('systemctl', ['--user', 'show-environment'], { timeout: 1000, stdio: 'ignore' }).status === 0;
 const start = (t, env = {}) => daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], env }));
 const call = (instance, route, method = 'GET', body, headers = {}) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -1221,6 +1221,7 @@ test('a failed scope query makes Stop report cleanup-failed, never stopped', asy
     await mkdir(bin);
     await mkdir(runtime, { mode: 0o700 });
     await writeFile(path.join(runtime, 'bus'), '');
+    await mkdir(path.join(runtime, 'systemd')); await writeFile(path.join(runtime, 'systemd', 'private'), ''); // the user manager's socket
     // systemd-run runs the command unscoped; systemctl fails with no output, as with a dead user bus.
     await writeFile(path.join(bin, 'systemd-run'), '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n');
     await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n');
@@ -1254,6 +1255,7 @@ test('a Stop that ends cleanup-failed while a prompt reads its project note refu
     await mkdir(bin);
     await mkdir(runtime, { mode: 0o700 });
     await writeFile(path.join(runtime, 'bus'), '');
+    await mkdir(path.join(runtime, 'systemd')); await writeFile(path.join(runtime, 'systemd', 'private'), ''); // the user manager's socket
     await writeFile(path.join(bin, 'systemd-run'), '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n');
     await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n');
     await chmod(path.join(bin, 'systemd-run'), 0o755);
@@ -1439,8 +1441,11 @@ test('U4: a chat starts in a folder outside the workspace only in Unrestricted m
   assert.deepEqual([(await call(instance, '/files/folders?' + new URLSearchParams({ path: instance.state }))).status], [403], 'state is not walked');
   for (const [bad, status] of [['relative/x', 400], [path.join(instance.directory, 'missing'), 404]])
     assert.equal((await call(instance, '/files/folders?' + new URLSearchParams({ path: bad }))).status, status, bad);
-  for (const folder of [path.join(instance.directory, 'missing'), path.join(instance.directory, 'workspace', 'note.txt'), instance.state])
-    assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', folder })).status, 400, folder);
+  for (const folder of [path.join(instance.directory, 'missing'), path.join(instance.directory, 'workspace', 'note.txt'), instance.state]) {
+    const r = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder }));
+    assert.deepEqual([r.status, r.body.error], [400, 'folder-unavailable'], folder); // the window's folder advice keys on this code
+  }
+  assert.equal((await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: 7 }))).body.error, 'request-refused', 'a malformed folder is not folder advice');
   // Typed with a trailing slash (it was refused with "Chat create: request-refused"): the same folder.
   assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', folder: outside + '/' })).status, 201, 'trailing slash');
   const made = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: outside }));
@@ -1750,6 +1755,22 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   for (let i = 0; i < 50 && (existsSync(otherDir) || existsSync(stray) || existsSync(half)); i += 1) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual([existsSync(otherDir), existsSync(stray), existsSync(half), await readFile(path.join(dir, 'work.txt'), 'utf8')], [false, false, false, 'in progress'], 'archived, gone and half-removed folders removed at start; open kept');
   console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across a stop, freed on archive and fresh after, removed on delete, archived and leftover folders removed at the next start');
+});
+
+test('#633 a chat moved to another machine has its temp folder removed at the next sweep', async (t) => {
+  const instance = await start(t, { P9_TMP_SWEEP_MS: '300' });
+  const root = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'tmp');
+  const id = await create(instance, 'claude'), dir = path.join(root, id.replace(/-/g, '').slice(0, 12));
+  const kept = await create(instance, 'claude'), keptDir = path.join(root, kept.replace(/-/g, '').slice(0, 12));
+  for (const c of [id, kept]) { await call(instance, `/chat/${c}/prompt`, 'POST', { text: 'tmp' }); await until(instance, (event) => event.type === 'turn-end' && event.conversation === c); }
+  for (const c of [id, kept]) assert.equal((await call(instance, `/chat/${c}/stop`, 'POST', {})).status, 200);
+  assert.ok(existsSync(dir) && existsSync(keptDir));
+  // The move's last step (move.mjs, once the other machine took it) marks the chat moved; it is never archived.
+  const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 });
+  db.prepare("UPDATE conversations SET state = 'moved' WHERE id = ?").run(id); db.close();
+  for (let i = 0; i < 50 && existsSync(dir); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([existsSync(dir), existsSync(keptDir)], [false, true], 'the moved chat\'s folder removed; a stopped open chat\'s kept');
+  console.log('PASS #633 moved: a chat moved away loses its temp folder at the next sweep; a stopped open chat keeps its own');
 });
 
 test('#633 an archived chat\'s temp folder is removed once its agent stops (#646: at its turn\'s end), never while it works; a message after gets a fresh one', async (t) => {

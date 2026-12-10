@@ -146,19 +146,22 @@ let steering = true;
 let asyncTasks = false;
 let air = false; // A2 step 5: the client declared the _meta extension (claude-agent-acp's isAirClient)
 // O310: like claude-agent-acp's goalUpdateFromPrompt, from the prompt's first text block only (so a label in front of it
-// hides it), on a prompt and on a steer it injects. A bare '/goal' only asks: answered, the goal left as it is.
+// hides it), on a prompt and on a steer it injects. A bare '/goal' only asks: answered with the goal it keeps (as the
+// CLI's own status reply does), the goal left as it is. Returns its reply, or '' for no /goal.
 const firstText = (prompt) => (prompt[0]?.type === 'text' ? prompt[0].text : '');
+const goals = new Map(); // sessionId -> the objective it keeps
 const goalSays = async (sessionId, text) => {
-  if (text === '/goal') return true;
+  if (text === '/goal') return 'goal: ' + (goals.get(sessionId) ?? 'none');
   const arg = /^\/goal\s+([\s\S]+)$/.exec(text)?.[1].trim();
-  if (!arg) return false;
+  if (!arg) return '';
+  if (arg === 'clear') goals.delete(sessionId); else goals.set(sessionId, arg);
   if (air) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { version: 1, goal: arg === 'clear' ? null : { objective: arg, status: 'active', controlMethod: '_session/goal' } } } } } });
-  return true;
+  return 'goal sent';
 };
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
 const connection = acp.connectAgent(stream, {
   async initialize(params) {
-    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.113.0 (test/real-adapter-steering.test.mjs).
+    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.114.0 (test/real-adapter-steering.test.mjs).
     // ponytail: it still answers protocol 1 and speaks v1; only the steering offer follows the version P9 asked for.
     steering = !existsSync('no-steering') && !(process.argv[2] === 'claude' && params?.protocolVersion >= 2);
     const declared = params?.clientCapabilities?._meta?.jetbrains?.air;
@@ -184,9 +187,10 @@ const connection = acp.connectAgent(stream, {
       return { outcome: 'startedNewTurn' };
     }
     if (!turns.has(params.sessionId)) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
-    await goalSays(params.sessionId, firstText(params.prompt)); // O310: claude-agent-acp 0.112 publishes a steered /goal too
     if (existsSync('slow-steering')) await new Promise((resolve) => setTimeout(resolve, 6000)); // past chat.mjs's 5 s wait
     if (existsSync('steering-refuses')) throw new Error('steering refused');
+    // claude-agent-acp publishes a steered /goal too, only once the steer is taken (a refused one changes nothing).
+    await goalSays(params.sessionId, firstText(params.prompt));
     deliver(params.sessionId, textOf(params.prompt));
     return { outcome: 'injected' };
   },
@@ -276,10 +280,27 @@ const connection = acp.connectAgent(stream, {
     sprintRules(params.prompt);
     // Every prompt's text blocks, only for a test that put log-prompts in the folder (a chat folder's listing stays its own).
     if (existsSync('log-prompts')) appendFileSync('prompts.log', JSON.stringify(params.prompt.filter((block) => block.type === 'text').map((block) => block.text)) + '\n');
+    if (existsSync('log-prompts')) appendFileSync('prompt-kinds.log', JSON.stringify(params.prompt.map((block) => block.type)) + '\n'); // every block's kind, files too
     const text = textOf(params.prompt);
     const say = (reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
     for (const block of params.prompt) if (block.type === 'text' && block.text.startsWith(NOTE) && block.text.includes(']\n\n')) await say('note:' + block.text.slice(block.text.indexOf(']\n\n') + 3).trim());
     if (text === 'crash') process.exit(3);
+    // Git text (git-actions.mjs write): answers with what the writer session was started on and what the prompt held, so a
+    // test sees its mode, model, effort, MCP servers, the files whose diff it got, the PR template and the person's style.
+    if (/^Write (a git commit message|a pull request title)/.test(text)) {
+      if (existsSync(path.join(folder, 'writer-silent'))) return { stopReason: 'end_turn' };
+      if (existsSync(path.join(folder, 'writer-slow'))) await new Promise(() => {});
+      // The adapter's result copy (twice early, below): the streamed answer again under the result's uuid before the end.
+      if (existsSync(path.join(folder, 'writer-twice'))) {
+        const piece = (messageId, reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: reply } } });
+        await piece('S1', 'Done, '); await piece('S1', 'merged.'); await piece('5b0e5d55-ffc2-4f6b-9a39-2d0c0f3c6b11', 'Done, merged.');
+        return { stopReason: 'end_turn' };
+      }
+      const files = [...text.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
+      await say('wrote ' + JSON.stringify({ mode, model, effort: picked.effort, mcp: mcpServers?.length ?? null, files, template: text.includes('PR-TEMPLATE-MARK'),
+        style: /^The person's own instructions for how to write it: (.*)$/m.exec(text)?.[1] ?? null, log: text.includes('LOG-MARK') }) + '\n\nwritten body');
+      return { stopReason: 'end_turn' };
+    }
     if (text === 'auth-required') throw acp.RequestError.authRequired();
     // A2 step 1: the agent edits a file sent with the message, in place, as its own Edit tool would (the file's link is its real path).
     if (params.prompt.some((block) => block.type === 'text' && block.text === 'edit attached')) {
@@ -447,7 +468,8 @@ const connection = acp.connectAgent(stream, {
     // to a client that declares the _meta extension; 'goal-raw <json>' sends the _meta as given.
     // 'goal-pad <json>' sends the goal with 70 KB of other _meta, so the update is over P9's stored-event size.
     // O265: '/goal <objective>' and '/goal clear' alone in the prompt, as claude-agent-acp's goalUpdateFromPrompt reads them.
-    if (await goalSays(sessionId, firstText(params.prompt))) { await say('goal sent'); return { stopReason: 'end_turn' }; }
+    const goalReply = await goalSays(sessionId, firstText(params.prompt));
+    if (goalReply) { await say(goalReply); return { stopReason: 'end_turn' }; }
     if (text.startsWith('goal ') || text.startsWith('goal-raw ') || text.startsWith('goal-pad ')) {
       const raw = text.startsWith('goal-raw '), pad = text.startsWith('goal-pad '), value = JSON.parse(text.slice(text.indexOf(' ') + 1));
       const meta = raw ? value : { jetbrains: { air: { version: 1, goal: value } }, ...(pad ? { pad: 'x'.repeat(70000) } : {}) };
@@ -693,6 +715,13 @@ const connection = acp.connectAgent(stream, {
     if (text === 'rate-limit-nested') throw new acp.RequestError(-32603, 'Request failed', { code: 'rate_limit_exceeded' });
     if (text === 'context-429') throw new acp.RequestError(-32603, 'context limit reached (429 tokens)');
     if (text === 'slow fail') { await say('working'); await new Promise((resolve) => setTimeout(resolve, 4000)); throw new Error('slow fail'); }
+    // slow-context: P9's context turn before a typed /goal runs until it is stopped (a Stop during it).
+    if (existsSync('slow-context') && text.includes('[P9: context for the user')) {
+      cancelled.delete(sessionId);
+      await say('context held');
+      while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 20));
+      return { stopReason: 'cancelled' };
+    }
     if (text === 'slow') {
       cancelled.delete(sessionId);
       await say('working');

@@ -400,6 +400,19 @@ test('a pinned worker keeps its group and lead in sight, in a closed project too
   await togglePin('worker2');
   await until(async () => !(await hide.isDisabled()), 'unpinned again');
   assert.equal((await shown()).length, 5, 'the group stays open as the owner left it');
+  // A click on Hide that lands before the redraw: the press holds the list's redraw, the worker is pinned meanwhile (by
+  // keys, so the press stays down), and the release clicks the still-enabled Hide. It must write no fold preference.
+  const box = await hide.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
+  await zone.locator('[data-more="worker2"]').focus(); await page.keyboard.press('Enter');
+  await page.locator('.lp-menu [data-pjchat=pin]').focus(); await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  assert.equal(await hide.isDisabled(), false, 'the redraw waits out the press, so Hide still looks enabled');
+  await page.mouse.up();
+  await until(async () => hide.isDisabled(), 'after the click the pinned worker holds the group');
+  await togglePin('worker2');
+  await until(async () => !(await hide.isDisabled()), 'unpinned a third time');
+  assert.equal((await shown()).length, 5, 'the click before the redraw left the group as the owner had it');
   assert.deepEqual(errors, []);
 });
 
@@ -881,10 +894,9 @@ test('window-4: the worker report floats folded to its title above the box, slid
   await shot(page, 'window4-short-open');
   assert.ok(tb.top >= top - 1 && cb.top >= top - 1, 'opened on a short window, the title and close sit under the history top: ' + JSON.stringify({ top, tb, cb }));
   assert.deepEqual([await hit(title), await hit(close)], ['', ''], 'a click on the title and on the close reaches them');
-  // Not just their centres: no part of the title or its x sits under a top-right card or the sprint card (an x centred in the
-  // gap between two cards passed before).
+  // Not just their centres: no part of the title or its x sits under the sprint card (an x centred in a gap passed before).
   const over = (l) => l.evaluate((el) => { const r = el.getBoundingClientRect();
-    return [...document.querySelectorAll('#cards .card, .pane > .pcard')].map((o) => [o.className, o.getBoundingClientRect()]).filter(([, b]) => b.height && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top).map(([n, b]) => `${n} ${Math.round(b.left)},${Math.round(b.top)}-${Math.round(b.right)},${Math.round(b.bottom)} over ${el.className} ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)}`); });
+    return [...document.querySelectorAll('.pane > .pcard')].map((o) => [o.className, o.getBoundingClientRect()]).filter(([, b]) => b.height && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top).map(([n, b]) => `${n} ${Math.round(b.left)},${Math.round(b.top)}-${Math.round(b.right)},${Math.round(b.bottom)} over ${el.className} ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)}`); });
   const under = [...await over(title), ...await over(close)];
   console.log('P9_W4_SHORT ' + JSON.stringify({ top, tb, cb, under, body: await card.evaluate((el) => getComputedStyle(el.closest('.tuck')).getPropertyValue('--tuck-body')) }));
   assert.deepEqual(under, [], 'nothing covers any part of the opened report\'s title or its x');

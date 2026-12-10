@@ -80,7 +80,7 @@ export default {
         + `<div class="k9-fold-list" data-k9s="files" hidden></div><p class="k9-fold-live" role="status" aria-live="polite" data-k9s="fold-live"></p></li>`).join('')}</ul>` : '')
       + (slots.length ? `<ul class="k9-slots">${slots.map((x) => `<li>${icon(x.kind)}<span>${esc(x.title)}</span></li>`).join('')}</ul>` : '')
       + (links.length ? `<ul class="k9-links">${links.map((l) => `<li><a class="k9-link" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}"><span>${esc(l.title || l.url)}</span>${icon('out')}</a></li>`).join('')}</ul>` : '')
-      + (buttons.length ? `<ul class="k9-chips" aria-label="Buttons">${buttons.map((b) => `<li><button type="button" class="k9-chip" data-k9="run" data-id="${esc(b.id)}" title="${esc(b.desc)}"><span aria-hidden="true">${esc(b.icon)}</span>${esc(b.title)}</button></li>`).join('')}</ul>` : '')
+      + (buttons.length ? `<ul class="k9-chips" aria-label="Buttons">${buttons.map((b) => `<li><button type="button" class="k9-chip" data-k9="run"${b.url ? ' data-k9-link' : ''} data-id="${esc(b.id)}" title="${esc(b.desc)}"><span aria-hidden="true">${esc(b.icon)}</span>${esc(b.title)}</button></li>`).join('')}</ul>` : '')
       + '<div data-k9-runbox></div>';
   },
   mount(box, inst, ctx) {

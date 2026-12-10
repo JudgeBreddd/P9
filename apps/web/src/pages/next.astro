@@ -2,16 +2,42 @@
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles/next.css';
-import NextApp from '../next/NextApp';
+import '../styles/code-colours.css';
 ---
 <!doctype html>
 <html lang="en" class="dark">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>P9 — Event Horizon (Next)</title>
   </head>
   <body class="bg-background text-foreground antialiased">
-    <NextApp client:only="react" />
+    <!-- Mounted by a bundled script, not an island: a phone's /next is served under script-src 'self', which refuses
+         the island's inline loader. -->
+    <div id="next-root" class="contents"></div>
+    <script>
+      import { createElement } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import NextApp from '../next/NextApp';
+      createRoot(document.getElementById('next-root')!).render(createElement(NextApp));
+      // The page is the size of the visible viewport, so the composer stays above an on-screen keyboard: Android resizes
+      // the page (interactive-widget above), iOS Safari leaves it and shrinks and offsets visualViewport instead. The shell
+      // reads --vvh and --vvtop (NextApp.tsx), as the old phone page does (phone.ts fit()).
+      // A keyboard is up while the visible height is under 75% of the tallest this window has been (the phone page's
+      // rule): the phone's bottom nav hides then.
+      let tallest = innerHeight;
+      const fit = () => {
+        const vv = window.visualViewport, root = document.documentElement.style, height = vv?.height ?? innerHeight;
+        tallest = Math.max(tallest, innerHeight);
+        root.setProperty('--vvh', height + 'px');
+        root.setProperty('--vvtop', (vv?.offsetTop ?? 0) + 'px');
+        document.body.classList.toggle('kbd', height < tallest * 0.75);
+      };
+      window.visualViewport?.addEventListener('resize', fit);
+      window.visualViewport?.addEventListener('scroll', fit);
+      addEventListener('resize', fit);
+      addEventListener('orientationchange', () => { tallest = 0; fit(); });
+      fit();
+    </script>
   </body>
 </html>

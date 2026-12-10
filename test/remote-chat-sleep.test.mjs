@@ -325,6 +325,39 @@ test('a buffered live reply drains after a history load that threw once, up to t
   assert.equal(stub().behind ?? null, null, 'the live buffer drained');
   assert.deepEqual(stub().events.filter((e) => e.t === 'agent').map((e) => e.text), ['older historylive reply'], 'the buffered reply applied once, after history');
 });
+test('a bridge that refuses only: a pin or unpin landed between the full replay and the list shows as the list says', { timeout: 30000 }, async (t) => {
+  const pin = '66666666-6666-4666-8666-666666666666', unpin = '77777777-7777-4777-8777-777777777777';
+  let lists = 0, narrowed = 0, replays = 0, histories = 0;
+  const { outer, startLoop } = makeChatFixture(t, async (action, payload = {}) => {
+    if (action === 'agents') return { status: 200, body: { agents: [] } };
+    // The loop's first list is read before the replay; every later one after a second window pinned one chat and unpinned the other.
+    if (action === 'list') { lists += 1; const late = lists > 1; return { status: 200, body: { lists: {}, conversations: [
+      { id: pin, provider: 'claude', title: 'Pinned in the gap', state: 'idle', created: 1, used: 1, pinned: late },
+      { id: unpin, provider: 'claude', title: 'Unpinned in the gap', state: 'idle', created: 2, used: 2, pinned: !late }] } }; }
+    if (action === 'events' && payload.only?.length === 0) { narrowed += 1; return { status: 400, body: { error: 'request-refused' } }; }
+    if (action === 'events' && payload.only) { histories += 1; return { status: 200, body: { cursor: 3, events: [] } }; } // a stub's history
+    if (action === 'events' && !payload.wait && !payload.after && ++replays) return { status: 200, body: { cursor: 3, events: [
+      { cursor: 1, conversation: pin, type: 'created', data: { provider: 'claude', title: 'Pinned in the gap' } },
+      { cursor: 2, conversation: unpin, type: 'created', data: { provider: 'claude', title: 'Unpinned in the gap' } },
+      { cursor: 3, conversation: unpin, type: 'pinned', data: { on: true } }] } };
+    // Every later read: the pin events are past the cursor and never come, so only the list can put them right.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return { status: 200, body: { cursor: 3, events: [] } };
+  }, { claimFresh: () => {}, live: { on: false } });
+  // No tab open, so the replayed chats are not drawn: this fixture's page is only enough for stubs.
+  outer.renderTabs = () => { outer.S.open.length = 0; };
+  startLoop();
+  for (let i = 0; i < 100 && !outer.S.loaded; i += 1) await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(outer.S.loaded, true, 'the replay ended and the list was read');
+  assert.equal(narrowed, 1, 'the narrowed replay was asked once and refused');
+  assert.ok(replays >= 1, 'then everything was replayed');
+  assert.ok(lists >= 2, 'the list was read again after the replay');
+  const at = (id) => outer.S.sessions.find((s) => s.id === id);
+  assert.equal(histories, 0, 'both chats came from the replay: no stub of the list loaded its history');
+  assert.equal(at(pin).pinned, true, 'a pin made after the replay was read shows');
+  assert.equal(at(unpin).pinned, false, 'an unpin made after the replay was read shows');
+});
+
 test('remote chat survives a dropped-then-restored tunnel without switching modes', { skip, timeout: 120000 }, async (t) => {
   const fake = path.join(root, 'test/fake-acp-agent.mjs');
   const local = await daemon(t);

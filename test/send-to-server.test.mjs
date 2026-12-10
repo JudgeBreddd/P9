@@ -154,16 +154,17 @@ test('Send to server: the chat resumes on the server with the same session, once
   assert.ok((await said(server, id)).at(-1).startsWith('recall:') && !(await said(server, id)).at(-1).endsWith('+note'));
 });
 
-test('O310: the first message after a move may be a typed /goal: it goes the ordinary way, with the move note, not refused', { skip, timeout: 60000 }, async (t) => {
+test('O310: the first message after a move may be a typed /goal: the move note goes first in a turn of its own, then the /goal alone', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, move } = await pair(t);
   const { id } = await chat(laptop, 'hello');
   assert.equal((await move(id)).status, 200);
-  // A command cannot carry the move note, so a /goal typed first goes as an ordinary message (as before O310) and the note with it.
+  // The note goes in a P9 turn before it, so the /goal still opens its prompt (the adapter reads a goal only there).
   await turn(server, id, '/goal ship C');
-  const first = (await events(server, id)).filter((e) => e.type === 'user').at(-1);
-  assert.equal(first.data.text, '/goal ship C');
-  assert.ok(!first.data.command, 'it went as a command, which carries no move note');
-  assert.match(first.data.note ?? '', /moved here from another computer/, 'the move note did not go with it');
+  await until(async () => { const all = await events(server, id), goal = all.find((e) => e.type === 'user' && e.data.text === '/goal ship C'); return goal && all.some((e) => e.type === 'turn-end' && e.cursor > goal.cursor); }, 'the /goal answered');
+  const users = (await events(server, id)).filter((e) => e.type === 'user'), goal = users.find((e) => e.data.text === '/goal ship C');
+  const noted = users.find((e) => /moved here from another computer/.test(e.data.note ?? ''));
+  assert.ok(noted && noted.cursor < goal.cursor, 'the move note did not go before the /goal: ' + JSON.stringify(users.map((e) => e.data)));
+  assert.ok(!/moved here/.test(goal.data.note ?? ''), 'the move note went in again with the /goal');
 });
 
 test('Send to server: the laptop copy is stopped and marked moved, and a lost answer never makes two', { skip, timeout: 60000 }, async (t) => {

@@ -281,13 +281,32 @@ export const BOARD_KEYS = 'section:<section id>, data:<data tile id>, card:<card
 export const BOARD_SECTION = /^(main|s[0-9]{1,6})$/;
 export const BOARD_EXAMPLE = { active: 'Main', layouts: [
   { name: 'Main', items: { 'p9:waiting': { x: 0, y: 0, w: 8, h: 6 }, 'section:ops': { x: 8, y: 0, w: 16, h: 6, s: 's1' } }, hidden: ['p9:usage'],
-    sections: [{ id: 's1', name: 'Servers', folded: false }, { id: 'main', name: 'Everything else', folded: false }] },
+    sections: [{ id: 's1', name: 'Servers', folded: false }, { id: 'main', name: 'Everything else', folded: false }],
+    views: { tiles: { 'p9:waiting': 'min' }, secs: { s1: 'exp' }, mins: { 'p9:waiting': { w: 10 } } } },
   { name: 'School', items: {}, hidden: [], sections: [] }] };
 // A layout's name as Bento reads it: runs of spaces are one space, ends trimmed, so names that differ only in spacing are one name.
 export const boardNameKey = (value) => value.replace(/\s+/g, ' ').trim();
 const boardName = (value) => typeof value === 'string' && value.trim().length >= 1 && value.length <= BOARD.name;
 const boardKey = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
 const nat = (value) => Number.isSafeInteger(value) && value >= 0;
+// A tile's view on the board: min (one line), norm (its saved size) or exp (wide, as tall as its content).
+export const BOARD_VIEWS = ['min', 'norm', 'exp'];
+const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+// What is wrong with a layout's views, in words, or undefined. Each part is optional.
+function viewsProblem(v) {
+  if (!isObject(v)) return 'views is an object { tiles, secs, mins }';
+  const extra = Object.keys(v).find((part) => !['tiles', 'secs', 'mins'].includes(part));
+  if (extra !== undefined) return 'views holds only tiles, secs and mins, not ' + extra;
+  for (const part of ['tiles', 'secs', 'mins']) {
+    if (v[part] !== undefined && (!isObject(v[part]) || Object.keys(v[part]).length > BOARD.tiles)) return 'views.' + part + ' is an object of at most ' + BOARD.tiles + ' entries';
+  }
+  for (const [key, view] of Object.entries(v.tiles ?? {})) if (!boardKey(key) || !BOARD_VIEWS.includes(view)) return 'views.tiles maps a tile key to min, norm or exp';
+  for (const [id, view] of Object.entries(v.secs ?? {})) if (!BOARD_SECTION.test(id) || !BOARD_VIEWS.includes(view)) return 'views.secs maps a section id (main or s1, s2, ...) to min, norm or exp';
+  for (const [key, size] of Object.entries(v.mins ?? {})) {
+    if (!boardKey(key) || !isObject(size) || !Number.isSafeInteger(size.w) || size.w < 1 || size.w > BOARD.columns) return 'views.mins maps a tile key to { w }, w 1 to ' + BOARD.columns;
+  }
+  return undefined;
+}
 // What is wrong with a tile's place, in words, or undefined.
 export function placeProblem(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return 'a place is an object { x, y, w, h, s? }';
@@ -328,6 +347,8 @@ export function boardProblem(board) {
         if (s.folded !== undefined && typeof s.folded !== 'boolean') return at + 'folded is true or false';
       }
     }
+    const wrong = l.views === undefined ? undefined : viewsProblem(l.views);
+    if (wrong) return at + wrong;
   }
   if (board.active !== undefined && !(typeof board.active === 'string' && names.has(boardNameKey(board.active)))) return 'active names one of the layouts';
   return undefined;
@@ -419,7 +440,13 @@ const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Opti
       items: { type: 'object', description: 'Tile key to place.', additionalProperties: PLACE_SCHEMA },
       hidden: { type: 'array', maxItems: BOARD.tiles, items: { type: 'string' }, description: 'Tile keys taken off this layout.' },
       sections: { type: 'array', maxItems: BOARD.sections, description: 'Named bands of the board; a tile joins one with s.',
-        items: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: BOARD_SECTION.source }, name: { type: 'string', maxLength: BOARD.name }, folded: { type: 'boolean' } } } } } } } },
+        items: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: BOARD_SECTION.source }, name: { type: 'string', maxLength: BOARD.name }, folded: { type: 'boolean' } } } },
+      views: { type: 'object', description: 'Optional. How tiles show on this layout: min is one line (icon, title, the key number), norm is the tile at its place\'s size, exp is at least 12 columns wide and as tall as its content. '
+        + 'A tile takes its own view (tiles), else its section\'s (secs), else norm. mins is a Minimal tile\'s own width; it stays one row. A view never changes the place in items, which always holds the norm size. '
+        + 'Left out, every tile is norm. Bento, place_tile (view, min_w) and the file all use this field.',
+        properties: { tiles: { type: 'object', description: 'Tile key to its own view.', additionalProperties: { type: 'string', enum: BOARD_VIEWS } },
+          secs: { type: 'object', description: 'Section id (main or s1, s2, ...) to the view its tiles take.', additionalProperties: { type: 'string', enum: BOARD_VIEWS } },
+          mins: { type: 'object', description: 'Tile key to its Minimal width.', additionalProperties: { type: 'object', required: ['w'], properties: { w: { type: 'integer', minimum: 1, maximum: BOARD.columns } } } } } } } } } },
   example: BOARD_EXAMPLE };
 // The space templates (M4, threat model row 72): files shipped with the app, sections with text and https links only.
 export const TEMPLATES = Object.entries({ icm, obsidian, homelab, blank }).map(([name, template]) => ({ name, ...template }));
@@ -453,7 +480,7 @@ export function describeMission() {
       + 'and make the tile\'s script print that file (MC-8). A button with terminal true opens konsole on Linux and a console window on Windows; without konsole the button says it did not start (MC-10). '
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
       + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
-      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size or hide one tile with place_tile; the user\'s own drags save there too.',
+      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile; the user\'s own drags and views save there too. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
     file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };

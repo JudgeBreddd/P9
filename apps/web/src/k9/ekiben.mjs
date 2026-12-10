@@ -1,21 +1,43 @@
 // Ekiben (the station bentos, one from every place) = community widgets (phase 6). They live in P9's repo, in
-// community/widgets/<slug>/ (widget.json + card.html, the same folder format as folder.mjs), bundled with P9 and reviewed
-// in P9's pull request flow. The host reads that folder and hands the widgets to mountK9 with group 'ekiben'. Unlike your own
+// community/widgets/<slug>/ (widget.json + card.html, the same folder format as folder.mjs), reviewed in P9's pull request
+// flow. The host hands the copies built into P9 to mountK9 with group 'ekiben'; the Add panel also lists main's widgets
+// (catalog.mjs), and an installed one is kept pinned here (withPins). Unlike your own
 // widgets they are not on the board until you add one from "+ Add" (a layout holds a community widget once it has a spot
 // for it, so Reset sends them back to the panel). "Share to Ekiben" turns one of your widgets into the files and PR text
 // for that folder; K9 never pushes anything: the host keeps the draft (K9's dev page keeps it in a git-ignored folder), and
 // the user posts it.
-import { slug } from './folder.mjs';
+import { slug, loadFolders } from './folder.mjs';
 
 // The "+ Add" panel's three groups, with the plain-English subtitle the UI shows beside each name.
 export const GROUPS = [
-  { id: 'makunouchi', name: 'Makunouchi', sub: 'built in' },
-  { id: 'tezukuri', name: 'Tezukuri', sub: 'yours' },
-  { id: 'ekiben', name: 'Ekiben', sub: 'from the community' },
+  { id: 'makunouchi', name: 'Built in', sub: 'comes with P9' },
+  { id: 'tezukuri', name: 'Yours', sub: 'made by you or an agent' },
+  { id: 'ekiben', name: 'Community', sub: 'shared by others' },
 ];
 export const groupOf = (inst) => (inst?.type === 'folder' ? (inst.group === 'ekiben' ? 'ekiben' : 'tezukuri') : 'makunouchi');
 // A community widget is on a layout's board only once that layout has a spot for it; everything else is on unless hidden.
 export const onBoard = (layout, inst) => groupOf(inst) !== 'ekiben' || Object.hasOwn(layout?.items ?? {}, inst.key);
+
+// Community widgets installed from the catalog (catalog.mjs), kept in this browser for every space: { slug: { commit, tree,
+// json, html } }. Each is the copy read at that commit and never changes until Update replaces it, so a widget on the board
+// keeps working offline and whatever main does next. The board's layout (where it sits) stays in the space file.
+const PINS = 'k9.community.v1';
+export function pinLoad(storage) {
+  try { const v = JSON.parse(storage.getItem(PINS) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+// The host's widgets with each installed copy in place of the one that came with P9 (same slug, same key on the board).
+export function withPins(widgets, storage) {
+  const pins = Object.entries(pinLoad(storage)).filter(([from, p]) => p && typeof p === 'object' && loadFolders([{ from, json: p.json, html: p.html }]).ok.length); // a copy that no longer loads leaves the bundled one
+  const mine = new Set(pins.map(([slug]) => slug));
+  return [...widgets.filter((w) => w?.group !== 'ekiben' || !mine.has(w.from)),
+    ...pins.map(([slug, p]) => ({ from: slug, json: p.json, html: p.html, group: 'ekiben', pin: { commit: p.commit, tree: p.tree } }))];
+}
+// Keeps one catalog widget ({ slug, commit, tree, json, html }) as installed; false when this browser would not store it.
+export function pinSave(storage, w) {
+  const all = pinLoad(storage);
+  all[w.slug] = { commit: w.commit, tree: w.tree, json: w.json, html: w.html };
+  try { storage.setItem(PINS, JSON.stringify(all)); return true; } catch { return false; }
+}
 
 // Things in a card.html that P9's card frame blocks (no network, no storage, no parent page), as sentences for the
 // reviewer. Blocked anyway; the note only saves a reviewer from merging a widget that can never work.
@@ -25,18 +47,21 @@ const BLOCKED = [
   [/\b(parent|top|opener)\s*\.|window\.p9(?!(settings|kept|keep)\b)/, 'reaches for the page around it (parent, top, window.p9): the frame cuts it off.'],
   [/<(script|link|img|iframe)\b[^>]*\b(src|href)\s*=\s*["']?(https?:)?\/\//i, 'loads a file from another site: the frame blocks it; put the CSS and JS inline.'],
   [/<form\b/i, 'has a form: the frame does not allow forms to send.'],
+  // Not blocked, but it will not fit every theme: a colour of its own instead of the style kit's (kit.mjs).
+  [/:[^;{}]*#[0-9a-f]{3,8}\b(?![^;{}]*\{)|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i, 'writes its own colours (#hex, rgb(), hsl()): use the style kit\'s var(--p9-text) and the rest, so it fits every theme.'],
 ];
 export const cardNotes = (html) => BLOCKED.filter(([re]) => re.test(String(html))).map(([, say]) => 'card.html ' + say);
 
 // The review checklist, the same lines as community/widgets/README.md in P9's repo.
 export const CHECKLIST = [
-  'widget.json has only name, about, author, size, data and settings, and K9 loads it (no "not loaded" note)',
+  'widget.json has only name, about, author, size, data and settings, and Bento loads it (no "not loaded" note)',
   'any memory it keeps with p9keep is small (under 4 KB) and works when p9settings and p9kept are missing',
   'card.html is inline CSS and JS only: no network, no storage, no files from other sites',
   'it follows the light and dark color scheme',
+  'it uses the style kit\'s colours, none of its own (no #hex, rgb() or hsl())',
   'it reads only the data it names, and that data says nothing private',
   'it looks right at its size and one step smaller',
-  'Minimal (html data-view="min") is one line about 40px tall, or the card leaves it to K9\'s title line',
+  'Minimal (html data-view="min") is one line about 40px tall, or the card leaves it to Bento\'s title line',
   'Expanded (data-view="exp") shows everything and nothing scrolls inside it',
 ];
 
@@ -49,7 +74,7 @@ export function shareDraft(inst, { author } = {}) {
   const notes = cardNotes(inst.html);
   if (inst.data) notes.push(`widget.json names the data "${inst.data}": that id is in your space; someone else's space needs a data tile or card with the same id, or the widget shows no data.`);
   const body = [
-    `Adds the community widget **${name}** (Ekiben) at \`community/widgets/${s}/\`.`,
+    `Adds the community widget **${name}** at \`community/widgets/${s}/\`.`,
     '',
     `What it shows: ${inst.text}`,
     `Size: ${json.size.w} × ${json.size.h}${inst.data ? ` · data: \`${inst.data}\`` : ' · no data'}`,
@@ -58,13 +83,13 @@ export function shareDraft(inst, { author } = {}) {
     '**Review checklist** (from `community/widgets/README.md`)',
     ...CHECKLIST.map((c) => '- [ ] ' + c),
     '',
-    'Prepared with "Share to Ekiben" in Mission Control.',
+    'Prepared with "Share to Community" in Bento.',
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
   return {
     slug: s,
     folder: `community/widgets/${s}/`,
     files: { 'widget.json': JSON.stringify(json, null, 2) + '\n', 'card.html': inst.html.endsWith('\n') ? inst.html : inst.html + '\n' },
-    title: `Ekiben: add the ${name} widget`,
+    title: `Community: add the ${name} widget`,
     body,
     notes,
   };

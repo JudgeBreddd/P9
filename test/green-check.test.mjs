@@ -292,6 +292,9 @@ test('retry once stays red for a runner that died, a file that failed outside it
   const limitRunner = [process.execPath, 'test/fixtures/retry/limit-on-retry-runner.mjs'];
   red(retried('flaky-once.test.mjs', limitRunner), 'the retry passed but ran past the per-file limit');
   assert.equal(retried('flaky-once.test.mjs', limitRunner, { RETRY_LIMIT_ON_RETRY: '0' }).status, 0, 'the same retry without the limit line is green');
+  const dropped = retried('flaky-once.test.mjs', limitRunner, { RETRY_LIMIT_ON_RETRY: '0', RETRY_FILE_DONE: '0' });
+  assert.equal(dropped.status, 0, 'a retry whose file summary was dropped is green when the failed test passed again\n' + dropped.log);
+  assert.deepEqual(lines(dropped.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/flaky-once.test.mjs:7:1 :: flaky fails once'], dropped.log);
   const limitFirst = retried('flaky-once.test.mjs', [process.execPath, 'test/fixtures/retry/limit-first-runner.mjs']);
   red(limitFirst, 'a file ran past the per-file limit, then the runner exited 0');
   assert.equal(limitFirst.count['limit-first-runner'], '1', 'a limit line is never retried\n' + limitFirst.log);

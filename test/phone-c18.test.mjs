@@ -196,11 +196,11 @@ test('c18 row 66: the phone\'s Security settings: one toggle each, protection of
   const checked = () => page.$$eval('#phoneSettings label.set input', (boxes) => Object.fromEntries(boxes.map((b) => [b.id, b.checked])));
   const daemonSide = async () => [(await server.desk('/agent-lock')).body.on, (await server.desk('/file-protection')).body.on];
   const local = () => page.evaluate(() => ['p9-mode-ok:Full access', 'p9-mode-ok:Bypass permissions', 'p9-mode:codex', 'p9-mode:claude'].map((k) => localStorage.getItem(k)));
-  const settled = (want) => page.waitForFunction((want) => JSON.stringify([...document.querySelectorAll('#phoneSettings label.set input')].map((b) => b.checked)) === want, JSON.stringify(want), { timeout: 5000 });
+  const settled = (want) => page.waitForFunction((want) => JSON.stringify([...document.querySelectorAll('#phoneSettings label.set input:not(#setBento)')].map((b) => b.checked)) === want, JSON.stringify(want), { timeout: 5000 });
   await open();
-  assert.deepEqual(await page.$$eval('#phoneSettings h2', (h) => h.map((x) => x.textContent)), ['Security settings', 'Mission Control files', 'Maintenance']);
-  assert.deepEqual(await page.$$eval('#phoneSettings label.set strong', (s) => s.map((x) => x.textContent)), ['Agent lock', 'File protection', 'Warn before Full access and Bypass permissions', 'Unrestricted mode']);
-  assert.deepEqual(await checked(), { setLock: false, setProtect: true, setWarn: true, setFree: false }, 'the defaults');
+  assert.deepEqual(await page.$$eval('#phoneSettings h2', (h) => h.map((x) => x.textContent)), ['Security settings', 'Bento', 'Mission Control files', 'Maintenance']);
+  assert.deepEqual(await page.$$eval('#phoneSettings label.set strong', (s) => s.map((x) => x.textContent)), ['Agent lock', 'File protection', 'Warn before Full access and Bypass permissions', 'Unrestricted mode', 'Bento board']);
+  assert.deepEqual(await checked(), { setLock: false, setProtect: true, setWarn: true, setFree: false, setBento: false }, 'the defaults');
   // One toggle each.
   await page.click('#setLock'); await settled([true, true, true, false]);
   assert.deepEqual(await daemonSide(), [true, true]);
@@ -226,7 +226,7 @@ test('c18 row 66: the phone\'s Security settings: one toggle each, protection of
   assert.deepEqual([await daemonSide(), await local()], [[false, false], ['1', '1', 'Full access', 'Bypass permissions']]);
   await page.locator('#phoneSettings h2').first().scrollIntoViewIfNeeded(); await shot(page, 'phone-security-unrestricted');
   await page.reload(); await page.waitForSelector('h1:text("Chats")'); await open();
-  assert.deepEqual(await checked(), { setLock: false, setProtect: false, setWarn: false, setFree: true }, 'still on after a reload');
+  assert.deepEqual(await checked(), { setLock: false, setProtect: false, setWarn: false, setFree: true, setBento: false }, 'still on after a reload');
   // Off puts the defaults back: protection on, the warnings on, new chats in the agents' own modes, the lock off.
   const before = asked.length;
   await page.click('#setFree'); await settled([false, true, true, false]);

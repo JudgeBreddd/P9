@@ -1,6 +1,6 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes } from './helpers.mjs';
+import { pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey } from './composer.mjs';
@@ -38,6 +38,8 @@ const ART = { state: null, mode: 'panel', pins: new Set() }; // pins: chat id + 
 const pinKey = art => art.sid + '\n' + art.title;
 // The chats on screen in Chat Focus: the pane (two in Split) and a chat modal (an artifact goes with its chat: O28, item 19).
 const chatsInView = () => [...(outer.S.split ? outer.S.open.slice(0, 2) : outer.S.open.slice(0, 1)), outer.mdl.open && outer.S.modal?.kind === 'chat' && outer.S.modal.id];
+// Focus: folders due again (a checkout changed outside P9); the page's focus redraw, added later, reads them.
+addEventListener('focus', () => { for (const s of outer.S.sessions) s.folderAsked = false; });
 const artSession = () => outer.S.sessions.find(s => s.id === ART.state?.sid);
 function artSend(text) {
   const s = artSession();
@@ -198,15 +200,6 @@ function newSession(agent, model, project = null, profile = '') {
 // (/files/folders); with either switch on, or a server P9 older than that route, it walks the workspace (/files/list) and
 // says why it stops at the workspace's top instead of silently not going up. The daemon checks the folder again at start.
 const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>';
-const FOLDER_WHY = {
-  locked: 'Only the workspace is shown because the agent lock or File protection is on. Turn both off in Settings (Unrestricted mode) to choose any folder on the server.',
-  old: 'Only the workspace is shown because the P9 on this server is older than this app and cannot list other folders. Update P9 on the server to browse all of it; a full path typed above still works in Unrestricted mode.',
-};
-const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ? FOLDER_WHY.locked
-  : r?.body?.error === 'private-folder' ? `${to} holds P9's own files, so a chat cannot start there.`
-  : r?.status === 404 ? `There is no folder at ${to} on the server.`
-  : r?.status === 403 ? `P9 cannot open ${to}: it is a file, or the server does not let P9 read it.`
-  : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';
 // Send to remote from a chat outside the workspace (U4) opens it too: ask lists the remote through main (the window's daemon
 // may be this computer's), note says why it opened, verb names the foot ('Lands in:').
 const pickRemoteFolder = ({ ask = (kind, path) => window.p9.mission(kind, { path }), title = 'Choose a folder on the server', note = '', verb = 'Start in' } = {}) => new Promise(done => {
@@ -903,9 +896,10 @@ const takes = s => !!s && outer.S.sessions.includes(s) && !s.readonly && !s.leav
 // A queued request would join the user's next queued message (one sender), and Stop or Take back would put it in the box.
 // A second click while it is being sent (s.sending) is told under the box.
 async function createPr(s, files) {
-  const list = files.map(f => ({ path: f.path, ...(f.from && { from: f.from }), ...(f.deleted && { deleted: true }) }));
+  const list = files.map(f => ({ path: f.path, from: f.from || undefined, deleted: f.deleted || undefined }));
   const t = 'Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file\'s old path) and deleted. '
-    + 'Commit only these files, on a new branch; push it and open the pull request, one for each repository if they are in more than one. Reply with the links.\n'
+    + 'First check each repository for staged files not in the list and unpushed commits: if there are any, name them, ask me whether to include them and wait. '
+    + 'Then commit only these files on a new branch, push it and open the pull request, one per repository. Reply with the links.\n'
     + '```json\n' + JSON.stringify(list, null, 1) + '\n```';
   if (!takes(s)) s.boxSay = 'Not sent: this chat takes no messages.';
   else if (s.sending) s.boxSay = 'Not sent: a message to this chat is still being sent.';
@@ -1101,7 +1095,7 @@ function reply(s, text) {
   outer.setTimeout(() => { if (s.turn !== turn) return; s.events.push({t:'agent', text:'', at: Date.now()}); const ev = s.events[s.events.length - 1]; let i = 0;
     const tick = () => { if (s.turn !== turn) return; i += 3; ev.text = text.slice(0, i); if (i < text.length) { renderChats(); outer.setTimeout(tick, 18); } else { s.streaming = false; turnEnd(s); } }; tick(); }, 500);
 }
-const dataNote = () => { outer.$('#dataNote').textContent = [outer.live.on && !outer.serverInfo?.slim && 'Mission Control live', outer.liveChat.on && 'Chat live', !outer.liveChat.on && (outer.sampleView ? 'Chat sample data' : 'Chat waiting for the daemon'), outer.sampleView && 'Dev sample data'].filter(Boolean).join(' · '); };
+const dataNote = () => { outer.$('#dataNote').textContent = [outer.live.on && !outer.serverInfo?.slim && (outer.focusOn('bento') ? 'Bento live' : 'Mission Control live'), outer.liveChat.on && 'Chat live', !outer.liveChat.on && (outer.sampleView ? 'Chat sample data' : 'Chat waiting for the daemon'), outer.sampleView && 'Dev sample data'].filter(Boolean).join(' · '); };
 const chatModel = { claude: 'Claude Code · ACP', codex: 'Codex · ACP' };
 // CAT-1f: GET /agents fills the agents' names and chat model (controller names, chatModel), and their modes (fillAgents,
 // CAT-2) once it answers, so the pickers offer every catalog agent; until then the modes are this computer's catalog (controller.mjs,

@@ -1,29 +1,15 @@
 // U11 PR3: the add/edit macro form, opened from the macro card's menu (macro-card.mjs imports it, so it loads with the card,
-// never at startup). The daemon checks every field again on save (apps/server/macros.mjs save); this form says why first.
+// never at startup). Its rules and words are macro-rules.mjs's, shared with /next's form.
 import { esc, svg } from './helpers.mjs';
 import { canonKey } from '../../../packages/protocol/index.mjs';
+import { keyHint, ICONS, SWITCHES, argsText, FORM_WHY as WHY, macroWhy, macroFields } from './macro-rules.mjs';
 
-export const keyHint = k => canonKey(k).replaceAll('+', ' ');
+export { keyHint };
+
 // A key press for the clash check: handed to each registry key(e) only, so nothing runs.
 const fakeKey = combo => { const p = combo.split('+'), k = p.at(-1);
   return new KeyboardEvent('keydown', { ctrlKey: p.includes('Ctrl'), altKey: p.includes('Alt'), shiftKey: p.includes('Shift'), metaKey: p.includes('Meta'),
     code: /^\d$/.test(k) ? 'Digit' + k : k.length === 1 ? 'Key' + k : k, key: k.length === 1 && !p.includes('Shift') ? k.toLowerCase() : k }); };
-// Keys P9 handles outside the registry (the editor's and a chat box's own keydown handlers).
-const OWN = [['Save (the editor, and a chat box\'s drafts)', k => /(Ctrl|Meta)\+/.test(k) && k.endsWith('+S')],
-  ['Paste as plain text', k => /(Ctrl|Meta)\+/.test(k) && k.includes('Shift+') && k.endsWith('+V')],
-  ['Select, copy, cut, paste, undo or redo in a text box', k => /^(Ctrl|Meta)\+(Shift\+)?[ACVXYZ]$/.test(k)]];
-const ICONS = ['play', 'bolt', 'term', 'send', 'check', 'files', 'search', 'history', 'edit', 'copy', 'ext', 'gear'];
-const SWITCHES = [['settle', 'Run when the chat settles', 'When you stop, archive or delete the chat. One macro per project has this.'],
-  ['openPreview', 'Open preview on run', 'Opens the preview URL when it runs. Needs a preview URL.']];
-const PROMPT_NO = 'A prompt macro sends on a click or its key only: turn off the other switches and clear the preview URL.';
-const WHY = { 'key-taken': 'Another macro in this project uses that key.', 'prompt-trigger': PROMPT_NO,
-  'bad-url': 'The preview URL must be http or https on localhost, 127.0.0.1 or [::1].',
-  'bad-key': 'A key needs Ctrl, Alt or Meta with a letter or digit, or an F key.', 'too-long': 'The command or prompt is over 4,000 characters.',
-  'too-many-macros': 'This project has 50 macros, the most it keeps.', 'macros-file-invalid': 'This project\'s macros file has entries P9 cannot read, so P9 does not write to it. Fix the file first.',
-  'macros-file-changed': 'This project\'s macros file changed on disk while P9 wrote it, so nothing changed. Try again, or Cancel and open the form again to see the file as it is now.',
-  'macro-changed': 'This macro changed since the form opened. Cancel and open it again to see the change.', 'unknown-macro': 'This macro is gone from the project.',
-  'desktop-only': 'Macros are added and edited in the desktop app.', 'request-refused': 'P9 refused this macro. Check each field.' };
-
 // The dialog while its request is out. Escape is refused at its keydown: a refused cancel event lets the next Escape through.
 let shut = null;
 addEventListener('keydown', e => { if (e.key === 'Escape' && shut?.open) e.preventDefault(); }, true);
@@ -45,6 +31,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     <label>Key<input data-slot="input" name="key" readonly value="${esc(m.key ? canonKey(m.key) : '')}" placeholder="Press a shortcut"><span class="quiet">Ctrl, Alt or Meta with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span></label>
     <label><span data-mf-body-label>${m.kind === 'prompt' ? 'Prompt' : 'Command'}</span><textarea data-slot="textarea" name="body" maxlength="4000" rows="3" spellcheck="false">${esc((m.kind === 'prompt' ? m.text : m.command) ?? '')}</textarea></label>
     <label>Preview URL<input data-slot="input" name="url" value="${esc(m.url ?? '')}" placeholder="http://localhost:5173" autocomplete="off"><span class="quiet">Optional. A page the command serves, on the machine it runs on.</span></label>
+    <label data-mf-inputs>Inputs<textarea data-slot="textarea" name="inputs" rows="2" spellcheck="false" placeholder="PR number&#10;Row: G2 | G3">${esc(argsText(m.args))}</textarea><span class="quiet">Optional, up to 4, one per line: a label, or “Label: one | two” to pick from a list. P9 asks for them on each run and hands each to the command as its own argument, never as command text: use $1 to $4 or "$@" ($args in PowerShell).</span></label>
     <fieldset class="mf-sws"><legend>When it runs</legend>${SWITCHES.map(([k, b, s]) => `<label class="mf-sw"><span><b>${b}</b><small>${s}</small></span><input type="checkbox" role="switch" name="${k}"${m[k] ? ' checked' : ''}></label>`).join('')}
 </fieldset>
     <div class="mf-foot"><p class="quiet" data-mf-roles hidden></p><p class="err" role="alert"></p>
@@ -56,6 +43,7 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
   const sync = () => {
     const on = !!el('url').value.trim(); el('openPreview').disabled = !on; if (!on) el('openPreview').checked = false;
     f.querySelector('[data-mf-body-label]').textContent = kind() === 'prompt' ? 'Prompt' : 'Command';
+    f.querySelector('[data-mf-inputs]').hidden = kind() === 'prompt';
     const takes = [['settle', 'stops running when the chat settles']].flatMap(([k, t]) => el(k).checked ? others.filter(x => x[k]).map(x => `“${x.name}” ${t}.`) : []);
     roles.hidden = !takes.length; roles.textContent = takes.length ? 'Saving this: ' + takes.join(' ') : '';
   };
@@ -70,17 +58,9 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.metaKey) { el('key').value = ''; return; }
     const c = canonKey(e); if (c && (/(Ctrl|Alt|Meta)\+/.test(c) || /^(Shift\+)?F\d+$/.test(c))) el('key').value = c;
   };
-  const fields = () => { const k = kind(), out = { name: el('name').value.trim(), kind: k, [k === 'prompt' ? 'text' : 'command']: el('body').value.trim() };
-    const ic = f.querySelector('[name=icon]:checked')?.value; if (ic) out.icon = ic;
-    if (el('key').value) out.key = el('key').value; if (el('url').value.trim()) out.url = el('url').value.trim();
-    for (const [s] of SWITCHES) if (el(s).checked) out[s] = true;
-    return out; };
-  const why = x => { if (!x.name) return 'Give it a name.';
-    if (!(x.command ?? x.text)) return x.kind === 'prompt' ? 'Write the prompt it sends.' : 'Write the command it runs.';
-    if (x.kind === 'prompt' && (x.url || ['settle', 'openPreview'].some(s => x[s]))) return PROMPT_NO;
-    if (!x.key) return null;
-    const own = OWN.find(([, t]) => t(x.key))?.[0] ?? outer.cmds?.clash(fakeKey(x.key), 'macros'), dup = others.find(o => o.key && canonKey(o.key) === x.key);
-    return own ? `${keyHint(x.key)} is P9's key for “${own}”. Pick another key.` : dup ? `“${dup.name}” already uses ${x.key}. Pick another key.` : null; };
+  const fields = () => macroFields({ name: el('name').value, kind: kind(), body: el('body').value, icon: f.querySelector('[name=icon]:checked')?.value, key: el('key').value,
+    url: el('url').value, switches: Object.fromEntries(SWITCHES.map(([k]) => [k, el(k).checked])), inputs: el('inputs').value });
+  const why = x => macroWhy(x, others, k => outer.cmds?.clash(fakeKey(k), 'macros'));
   // While Save, Save and run or Delete is out the form is shut: every field and button off (the fieldset) and Escape refused
   // (shut), so the answer always meets the form that asked and nothing typed meanwhile is lost.
   let busy = false;
@@ -111,4 +91,22 @@ export function macroForm(outer, { project, macros, macro, saved, run }) {
     };
   }
   dlg.showModal(); el('name').focus();
+}
+
+// The inputs a macro asks for, before a run: one box or list per input. Resolves with the values in order, or null on
+// Cancel or Escape. Each value is one line (the daemon checks again).
+export function askInputs(m) {
+  const dlg = document.getElementById('miDlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'miDlg', className: 'pj-dlg mf-dlg' }));
+  dlg.setAttribute('aria-labelledby', 'miT');
+  dlg.innerHTML = `<form novalidate><h2 id="miT">Run ${esc(m.name)}</h2>${m.args.map((a, i) => a.choices
+    ? `<label>${esc(a.label)}<select data-slot="input" name="i${i}">${a.choices.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>`
+    : `<label>${esc(a)}<input data-slot="input" name="i${i}" maxlength="1000" autocomplete="off" spellcheck="false"></label>`).join('')}
+    <div class="mf-foot"><div class="btns"><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-mi-cancel>Cancel</button><button type="submit" data-slot="button" data-size="sm">${svg.play}<span>Run</span></button></div></div></form>`;
+  const f = dlg.querySelector('form');
+  return new Promise(done => {
+    f.onsubmit = e => { e.preventDefault(); const v = m.args.map((_, i) => f.elements['i' + i].value); dlg.close(); done(v); };
+    f.querySelector('[data-mi-cancel]').onclick = () => dlg.close();
+    dlg.onclose = () => done(null); // after a submit the promise has its values already
+    dlg.showModal(); f.elements.i0.focus();
+  });
 }

@@ -9,7 +9,7 @@
 # ponytail: a string grep, not a dependency graph; a leak spelled differently (a new folder name) needs a new pattern here.
 set -u
 cd "$(dirname "$0")/.."
-PAT='_tyler|status\.json|plan\.md|_private|/ICM[/]|workspace-hub|hindsight|llm.vault|needs.you|icm-|ICM workspace'
+PAT='_tyler|status\.json|plan\.md|_private|/ICM[/]|workspace-hub|hindsight|llm.vault|needs.you\b|icm-|ICM workspace'
 BASE=scripts/stands-alone-baseline.txt
 scan() {
   grep -rnoiE "$PAT" --include='*.mjs' --include='*.ts' --include='*.tsx' --include='*.json' --include='*.css' --include='*.js' --include='*.html' --include='*.sh' --include='*.ps1' apps packages 2>/dev/null \

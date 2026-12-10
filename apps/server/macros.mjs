@@ -10,7 +10,7 @@ import { childEnv } from './child-env.mjs';
 import { authority, stillAuthorized } from './authority.mjs';
 import { replace } from './projects.mjs';
 import { tmuxPath } from './terminals.mjs';
-import { hasUserBus } from './process-tree.mjs';
+import { hasUserManager } from './process-tree.mjs';
 import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -20,7 +20,10 @@ const refused = (status, error) => ({ status, error });
 export const attachLine = (socket, session) => `exec env -u TMUX tmux -L ${socket} attach -t =${session}`;
 
 const BOOLS = ['setup', 'wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview'];
-const FIELDS = ['name', 'icon', 'kind', 'command', 'text', 'key', 'url', ...BOOLS];
+const FIELDS = ['name', 'icon', 'kind', 'command', 'text', 'key', 'url', 'args', ...BOOLS];
+// A command macro's inputs, asked for on each run (a Mission button's args shape): at most 4, each a label or
+// {label, choices}. A value is one line; a choice must be one of the list.
+export const INPUTS = { most: 4, label: 60, value: 1000, choices: 50, choice: 200 };
 const str = (v, max) => typeof v === 'string' && !!v.trim() && v.length <= max && v.isWellFormed();
 const plain = (v) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v); // a name is one line: no control characters, newlines included
 // Ctrl, Alt or Meta with a letter, digit or F key (Shift alone would take a typed capital), or an F key alone.
@@ -30,6 +33,24 @@ const keyOk = (k) => typeof k === 'string' && /^(?:(?:Ctrl|Alt|Shift|Meta)\+){0,
 // it and can be corrected or deleted, but no preview opens it (previewUrl refuses it everywhere else).
 // The limit is on the string as stored; only the address's fields are checked through previewUrl.
 const zeroPort = (u) => { try { const x = new URL(u); return u.length <= 2000 && x.port === '0' && (x.port = '1', !!previewUrl(new URL('/', x).href)); } catch { return false; } };
+const argsOk = (a) => Array.isArray(a) && a.length >= 1 && a.length <= INPUTS.most && a.every((x) => {
+  const label = typeof x === 'string' ? x : x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).every((k) => k === 'label' || k === 'choices') ? x.label : null;
+  // An object always has its list; a choice has no '|' and no space at either end, so the editor's text form keeps it whole.
+  return str(label, INPUTS.label) && plain(label) && (typeof x === 'string'
+    || (Array.isArray(x.choices) && x.choices.length >= 1 && x.choices.length <= INPUTS.choices
+      && x.choices.every((c) => str(c, INPUTS.choice) && plain(c) && c === c.trim() && !c.includes('|'))));
+});
+// null, or why a run's inputs are refused: exactly one value per input, each one line, a choice one of its list.
+export function inputsError(macro, inputs) {
+  const want = macro.args ?? [];
+  if (inputs === undefined) return want.length ? 'inputs-needed' : null;
+  if (!Array.isArray(inputs) || inputs.length !== want.length) return want.length ? 'inputs-needed' : 'request-refused';
+  return inputs.every((v, i) => typeof v === 'string' && v.length <= INPUTS.value && v.isWellFormed() && plain(v)
+    && (!want[i].choices || want[i].choices.includes(v))) ? null : 'bad-input';
+}
+// An input in the tmux argv as octal escapes only (\0ooo per UTF-8 byte), which the run's /bin/sh turns back with
+// printf %b: no value can end a tmux argument with ';' or reach the shell text.
+const octal = (v) => [...Buffer.from(v)].map((b) => '\\0' + b.toString(8).padStart(3, '0')).join('');
 // null, or why a macro is refused. stored: a macro read back from the file, which also has its id and by.
 export function macroError(m, stored = false) {
   if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).some((k) => !FIELDS.includes(k) && !(stored && ['id', 'by'].includes(k)))) return 'request-refused';
@@ -37,11 +58,15 @@ export function macroError(m, stored = false) {
   const body = m.kind === 'command' ? 'command' : m.kind === 'prompt' ? 'text' : null;
   if (!body || !str(m.name, 60) || !plain(m.name) || m[body === 'command' ? 'text' : 'command'] !== undefined || BOOLS.some((k) => m[k] !== undefined && typeof m[k] !== 'boolean')) return 'request-refused';
   if (!str(m[body], LIMITS.text)) return typeof m[body] === 'string' && m[body].length > LIMITS.text ? 'too-long' : 'request-refused';
+  if (m.args !== undefined && !argsOk(m.args)) return 'request-refused';
   if (m.icon !== undefined && (typeof m.icon !== 'string' || !/^[a-z0-9-]{1,40}$/.test(m.icon))) return 'request-refused';
   if (m.key !== undefined && !keyOk(m.key)) return 'bad-key';
   if (m.url !== undefined && !previewUrl(m.url) && !(stored && zeroPort(m.url))) return 'bad-url';
   // A prompt macro's send would start the next turn (after-turn) or reach a stopped chat (settle): only click, key, agent
   // and phone.
+  if (m.kind === 'prompt' && m.args !== undefined) return 'prompt-trigger';
+  // A hook has no one to ask: a macro that asks for inputs runs on a click, key, phone or agent run only.
+  if (m.args !== undefined && (m.settle || m.setup || m.afterTurn || m.stopOnSettle)) return 'args-trigger';
   if (m.kind === 'prompt' && (m.settle || m.afterTurn || m.stopOnSettle || m.wait || m.openPreview || m.url !== undefined)) return 'prompt-trigger';
   // Run on chat start and its wait come with the durable hold (U11 PR4b); stopOnSettle and after-turn wait on a design
   // decision. Until then a save asking for them is refused, and an entry that has them (hand-written, or saved before)
@@ -54,7 +79,7 @@ export function macroError(m, stored = false) {
 
 // db: the ledger's (prefs is createChat's). home: <ownership>/projects. record: projects.mjs's (a project's record, or null).
 // link: chat.macroLink. tmux, ensureServer, serverState: terminals.mjs's; none (off Linux, or no tmux) refuses every run, and
-// so does a unit that is not active once ensureServer is done (no user bus, a failed query): a run's tmux server must be
+// so does a unit that is not active once ensureServer is done (no user manager, a failed query): a run's tmux server must be
 // P9's systemd unit, whose state is the proof of "no server". settleMs: how long a deleted chat's settle run may clean up
 // before the poll stops it (B3). proc: macro-process.mjs's runner, where P9 has no tmux (Windows): it stands in for tmux
 // in launch, the pane list, capture and kill, and needs no unit.
@@ -347,7 +372,8 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   // and, for a hook, the generation: a Stop, archive, delete, move or prompt since the hook's event refuses it, as does
   // the daemon's shutdown (#648 r1c 2).
   // check: run_macro's, asked at the claim: why the agent may no longer run it (409), or null.
-  async function run(chat, mid, trigger, rev, hook, check) {
+  // inputs: one string per entry of the macro's args (a click, key, phone or agent run); none for a macro without them.
+  async function run(chat, mid, trigger, rev, hook, check, inputs) {
     const release = lifecycle.begin();
     if (!release) return refused(503, lifecycle.refusal());
     let unlock = null;
@@ -356,7 +382,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       else {
         if (!tmux) return refused(503, 'macros-need-tmux');
         try { await ready(); await ensureServer(); } catch (error) { return refused(503, error.message === 'tmux-not-found' ? 'macros-need-tmux' : 'tmux-unavailable'); }
-        // Only a server P9's unit owns (no user bus or a failed query is not active): tmux would otherwise start one of its own.
+        // Only a server P9's unit owns (no user manager or a failed query is not active): tmux would otherwise start one of its own.
         if (await serverState().catch(() => 'query-failed') !== 'active') return refused(503, 'macros-need-tmux');
       }
       const at = link.row(chat) ?? hook?.at;
@@ -370,6 +396,9 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       if (!same.length) return refused(404, 'unknown-macro');
       if (!macro) return refused(409, 'macro-changed');
       if (macro.kind !== 'command') return refused(409, 'prompt-macro');
+      const wrong = inputsError(macro, inputs);
+      if (wrong) return refused(400, wrong);
+      const values = inputs ?? [];
       const approved = hashes(at.project)[mid] === rev;
       let cwd, folder;
       // Only a deleted chat's settle (its row gone, the snapshot standing in) may fall back to the project folder; a chat that
@@ -399,8 +428,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       // a unit's server that exited since the check above is not replaced by one tmux starts outside the unit.
       const id = randomUUID(), session = 'p9m-' + id; // not p9-: the terminals list only their own
       const env = { PATH: childEnv().PATH, P9_PROJECT_FOLDER: folder ?? cwd, P9_CHAT_FOLDER: cwd };
+      // Inputs reach the command as its own arguments ($1.. and "$@"; fish's $argv), never as shell text: each is an
+      // octal-escaped tmux argument the /bin/sh step decodes into its own word. fish takes them without a $0 before them.
+      const sh = values.length ? 'cd "$P9_CHAT_FOLDER" || exit 1\nc=$1; shift; n=$#\nwhile [ "$n" -gt 0 ]; do v=$(printf \'%bx\' "$1"); set -- "$@" "${v%x}"; shift; n=$((n-1)); done\n'
+        + 'case "${0##*/}" in fish) exec "$0" -c "$c" "$@";; esac\nexec "$0" -c "$c" "$0" "$@"' : 'cd "$P9_CHAT_FOLDER" || exit 1\nexec "$0" -c "$1"';
       const args = proc ? null : ['-N', 'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', session, '-c', tmuxPath(cwd), ...Object.entries(env).flatMap(([k, v]) => ['-e', k + '=' + v]),
-        '--', '/bin/sh', '-c', 'cd "$P9_CHAT_FOLDER" || exit 1\nexec "$0" -c "$1"', childEnv().SHELL || '/bin/sh', macro.command + '\n', ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
+        '--', '/bin/sh', '-c', sh, childEnv().SHELL || '/bin/sh', macro.command + '\n', ...values.map(octal), ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
       if (args?.some((arg) => arg !== ';' && arg.endsWith(';'))) return refused(409, 'unsafe-folder');
       try {
         db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, started, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?)")
@@ -411,7 +444,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       watch();
       let pane = null;
       try {
-        try { pane = proc ? await proc.launch({ session, cwd, env, command: macro.command }) : (await tmux(args)).stdout.trim(); } catch {}
+        try { pane = proc ? await proc.launch({ session, cwd, env, command: macro.command, inputs: values }) : (await tmux(args)).stdout.trim(); } catch {}
         if (!/^%\d+$/.test(pane ?? '')) {
           // tmux may have made the session before its reply failed: it is killed, or the row stays ending for the next try.
           toEnding(id, 'starting', 'launch');
@@ -483,13 +516,13 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     runOf: (id) => { const row = get(id); return row ? view(row) : null; },
     stop,
     hooks,
-    // refused: why no command can run here, known without starting anything (no tmux, or no user bus, so P9's
+    // refused: why no command can run here, known without starting anything (no tmux, or no user manager, so P9's
     // tmux unit cannot be asked; never with proc). saved: runs are proc's, whose output is shown once they end. A unit that is down is learned from a run's 503. goal: the chat's goal line (the card's).
     // Every live run and the newest run of each macro (#645 B9: a row limit never hides a run that still runs).
     // ponytail: at most 100 rows, live ones first (8 at most run at once); past 100 macros ever run here, the oldest ended drop.
     runs: (chat) => (link.row(chat) ? { status: 200, runs: db.prepare(`SELECT * FROM macro_runs r WHERE chat = ? AND (state IN ('starting', 'running', 'ending')
       OR started = (SELECT MAX(started) FROM macro_runs WHERE chat = r.chat AND macro = r.macro)) ORDER BY state IN ('starting', 'running', 'ending') DESC, started DESC LIMIT 100`).all(chat).map(view),
-      ...(!proc && (!tmux || !hasUserBus()) && { refused: 'macros-need-tmux' }), ...(proc && { saved: true }), ...(pref('goal:' + chat) && { goal: pref('goal:' + chat) }) }
+      ...(!proc && (!tmux || !hasUserManager()) && { refused: 'macros-need-tmux' }), ...(proc && { saved: true }), ...(pref('goal:' + chat) && { goal: pref('goal:' + chat) }) }
       : refused(404, 'unknown-conversation')),
     // Output: the session of this chat's running run of that macro (run: that run only, #645 N10), for a P9 terminal to attach to (server.mjs).
     // saved (runs above): with proc there is no terminal to attach; a run's output is its kept tail once it ends.

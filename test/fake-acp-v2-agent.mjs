@@ -5,23 +5,30 @@
 // notice. A set_config_option without v2's `type`, or a session whose MCP server has none, is refused. Files in the working directory: v1-only answers
 // initialize with protocol 1 (and then speaks v1), refuse-v2 answers a v2 initialize with an error.
 import { createInterface } from 'node:readline';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const update = (sessionId, body) => send({ method: 'session/update', params: { sessionId, update: body } });
 // #633: the temp-folder note P9 puts ahead of a first prompt (an agent without systemPrompt) is not the message.
 const text = (prompt) => prompt.filter((block) => !block.text?.startsWith('P9 gives this chat its own temporary folder: ')).map((block) => block.text ?? '').join('');
 const usage = { totalTokens: 120, inputTokens: 100, cachedReadTokens: 0, cachedWriteTokens: 0, outputTokens: 20, thoughtTokens: 0 };
-let mcp = [], v2 = false, mode = 'agent', model = 'default', next = 0, sessionId = 'fake-v2-' + process.pid + '-' + Date.now();
+// One process can hold several sessions (P9 shares one Codex process across chats): each keeps its own mode, model and MCP servers.
+let v2 = false, next = 0, made = 0;
+const sessions = new Map(), of = (sessionId) => sessions.get(sessionId) ?? sessions.set(sessionId, { mode: 'agent', model: 'default', mcp: [] }).get(sessionId);
 const asked = new Map(), cancels = new Map();
+// "slow-new" / "slow-resume" in the folder: that call answers late; "slowids" says which of those sessions were cancelled
+// or closed. "late-update": a cancelled or closed session still sends one update a second later.
+const slow = [], ended = new Set();
+const late = (sessionId) => { if (existsSync('late-update')) setTimeout(() => update(sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'late', content: { type: 'text', text: 'late:' + sessionId } }), 1000); };
 const ask = (method, params) => new Promise((resolve) => { asked.set('a' + (next += 1), resolve); send({ id: 'a' + next, method, params }); });
 const key = () => (v2 ? 'configId' : 'id');
-const configOptions = () => [{ [key()]: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode,
+const configOptions = (sessionId) => [{ [key()]: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: of(sessionId).mode,
   options: ['read-only', 'workspace-write', 'agent', 'agent-full-access'].map((value) => ({ value, name: value })) },
-  { [key()]: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default' }, { value: 'opus', name: 'Opus' }] }];
+  { [key()]: 'model', name: 'Model', category: 'model', type: 'select', currentValue: of(sessionId).model, options: [{ value: 'default', name: 'Default' }, { value: 'opus', name: 'Opus' }] }];
 const patch = 'diff --git /w/notes.md /w/notes.md\n--- /w/notes.md\n+++ /w/notes.md\n@@ -1,2 +1,2 @@\n one\n-two\n+three\n';
 
 async function turn(id, params) {
+  const { sessionId } = params, { mcp, mode, model } = of(sessionId);
   const said = text(params.prompt), chunk = (reply) => update(sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'msg_1', content: { type: 'text', text: reply } });
   if (!v2) { chunk('v1:' + said); return send({ id, result: { stopReason: 'end_turn', usage } }); }
   update(sessionId, { sessionUpdate: 'state_update', state: 'running' });
@@ -40,6 +47,9 @@ async function turn(id, params) {
   }
   if (said.endsWith('compactecho')) update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'compact-' + Date.now(), name: 'Compact conversation', title: 'Compact conversation', status: 'completed' }); // O215
   if (said.endsWith('echo') || said.includes('[p9] ')) { chunk('said:' + said); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
+  if (said === 'slowids') { chunk('slow:' + JSON.stringify(slow.map((id) => ended.has(id)))); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
+  if (said.endsWith('tmp')) { chunk('tmp:' + JSON.stringify({ env: process.env.TMPDIR ?? null, note: of(sessionId).system ?? null })); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
+  if (said.endsWith('pid')) { chunk('pid:' + process.pid); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('mcp')) { chunk('mcp:' + JSON.stringify(mcp)); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
   if (said.endsWith('compactfail')) update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'compact-' + Date.now(), name: 'Compact conversation', title: 'Compact conversation', status: 'completed' });
   if (said.endsWith('fail')) return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'error', error: { code: -32000, message: 'Authentication required' } });
@@ -89,7 +99,7 @@ async function turn(id, params) {
   update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage, _meta: { quota: { token_count: usage } } });
 }
 
-createInterface({ input: process.stdin }).on('line', (line) => {
+createInterface({ input: process.stdin }).on('line', async (line) => {
   const { id, method, params, result } = JSON.parse(line);
   if (!method) return asked.get(id)?.(result);
   const fail = (code, message) => send({ id, error: { code, message } });
@@ -102,23 +112,35 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return send({ id, result: { protocolVersion: 2, info: { name: 'fake-v2', title: 'Fake', version: '0' }, capabilities: { session: { prompt: { image: true, embeddedContext: true }, systemPrompt: {} } }, _meta: { steering: { supported: true } } } });
     case 'session/new': case 'session/resume':
       if (v2 && !(params.mcpServers ?? []).every((server) => server.type)) return fail(-32602, 'Invalid params: mcpServers type'); // as codex-acp 2.6.0
-      if (method === 'session/resume') sessionId = params.sessionId;
-      mcp = params.mcpServers ?? [];
-      send({ id, result: { ...(method === 'session/new' && { sessionId }), configOptions: configOptions() } });
+    {
+      const sessionId = method === 'session/resume' ? params.sessionId : 'fake-v2-' + process.pid + '-' + Date.now() + '-' + (made += 1);
+      of(sessionId).mcp = params.mcpServers ?? [];
+      of(sessionId).system = params.systemPrompt?.content?.map((block) => block.text).join('') ?? null;
+      // A slow resume reopens its session at the end, as an agent that took a close meanwhile first would: only a close after the answer ends it.
+      if (method === 'session/resume' && existsSync('slow-resume')) { slow.push(sessionId); await new Promise((resolve) => setTimeout(resolve, 1500)); ended.delete(sessionId); }
+      if (method === 'session/new' && existsSync('slow-new')) { slow.push(sessionId); await new Promise((resolve) => setTimeout(resolve, 1500)); }
+      send({ id, result: { ...(method === 'session/new' && { sessionId }), configOptions: configOptions(sessionId) } });
       if (!v2) return;
       // The account's email: must never reach P9's ledger.
       send({ method: 'auth/status_update', params: { status: { type: 'authenticated', email: 'person@example.com' } } });
       send({ method: '_auth/status_update', params: { email: 'person@example.com' } });
       if (method === 'session/resume') update(sessionId, { sessionUpdate: 'state_update', state: 'idle' }); // both real agents do, with no turn
       return;
+    }
     case 'session/set_config_option':
       if (v2 && params.type !== 'id' && params.type !== 'boolean') return fail(-32602, 'Invalid params: type');
-      if (params.configId === 'mode') mode = params.value; else if (params.configId === 'model') model = params.value; else return fail(-32602, 'Invalid params: configId');
-      send({ id, result: { configOptions: configOptions() } });
-      return update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions() });
+      if (params.configId === 'mode') of(params.sessionId).mode = params.value; else if (params.configId === 'model') of(params.sessionId).model = params.value; else return fail(-32602, 'Invalid params: configId');
+      send({ id, result: { configOptions: configOptions(params.sessionId) } });
+      return update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions(params.sessionId) });
     case 'session/prompt': return void turn(id, params);
-    case 'session/cancel': return cancels.get(params.sessionId)?.();
-    case 'session/close': return send({ id, result: {} });
+    case 'session/cancel': ended.add(params.sessionId); late(params.sessionId); return cancels.get(params.sessionId)?.();
+    case 'session/close': {
+      // "close-delay" in the folder: the close answers after that many ms, or never when it says "never".
+      const delay = existsSync('close-delay') ? readFileSync('close-delay', 'utf8').trim() : '';
+      if (delay === 'never') return;
+      if (delay) await new Promise((resolve) => setTimeout(resolve, Number(delay)));
+      ended.add(params.sessionId); late(params.sessionId); return send({ id, result: {} });
+    }
     default: if (id !== undefined) fail(-32601, 'Method not found: ' + method);
   }
 });

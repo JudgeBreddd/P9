@@ -6,6 +6,7 @@ import { freeName, templateWords } from './onboarding.mjs';
 import { checklistHtml, checklistAnswer, checklistAction } from './checklist.mjs';
 import { partOrder, PARTS, WIDGETS } from '../../../packages/protocol/index.mjs';
 import { mountCard } from './artifact.mjs';
+import { serviceNote } from './wiz-err.mjs';
 
 export function installMission(outer) {
 const tint = s => ` style="--tint:${outer.CTP[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % outer.CTP.length]}"`;
@@ -63,9 +64,8 @@ async function restartP9(button, repair) {
   if (button) button.disabled = true;
   const r = await (repair ? window.p9.repairService() : window.p9.restartService()).catch(() => ({ error: (repair ? 'repair' : 'restart') + '-failed' }));
   if (button) button.disabled = false;
-  if (r.cancelled) return;
-  const done = repair ? 'repaired' : 'restarted';
-  outer.toast({ kind: r.restarted ? done : 'not ' + done, txt: r.restarted ? 'P9 ' + done + '.' : outer.WIZ_ERR[r.error]?.join(' ') ?? 'Could not ' + (repair ? 'repair' : 'restart') + ' P9 (' + r.error + (r.detail ? ': ' + r.detail : '') + ')', level: r.restarted ? 'ok' : 'bad' }, true);
+  const note = serviceNote(r, repair);
+  note && outer.toast(note, true);
   if (r.restarted) loadMission();
 }
 // Overview reads overlap (the 20 s poll, a Mission click, a turn's end) and can answer out of order; an answer older than one
@@ -194,18 +194,18 @@ async function answerLive(r) {
 }
 async function runLive(m, id) {
   const res = await window.p9.mission('run', { id, args: m.args, ...(m.armedRun ? { confirm: true } : {}) });
-  if (res.status === 200 && res.body.launched) { m.out = ['Opened in a terminal.']; queueSoon(); return outer.S.modal === m && outer.renderModal(); }
-  if (res.status !== 202) { m.out = ['Refused: ' + (res.body?.reason || res.body?.error || res.status)]; return outer.S.modal === m && outer.renderModal(); }
+  if (res.status === 200 && res.body.launched) { m.out = ['Opened in a terminal.']; queueSoon(); return redraw(m); }
+  if (res.status !== 202) { m.out = ['Refused: ' + (res.body?.reason || res.body?.error || res.status)]; return redraw(m); }
   let text = '', from = 0; m.running = true;
   for (;;) {
     const o = await window.p9.mission('output', { run: res.body.run, from });
     if (o.status !== 200) { m.out = [text, '[lost the run: ' + (o.body?.error || o.status) + ']']; break; }
     text += o.body.output; from = o.body.next; m.out = text.split('\n'); m.outAt = o.body.at;
-    if (outer.S.modal === m) outer.renderModal();
+    redraw(m);
     if (o.body.done) break;
     await new Promise(done => outer.setTimeout(done, 300));
   }
-  m.running = false; if (outer.S.modal === m) outer.renderModal();
+  m.running = false; redraw(m);
   queueSoon(); // the overview now carries this run as the script's last run (O237)
 }
 // Fresh-install finding 3a: a panel shows where a space section names it (the ICM template adds all four). Where no section
@@ -598,7 +598,7 @@ const noteError = { exists: 'A note with that name already exists; nothing was c
   'request-refused': 'Use a .md name with no part starting with a dot.' };
 function notesModal(m, body, row) {
   outer.$('#mdlT').textContent = m.title + ' · notes';
-  if (m.list === undefined) { m.list = null; window.p9.mission('notes', { root: m.root }).then(r => { m.list = r.status === 200 ? r.body : { error: r.body?.error || String(r.status) }; if (outer.S.modal === m) outer.renderModal(); }); }
+  if (m.list === undefined) { m.list = null; window.p9.mission('notes', { root: m.root }).then(r => { m.list = r.status === 200 ? r.body : { error: r.body?.error || String(r.status) }; redraw(m); }); }
   const l = m.list, now = Date.now();
   body.innerHTML = !l ? '<p class="sm muted">Loading…</p>' : l.error ? `<p class="sm muted">Could not list the notes (${esc(l.error)})</p>`
     : `<div class="notes-new"><input data-slot="input" data-new value="${esc(m.draftName || '')}" placeholder="folder/new-note.md" aria-label="New note"><button data-slot="button" data-size="sm" data-create>New note</button></div>`
@@ -621,6 +621,8 @@ function notesModal(m, body, row) {
 }
 // A real file from the Chat Focus browser (threat model rows 23, 4, 7): the same editor as Dev Focus's fallback; Save is the one "save"
 // action, the daemon's guarded PUT /files, so a changed file answers 409 and the draft stays (like a Mission note).
+// Draws modal m again if it is still the one open.
+const redraw = m => outer.S.modal === m && outer.renderModal();
 const liveKey = name => 'live:' + name;
 function liveFileModal(m, body) {
   if (FILE_IMAGE.test(m.name)) return imageModal(m, body);
@@ -633,14 +635,18 @@ function liveFileModal(m, body) {
   outer.$('#mdlT').textContent = project ? project[2] : m.name;
   if (!m.asked && !outer.dirty(key)) {
     m.asked = true;
-    window.p9.mission(project ? 'projectRead' : 'read', project ? { project: project[1], path: project[2] } : { path: m.name }).then(r => {
-      if (folderOf() !== folder) { m.asked = false; if (outer.S.modal === m) outer.renderModal(); return; }
-      // F10 b: a link with :line opens with the caret at that line's start.
-      const at = m.line && r.status === 200 ? r.body.content.split('\n', m.line - 1).join('\n').length + (m.line > 1) : 0;
-      if (r.status === 200 && !outer.dirty(key)) outer.S.docs[key] = { text: r.body.content, saved: r.body.content, hash: r.body.hash, sel: [at, at], top: 0, ...(at && { line: m.line }), ...(project && { folder }) };
-      else if (r.status !== 200) m.error = r.body?.error || String(r.status);
-      if (outer.S.modal === m) outer.renderModal();
-    }).catch(() => { m.error = 'daemon-unavailable'; if (outer.S.modal === m) outer.renderModal(); });
+    window.p9.mission(project ? 'projectRead' : 'read', project ? { project: project[1], path: project[2], ...(folder && { folder }) } : { path: m.name }).then(async r => {
+      if (folderOf() !== folder) { m.asked = false; return redraw(m); }
+      const ok = r.status === 200, e = r.body?.error, clean = !outer.dirty(key);
+      // Another window moved the project (Locate) since this one listed it: list again, once, and read from the new folder.
+      if (e === 'project-moved' && !m.re) { m.re = 1; m.asked = false; await outer.loadProjects(); return redraw(m); }
+      // A link with :line opens with the caret at that line's start.
+      const at = m.line && ok ? r.body.content.split('\n', m.line - 1).join('\n').length + (m.line > 1) : 0;
+      // A clean copy whose file is now unreadable (deleted meanwhile) is dropped, so the 'Not readable' line shows instead.
+      if (!ok) { m.error = e || String(r.status); if (clean) delete outer.S.docs[key]; }
+      else if (clean) outer.S.docs[key] = { text: r.body.content, saved: r.body.content, hash: r.body.hash, sel: [at, at], top: 0, ...(at && { line: m.line }), ...(project && { folder }) };
+      redraw(m);
+    }).catch(() => { m.error = 'daemon-unavailable'; redraw(m); });
   }
   const d = outer.S.docs[key];
   if (!d) { body.innerHTML = `<p class="sm muted">${m.error ? 'Not readable: ' + esc(m.error) : 'Loading…'}</p>`; outer.$('#mdlFoot').innerHTML = `<span class="muted sm mono truncate">${esc(m.name)}</span>`; return; }
@@ -649,7 +655,9 @@ function liveFileModal(m, body) {
     ? `<p>Changed on disk since you opened it. Your text is still here.</p><div class="notes-row"><button data-slot="button" data-variant="outline" data-size="sm" data-disk>Load disk version</button><button data-slot="button" data-size="sm" data-mine>Save mine over it</button></div>`
     : `<p>This file is no longer on disk (moved, renamed or deleted elsewhere). Your text is still here: copy it before you close.</p><div class="notes-row"><button data-slot="button" data-size="sm" data-copytext>Copy my text</button></div>`}</div>` : '')
     + outer.editorHtml(key, 'mdlEd');
-  if (project) { outer.edSave = null; body.querySelector('textarea').readOnly = true; outer.$('#mdlFoot').innerHTML = '<span class="muted sm">Read-only</span>'; return; }
+  if (project || d.before) { outer.edSave = null; body.querySelector('textarea').readOnly = true; outer.$('#mdlFoot').innerHTML = '<span class="muted sm">' + (project ? 'Read-only</span>'
+    : 'Typed before the folder changed: copy what you need.</span><button data-slot="button" data-variant="outline" data-size="sm" data-before>Open this folder\'s file</button>');
+    if (!project) outer.$('[data-before]').onclick = () => { delete outer.S.docs[key]; m.asked = false; outer.renderModal(); }; return; }
   outer.wireEditor(body, key, () => liveFoot(m), () => saveLive(m));
   body.querySelector('[data-disk]')?.addEventListener('click', () => { Object.assign(d, { text: c.diskContent, saved: c.diskContent, hash: c.diskHash }); m.conflict = null; outer.renderModal(); });
   body.querySelector('[data-mine]')?.addEventListener('click', () => saveLive(m, c.diskHash));
@@ -666,8 +674,8 @@ function imageModal(m, body) {
     window.p9.mission(project ? 'projectImage' : 'image', project ? { project: project[1], path: project[2] } : { path: m.name }).then(r => {
       const src = r.status === 200 && fileImageSrc(r.body);
       m.image = src ? { src } : { error: r.status === 200 ? 'not-an-image' : r.body?.error || String(r.status) };
-      if (outer.S.modal === m) outer.renderModal();
-    }).catch(() => { m.image = { error: 'daemon-unavailable' }; if (outer.S.modal === m) outer.renderModal(); });
+      redraw(m);
+    }).catch(() => { m.image = { error: 'daemon-unavailable' }; redraw(m); });
   }
   const i = m.image;
   body.innerHTML = !i ? '<p class="sm muted file-image-note">Loading…</p>' : i.error ? `<p class="sm muted file-image-note">${esc(fileImageError[i.error] || 'Not readable: ' + i.error)}</p>`
@@ -719,7 +727,7 @@ function noteFoot(m) {
     outer.S.docs[noteKey(m.root, r.body.path)] = outer.S.docs[key]; delete outer.S.docs[key];
     m.path = r.body.path; m.renaming = false; if (m.back) m.back.list = undefined;
     outer.toast({ kind: 'renamed', txt: base + ' → ' + name, level: 'ok' }, true);
-    if (outer.S.modal === m) outer.renderModal();
+    redraw(m);
   };
   on('[data-rename-go]', go);
   input.onkeydown = e => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') { e.preventDefault(); m.renaming = false; noteFoot(m); } };
@@ -733,7 +741,7 @@ async function saveNote(m, hash) {
   if (r.status === 200) { d.saved = text; d.hash = r.body.hash; m.conflict = null; outer.toast({ kind: 'saved', txt: 'Saved ' + m.path, level: 'ok' }, true); }
   else if (r.status === 409) { m.conflict = { diskContent: r.body.diskContent, diskHash: r.body.diskHash }; outer.toast({ kind: 'not saved', txt: m.path + ' changed on disk since you opened it. Your text is still here.', level: 'warn' }, true); }
   else outer.toast({ kind: 'not saved', txt: 'Could not save ' + m.path + ': ' + outer.saveWhy(r) + '. Your text is still here.', level: 'bad', start: 'Your text is still in the editor, so nothing is lost. Fix the reason above (it names the file and why), then press Ctrl S again.' }, true);
-  if (outer.S.modal === m) outer.renderModal();
+  redraw(m);
 }
 // One section's items (notes, folders, refs, logs, scripts, data tiles, cards, links, checklists, quick note): the body
 // of the section's window, and the same items drawn open in a page column (place col1 to col3). o says where they are drawn:
@@ -907,7 +915,7 @@ function missionModal(m, body, row) {
     sectionBody(m, body, m.g, { write: writeKeep, shown: () => outer.S.modal === m, seen: () => !document.hidden, redraw: outer.renderModal, back: m });
   } else if (m.kind === 'folder') {
     outer.$('#mdlT').textContent = m.f.title;
-    if (m.list === undefined) { m.list = null; window.p9.mission('folder', { id: m.f.id }).then(r => { m.list = r.status === 200 ? r.body : { error: r.body?.error || String(r.status) }; if (outer.S.modal === m) outer.renderModal(); }); }
+    if (m.list === undefined) { m.list = null; window.p9.mission('folder', { id: m.f.id }).then(r => { m.list = r.status === 200 ? r.body : { error: r.body?.error || String(r.status) }; redraw(m); }); }
     const l = m.list, now = Date.now();
     body.innerHTML = !l ? '<p class="sm muted">Loading…</p>' : l.error === 'unknown-root' && m.f.root === 'vault' ? (window.p9.pickVault
       ? '<div class="review"><p class="sm">Mission lists this once it knows your vault folder.</p><button data-slot="button" data-variant="outline" data-pick-vault>Pick the vault folder</button></div>'
@@ -959,12 +967,12 @@ function missionModal(m, body, row) {
       if (x.confirm && !m.armed) { m.armed = true; return outer.renderModal(); }
       m.armedRun = m.armed; m.armed = false; m.out = ['running…']; m.before = x.at ?? 0; outer.renderModal();
       if (x.live) return runLive(m, id);
-      outer.setTimeout(() => { m.out = outer.M.outputs[id] || [name, '', '[ok] ' + name + ' completed']; if (outer.S.modal === m) outer.renderModal(); }, 600);
+      outer.setTimeout(() => { m.out = outer.M.outputs[id] || [name, '', '[ok] ' + name + ' completed']; redraw(m); }, 600);
     };
     if (out) outer.$('#mdlFoot [data-copy]').onclick = e => copy(out.join('\n'), e.currentTarget);
   } else if (m.kind === 'hubtext') {
     outer.$('#mdlT').textContent = m.title;
-    if (m.text === undefined) { m.text = 'Loading…'; window.p9.mission(m.call, m.req).then(r => { m.text = r.status === 200 ? r.body.text : 'Could not read it (' + (r.body?.error || r.status) + ')'; m.canFix = r.status === 200 && !!r.body.fix; if (outer.S.modal === m) outer.renderModal(); }); }
+    if (m.text === undefined) { m.text = 'Loading…'; window.p9.mission(m.call, m.req).then(r => { m.text = r.status === 200 ? r.body.text : 'Could not read it (' + (r.body?.error || r.status) + ')'; m.canFix = r.status === 200 && !!r.body.fix; redraw(m); }); }
     body.innerHTML = `<div class="review"><pre class="out">${esc(m.text)}</pre></div>`;
     const fix = m.canFix && outer.liveChat.on; // a space folder with fix text (wall 15)
     outer.$('#mdlFoot').innerHTML = `<span class="spacer"></span>${fix ? '<button data-slot="button" data-fix>Fix with Claude</button>' : ''}<button data-slot="button" data-variant="outline" data-copy>Copy</button>`;
@@ -1018,12 +1026,12 @@ function missionModal(m, body, row) {
   } else if (m.kind === 'medit') {
     outer.$('#mdlT').textContent = 'Edit names and icons';
     // The form's code loads on its first open (shell-bundle.test.mjs BUDGET); after that it draws at once, so renderModal's scroll restore still holds.
-    if (!editor) { body.innerHTML = '<p class="muted">Loading the edit form…</p>'; import('./mission-editor.mjs').then(x => { editor = x; outer.S.modal === m && outer.renderModal(); },
+    if (!editor) { body.innerHTML = '<p class="muted">Loading the edit form…</p>'; import('./mission-editor.mjs').then(x => { editor = x; redraw(m); },
       () => { if (outer.S.modal !== m) return; // a failed load stays failed for this page, so the way out is a reload
         body.innerHTML = '<p>P9 could not load the edit form.</p><button data-slot="button" data-variant="outline" data-reload>Reload the window</button>';
         body.querySelector('[data-reload]').onclick = () => location.reload(); }); return true; }
-    editor.editorModal(m, body, outer.$('#mdlFoot'), { mission: window.p9.mission, pick: window.p9.pickPicture, art: () => outer.M.art, esc, toast: outer.toast, again: () => outer.S.modal === m && outer.renderModal(),
-      reload: async keep => { await refreshMission(); if (keep) outer.S.modal === m && outer.renderModal(); else outer.openModal({ kind: 'medit', items: editItems(outer.M) }); } });
+    editor.editorModal(m, body, outer.$('#mdlFoot'), { mission: window.p9.mission, pick: window.p9.pickPicture, art: () => outer.M.art, esc, toast: outer.toast, again: () => redraw(m),
+      reload: async keep => { await refreshMission(); if (keep) redraw(m); else outer.openModal({ kind: 'medit', items: editItems(outer.M) }); } });
   } else return false;
   return true;
 }

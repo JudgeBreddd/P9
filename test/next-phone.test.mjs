@@ -1,0 +1,478 @@
+// A phone's /next: the daemon serves /next/ to a signed-in phone, marked so its live store talks to the daemon over HTTP
+// (apps/web/src/next/phone-chat.mjs) with the phone's cookie, CSRF token and operation IDs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chromium } from '@playwright/test';
+import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
+import { phoneChat } from '../apps/web/src/next/phone-chat.mjs';
+
+const OP = '11111111-2222-4333-8444-555555555555';
+const fakeFetch = (answer = () => ({ status: 200, json: async () => ({ ok: true }) })) => {
+  const calls = [];
+  return { calls, fetch: async (url, init) => { calls.push({ url, ...init }); return answer(url, init); } };
+};
+
+test('the phone chat names the shared routes, with the CSRF token and operation ID on writes', async () => {
+  const f = fakeFetch();
+  let logins = 0;
+  const chat = phoneChat({ fetch: f.fetch, csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await chat('list', {}), { status: 200, body: { ok: true } });
+  assert.equal(f.calls[0].url, '/chat?lists=fresh');
+  assert.equal(f.calls[0].method, 'GET');
+  assert.deepEqual(f.calls[0].headers, {}, 'a read carries no token');
+  const id = '99999999-8888-4777-8666-555555555555';
+  await chat('cancel', { op: OP, id });
+  const write = f.calls[1];
+  assert.equal(write.method, 'POST');
+  assert.equal(write.headers['x-p9-csrf'], 'tok');
+  assert.equal(write.headers['x-p9-op'], OP, 'the caller\'s operation ID, so a retry is the same operation');
+  // Actions /next does not use, a bad operation ID and bad fields are refused before anything is sent.
+  for (const [action, body] of [['agentTerminal', { agent: 'claude', action: 'login' }], ['nope', {}], ['cancel', { op: 'x', id }], ['newChatDefaults', { onlyEmpty: true }], ['list', []]])
+    assert.deepEqual(await chat(action, body), { status: 400, body: { error: 'request-refused' } }, action);
+  assert.equal(f.calls.length, 2);
+  assert.equal(logins, 0);
+});
+
+test('a phone\'s /next starts without asking the daemon anything it refuses a phone', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-start-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const errors = [], refused = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('response', (r) => { if (r.status() >= 400) refused.push(r.status() + ' ' + new URL(r.url()).pathname); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  refused.length = 0;
+  // The card asks for the chat's folder in the same pass as its git, after the store's start reads (profiles).
+  const folder = page.waitForResponse((r) => /^\/chat\/[^/]+\/folder$/.test(new URL(r.url()).pathname), { timeout: 30000 });
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await folder;
+  assert.deepEqual(refused, [], 'no read the daemon refuses a phone');
+  assert.deepEqual(errors, []);
+});
+
+test('the phone chat signs in again on a 401 or a missing token, and a lost write or a cut-off answer is unsure', async () => {
+  let logins = 0;
+  const id = '99999999-8888-4777-8666-555555555555';
+  const none = fakeFetch();
+  assert.equal((await phoneChat({ fetch: none.fetch, csrf: () => null, toLogin: () => logins++ })('cancel', { id })).status, 401);
+  assert.equal(none.calls.length, 0, 'no write goes out without a token');
+  assert.equal(logins, 1);
+  const out = fakeFetch(() => ({ status: 401, json: async () => ({ error: 'login-required' }) }));
+  assert.equal((await phoneChat({ fetch: out.fetch, csrf: () => 'tok', toLogin: () => logins++ })('list', {})).status, 401);
+  assert.equal(logins, 2);
+  const lost = phoneChat({ fetch: async () => { throw new TypeError('network'); }, csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await lost('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } });
+  assert.deepEqual(await lost('list', {}), { status: 503, body: { error: 'daemon-unavailable' } }, 'a read is never unsure');
+  const cut = phoneChat({ fetch: async () => ({ status: 202, json: async () => { throw new TypeError('network'); } }), csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await cut('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } }, 'a body cut off mid-read is no answer');
+  const odd = phoneChat({ fetch: async () => ({ status: 200, json: async () => { throw new SyntaxError('bad'); } }), csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await odd('cancel', { op: OP, id }), { status: 200, body: {} }, 'a body that is not JSON is an empty answer');
+});
+
+async function setup(paths) {
+  await mkdir(path.join(paths.workspace, 'hub'), { recursive: true });
+  await writeFile(path.join(paths.workspace, 'hub', 'registry.json'), JSON.stringify({ scripts: [], apps: [], pages: [] }));
+  await writeFile(path.join(paths.directory, 'settings.json'), JSON.stringify({ registry: 'hub/registry.json', hub: 'hub', server_host: 'test-server' }));
+  return { args: ['--settings', path.join(paths.directory, 'settings.json'), '--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
+}
+
+test('a signed-in phone opens /next on the daemon and chats with the real agent', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.conversation;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // No session: the page is not served; a browser opening it goes to the login page.
+  const stranger = await browser.newPage();
+  await stranger.goto(server.origin + '/next/');
+  assert.equal(new URL(stranger.url()).pathname, '/login');
+
+  const device = await passkeyDevice(browser, server, 'next-phone-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  // No network in the dev space, so Chromium reports navigator.onLine false: the page is told it is online.
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const served = await server.remote('/next/', { session });
+  assert.equal(served.status, 200);
+  assert.match(served.text, /<meta name="p9-remote" content="1">/);
+  assert.doesNotMatch(served.text, /<script(?![^>]*\ssrc=)[^>]*>/i, 'no inline script: the phone\'s CSP is script-src \'self\'');
+
+  const { page } = device;
+  const refused = [];
+  page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) refused.push(m.text()); });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 })
+    .catch(async (e) => { throw new Error(e.message + '\ntext: ' + (await page.locator('body').innerText().catch((x) => x.message)).slice(0, 600)); });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('hello from the phone');
+  await box.press('Enter');
+  await page.getByText('echo:hello from the phone', { exact: true }).waitFor({ timeout: 30000 });
+  assert.deepEqual(refused, []);
+});
+
+const shot = async (page, name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+
+test('the phone\'s Usage switch opens /next, and its Back returns to the phone page', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-switch-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/phone/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.locator('nav [data-nav="usage"]').click();
+  const use = page.getByRole('button', { name: 'Use the new Chat screen', exact: true });
+  await use.scrollIntoViewIfNeeded();
+  await shot(page, 'phone-usage-switch');
+  await use.click();
+  await page.waitForURL((u) => u.pathname === '/next/');
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await shot(page, 'phone-next-chat');
+  // While it is on, the phone page (where a sign-in lands) opens /next.
+  await page.goto(server.origin + '/phone/');
+  await page.waitForURL((u) => u.pathname === '/next/');
+  // Dev is where a phone looks for Terminal: its placeholder has the way back.
+  await page.getByText('Dev', { exact: true }).first().click();
+  const back = page.getByRole('button', { name: 'Back to the old screen', exact: true });
+  await back.waitFor({ timeout: 5000 });
+  await shot(page, 'phone-next-back');
+  await back.click();
+  await page.waitForURL((u) => u.pathname === '/phone/');
+  await page.locator('nav [data-nav="terminal"]').waitFor();
+  assert.equal(new URL(page.url()).pathname, '/phone/', 'off again: the phone page stays');
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-chat')), null);
+});
+
+test('a phone\'s /next hides what only the desktop can do, and its message box keeps its width', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-hide-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const asked = [];
+  page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  // The message box: its text has most of the row, the model pick and Send go under it.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  assert.ok((await box.boundingBox()).width >= 250, 'the message box keeps a usable width at 390 px');
+  await shot(page, 'phone-next-composer');
+  // Continue on phone is the desktop's: no Phone button on the phone.
+  assert.equal(await page.locator('[data-slot="phone-button"]').count(), 0);
+  // The card: no Git or Usage, in it or in its checklist, and no New macro.
+  await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+  await page.getByRole('button', { name: 'Show in this card', exact: true }).first().click();
+  const checklist = page.getByRole('menuitemcheckbox');
+  await checklist.first().waitFor();
+  const items = await checklist.allInnerTexts();
+  assert.ok(items.some((x) => /Macros/.test(x)), items.join('|'));
+  assert.ok(!items.some((x) => /^(Git|Usage)/.test(x.trim())), items.join('|'));
+  await shot(page, 'phone-next-card');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('[data-slot="macro-card"]').getByRole('button', { name: 'New', exact: true }).count(), 0);
+  await page.keyboard.press('Escape'); // the card's drawer, after its checklist
+  // A chat's menu: no Pin and no Open to questions (the daemon answers a phone desktop-only).
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: /^More for /, includeHidden: false }).first().click({ force: true });
+  await page.getByRole('menuitem', { name: /Rename/ }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: /^(Pin|Unpin)$/ }).count(), 0);
+  assert.equal(await page.getByRole('menuitem', { name: /to questions/ }).count(), 0);
+  await shot(page, 'phone-next-menu');
+  assert.ok(!asked.some((p) => /\/(askable|pin)$/.test(p)), asked.join(' '));
+});
+
+test('a phone\'s Settings shows only General, with what a phone can use, and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-set-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const errors = [];
+  let watch = false; const refused = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('response', (r) => { if (watch && r.status() >= 400) refused.push(r.status() + ' ' + new URL(r.url()).pathname); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  watch = true;
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.getByText('Reload window').waitFor();
+  // Only General: no list of pages that would each say there is nothing to set.
+  assert.equal(await win.getByRole('navigation', { name: 'Settings pages' }).count(), 0);
+  assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
+  // The docs are a plain link (no window bridge to open them), and the old screen is the phone page.
+  const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });
+  assert.equal(await docs.getAttribute('href'), 'https://github.com/JudgeBreddd/P9#readme');
+  assert.equal(await docs.getAttribute('target'), '_blank');
+  await win.getByRole('button', { name: 'Back to the old screen' }).waitFor();
+  // The section has the window's width, not half of it beside a page list.
+  assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
+  await shot(page, 'phone-next-settings');
+  assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits, saves, previews, changes folder and keeps drafts', { timeout: 120000 }, async (t) => {
+  let outside;
+  const server = await remoteDaemon(t, { setup: async (paths) => {
+    await mkdir(path.join(paths.workspace, 'notes'), { recursive: true });
+    await writeFile(path.join(paths.workspace, 'notes', 'plan.txt'), 'first line\n');
+    await writeFile(path.join(paths.workspace, 'readme.md'), '# Hello\n\nSome **bold** text\n');
+    await writeFile(path.join(paths.workspace, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+    outside = path.join(paths.directory, 'outside');
+    await mkdir(path.join(outside, 'sub'), { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
+    return setup(paths);
+  } });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-files-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const errors = [], refused = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('response', (r) => { if (r.status() >= 400) refused.push(r.status() + ' ' + new URL(r.url()).pathname); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  refused.length = 0; // the first load, before the token was set, is not this test's
+  const nav = page.locator('[data-slot="phone-nav"]');
+  const tab = (name) => nav.getByRole('button', { name, exact: true });
+  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files']);
+  assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
+  // Mission or Dev on screen: no tab is the one shown.
+  await page.locator('[data-slot="focus-switcher"]').getByRole('button', { name: 'Mission', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-slot="phone-nav"] [aria-current]'));
+  await shot(page, 'phone-next-nav-mission');
+  await tab('Chat').click();
+  assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
+  // A keyboard up (the visible height under 75% of the tallest): the nav hides, and comes back when it goes down.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await nav.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await nav.waitFor();
+  const dock = page.locator('[data-slot="chat-dock"] textarea');
+  // Usage: its page, no message box under it.
+  await tab('Usage').click();
+  await page.locator('[data-slot="footer-page"][data-page="usage"]').waitFor();
+  assert.equal(await tab('Usage').getAttribute('aria-current'), 'page');
+  assert.equal(await dock.count(), 0, 'Usage has no message box');
+  // Files: the workspace's tree, folders first, and search keeps the files whose name has it.
+  await tab('Files').click();
+  const view = page.locator('[data-slot="footer-page"][data-page="files"]');
+  await view.locator('[data-file="readme.md"]').waitFor();
+  assert.equal(await dock.count(), 0, 'Files has no message box');
+  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'Workspace');
+  await view.locator('[data-dir="notes"]').click();
+  await view.locator('[data-file="notes/plan.txt"]').waitFor();
+  await view.getByRole('textbox', { name: 'Search files' }).fill('plan');
+  await page.waitForFunction(() => !document.querySelector('[data-file="readme.md"]'));
+  assert.equal(await view.locator('[data-file="notes/plan.txt"]').count(), 1);
+  await shot(page, 'phone-next-files');
+  await view.getByRole('textbox', { name: 'Search files' }).fill('');
+  // Edit and save: the file changes on disk.
+  await view.locator('[data-file="notes/plan.txt"]').click();
+  const editor = page.locator('[data-slot="file-editor"]');
+  const text = editor.locator('[data-slot="file-text"]');
+  await text.fill('changed\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'changed\n');
+  // Changed on disk meanwhile: the bar, and Load disk version takes the disk's text.
+  await text.fill('mine\n');
+  await writeFile(path.join(server.workspace, 'notes', 'plan.txt'), 'theirs\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.locator('[data-slot="file-conflict"]').waitFor();
+  await shot(page, 'phone-next-files-conflict');
+  await editor.getByRole('button', { name: 'Load disk version', exact: true }).click();
+  assert.equal(await text.inputValue(), 'theirs\n');
+  await page.keyboard.press('Escape');
+  // Markdown opens rendered; Edit shows its text, Preview renders it again.
+  await view.locator('[data-file="readme.md"]').click();
+  await editor.locator('[data-slot="file-rendered"] strong', { hasText: 'bold' }).waitFor();
+  await shot(page, 'phone-next-files-md');
+  await editor.getByRole('button', { name: 'Edit', exact: true }).click();
+  assert.match(await text.inputValue(), /\*\*bold\*\*/);
+  await editor.getByRole('button', { name: 'Preview', exact: true }).click();
+  await editor.locator('[data-slot="file-rendered"]').waitFor();
+  await page.keyboard.press('Escape');
+  // An image is shown read-only.
+  await view.locator('[data-file="dot.png"]').click();
+  await editor.locator('img[alt="dot.png"]').waitFor();
+  await editor.locator('[data-slot="file-foot"]').getByText('Read-only', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  // Change folder: a missing folder gets the old phone page's words, an outside one opens, Back to workspace returns.
+  await view.getByRole('button', { name: 'Change folder' }).click();
+  const ask = page.locator('[data-slot="files-folder"]');
+  const where = ask.getByRole('textbox');
+  await where.fill(outside + '-missing');
+  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await ask.getByText('No folder there.', { exact: true }).waitFor();
+  await where.fill(outside);
+  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await view.locator('[data-file="away.txt"]').waitFor();
+  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'outside');
+  await view.locator('[data-file="away.txt"]').click();
+  await text.fill('edited away\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), 'edited away\n');
+  // P9 restarted (the daemon forgot the folder): a save says so, and the editor keeps the text; opening the folder again
+  // and the file brings the draft back, and Save writes it.
+  await page.route((u) => u.pathname === '/files', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 409, json: { error: 'dev-root-unset' } }) : r.fallback(), { times: 1 });
+  await text.fill('after restart\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText(/outside folder closed.*Your text is still here/).waitFor();
+  assert.equal(await text.inputValue(), 'after restart\n', 'the editor stays open with the text');
+  await shot(page, 'phone-next-files-restart-save');
+  await page.keyboard.press('Escape');
+  await view.getByRole('button', { name: 'Change folder' }).click();
+  await where.fill(outside);
+  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await view.locator('[data-file="away.txt"]').click();
+  assert.equal(await text.inputValue(), 'after restart\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), 'after restart\n');
+  await page.keyboard.press('Escape');
+  // A listing that finds the folder gone goes back to the workspace and says so.
+  await page.route((u) => u.pathname === '/files/list', (r) => r.fulfill({ status: 409, json: { error: 'dev-root-unset' } }), { times: 1 });
+  await view.locator('[data-dir="sub"]').click();
+  await page.getByText('Outside folder closed: back in the workspace.').first().waitFor();
+  await view.locator('[data-file="readme.md"]').waitFor();
+  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'Workspace');
+  // The outside folder again, then Back to workspace.
+  await view.getByRole('button', { name: 'Change folder' }).click();
+  await where.fill(outside);
+  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await view.locator('[data-file="away.txt"]').waitFor();
+  await view.getByRole('button', { name: 'Change folder' }).click();
+  await ask.getByRole('button', { name: 'Back to workspace', exact: true }).click();
+  await view.locator('[data-file="readme.md"]').waitFor();
+  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'Workspace');
+  // Chat: the chat and its message box again.
+  await tab('Chat').click();
+  await dock.first().waitFor();
+  assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
+  // The workspace card's folder button opens the Files tab (a phone has no side panel for it).
+  await page.getByRole('button', { name: 'Open workspace panels' }).click();
+  await page.locator('[data-slot="workspace-folder-btn"]').click();
+  await view.locator('[data-file="readme.md"]').waitFor();
+  assert.equal(await tab('Files').getAttribute('aria-current'), 'page');
+  // The session ends with an edit unsaved: the 401 goes to the login, and after it the Files tab opens with the draft
+  // over the version it was read as, so Save writes it.
+  await view.locator('[data-dir="notes"]').click();
+  await view.locator('[data-file="notes/plan.txt"]').click();
+  await text.fill('kept through sign-in\n');
+  await page.route((u) => u.pathname === '/files', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 401, json: { error: 'login-required' } }) : r.fallback(), { times: 1 });
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForURL(/\/login$/);
+  await page.goto(server.origin + '/next/');
+  await editor.getByText('draft', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await text.inputValue(), 'kept through sign-in\n');
+  await shot(page, 'phone-next-files-kept');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'kept through sign-in\n');
+  assert.deepEqual(refused, ['409 /files', '404 /files/root', '409 /files', '409 /files/list', '401 /files'], 'only the conflict, the missing folder and the faked answers are refused');
+  assert.deepEqual(errors, []);
+});
+
+// A path in a reply on a phone's /next: the daemon finds it over the phone's own route, a workspace file opens in the Files
+// editor on a tap, and a file outside the workspace (found in Unrestricted mode) says where it opens instead.
+test('a phone\'s /next opens a workspace path in a reply in the Files editor, and says where one outside the workspace opens', { timeout: 120000 }, async (t) => {
+  let outside;
+  const server = await remoteDaemon(t, { setup: async (paths) => {
+    await mkdir(path.join(paths.workspace, 'notes'), { recursive: true });
+    await writeFile(path.join(paths.workspace, 'notes', 'plan.txt'), 'first line\n');
+    outside = path.join(paths.directory, 'outside');
+    await mkdir(outside, { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
+    return setup(paths);
+  } });
+  // Unrestricted mode, so the daemon finds the outside file at all.
+  assert.equal((await server.desk('/agent-lock', 'POST', { on: false })).status, 200);
+  assert.equal((await server.desk('/file-protection', 'POST', { on: false })).status, 200);
+  const away = path.join(outside, 'away.txt');
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt` and `' + away + '`' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-paths-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const link = (p) => page.locator(`[data-reply] [data-path-link][data-path="${p}"]`);
+  await link('notes/plan.txt').waitFor({ timeout: 30000 });
+  await link(away).waitFor();
+  await shot(page, 'phone-next-reply-paths');
+  await link('notes/plan.txt').click();
+  const editor = page.locator('[data-slot="file-editor"]');
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'first line\n');
+  await shot(page, 'phone-next-reply-path-editor');
+  // Saved through the phone's files route, as from the Files tab.
+  await editor.locator('[data-slot="file-text"]').fill('from the reply\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'from the reply\n');
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'detached' });
+  await link(away).click();
+  await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
+  assert.equal(await editor.count(), 0, 'nothing opened');
+  await shot(page, 'phone-next-reply-path-outside');
+  assert.deepEqual(errors, []);
+});

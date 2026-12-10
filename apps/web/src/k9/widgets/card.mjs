@@ -1,13 +1,13 @@
 // One widget per Mission card (a section's cards[]: Your move, Active projects, ...): the card's own HTML, in P9's card frame.
 // The frame is <iframe sandbox="allow-scripts"> (no allow-same-origin) of P9's frame page, which has its own CSP
 // (default-src 'none'): no network, no cookies, no window.p9. K9 talks to it only by postMessage, as P9's mountFrame does:
-// ready -> { p9: 'render', html }, then { p9: 'data', json } after each run of the card's script (data, never markup).
+// ready -> { p9: 'render', html }, then { p9: 'data', json } after each run of the card's script (data, never markup), and { p9: 'theme', css } when P9's theme changes.
 // The frame page comes from opts.framePage: 'p9://frame/' inside P9, the dev server's /frame/ on the dev page.
 import { esc } from '../html.mjs';
 import { head, heldBy, minLine, poll, textOf } from './data.mjs';
 import { withView } from '../views.mjs';
+import { kitFollow, kitTag } from '../kit.mjs';
 
-const dark = () => globalThis.document?.documentElement.classList.contains('dark');
 
 export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
   const frame = document.createElement('iframe');
@@ -19,7 +19,7 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
   frame.addEventListener('load', () => {
     if (++loads < 2 || left) return;
     left = true; frame.src = page;
-    onState?.('error', 'The card tried to open another page in its frame. K9 stopped it.');
+    onState?.('error', 'The card tried to open another page in its frame. Bento stopped it.');
   });
   const hear = (e) => {
     if (!frame.isConnected) return removeEventListener('message', hear);
@@ -27,7 +27,7 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
     // Only this frame's window, at the opaque origin its sandbox gives it (no allow-same-origin: 'null'), is heard.
     if (left || e.source !== frame.contentWindow || e.origin !== 'null' || !m || m.p9 !== 'frame' || typeof m.kind !== 'string') return;
     if (m.kind === 'ready') { // once per frame: a second ready is not drawn again
-      if (!sent) sent = true, post({ p9: 'render', html: withView(html, view) + `<style>:where(:root){color-scheme:${dark() ? 'dark' : 'light'}}</style>`, scripts: [] });
+      if (!sent) sent = true, post({ p9: 'render', html: withView(html, view) + kitTag(), scripts: [] });
     }
     else if (m.kind === 'rendered') { ready = true; onState?.('rendered'); if (pending !== undefined) post({ p9: 'data', json: pending }); }
     else if (m.kind === 'error') onState?.('error', String(m.text ?? '').slice(0, 500));
@@ -36,10 +36,11 @@ export function frameCard(box, { page, title, html, onState, view = 'norm' }) {
     else if (m.kind === 'keep' && sent) onState?.('keep', m.value); // a widget folder's p9keep(value) (settings.mjs), also while its scripts first run
   };
   addEventListener('message', hear);
+  const unfollow = kitFollow(frame); // a theme switch re-themes the drawn frame in place
   box.replaceChildren(frame);
   // A card that never says "rendered" would leave an empty tile: say so after 10 s.
   const slow = setTimeout(() => { if (!ready && !left) onState?.('slow'); }, 10000);
-  return { frame, dispose: () => { clearTimeout(slow); removeEventListener('message', hear); }, data: (json) => { if (left) return; pending = json; if (ready) post({ p9: 'data', json }); } };
+  return { frame, dispose: () => { clearTimeout(slow); unfollow(); removeEventListener('message', hear); }, data: (json) => { if (left) return; pending = json; if (ready) post({ p9: 'data', json }); } };
 }
 
 // Draws html in the card frame inside box and, with a dataId, hands it p9.mission('data', { id: dataId })'s answer every 30 s
@@ -60,7 +61,7 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
     if (!note) return;
     note.textContent = `P9 asks before it runs ${what}. `; note.hidden = false;
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'k9-action'; b.textContent = 'Allow';
+    b.type = 'button'; b.className = 'k9-action'; b.textContent = 'Allow'; b.dataset.k9Allow = '';
     b.onclick = async () => {
       b.disabled = true;
       const r = await Promise.resolve().then(() => bridge.mission('dataAllow', { id: dataId })).catch(() => null);
@@ -77,7 +78,7 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
   // p9keep is stored at most once a second per card, the latest value winning, so a card calling it in a loop can't
   // stall the board with storage writes; a waiting value is stored when the card goes or the page is left.
   let keptAt = 0, keepTimer = null, keepWant;
-  const keepNow = () => { clearTimeout(keepTimer); keepTimer = null; keptAt = Date.now(); const no = onKeep(keepWant); if (no) tell('K9 could not keep what this widget asked to: ' + no); };
+  const keepNow = () => { clearTimeout(keepTimer); keepTimer = null; keptAt = Date.now(); const no = onKeep(keepWant); if (no) tell('Bento could not keep what this widget asked to: ' + no); };
   const keepSoon = (v) => { keepWant = v; if (keepTimer) return; const wait = keptAt + 1000 - Date.now(); if (wait <= 0) keepNow(); else keepTimer = setTimeout(keepNow, wait); };
   const flushKeep = () => { if (keepTimer) keepNow(); };
   if (onKeep) addEventListener('pagehide', flushKeep);

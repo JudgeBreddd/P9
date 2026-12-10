@@ -1,11 +1,12 @@
 // /next's card on a live chat (MIGRATION-PLAN.md, Phase 3 Part 2 PR 5b): the open chat's project macros and its runs, the
-// plan windows and the context meter, the chat's folder, and the artifacts its replies carry. The reads are
-// the old card's (macro-card.mjs, mission-view.mjs) through the same bridge actions; the rows are the fake
+// plan windows and the context meter, the chat's folder and git status, and the artifacts its replies carry. The reads are
+// the old card's (macro-card.mjs, git-card.mjs, mission-view.mjs) through the same bridge actions; the rows are the fake
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
 import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf } from '../helpers.mjs';
 import { RUN_LABEL } from '../macro-words.mjs';
 import { artifactsIn, KIND_NAMES } from '../artifact.mjs';
+import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
 
 const LIVE = ['starting', 'running', 'ending'];
 const PACE = { ahead: 'over', on: 'on', headroom: 'under' };
@@ -13,21 +14,33 @@ const PACE = { ahead: 'over', on: 'on', headroom: 'under' };
 // model) are left out here; the full Usage page moves over on its own row.
 const WINDOWS = [['fiveHour', '5h', 300], ['sevenDay', '7d', 10080]];
 const RETRY = 15000, USAGE_EVERY = 60000;
+// The git line when there are no rows, by the daemon's answer (git-actions.mjs). Before any answer it says Reading, and
+// after a read that got no answer it says so: an old status is never shown as current.
+const GIT_LINE = { 'not-a-repo': 'No git repository', 'git-missing': 'Git is not installed', 'folder-unavailable': 'Folder unavailable' };
 
 // call: the store's bridge call; usage: window.p9.usage; chat: id -> the chat now (a read replaces the object);
 // emit: draw again; later: setTimeout.
 export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
-  const lists = new Map(), runsRead = new Set(), arts = new WeakMap();
+  const lists = new Map(), git = new Map(), runsRead = new Set(), arts = new WeakMap();
   const reading = new Set(), timers = new Set();
-  // listStale: project ids whose macros are read again at the next draw (a turn's end, the window's focus). One that goes
-  // stale while its read is out stays stale, so a read follows it; a failed read leaves it stale.
-  // ponytail: git status is not on the live card (its section says Coming soon); it moves over on its own row.
-  const listStale = new Set();
+  // gitStale (chat ids) and listStale (project ids): git and macros read again at the next draw (a turn's end, the window's
+  // focus). One that goes stale while its read is out stays stale, so a read follows it; a failed read leaves it stale.
+  // gitSeen: every chat whose git was asked for, read or still reading (a turn's end in a shared checkout reaches it).
+  // gitFailed: chats whose last git read got no answer.
+  const gitStale = new Set(), listStale = new Set(), gitSeen = new Set(), gitFailed = new Set();
+  // gitRun: chat id -> the git action out (its label), one at a time per chat as on the old card.
+  const gitRun = new Map();
+  // prs: chat id -> its branch's PR read (gitPr, git-card.mjs readPr): pr (the answer), at (when), reading, again (asked
+  // while one was out), wanted (the menu opened), moved (the checkout moved while GitHub answered), timer, due (the timer
+  // fired while another chat was open).
+  // viewed: the open chat, whose PR is read again every 30 s while its checks run.
+  const prs = new Map(), prOne = id => prs.get(id) ?? prs.set(id, {}).get(id);
+  let viewed = null;
   let plan = null, planAt = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
   // Nothing is scheduled after stop, even by a read that ends after it.
   const wait = (fn, ms) => { if (off) return null; const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
   // One read per key at a time. A failed read holds its key for RETRY, then the next draw reads again; a done one is kept
-  // in its own map (lists, runsRead, folderAsked), so the draw does not ask again.
+  // in its own map (lists, runsRead, folderAsked, git), so the draw does not ask again.
   const once = (key, go) => {
     if (reading.has(key)) return;
     reading.add(key);
@@ -46,7 +59,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     runsRead.add(id); return true;
   });
   // The old screen's rule (chat-view.mjs chatFolder): a chat's folder is read once, marked asked before the read goes out,
-  // so a project change during it (applyEvent clears folderAsked) reads again; overlapping answers are ordered by their
+  // so a project change or the window's focus during it (both clear folderAsked) reads again; overlapping answers are ordered by their
   // cursors, found or not (folderTakes). The daemon's folder event keeps it current after that. A daemon that did not
   // answer (503, no answer, or liveCall's outcome-unknown at its deadline) is asked again after RETRY; any other answer is
   // final: no folder is 'Folder unavailable'.
@@ -58,6 +71,43 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     if (c && folderTakes(at, c.folderAt)) { if (at !== undefined) c.folderAt = at; c.cwd = ok && r.body?.folder || 'Folder unavailable'; c.branch = ok && r.body?.branch || null; }
     emit();
   };
+  // Only a real status shows the git rows (git-card.mjs's rule). No answer (503, none, or outcome-unknown) drops the last
+  // status and says the read failed, then reads again after RETRY. Git saying the folder is gone reads the folder again,
+  // so the card does not keep showing an old path as usable.
+  const readGit = id => once('git:' + id, async () => {
+    gitStale.delete(id); gitSeen.add(id);
+    const r = await call('gitStatus', { id }).catch(() => null);
+    if (!r?.status || r.status === 503 || r.body?.error === 'outcome-unknown') { git.delete(id); gitFailed.add(id); gitStale.add(id); return false; }
+    gitFailed.delete(id);
+    const ok = r.status === 200 && Array.isArray(r.body?.files);
+    git.set(id, ok ? { st: r.body } : { error: r.body?.error });
+    // The PR, apart from the status (gh asks GitHub; the rows never wait on it): when the menu opened, when the last read
+    // answers another folder, remote, branch or commit, and at most once a minute otherwise (git-card.mjs's rule).
+    const p = prOne(id);
+    if (ok && (p.wanted || !prFor(r.body, p.pr) || p.pr.head !== r.body.head || Date.now() - (p.at ?? 0) > 60000)) { p.wanted = false; readPr(id); }
+    const s = chat(id); if (r.body?.error === 'folder-unavailable' && s && s.cwd !== 'Folder unavailable') s.folderAsked = false;
+    return true;
+  });
+  // The branch's open PR (git-card.mjs readPr). The answer names what it answers and prFor shows it only while the status
+  // still matches; while a read is out none shows. Asked while one is out: read again when it ends, for the status then.
+  const readPr = async id => {
+    const p = prOne(id), st = git.get(id)?.st; if (!st || st.error || !st.remote || !st.branch) return;
+    if (p.reading) { p.again = true; return; }
+    p.reading = true; p.again = false; emit();
+    const r = await call('gitPr', { id }).catch(() => null); p.reading = false; p.at = Date.now();
+    if (r?.status === 200 && r.body?.root) p.pr = r.body;
+    // The checkout moved while GitHub answered: no answer holds; the status is read again, and with it the PR.
+    else if (r?.status === 409 && r.body?.error === 'branch-moved') { p.pr = null; p.moved = true; gitStale.add(id); }
+    else if (r?.status !== 403) p.pr = { root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, head: st.head, gh: 'error', pr: null };
+    if (p.again) return readPr(id);
+    emit();
+    // Checks still running: read again in 30 s while this chat is shown, one timer per chat; due when it fires elsewhere,
+    // so the chat reads it when it is open again.
+    if (prRow(git.get(id)?.st, p.pr)?.running && !p.timer) p.timer = wait(() => { p.timer = null; if (viewed === id) readPr(id); else p.due = true; }, 30000);
+  };
+  const prShown = id => { const p = prs.get(id); return p && !p.reading ? p.pr ?? null : null; };
+  const prKey = st => JSON.stringify(st && [st.root, st.remote, st.branch, st.upBranch]);
+
   // The plan windows are read only while the card shows them (watch) in a window on screen: when it opens, each minute, and
   // at a turn's end or the window's focus. A hidden window reads nothing; its focus reads again. A read asked for during
   // one (new limits reported) follows it.
@@ -101,25 +151,35 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // The card's rows for the open chat, starting any read it still needs.
     view(s) {
       if (!s?.loaded) return null;
+      viewed = s.id;
       if (s.project && (!lists.has(s.project) || listStale.has(s.project))) readList(s.project);
       if (!runsRead.has(s.id)) readRuns(s.id);
       if (!s.folderAsked) readFolder(s); // again when its project changes (applyEvent clears it)
+      const g = git.get(s.id), st = g?.st;
+      if (!g || gitStale.has(s.id)) readGit(s.id);
+      const p = prOne(s.id); if (p.due) { p.due = false; readPr(s.id); }
+      const sync = st?.branch ? [st.ahead && '↑' + st.ahead, st.behind && '↓' + st.behind].filter(Boolean).join(' ') : '';
       const now = Date.now(), defs = lists.get(s.project)?.macros ?? [];
       const runRow = run => ({ state: RUN_LABEL[run.state], ...(run.started && { elapsed: ageOf(run.started, now) }) });
       return {
         macros: [...defs.map(m => {
           const run = newest(s, m.id), on = LIVE.includes(run?.state);
           // ponytail: no key is shown, as /next does not run macros by key yet (the shared binding is its own row).
-          return { id: m.id, title: m.name, shortcut: '', running: on, ...(on ? runRow(run) : noteOf(m, run)) };
+          return { id: m.id, title: m.name, shortcut: '', running: on, ...(m.url && { url: m.url }), ...(on ? runRow(run) : noteOf(m, run)) };
         }),
         // A run whose macro was removed keeps running on the daemon: its row stays, with its Stop, until it ends.
         ...(s.mruns || []).filter(r => LIVE.includes(r.state) && !defs.some(m => m.id === r.macro))
           .map(r => ({ id: r.macro, title: r.name || 'Removed macro', shortcut: '', running: true, ...runRow(r) }))],
+        // The git actions' input (next/git-actions.tsx): the status as the daemon gave it, and the action out.
+        git: { st: st ?? null, run: gitRun.get(s.id) ?? null, pr: prShown(s.id) },
         usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / s.context.size * 100) }), windows: windows(s.agent) },
         artifacts: artifactsOf(s),
         workspace: {
           folder: s.cwd || s.folder || '',
-          hasGit: false, branch: s.branch ?? null, status: '', scripts: [],
+          hasGit: !!st, branch: st ? st.branch ?? 'Detached HEAD' : s.branch ?? null,
+          status: st ? [st.files.length ? st.files.length + (st.more ? '+' : '') + ' changed' : 'Clean working tree', sync].filter(Boolean).join(' · ')
+            : gitFailed.has(s.id) ? 'Could not read git status' : !g ? 'Reading git…' : GIT_LINE[g.error] ?? 'Git status unavailable',
+          scripts: [],
         },
       };
     },
@@ -127,8 +187,9 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // The shown list stays until the new one lands, so the rows never blank.
     macroList(s) { if (s.project) readList(s.project); },
     usage() { planAt = 0; readPlan(); },
-    // A chat's turn ended (its turn-end event, open or not): the agent may have added a macro.
-    turnEnded(s) { if (s.project) listStale.add(s.project); },
+    // A chat's turn ended (its turn-end event, open or not): the agent may have changed files or added a macro. Other chats
+    // may share its checkout, so every chat's git is read again when next shown (only the open one is drawn).
+    turnEnded(s) { for (const id of gitSeen) gitStale.add(id); gitStale.add(s.id); if (s.project) listStale.add(s.project); },
     // The card shows the plan windows: read them now if older than a minute, then each minute, until unwatched.
     watch() {
       // The first watcher reads now if the last read is a minute old, else waits out the rest of the minute.
@@ -136,12 +197,53 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       let on = true;
       return () => { if (on && (on = false, --watching === 0) && planTimer) { clearTimeout(planTimer); timers.delete(planTimer); planTimer = null; } };
     },
-    // The window came back: the macros may have changed outside P9 (the folder follows the daemon's folder event).
+    // The window came back, or the store rebuilt its chats: the branch, the files and the macros may have changed outside
+    // P9 (the store marks the folders due itself), and a rebuilt chat holds no macro runs until they are read again.
     refresh() {
+      runsRead.clear();
+      for (const id of gitSeen) gitStale.add(id);
       for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
     },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
+    // A git action on a chat's folder (git-card.mjs send): one at a time; the answer's status replaces the shown one and the
+    // folder is read again. Resolves with the daemon's answer, or null when one is already out.
+    async gitAct(s, act, label) {
+      if (gitRun.has(s.id)) return null;
+      gitRun.set(s.id, label); emit();
+      let r = await call('gitAct', { id: s.id, act }).catch(() => null);
+      if (!r?.status) r = { status: 503, body: { error: 'daemon-unavailable' } };
+      gitRun.delete(s.id);
+      if (r.status === 200 && r.body?.git) git.set(s.id, { st: r.body.git });
+      // Merged, marked ready or refused, or a PR opened: the PR is read again (new commits, a closed PR, checks that changed).
+      if (!/^confirm-/.test(r.body?.error ?? '') && (act.action === 'merge' || act.action === 'ready' || (act.action === 'open-pr' && r.status === 200))) prOne(s.id).pr = null;
+      gitStale.add(s.id); emit();
+      return r;
+    },
+    // The menu opened: the status and the PR are read again (git-card.mjs openMenu).
+    gitPr(s) { prOne(s.id).wanted = true; gitStale.add(s.id); emit(); },
+    // View PR asks GitHub again and gives only that answer's link, so a remote repointed since the menu drew never opens
+    // the old repository's PR, and a checkout switched while GitHub answers opens nothing (git-card.mjs viewPull).
+    async viewPr(s) {
+      const id = s.id, p = prOne(id), was = prKey(git.get(id)?.st), seen = viewPr(git.get(id)?.st, prShown(id)).url; p.moved = false;
+      await readPr(id); while (p.reading) await new Promise(r => later(r, 100));
+      const st = git.get(id)?.st;
+      if (p.moved || prKey(st) !== was) return { why: 'The branch changed while GitHub answered. Nothing was opened; look again.' };
+      const v = viewPr(st, p.pr);
+      if (v.disabled) return { why: v.why };
+      if (v.url !== seen) return { why: `The pull request changed while GitHub answered: it is now #${p.pr.pr.number}. Nothing was opened; look again.` };
+      return { url: v.url };
+    },
+    // The sidebar row's PR mark (prMark), kept while a re-read is out: no flicker.
+    prMark(id) { const st = git.get(id)?.st; return st ? prMark(prFor(st, prs.get(id)?.pr)) : null; },
     macro: (s, id) => lists.get(s.project)?.macros.find(m => m.id === id) ?? null,
+    macros: s => lists.get(s.project)?.macros ?? [],
+    // A macro saved (m) or deleted (gone: its id) from /next's form: the list takes the daemon's answer at once,
+    // so Save and run runs the rev just saved, and is read again at the next draw (a save can take a role from another).
+    macroSaved(pid, m, gone) {
+      const l = lists.get(pid);
+      if (l) l.macros = gone ? l.macros.filter(x => x.id !== gone) : l.macros.some(x => x.id === m.id) ? l.macros.map(x => x.id === m.id ? m : x) : [...l.macros, m];
+      listStale.add(pid);
+    },
     run: (s, mid) => { const r = newest(s, mid); return LIVE.includes(r?.state) ? r : null; },
   };
 }

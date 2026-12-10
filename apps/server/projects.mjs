@@ -56,7 +56,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, changed = () => {} }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, crashAt, changed = () => {} }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -104,10 +104,13 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   }
   // O309: what the Current project file tree reads for a project: In P9 its own files/ (ownFiles), else its work folder,
   // checked as a chat start there is (folderCheck: an absolute folder only in Unrestricted). null when there is no such project.
-  async function readRoot(id) {
+  // expect: the folder the asking window holds for it; another window's Locate since is a 409, so its copy is never tagged
+  // with a folder it was not read from.
+  async function readRoot(id, expect) {
     const value = await record(id);
     if (!value) return null;
     if (value.work.kind === 'p9') return { root: await ownFiles(value.id), privateRoot: true };
+    if (expect !== undefined && expect !== value.work.folder) return { status: 409, error: 'project-moved' };
     await folderCheck(value.work.folder);
     return { root: path.resolve(workspace, value.work.folder), privateRoot: false };
   }
@@ -397,8 +400,9 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     archive(id, body, auto) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
-      db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id);
-      emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) });
+      // The flag and its event in one write, so a crash leaves both or neither (never an archive with no history).
+      // A failed write leaves neither, and Archive fails (strict), so no window shows an archive the database does not have.
+      if (!emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); crashAt?.('archive-flag'); }, true)) return refused(500, 'archive-failed');
       if (body.archived) settled?.(id);
       return { status: 200, archived: body.archived };
     },

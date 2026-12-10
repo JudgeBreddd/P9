@@ -9,7 +9,7 @@ import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollD
 import { pinned, applyCard } from '../apps/web/src/pinned.mjs';
 import { md } from '../apps/web/src/helpers.mjs';
 import { parseSettings } from '../apps/server/mission.mjs';
-import { createMacroTools } from '../apps/server/macro-tools.mjs';
+import { createMacroTools, MACRO_TOOLS } from '../apps/server/macro-tools.mjs';
 // The real MCP SDK client (a dependency of the Claude adapter), so P9's hand-written server is held to what clients send.
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
@@ -767,6 +767,47 @@ test('#661 Bento board: kept in the space; the desktop saves it, place_tile plac
   assert.ok((await tool('describe_mission', {})).schema.properties.board.example.layouts.length);
 });
 
+// Tile views live in the space file too (each layout's optional views field), so the p9 tools and other machines see what
+// Bento shows: the board save keeps them, place_tile sets and returns one tile's view and Minimal width, a bad one is named.
+test('Bento views: the board save keeps a layout\'s views, place_tile sets and returns a tile\'s view and Minimal width, bad views are named', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  const views = { tiles: { 'section:ops': 'min' }, secs: { s1: 'exp' }, mins: { 'section:ops': { w: 10 } } };
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 }, 'p9:usage': { x: 12, y: 0, w: 6, h: 4 } }, hidden: [], sections: [], views }] };
+  const save = (body) => call(instance, '/mission/board', 'POST', body);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  assert.equal((await save({ space: null, board })).status, 200);
+  assert.deepEqual([(await space()).board.layouts[0].views, (await call(instance, '/mission')).body.board.layouts[0].views], [views, views], 'kept in the file and shown');
+  const set = await tool('place_tile', { tile: 'p9:usage', view: 'exp' });
+  assert.deepEqual([set.isError, set.view, set.min_w], [false, 'exp', null]);
+  assert.deepEqual((await tool('place_tile', { tile: 'p9:usage', view: 'min', min_w: 9 })).min_w, 9);
+  assert.deepEqual((await space()).board.layouts[0].views, { ...views, tiles: { ...views.tiles, 'p9:usage': 'min' }, mins: { ...views.mins, 'p9:usage': { w: 9 } } });
+  const back = await tool('place_tile', { tile: 'p9:usage', view: null, min_w: null });
+  assert.deepEqual([back.view, back.min_w, (await space()).board.layouts[0].views], [null, null, views], 'null lets the tile follow its section again');
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6 })).isError, false);
+  assert.deepEqual((await space()).board.layouts[0].views, views, 'a move keeps the views');
+  // A tile on a layout with no views gets one made, and taking it off again leaves no views field.
+  await tool('place_tile', { tile: 'p9:usage', layout: 'School', view: 'exp' });
+  assert.deepEqual((await space()).board.layouts[1].views, { tiles: { 'p9:usage': 'exp' } });
+  await tool('place_tile', { tile: 'p9:usage', layout: 'School', view: null });
+  assert.equal(Object.hasOwn((await space()).board.layouts[1], 'views'), false, 'no views left: no field');
+  for (const args of [{ view: 'big' }, { min_w: 25 }, { min_w: 0 }]) assert.equal((await tool('place_tile', { tile: 'p9:usage', ...args })).error, 'request-refused', JSON.stringify(args));
+  const bad = { ...board, layouts: [{ ...board.layouts[0], views: { tiles: { 'p9:usage': 'big' } } }] };
+  assert.match(JSON.stringify(await tool('validate_space', { text: JSON.stringify({ ...(await space()), board: bad }) })), /views\.tiles maps a tile key to min, norm or exp/);
+  assert.equal((await save({ space: null, board: bad })).status, 400, 'Bento cannot save a bad one either');
+  // An empty views is the file's sign that every view was cleared: place_tile keeps it.
+  assert.equal((await save({ space: null, board: { ...board, layouts: [{ ...board.layouts[0], views: {} }] } })).status, 200);
+  await tool('place_tile', { tile: 'p9:usage', view: null, min_w: null });
+  assert.deepEqual((await space()).board.layouts[0].views, {}, 'an empty views stays');
+  assert.equal((await save({ space: null, board: { ...board, layouts: [{ ...board.layouts[0], views: undefined }] } })).status, 200);
+  await tool('place_tile', { tile: 'p9:usage', view: null });
+  assert.equal(Object.hasOwn((await space()).board.layouts[0], 'views'), false, 'a board that never had views is not marked cleared');
+  const schema = (await tool('describe_mission', {})).schema.properties.board;
+  assert.deepEqual(Object.keys(schema.properties.layouts.items.properties.views.properties), ['tiles', 'secs', 'mins']);
+  assert.ok(schema.example.layouts[0].views, 'the example shows one');
+});
+
 // #667 round 1: the board save is the guarded edit Mission's editor uses. A save from a board the file moved past is refused with
 // the file's board (an agent's place_tile kept); File protection takes the user's confirm; a fresh Main gets its first file; a
 // template keeps its board; the overview's board and space name come from one read.
@@ -1006,6 +1047,16 @@ test('U11 PR6a list_macros unit: runs are metadata only, the output tail and unl
   assert.deepEqual(result.runs, [{ id: 'run1', macro: 'm1', name: 'Deploy', trigger: 'click', state: 'exited', why: 'exit', code: 0, started: 1, ended: 2 }]);
   assert.ok(!JSON.stringify(result).includes('FAKE-SECRET-7f3a91'), 'the output tail is withheld');
   assert.deepEqual(result.macros, [{ id: 'm1', name: 'Deploy', kind: 'command', command: 'make deploy', by: 'user', rev: 'r1', trusted: true }], 'unlisted macro fields are dropped');
+});
+
+test('Macro tool schemas: every description is text, down to each field and each input entry', () => {
+  const input = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+  const walk = (node, where) => {
+    if (!node || typeof node !== 'object') return;
+    if ('description' in node) assert.equal(typeof node.description, 'string', `${where} description`);
+    for (const [k, v] of Object.entries(node)) walk(v, `${where}.${k}`);
+  };
+  for (const [name, text, schema] of MACRO_TOOLS(input)) { assert.equal(typeof text, 'string', name); walk(schema, name); }
 });
 
 // U11 PR6a cut r1: a chat moved to another project while its macros were read gets project-changed, never the old macros.

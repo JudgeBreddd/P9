@@ -144,7 +144,10 @@ export async function readImage(root, relative, { privateRoot = false } = {}) {
       if (!bytesRead) break;
       length += bytesRead;
     }
-    const mimeType = length === bytes.length && length >= 12 && imageType(bytes);
+    // An .svg is shown only as a picture (an img tag runs none of its scripts and fetches nothing), so its bytes need be
+    // text with an svg tag, not a known image header.
+    const mimeType = length === bytes.length && length >= 12 && (imageType(bytes)
+      || /\.svg$/i.test(relative) && !bytes.includes(0) && /<svg[\s>]/i.test(bytes.toString('utf8', 0, 4096)) && 'image/svg+xml');
     if (!mimeType) throw new Error('not-an-image');
     return { mimeType, data: bytes.toString('base64') };
   } finally { await safe.close(); }
@@ -333,9 +336,22 @@ async function renameNoReplace(fromFolder, from, toFolder, to) {
   throw Object.assign(new Error('renameat2: ' + code), { code, errno });
 }
 
+// Tests only: code run inside moveFile's two Linux windows (beforeMove, beforeUndo). Not part of moveFile's signature.
+export const moveRace = {};
+// A name for a file sent back beside one that took its name: "<stem> (moved back xxxxxxxx)<ext>", cut by whole characters
+// so it stays within the 255 bytes a Linux name may have (a long extension is dropped rather than cut).
+export function movedBackName(name) {
+  const ext = Buffer.byteLength(path.extname(name)) <= 32 ? path.extname(name) : '', tail = ` (moved back ${randomUUID().slice(0, 8)})${ext}`;
+  const stem = [...name.slice(0, name.length - ext.length)];
+  while (stem.length && Buffer.byteLength(stem.join('') + tail) > 255) stem.pop();
+  return stem.join('') + tail;
+}
+
 // A file moved into another folder of the same root (Mission folder archive), never over a name that exists. Linux: one
-// renameat2(RENAME_NOREPLACE) between the two opened folders, each checked first to still be its path in the root, so a
-// file swapped in at the old name is moved, never deleted, and a crash leaves one name. Windows renames into that folder's handle.
+// renameat2(RENAME_NOREPLACE) between the two opened folders, checked before and after to still be their paths in the
+// root and to have moved the file checked, so a file swapped in at the old name is moved, never deleted, and a crash
+// leaves one name. Windows renames into that folder's handle. A move undone under a fresh name throws path-changed with
+// movedBack (that name).
 export async function moveFile(root, relative, to) {
   const parts = partsFor(relative, root), toParts = partsFor(to, root), canonicalRoot = path.resolve(root);
   if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), toParts.slice(0, -1));
@@ -350,14 +366,32 @@ export async function moveFile(root, relative, to) {
       handles.push(parent);
     }
     // Both opened folders are still where the walk says, inside the root (a folder moved away after it was opened is refused).
-    if (await realpath(`/proc/self/fd/${safe.parent.fd}`) !== path.join(canonicalRoot, ...parts.slice(0, -1))
-      || await realpath(`/proc/self/fd/${parent.fd}`) !== path.join(canonicalRoot, ...toParts.slice(0, -1))) throw new Error('path-changed');
+    const inPlace = async () => await realpath(`/proc/self/fd/${safe.parent.fd}`) === path.join(canonicalRoot, ...parts.slice(0, -1))
+      && await realpath(`/proc/self/fd/${parent.fd}`) === path.join(canonicalRoot, ...toParts.slice(0, -1));
+    if (!await inPlace()) throw new Error('path-changed');
     if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
-    await renameNoReplace(safe.parent, parts.at(-1), parent, toParts.at(-1));
-    // A file swapped in at the old name after that check was moved instead: it goes back, never lost, and the move is refused.
-    if ((await lstat(`/proc/self/fd/${parent.fd}/${toParts.at(-1)}`)).ino !== safe.stat.ino) {
-      await renameNoReplace(parent, toParts.at(-1), safe.parent, parts.at(-1));
-      throw new Error('path-changed');
+    await moveRace.beforeMove?.();
+    const name = parts.at(-1), dest = toParts.at(-1);
+    await renameNoReplace(safe.parent, name, parent, dest);
+    // Linux cannot hold a folder in place as Windows' handles do, so the move is checked after it: a file swapped in at the
+    // old name, or a folder moved meanwhile (the file landing outside the root), sends it back and refuses the move. Any
+    // error from here on (a folder deleted, a name taken) still tries the undo and always ends in path-changed.
+    let moved = false, back;
+    try { moved = (await lstat(`/proc/self/fd/${parent.fd}/${dest}`)).ino === safe.stat.ino && await inPlace(); } catch {}
+    if (!moved) {
+      try {
+        await moveRace.beforeUndo?.();
+        // ponytail: a name taken again before the second rename leaves the file under its own name in the archive folder;
+        // only a process racing on purpose can do that twice.
+        await renameNoReplace(parent, dest, safe.parent, name).catch((error) => {
+          if (error.code !== 'EEXIST') throw error;
+          // The old name was taken meanwhile: back beside it under a fresh name, never left in the archive folder.
+          back = movedBackName(name);
+          return renameNoReplace(parent, dest, safe.parent, back);
+        });
+      } catch { back = false; }
+      // back === false: the undo itself failed, so the file may still be at the destination.
+      throw Object.assign(new Error('path-changed'), back ? { movedBack: back } : back === false ? { undoFailed: true } : {});
     }
     await parent.sync();
     await safe.parent.sync();

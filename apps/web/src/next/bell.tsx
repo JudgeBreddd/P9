@@ -1,0 +1,150 @@
+// The bell and the Notification Center (the old screen's #rBell and its center window, controller.mjs): chats that need
+// you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
+// opens and shuts it, as the old palette's key. A chat row opens that chat in Chat focus; a notice row opens its
+// one-notice window (the old kind 'alert'), whose Back and Dismiss return here.
+import * as React from "react"
+import { BellIcon, XIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { alertWindow, notices, type Notice } from "./say"
+import { ReviewWindow, waiting, type Review } from "./waiting"
+import { openSetup, useSetupRow } from "./setup-open"
+
+type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
+const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
+
+export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id: string) => void; cmds?: { set: (group: string, entries: unknown[]) => void } }) {
+  const [shown, setShown] = React.useState(false)
+  const kept = React.useSyncExternalStore(notices.subscribe, notices.get)
+  const open = React.useSyncExternalStore(notices.subscribe, alertWindow.get)
+  const last = React.useRef(open) // the window's words stay through its own fade-out
+  if (open) last.current = open
+  const win = open ?? last.current
+  const leave = (back: boolean) => { alertWindow.close(); if (back) setShown(true) }
+  const q = React.useSyncExternalStore(waiting.subscribe, waiting.get)
+  const [review, setReview] = React.useState<Review>(null)
+  const needs = chats.filter((c) => c.state === "needs-review").map((c) => ({ c, title: `${c.agent} needs you` }))
+  // The waiting folder's rows, between the chats that need you and the finished ones, as the old cardList.
+  const fresh = q.queue.filter((x) => !q.quiet.has(x.name)), old = q.queue.length - fresh.length, folder = (q.dir ?? "waiting") + "/"
+  const items = [
+    ...(fresh.length ? [{ key: "reviews", title: fresh.length === 1 ? "1 item needs you" : fresh.length + " items need you",
+      sub: folder + (fresh[0].project ? " · " + fresh[0].project : ""), at: fresh.length === 1 ? fresh[0].name : null }] : []),
+    ...(old ? [{ key: "waiting", title: (old === 1 ? "1 item" : old + " items") + " in " + folder, sub: "waiting", at: null }] : []),
+  ]
+  const rows = [
+    ...needs,
+    ...chats.filter((c) => c.unseen === "failed" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} failed` })),
+    ...chats.filter((c) => c.unseen === "done" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} finished` })),
+  ]
+  const setup = useSetupRow() // the Set up row, while a setup check fails (setup-open.tsx)
+  const n = rows.length + items.length + (setup ? 1 : 0) + kept.length
+  React.useEffect(() => { if (shown) waiting.reload() }, [shown]) // the center reads the folder fresh when it opens
+  // Its key and its command-list row are one registry entry (the page's Ctrl+K list runs the keys).
+  React.useEffect(() => cmds?.set("bell", [["Notification Center", () => setShown((v) => !v), { hint: "Ctrl Shift N", key: (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyN" }]]), [cmds])
+  const chatRow = (c: Chat, title: string) => (
+    <li key={c.id}>
+      <Button
+        variant="ghost"
+        data-slot="center-chat"
+        className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
+        onClick={() => { setShown(false); openChat(c.id) }}
+      >
+        <span className="text-[13px] font-medium">{title}</span>
+        <span className="w-full truncate text-[12px] font-normal text-muted-foreground">{c.title}</span>
+      </Button>
+    </li>
+  )
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        data-slot="bell"
+        data-items={rows.length}
+        aria-label={"Notification Center" + (n ? ` (${n})` : "")}
+        title={"Notification Center" + (n ? ` (${n})` : "") + " · Ctrl Shift N"}
+        onClick={() => setShown(true)}
+        className="relative size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+      >
+        <BellIcon className="size-4" />
+        {n > 0 && (
+          <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-[10px] leading-4 font-semibold text-primary-foreground">
+            {n}
+          </span>
+        )}
+      </Button>
+      <Dialog open={shown} onOpenChange={setShown}>
+        <DialogContent data-slot="notification-center" className="sm:max-w-md">
+          <DialogTitle>Notification Center</DialogTitle>
+          {!n ? (
+            <DialogDescription>Nothing waiting on you.</DialogDescription>
+          ) : (
+            <ul className="-mx-2 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
+              {rows.slice(0, needs.length).map(({ c, title }) => chatRow(c, title))}
+              {items.map((x) => (
+                <li key={x.key}>
+                  <Button
+                    variant="ghost"
+                    data-slot="center-waiting"
+                    className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
+                    onClick={() => { setShown(false); setReview({ name: x.at, back: true }) }}
+                  >
+                    <span className="text-[13px] font-medium">{x.title}</span>
+                    <span className="w-full truncate text-[12px] font-normal text-muted-foreground">{x.sub}</span>
+                  </Button>
+                </li>
+              ))}
+              {rows.slice(needs.length).map(({ c, title }) => chatRow(c, title))}
+              {setup && (
+                <li>
+                  <Button variant="ghost" data-slot="center-setup" className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
+                    onClick={() => { setShown(false); openSetup() }}>
+                    <span className="text-sm font-medium">{setup.title}</span>
+                    <span className="w-full truncate text-xs font-normal text-muted-foreground">{setup.sub}</span>
+                  </Button>
+                </li>
+              )}
+              {kept.map((a: Notice, i) => (
+                <li key={i} data-slot="center-notice" data-level={a.level ?? ""} className="flex items-start gap-2 px-2 py-1.5">
+                  <Button
+                    variant="ghost"
+                    data-slot="center-notice-open"
+                    className="h-auto min-w-0 flex-1 items-start justify-start gap-2 px-1 py-0.5 text-left font-normal whitespace-normal"
+                    onClick={() => { setShown(false); alertWindow.show(a, true) }}
+                  >
+                    <span aria-hidden className={"mt-1.5 size-2 shrink-0 rounded-full " + (LEVEL[a.level ?? ""] ?? "bg-muted-foreground")} />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="text-[13px]">{a.txt}</span>
+                      <span className="text-[12px] text-muted-foreground">{a.kind}</span>
+                    </span>
+                  </Button>
+                  <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={() => notices.dismiss(a)}>
+                    <XIcon className="size-3.5" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </DialogContent>
+      </Dialog>
+      <ReviewWindow at={review} set={setReview} back={() => { setReview(null); setShown(true) }} />
+      <Dialog open={!!open} onOpenChange={(o) => { if (!o) alertWindow.close() }}>
+        {win && (
+          <DialogContent data-slot="alert-window" data-level={win.a.level ?? ""} className="sm:max-w-md">
+            <DialogTitle className="flex items-center gap-2">
+              <span aria-hidden className={"size-2 rounded-full " + (LEVEL[win.a.level ?? ""] ?? "bg-muted-foreground")} />
+              {win.a.kind}
+            </DialogTitle>
+            <DialogDescription className="text-[13px] whitespace-pre-wrap text-foreground">{win.a.txt}</DialogDescription>
+            <div className="flex items-center gap-2">
+              {win.back && <Button variant="outline" size="sm" onClick={() => leave(true)}>Back</Button>}
+              <span className="flex-1" />
+              <Button variant="outline" size="sm" onClick={() => { notices.dismiss(win.a); leave(win.back) }}>Dismiss</Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+    </>
+  )
+}

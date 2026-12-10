@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, shellReady, closeApp } from './helpers.mjs';
+import { daemon, http, authenticated, shellReady, closeApp, welcomeFromBell } from './helpers.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -26,7 +26,7 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
     assert.equal(preferences.preferences.nodeIntegration, false);
     assert.ok(!preferences.args.includes('--no-sandbox'));
     if (process.platform === 'linux') assert.match(await readFile(`/proc/${preferences.pid}/status`, 'utf8'), /Seccomp:\s+2/);
-    assert.deepEqual(await page.evaluate(() => [Object.keys(window.p9), typeof require, typeof process, Object.isFrozen(window.p9)]), [['getStatus', 'usage', 'usageTurns', 'telemetryTab', 'anymouse', 'mission', 'pickPicture', 'agentLogin', 'workspaceChange', 'restartService', 'repairService', 'rebuild', 'chat', 'lifecycle', 'devView', 'devStill', 'devOpenChat', 'onDevFiles', 'onToChat', 'cards', 'preview', 'onCardAct', 'look', 'getSettings', 'setSettings', 'openDocs', 'openUpdates', 'whatsNew', 'updates', 'openPetdex', 'openLink', 'fileProtection', 'listPets', 'loadPet', 'addPets', 'importPets', 'installPets', 'removePet', 'server', 'serverOff', 'remotes', 'remoteKeep', 'remoteAgents', 'remoteKeepSetting', 'remoteState', 'sendToServer', 'cancelMove', 'onMove', 'xferPlan', 'xferFolders', 'xferRun', 'onXfer', 'serverUpdate', 'remoteAdmin', 'remoteDepsCheck', 'sshAnswer', 'sshKey', 'sshKeySetting', 'remoteDeps', 'adminInstall', 'onServerUpdate', 'pickVault', 'droppedFolder', 'pickFolder', 'openInDev', 'onFocus', 'terminal', 'terminalOpen', 'terminalSend', 'terminalClose', 'onTerminal', 'firstRun', 'version', 'sendCap', 'defaults', 'agents', 'source', 'sample'], 'undefined', 'undefined', true]);
+    assert.deepEqual(await page.evaluate(() => [Object.keys(window.p9), typeof require, typeof process, Object.isFrozen(window.p9)]), [['getStatus', 'usage', 'usageTurns', 'telemetryTab', 'anymouse', 'mission', 'pickPicture', 'agentLogin', 'workspaceChange', 'restartService', 'repairService', 'rebuild', 'chat', 'lifecycle', 'devView', 'devStill', 'devOpenChat', 'onDevFiles', 'onToChat', 'preview', 'look', 'getSettings', 'setSettings', 'nextChat', 'openDocs', 'openUpdates', 'whatsNew', 'updates', 'openPetdex', 'openLink', 'openFound', 'fileProtection', 'listPets', 'loadPet', 'addPets', 'importPets', 'installPets', 'removePet', 'server', 'serverOff', 'remotes', 'remoteKeep', 'remoteAgents', 'remoteKeepSetting', 'remoteState', 'sendToServer', 'cancelMove', 'onMove', 'xferPlan', 'xferFolders', 'xferRun', 'onXfer', 'serverUpdate', 'remoteAdmin', 'remoteDepsCheck', 'sshAnswer', 'sshKey', 'sshKeySetting', 'remoteDeps', 'adminInstall', 'onServerUpdate', 'pickVault', 'droppedFolder', 'pickFolder', 'openInDev', 'onFocus', 'terminal', 'terminalOpen', 'terminalSend', 'terminalClose', 'onTerminal', 'firstRun', 'version', 'sendCap', 'defaults', 'agents', 'source', 'sample'], 'undefined', 'undefined', true]);
     // Review 12 (CAT-2): the window gets this computer's agent catalog over the preload, before any daemon answers.
     assert.deepEqual(await page.evaluate(() => window.p9.agents), { agents: publicAgents().agents, local: true }, 'the catalog over the preload, from this computer\'s own daemon');
     // Before F10 and O12 (was a text check of main.mjs in cat-2-one-source): another sender gets no catalog, and the window's
@@ -92,7 +92,6 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
 
     const ta = page.locator('#chats .pane textarea').first(), hist = page.locator('#chats .hist').first();
     const focus = mode => page.click('#r' + ({ chat: 'Chat', dev: 'Dev', mission: 'Mission' })[mode]);
-    const card = prefix => page.locator(`#cards .card[data-key^="${prefix}"]`);
     // 733: asks and items that need you are bell rows, not top-right cards; these steps open them there.
     const asks = /(agents need|[A-Z]\w* needs) you/, items = /items? needs? you/;
     const bellRow = text => page.locator('#mdlBody .mlist [data-i]', { hasText: text });
@@ -127,7 +126,7 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
     await focus('dev'); await editor.evaluate(t => { t.focus(); t.setSelectionRange(20, 25); });
     const asked = await askCount();
     await page.keyboard.press('Control+k'); await page.locator('#palette li', { hasText: 'Simulate an agent question' }).click();
-    assert.equal(await askCount(), asked + 1); assert.equal(await card('run:s-codex-1').count(), 0); assert.equal(await card('asks:').count(), 0, 'an ask makes no top-right card');
+    assert.equal(await askCount(), asked + 1);
     // Opened without a mouse, as the card was: devEd keeps focus.
     await page.locator('#rBell').evaluate(b => b.click()); await bellRow(asks).evaluate(b => b.click()); await page.locator('#mdlBody .mlist button', { hasText: 'Unit tests for codex-limits' }).click();
     await page.check('#mdlBody [data-question] input[value="vitest"]'); await page.click('#mdlBody [data-question] [type="submit"]');
@@ -178,15 +177,13 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
     await page.keyboard.press('Control+Shift+N'); assert.equal(await page.locator('#mdlBody .mlist li', { hasText: 'nightly-backup' }).count(), 1);
     await page.keyboard.press('Escape'); console.log('PASS phase4 D10-5: faded toast remains in Notification Center');
     await page.setViewportSize({ width: 1280, height: 720 });
-    // 733: asks and items that need you are bell rows now; the welcome card is the one card left on the stack, so it is the card placed here.
-    await page.evaluate(() => window.__setup({ writable: false }));
     for (const mode of ['chat', 'dev', 'mission']) {
       await focus(mode);
       assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth));
       assert.ok(await page.locator('#rBell').isVisible());
-      assert.ok(await page.locator('#cards .card').evaluateAll(cards => cards.some(c => { const r = c.getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth; })));
+      assert.ok(await page.locator('#rBell').evaluate(b => { const r = b.getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth; }));
     }
-    console.log('PASS phase4 D10-7: all focus modes fit 1280x720; cards and Notification Center stay visible');
+    console.log('PASS phase4 D10-7: all focus modes fit 1280x720; the Notification Center stays visible');
     await focus('chat');
     // The left panel replaced History: every listed chat opens in Chat Focus without errors; the stopped one offers Resume.
     const listed = await page.locator('#navList .row[data-chat]').evaluateAll((rows) => rows.map((r) => r.dataset.chat));
@@ -382,7 +379,7 @@ const openFirst = async (t, instance) => {
 const signedIn = async ({ directory }) => { await mkdir(path.join(directory, '.claude'), { recursive: true }); await writeFile(path.join(directory, '.claude', '.credentials.json'), '{}'); };
 const emptyFirst = async (t) => openFirst(t, await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] })));
 const openWelcome = async (page) => {
-  await page.locator('#cards [data-key="welcome"] .open').click();
+  await welcomeFromBell(page);
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   // The card opens at the first thing not done (sign in); Back reaches the welcome step.
   for (let back = 0; back < 4 && (await page.locator('#welT').textContent()) !== 'Welcome to Event Horizon'; back++) await page.locator('#welFoot [data-act="back"]').click();
@@ -623,7 +620,7 @@ test('First launch D3: an older setup\'s waiting folder opens the Mission step w
   // Signed in, and the workspace has a needs-you folder: Mission is the first thing not done (a bare workspace has nothing to do).
   const { page, shot } = await openFirst(t, await daemon(t, undefined, false, async (where) => {
     await mkdir(path.join(where.workspace, 'needs-you'), { recursive: true }); await signedIn(where); return { args: ['--acp-override', fake] }; }));
-  await page.locator('#cards [data-key="welcome"] .open').click();
+  await welcomeFromBell(page);
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   await page.locator('#welT', { hasText: 'Mission Control' }).waitFor({ timeout: 10000 });
   const step = await page.locator('#welBody').innerText();
@@ -649,9 +646,7 @@ const layout = async ({ workspace }) => {
 test('First launch D6: the wizard finds the workspace\'s own layout and attaches it', { timeout: 90000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async (where) => { await layout(where); await signedIn(where); return { args: ['--acp-override', fake] }; });
   const { page, shot } = await openFirst(t, instance);
-  const card = page.locator('#cards [data-key="welcome"]');
-  await card.waitFor({ timeout: 15000 });
-  await card.locator('.open').click();
+  await welcomeFromBell(page, { timeout: 15000 });
   await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
   await page.locator('#welBody [data-have][open] [data-path]').first().waitFor({ timeout: 10000 });
   // The nested main file, the registry and the _waiting folder are proposed, not the empty starter paths.

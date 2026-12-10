@@ -5,8 +5,9 @@
 // (added as a reporter when the command names none): the runner finished (P9_RUN_DONE, an exit code, no signal), every
 // failure is a test's own (P9_FAIL), none is anything else (P9_FAIL_FILE), and each file Node ran a failed test from
 // finished (P9_FAIL_ENTRY, P9_FILE_DONE; the test itself may be declared in a helper that file imports). The second run
-// reruns those files, and is green only when the same holds for it, it exits 0, and each failed test, by its place and
-// occurrence, has a fresh P9_PASS; each then writes `P9_FLAKE <id> :: <title>` to the log and the job summary, as does
+// reruns those files, and is green only when it too finished with no P9_FAIL_FILE, it exits 0, and each failed test, by its
+// place and occurrence, has a fresh P9_PASS (no P9_FILE_DONE is asked of it: Node's force exit can drop a file's last
+// message, its summary, after every test passed, and the first run already showed each file runs to its end); each then writes `P9_FLAKE <id> :: <title>` to the log and the job summary, as does
 // each parent of theirs (P9_FAIL_PARENT) that has a fresh P9_PASS.
 // Anything else stays red as it was, with both runs in the log.
 // node scripts/retry-once.mjs <command ... --test [flags] files>
@@ -49,7 +50,7 @@ if (code !== 0 && failed.length && again.length && clean(first, again)) {
   console.log(`\nretry-once: ${failed.length} failed test${failed.length > 1 ? 's' : ''}; running ${again.join(' ')} once more, only what has not passed`);
   const second = await run(again), passed = new Set(marked(second.lines, 'P9_PASS'));
   // A test the second run skipped instead of passing has no fresh pass line, so it is still red.
-  code = second.code === 0 && !(clean(second, again) && failed.every((f) => passed.has(f))) ? 1 : second.code;
+  code = second.code === 0 && !(second.done && !marked(second.lines, 'P9_FAIL_FILE').length && failed.every((f) => passed.has(f))) ? 1 : second.code;
   if (code === 0) {
     const parents = marked(first.lines, 'P9_FAIL_PARENT').filter((p) => passed.has(p));
     const lines = [...failed, ...parents].map((f) => 'P9_FLAKE ' + f);

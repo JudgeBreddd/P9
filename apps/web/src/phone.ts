@@ -7,7 +7,7 @@ import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } fro
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
-import { pathLinks, pathFound, pathGone, pathsVersion } from './chat-paths.mjs';
+import { pathLinks, askAgain, pathsVersion } from './chat-paths.mjs';
 import { MAINTENANCE } from './maintenance.mjs';
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, freeLocked, modesKnown, modesNote, changeFree, sentMode } from './security.mjs';
 import { missionKeys, missionShown, missionValue } from './mission-files.mjs';
@@ -18,6 +18,10 @@ import { FILE_PROTECTION_RISK, partOrder, WIDGETS } from '../../../packages/prot
 import { DUWOP } from './theme-picker';
 import { onLookChange } from './lib/theme';
 import { pressHold } from './press-hold.mjs';
+// The Usage tab's switch to the new Chat screen: while it is on, this page opens /next/, whose Back turns it off.
+// A "Continue on phone" link (#chat=) still opens its chat here.
+if (localStorage.getItem('p9-next-chat') === '1' && !location.hash) location.replace('/next/');
+import { csrfToken } from './csrf.mjs';
 
 type Json = Record<string, unknown>;
 type Usage = { state: 'recorded' | 'stale' | 'unavailable'; updatedAt: number | null; samples: number; discarded: number; tokens?: string; totals: { inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number }; contexts: { conversation: string; provider: string; used: number; size: number }[]; limits?: Record<string, Limits | null> & { signedOut?: string[] }; profiles?: { id: string; name: string; inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number; turns: number }[]; telemetryTab?: boolean };
@@ -83,6 +87,7 @@ mountBar('terminal', { title: `<button type="button" id="pickTerminal" class="pi
 one('#termState').setAttribute('role', 'status');
 mountBar('mission', { title: 'Mission', acts: [{ id: 'refreshMission', label: 'Refresh', icon: ICON.refresh }] });
 mountBar('usage', { title: 'Usage', subId: 'usageWhen', sub: '', acts: [{ id: 'refreshUsage', label: 'Refresh', icon: ICON.refresh }] });
+one('#useNext').addEventListener('click', () => { localStorage.setItem('p9-next-chat', '1'); location.replace('/next/'); });
 // Files: one bar for the folder list and for an open file (the CSS shows one set), so #fileState, #up and #closeFile stay single elements.
 one('[data-bar="files"]').innerHTML = `<button type="button" id="up" class="back" aria-label="Up one folder" disabled>${ICON.back}</button><button type="button" id="closeFile" class="back" aria-label="Back">${ICON.back}</button>`
   + '<div class="title"><h1><span id="dirPath">Workspace</span><span id="openPath"></span></h1><small id="fileState">Not loaded</small></div><span class="sync" role="img" aria-label="Live"></span>'
@@ -130,18 +135,6 @@ function toLogin() {
     sessionStorage.setItem('p9-ended', '1');
   } catch {}
   location.replace('/login' + (openId ? '#chat=' + encodeURIComponent(openId) : ''));
-}
-// L1: the CSRF token outlives a closed or discarded tab (sessionStorage does not, and a phone drops it when the app is
-// swiped away while the cookie lives on), so a reopened app does not sign in again. It is kept no longer than a session can
-// last (auth.mjs SESSION_MAX_MS, 7 days; P2: the daemon ends it sooner when unused for 12 h), and a 401 or a login drops it.
-const CSRF_MS = 7 * 24 * 3600 * 1000;
-function csrfToken() {
-  const tab = sessionStorage.getItem('p9-csrf'); if (tab) return tab;
-  try {
-    const kept = JSON.parse(localStorage.getItem('p9-csrf') ?? 'null');
-    if (typeof kept?.token === 'string' && Date.now() - Number(kept.at) < CSRF_MS) { sessionStorage.setItem('p9-csrf', kept.token); return kept.token; }
-  } catch {}
-  return null;
 }
 // CAT-1f: each agent's name, from GET /agents once it answers; until then the two built in. Its modes are the answer's alone
 // (fillAgents, CAT-2).
@@ -209,7 +202,10 @@ async function mutate(path: string, body: Json, deadline = 0, op = '') {
   if (response.status === 401) throw relogin();
   // Any answer, 503 included, is final for this ID (the daemon replays it); only a lost request keeps it for the retry (R1-7).
   // 'outcome-unknown' is the daemon still running the first try of this ID: not an answer, so the ID stays for the next retry.
-  if (!op && result.error !== 'outcome-unknown') keepPending(key);
+  // A 5xx with no error of its own (a proxy's bad gateway, an HTML page) is not the daemon's answer either: the request
+  // may still have run, so the ID stays and a retry replays it instead of making a second chat.
+  const daemon = response.status < 500 || typeof result.error === 'string';
+  if (!op && daemon && result.error !== 'outcome-unknown') keepPending(key);
   return { status: response.status, body: result };
 }
 let openId = ''; // the chat on the chat screen; '' is the Chats list
@@ -222,7 +218,7 @@ function show(view: string) {
   linkWaits = ''; // #619 r2: any screen change (the nav, Mission's Open tmux, a file) drops a link still waiting for its chat
   document.body.dataset.view = view;
   document.body.classList.toggle('inchat', view === 'chat' && !!openId);
-  document.querySelectorAll<HTMLElement>('[data-view]').forEach((section) => { section.hidden = section.dataset.view !== view; });
+  document.querySelectorAll<HTMLElement>('section[data-view]').forEach((section) => { section.hidden = section.dataset.view !== view; });
   document.querySelectorAll<HTMLButtonElement>('[data-nav]').forEach((button) => button.setAttribute('aria-current', button.dataset.nav === view ? 'page' : 'false'));
   if (view === 'mission') { if (!missionDrawn && lastMission) void loadMission(true); void loadMission(); }
   if (view === 'usage') { UH.tab = 'limits'; if (UH.limits) drawUsage(); void loadUsage(); } // opens on Limits, as the desktop's window does
@@ -247,7 +243,9 @@ async function readChat() {
     const [list] = await Promise.all([request('/chat?lists=fresh'), loadPhoneProjects(request)]); state.conversations = list.conversations ?? []; agentLists = list.lists ?? agentLists;
     await fetchEvents(); // the first read relists (PH3), so the picker is filled after it
     fillPicker();
-    if (!linked && applyLink()) { linked = true; route(one<HTMLSelectElement>('#conversation').value); } else render();
+    // A cold link whose chat misses this first list waits for a later one, as a changed link does (hashchange).
+    if (!linked && applyLink()) { linked = true; route(one<HTMLSelectElement>('#conversation').value); }
+    else { if (!linked) { linked = true; linkWaits = new URLSearchParams(location.hash.slice(1)).get('chat') ?? ''; } render(); }
     drawn = true; retryWait = 0;
   } catch (error) {
     const out = (error as { status?: number })?.status === 401; // signed out: the login page takes over, nothing is tried again
@@ -769,6 +767,7 @@ const body = one<HTMLElement>('#chatBody');
 function route(id: string) {
   const changed = id !== openId, was = openId;
   if (changed && macroShown(macroSheet)) sheet.close(); // Back (or a link) left the chat its Macros sheet acts on
+  if (changed && sheet.open && pinGen === sheetGen) sheet.close(); // and the Plan sheet: render() returns early on the list or a loading chat
   openId = id;
   if (was) markRead(was); if (id) markRead(id); // O66: what was on screen is read
   if (id) localStorage.setItem('p9-last-chat', id); // item 3: the next open reads this chat's events first
@@ -1054,7 +1053,7 @@ const LIVE_RUN = ['starting', 'running', 'ending'];
 // One opening of the Macros sheet: a reply acts only while this opening is still the open sheet. Its runs
 // are merged (mergeRun), so an older read never takes a run back; the list is the newest read's. seen: the chat's macro
 // events as of the newest read that landed, so a failed read leaves them unseen (#650a r1 2); asking: reads in flight.
-type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string>; damaged?: boolean; pending: Record<string, number>; stale?: boolean };
+type MacroSheet = { chat: string; project: string; gen: number; reads: number; landed: number; list?: Json[]; refused?: unknown; runs: Json[]; said: string; seen: string; asking: number; tries: number; names: Record<string, string>; ins: Record<string, string[]>; damaged?: boolean; pending: Record<string, number>; stale?: boolean };
 let macroSheet: MacroSheet | null = null;
 const macroShown = (o: MacroSheet | null): o is MacroSheet => !!o && o === macroSheet && sheet.open && o.gen === sheetGen && o.chat === openId;
 // A catch-up (jump) replaces the history, maybe without changing the count, so its era is part of what was seen.
@@ -1065,7 +1064,7 @@ const runWords = (r?: Json) => !r ? 'Not run in this chat yet' : r.state === 'ru
   : r.state === 'ending' ? 'Stopping…' : (ENDED[String(r.state)] ?? String(r.state)) + (r.state === 'failed' && r.code != null ? ' (exit ' + r.code + ')' : '') + ' · ' + clock(r.ended ?? r.started);
 function openMacros(chat: string, project: string) {
   openSheet(projectName(project) ? 'Macros · ' + projectName(project) : 'Macros', '<p class="empty">Loading…</p>');
-  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0, names: {}, pending: {} });
+  void readMacros(macroSheet = { chat, project, gen: sheetGen, reads: 0, landed: 0, runs: [], said: '', seen: '', asking: 0, tries: 0, names: {}, ins: {}, pending: {} });
 }
 async function readMacros(o: MacroSheet) {
   const n = ++o.reads, seen = macroEvents(o.chat);
@@ -1100,7 +1099,7 @@ function drawMacros(o: MacroSheet) {
   if (!o.list) return;
   const off = o.refused || o.stale ? ' disabled' : '', last = (id: unknown) => o.runs.find((r) => r.macro === id), busy = (id: unknown) => o.stale || String(id) in o.pending;
   morph(one('#sheetBody'), (o.said ? `<p class="macro-said" role="status">${escape(o.said)}</p>` : '') + (o.list.length ? o.list.map((m) => { const r = last(m.id), live = r && LIVE_RUN.includes(String(r.state));
-    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small></span>`
+    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small>${macroIns(o, m)}</span>`
       + (live ? `<button type="button" class="quiet" aria-label="Stop ${escape(m.name)}" data-macro-stop="${escape(m.id)}" data-run="${escape(r!.id)}"${r!.state === 'running' && !busy(m.id) ? '' : ' disabled'}>Stop</button>` : `<button type="button" class="quiet" aria-label="Run ${escape(m.name)}" data-macro-run="${escape(m.id)}" data-rev="${escape(m.rev)}"${busy(m.id) ? ' disabled' : off}>Run</button>`) + '</div>'; }).join('')
     : '<p class="empty">No command macros in this project.</p>')
     // A macro deleted on the desktop while it runs keeps a row here, so its run can still be stopped.
@@ -1109,20 +1108,38 @@ function drawMacros(o: MacroSheet) {
     + (o.stale ? '<p class="macro-stale" role="status">This list could not be read again and may be out of date. <button type="button" class="quiet" data-macro-reread>Read again</button></p>' : '')
     + `<p class="muted">${o.damaged ? '<em class="macro-mark warn">The macros file has entries P9 cannot read</em>; the ones listed still run. ' : ''}${o.refused ? 'Commands need tmux on the computer P9 runs on. ' : ''}A macro runs in this chat\'s folder. Adding and editing macros is on the desktop.</p>`);
 }
+// A macro's inputs, asked for in its row: kept per macro while the sheet is open, so a redraw keeps what was typed. Each
+// reaches the command as its own argument (the daemon checks them again).
+type MacroArg = string | { label: string; choices: string[] };
+function macroIns(o: MacroSheet, m: Json) {
+  const args = (Array.isArray(m.args) ? m.args : []) as MacroArg[], id = String(m.id);
+  if (!args.length) { delete o.ins[id]; return ''; } // its inputs cleared on the desktop: none are sent
+  // New, or its inputs changed on the desktop: a kept value stays only where its input is still the same kind and a kept
+  // choice is still listed.
+  const was = o.ins[id] ?? [], v = o.ins[id] = args.map((a, i) => typeof a === 'string' ? (typeof was[i] === 'string' ? was[i] : '') : a.choices.includes(was[i]) ? was[i] : a.choices[0]);
+  return '<span class="macro-ins">' + args.map((a, i) => typeof a === 'string'
+    ? `<input aria-label="${escape(a)}" placeholder="${escape(a)}" maxlength="1000" autocomplete="off" data-macro-in="${escape(id)}" data-i="${i}" value="${escape(v[i] ?? '')}">`
+    : `<select aria-label="${escape(a.label)}" data-macro-in="${escape(id)}" data-i="${i}">${a.choices.map((c) => `<option value="${escape(c)}"${c === v[i] ? ' selected' : ''}>${escape(c)}</option>`).join('')}</select>`).join('') + '</span>';
+}
+document.addEventListener('input', (event) => {
+  const box = (event.target as Element).closest<HTMLInputElement | HTMLSelectElement>('[data-macro-in]');
+  if (box && macroShown(macroSheet)) (macroSheet.ins[box.dataset.macroIn!] ??= [])[Number(box.dataset.i)] = box.value;
+});
 // Run or Stop: the entry as listed (its rev), the run as shown. A refusal says why above the list, which is read again.
 const MACRO_SAID: Record<string, string> = { 'macro-changed': 'It changed since this list was read: check the command and run it again.', 'unknown-macro': 'It was deleted on the desktop.',
-  running: 'It is already running.', starting: 'It is starting.', ending: 'It is stopping.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.', offline: 'Offline: nothing was sent.' };
+  running: 'It is already running.', starting: 'It is starting.', ending: 'It is stopping.', 'too-many-runs': 'Too many macros are running; stop one first.', 'macros-need-tmux': 'Commands need tmux on the computer P9 runs on.',
+  'inputs-needed': 'It asks for inputs: fill in its boxes and run it again.', 'bad-input': 'An input is not one line, or not one of its choices.', offline: 'Offline: nothing was sent.' };
 // What P9 itself answers when it did nothing: a 4xx, or 503, with one of these codes. Any other reply (a 500 after a stop
 // began, a gateway's own JSON error, a cut-off 201 read as {}) does not say what happened, so it is no answer.
 const MACRO_REFUSED = new Set(['request-refused', 'unknown-conversation', 'unknown-project', 'unknown-macro', 'unknown-run', 'no-project', 'prompt-macro',
   'macro-changed', 'macros-file-invalid', 'untrusted', 'chat-changed', 'chat-moving', 'folder-unavailable', 'unsafe-folder', 'hook-fired', 'lifecycle-changed', 'running', 'ending',
-  'starting', 'not-running', 'too-many-runs', 'macros-need-tmux', 'shutting-down', 'projects-unavailable']);
+  'starting', 'not-running', 'too-many-runs', 'macros-need-tmux', 'shutting-down', 'projects-unavailable', 'inputs-needed', 'bad-input']);
 const macroRefusal = (r: { status: number; body: Json }) => (r.status < 500 || r.status === 503) && MACRO_REFUSED.has(String(r.body.error));
 async function macroPress(button: HTMLButtonElement) {
   const o = macroSheet!, run = button.dataset.macroRun, path = '/chat/' + encodeURIComponent(o.chat) + '/macros/' + encodeURIComponent(run ?? button.dataset.macroStop!) + (run ? '/run' : '/stop');
   // As on the desktop card, every press is its own operation, never kept, so no old answer is
   // replayed to a later deliberate Run. A press after a lost answer is guarded by P9 itself (already running or starting).
-  const body = run ? { rev: button.dataset.rev } : { run: button.dataset.run }, key = run ?? button.dataset.macroStop!;
+  const ins = run && o.ins[run], body = run ? { rev: button.dataset.rev, ...(ins && { inputs: ins.map((v) => v ?? '') }) } : { run: button.dataset.run }, key = run ?? button.dataset.macroStop!;
   o.pending[key] = Infinity; button.disabled = true;
   let result: { status: number; body: Json } | null = null, error = '';
   try { result = await mutate(path, body, SEND_DEADLINE, crypto.randomUUID()); }
@@ -1345,7 +1362,7 @@ const turn = perChat((events) => {
     else if (['interrupted', 'exited', 'stopped', 'error'].includes(kind)) held.clear();
     else if (kind === 'held') held.set(String(data.id), { text: String(data.text), when: String(data.when), at: Number(event.at) });
     else if (kind === 'unheld') held.delete(String(data.id));
-    else if (kind === 'held-text') { const item = held.get(String(data.id)); if (item) item.text = String(data.text); } // A2 step 3: edited in the window
+    else if (kind === 'held-text') { const item = held.get(String(data.id)); if (item) { item.text = String(data.text); if (data.when) item.when = String(data.when); } } // A2 step 3: edited in the window
   }
   return { held };
 });
@@ -2228,17 +2245,16 @@ termState('No terminal open');
 // P19: a code block's Copy, as on the desktop.
 one('#events').addEventListener('click', (event) => { const button = (event.target as Element).closest<HTMLButtonElement>('[data-copycode]'); if (button) void copy(button.nextElementSibling?.textContent ?? '', button); });
 // F10 b: a path in a reply is a link once the daemon finds it (chat-paths.mjs pathLinks). The phone opens a workspace text file,
-// picture or folder in its Files screen; a project's own files and other kinds are not opened here yet.
+// picture (an svg too) or folder in its Files screen; a project's own files and other kinds are not opened here yet.
 type PathFound = { text: string; type: string; rel?: string; project?: boolean };
 Object.assign(pathAsk, {
   ask: (id: string, paths: string[]) => mutate('/chat/' + id + '/paths', { paths }, 8000).then((r) => (r.status === 200 ? r.body.found : null), () => null),
-  usable: (f: PathFound) => typeof f.rel === 'string' && !f.project && ['text', 'image', 'dir'].includes(f.type),
+  usable: (f: PathFound) => typeof f.rel === 'string' && !f.project && ['text', 'image', 'svg', 'dir'].includes(f.type),
   redraw: (id: string) => { if (openId === id) render(); },
 });
 async function openPath(text: string) {
-  const id = openId, was = pathFound(id, text) as PathFound | null, now = await pathAsk.ask!(id, [text]) as PathFound[] | null, f = now?.[0];
-  if (!now) return; // no answer: the link stays, a tap tries again
-  if (!f || !pathAsk.usable(f) || f.type !== was?.type) return pathGone(id, text);
+  const f = await askAgain(openId, text) as PathFound | 'gone' | null;
+  if (!f || f === 'gone') return; // no answer: the link stays, a tap tries again; gone: the link drops
   // An unsaved draft is never replaced by a link: its file stays open, with its save and discard.
   if (dirty()) { show('files'); one('#fileState').textContent = 'Save or discard this file first'; return; }
   if (state.file) toBrowser();
@@ -2358,8 +2374,44 @@ function keptMission(part: 'answers' | 'idea') {
   try { if (draft.idea) localStorage.setItem('p9-mission-draft', JSON.stringify(draft)); else localStorage.removeItem('p9-mission-draft'); } catch {}
 }
 const forgetMission = () => { try { localStorage.removeItem('p9-mission'); localStorage.removeItem('p9-mission-hub'); } catch {} };
+// Bento on the phone: Mission shows the desktop's widget board (k9-board.mjs), read-only, when Settings turns it on on this
+// phone (off by default). Off, nothing of the board loads or runs. It sits beside #mission, so Mission's own handlers never see it.
+const bentoOn = () => { try { return localStorage.getItem('p9-bento') === '1'; } catch { return false; } };
+// The board's reads, on the routes the desktop maps them to; every other action (a save, a run, an answer) is refused here.
+const BOARD_READS: Record<string, (p: Record<string, string>) => string> = {
+  overview: () => '/mission', data: (p) => '/mission/data?' + new URLSearchParams({ id: p.id }), card: (p) => '/mission/card?' + new URLSearchParams({ id: p.id }),
+  folder: (p) => '/mission/folder?' + new URLSearchParams({ id: p.id }), folderFile: (p) => '/mission/folder/file?' + new URLSearchParams({ id: p.id, path: p.path }),
+  checklist: (p) => '/mission/checklist?' + new URLSearchParams({ id: p.id }),
+};
+const boardRead = (path: string) => request(path, deadline(20000)).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
+const boardBridge = {
+  mission: (action: string, p: Record<string, string> = {}) => BOARD_READS[action] ? boardRead(BOARD_READS[action](p)) : Promise.resolve({ status: 403, body: { error: 'read-only' } }),
+  usage: () => boardRead('/usage'),
+  openLink: (url: string) => { // web links only, as on the desktop; a throw makes the board say the link did not open
+    const u = String(url ?? '').trim();
+    if (!/^https?:\/\//i.test(u)) throw new Error('only web links open');
+    open(u, '_blank', 'noopener'); return { status: 200, body: {} };
+  },
+};
+let board: { stop(): void } | null = null;
+async function showBoard() {
+  let box = document.getElementById('missionBoard');
+  if (box?.firstElementChild) return void box.firstElementChild.dispatchEvent(new Event('k9:refresh')); // up already: read it again now
+  if (!box) { box = Object.assign(document.createElement('div'), { id: 'missionBoard', className: 'phone-board' }); one<HTMLElement>('#mission').hidden = true; one('#mission').after(box); }
+  const mine = board = { stop() {} };
+  try {
+    const m = await import('./k9-board.mjs');
+    if (board === mine) Object.assign(mine, m.startBoard({}, box, { bridge: boardBridge, framePage: '/frame/', readOnly: true, openChat: null, startChat: null, openFolder: null, openFile: null,
+      shown: () => awake('mission') }));
+  } catch (e) { console.error('the board did not load', e); if (board === mine) box.textContent = 'The widget board did not load. Open Mission again to try again, or turn Bento off in Settings for the Mission list.'; }
+}
+function boardOff() {
+  const was = board; board = null; was?.stop();
+  document.getElementById('missionBoard')?.remove(); one<HTMLElement>('#mission').hidden = false;
+}
 let lastMission: any = kept('p9-mission'), missionDrawn = false;
 async function loadMission(cached = false) {
+  if (bentoOn()) return showBoard();
   try {
     const data = cached ? lastMission : await request('/mission');
     mission = data;
@@ -3157,6 +3209,7 @@ function drawSettings(note = '') {
     + toggle('setWarn', modesKnown() ? SECURITY.warn : [SECURITY.warn[0], modesNote()], warnsLoose(), !modesKnown())
     + toggle('setFree', modesKnown() ? SECURITY.unrestricted : [SECURITY.unrestricted[0], modesNote()], unrestricted(lock, protect, START), freeLocked(lock, protect))
     + `<p class="muted" id="secNote" role="status">${escape(note)}</p>`
+    + '<h2 class="eyebrow">Bento</h2>' + toggle('setBento', ['Bento board', 'Mission shows the widget board, read-only. Kept on this phone.'], bentoOn())
     + (settings ? '<h2 class="eyebrow">Mission Control files</h2>' + missionKeys().map(([k, name]) => `<label class="mission-file"><strong>${escape(name)}</strong>`
       + (k === 'notes_roots' ? `<textarea class="mono" data-mission="${k}" rows="2" maxlength="8000" spellcheck="false">${escape(missionShown(k, settings[k]))}</textarea>`
         : `<input class="mono" data-mission="${k}" value="${escape(missionShown(k, settings[k]))}" maxlength="400" autocomplete="off" spellcheck="false">`) + '</label>').join('')
@@ -3172,6 +3225,10 @@ function drawSettings(note = '') {
   input('setProtect').onchange = (event) => void setSecurity({ protect: (event.target as HTMLInputElement).checked });
   input('setWarn').onchange = (event) => { setWarnsLoose((event.target as HTMLInputElement).checked); drawSettings(); };
   input('setFree').onchange = (event) => void setFree((event.target as HTMLInputElement).checked);
+  input('setBento').onchange = (event) => {
+    try { if ((event.target as HTMLInputElement).checked) localStorage.setItem('p9-bento', '1'); else localStorage.removeItem('p9-bento'); } catch {}
+    boardOff(); if (document.body.dataset.view === 'mission') void loadMission();
+  };
   box.querySelectorAll<HTMLInputElement>('[data-mission]').forEach((field) => { field.onchange = () => void saveMission(field); });
 }
 const said = (result: { status: number; body: Record<string, unknown> }) => String(result.body.detail ?? result.body.error ?? result.status);

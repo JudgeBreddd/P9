@@ -3,7 +3,7 @@
 // remote.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, chmod, mkdir, utimes, rename } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -80,6 +80,17 @@ async function setup() {
   const head = () => g(repo, 'rev-parse', 'HEAD').trim();
   return { top, repo, root, bare, bin, id, git, g, head };
 }
+
+test('Git actions: a status read the checkout\'s removal overtakes does not make the folder again', async (t) => {
+  const { top, repo, bin, id, git } = await setup(); t.after(() => rm(top, { recursive: true, force: true }));
+  // A git that moves the checkout away just after it names the git folders, while the read is still out.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await writeFile(path.join(bin, 'git'), `#!/bin/sh\n"${real}" "$@"; c=$?\ncase "$*" in *--git-common-dir*) mv "${repo}" "${repo}-gone" ;; esac\nexit $c\n`, { mode: 0o755 });
+  const had = process.env.PATH; process.env.PATH = bin + path.delimiter + had; t.after(() => { process.env.PATH = had; });
+  const st = await git.status(id);
+  assert.equal(existsSync(repo), false, 'the removed checkout stays removed');
+  assert.equal(st.error, 'status-failed', JSON.stringify(st));
+});
 
 test('Git actions: commit only the ticked files, refuse a moved branch, the default branch and a detached HEAD', async (t) => {
   const s = await setup(), PATH = process.env.PATH; process.env.PATH = s.bin + path.delimiter + PATH;
@@ -1095,6 +1106,15 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await dlg.locator('.git-files label').nth(1).waitFor({ timeout: 5000 });
   await dlg.locator('label', { hasText: 'b.txt' }).locator('input').uncheck();
   await shot(page, app, 'git-dialog');
+  // Write it: the chat's own agent writes a message from the ticked file only; it fills the box and nothing else.
+  const msg = dlg.locator('textarea[name=msg]');
+  await dlg.locator('[data-git-write]').click();
+  await page.waitForFunction(() => document.querySelector('#gitDlg textarea[name=msg]').value.startsWith('wrote '), null, { timeout: 30000 });
+  assert.deepEqual(JSON.parse((await msg.inputValue()).split('\n')[0].slice(6)).files, ['a.txt']);
+  assert.equal(await dlg.locator('[data-git-write]').isDisabled(), true, 'Write it is off while the box holds text');
+  await shot(page, app, 'git-dialog-written');
+  assert.equal(g('rev-list', '--count', 'HEAD').trim(), '1', 'Write it committed nothing');
+  await msg.fill(''); assert.equal(await dlg.locator('[data-git-write]').isDisabled(), false);
   // An empty message is refused in the dialog; nothing is sent.
   await dlg.locator('[data-git-ok]').click();
   assert.equal(await dlg.locator('.git-err').innerText(), 'Write a commit message.');
@@ -1205,7 +1225,9 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   await rm(postFails);
   // #805 r1 5, r2 5: another branch's PR starts from its own commit, never from the fields left for feat, and its own
   // refused try keeps its fields beside feat's: back on feat, feat's come back.
-  const onBranch = async (b) => { await git.locator('[data-git-menu]').click(); await page.waitForFunction((b) => document.querySelector('.pc-gitrow b')?.textContent === b, b, { timeout: 15000 }); };
+  // A wait that runs out names the branch the card still showed and whether the menu was open, so a rare miss says why.
+  const onBranch = async (b) => { await git.locator('[data-git-menu]').click(); await page.waitForFunction((b) => document.querySelector('.pc-gitrow b')?.textContent === b, b, { timeout: 15000 })
+    .catch(async e => { throw new Error(`card never showed ${b} (${e.message.split('\n')[0]}): ${JSON.stringify(await page.evaluate(() => ({ shown: document.querySelector('.pc-gitrow b')?.textContent ?? null, menu: !!document.querySelector('.lp-menu.git-menu'), busy: document.querySelector('[data-git-go]')?.textContent ?? null })).catch(() => null))}`, { cause: e }); }); };
   g('switch', '-q', '-c', 'feat2'); await onBranch('feat2');
   await page.waitForFunction(() => document.querySelector('.git-menu [data-git-item="open-pr"]')?.disabled === false, null, { timeout: 15000 });
   await openItem.click();
@@ -1248,14 +1270,22 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(await mark.getAttribute('title'), '#12 Feat\nOpen · example/repo\nChecks failing\nNo conflicts');
   await mark.hover(); await shot(page, app, 'git-sidebar-pr');
   // GitHub answers with another PR than the one clicked (#12 closed, #13 opened from the branch): nothing opens.
+  // Opening the menu reads the PR once more (its row is off while that read is out); the test changes GitHub's answer only
+  // after that read has answered, else the click waits for the row and the menu already shows #13 (opened, no toast).
+  const ghLog = path.join(bin, 'gh.log'), asked = async () => (await readFile(ghLog, 'utf8').catch(() => '')).split('\n').length;
+  const prReads = async () => (await readFile(ghLog, 'utf8').catch(() => '')).split('\n').filter(l => l.includes('graphql')).length;
+  const menuRead = async () => {
+    const n = await prReads(); await git.locator('[data-git-menu]').click();
+    for (let i = 0; i < 150 && await prReads() === n; i++) await page.waitForTimeout(100);
+    await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
+  };
   await rm(path.join(bin, 'opened'));
-  await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
+  await menuRead();
   await writeFile(prs, JSON.stringify([{ ...api[0], number: 13, html_url: 'https://github.com/example/repo/pull/13' }])); await view.click();
   await page.locator('#toasts', { hasText: 'it is now #13. Nothing was opened' }).waitFor({ state: 'attached', timeout: 15000 });
   assert.equal(existsSync(path.join(bin, 'opened')), false); await writeFile(prs, JSON.stringify(api));
   // The click is bound to the checkout: GitHub answers slowly, the checkout switches meanwhile, nothing opens.
-  await git.locator('[data-git-menu]').click(); await view.locator('.pc-mi > span', { hasText: 'View PR #12' }).waitFor({ timeout: 15000 });
-  const ghLog = path.join(bin, 'gh.log'), asked = async () => (await readFile(ghLog, 'utf8').catch(() => '')).split('\n').length;
+  await menuRead();
   const before = await asked(); await writeFile(ghSlow, ''); await view.click();
   // The switch lands while GitHub answers (the click's first gh call is logged, then sleeps). No refresh of the card:
   // its status still names the old branch when GitHub answers, so only the daemon's read after the answer can see it.
@@ -1280,5 +1310,13 @@ test('Git actions window: the card shows the branch and changes, and Commit with
   assert.equal(g('branch', '--show-current').trim(), 'topic'); assert.equal(g('rev-parse', 'other').trim(), other0);
   assert.equal(g('show', '--name-only', '--format=%s', 'topic').trim(), 'add n\n\nn.txt');
   await git.locator('.pc-gitrow b', { hasText: /^topic$/ }).waitFor({ timeout: 10000 });
+  // The checkout removed outside P9 while the chat sits idle: the window's focus reads the folder again, and the line says
+  // so; put back, the next focus shows the path again.
+  const line = page.locator('.chat-folder, .chat-folder-readonly').first();
+  assert.match(await line.innerText(), /repo$/);
+  await rename(repo, repo + '-gone'); await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await page.locator('.chat-folder, .chat-folder-readonly', { hasText: 'Folder unavailable' }).first().waitFor({ timeout: 15000 });
+  await rename(repo + '-gone', repo); await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await page.locator('.chat-folder, .chat-folder-readonly', { hasText: /repo$/ }).first().waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });

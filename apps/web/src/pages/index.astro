@@ -15,10 +15,12 @@ import '../styles/artifact.css';
 import '../styles/code-colours.css';
 import '../styles/builder-look.css';
 import '../styles/black-hole.css';
+import '../styles/move-fx.css';
 import shell from '../shell.html?raw';
 import hole from '../black-hole.html?raw';
+import mark from '../move-mark.html?raw';
 // List 29: the shell is static markup, inlined here (as phone.astro does); shell-start.ts runs its DOM code once. No React.
-const markup = shell.replace('<!--black-hole-->', hole);
+const markup = shell.replace('<!--black-hole-->', hole).replace('<!--move-mark-->', mark);
 ---
 <!doctype html>
 <html lang="en" class="dark" data-theme="event-horizon-prime" data-amoled data-fx="underglow motion shine">

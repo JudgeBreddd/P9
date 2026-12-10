@@ -295,3 +295,17 @@ test('O266: a tool row keeps a run of streamed output pieces as one update', () 
   assert.deepEqual(kept.map((d) => d.content[0].path ?? text(d)), ['w0', 'edited.md', 'w1'], 'a diff update stays before a snapshot');
   console.log('PASS O266 review 6/7/8: 3,000 streamed pieces kept as one update; 3,000 snapshots as the newest; a diff update kept');
 });
+
+// One Codex process holds many chats for days: a session's closing forgets its tool calls, so the translator's memory
+// does not grow with every chat it ever ran. Seen from outside: the same tool call after the close is announced again.
+test('a closed session\'s tool calls are forgotten by the translator', async () => {
+  const p = await v2Pipe();
+  const announced = () => p.said.filter((m) => m.params?.update?.sessionUpdate === 'tool_call' && m.params.update.toolCallId === 'k1').length;
+  await p.step({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', title: 'read', status: 'in_progress' });
+  await p.step({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'in_progress' });
+  assert.equal(announced(), 1, 'a known tool call was announced twice');
+  await p.write.write({ jsonrpc: '2.0', id: 9, method: 'session/close', params: { sessionId: 's' } });
+  await p.asked.read();
+  await p.step({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'in_progress' });
+  assert.equal(announced(), 2, 'the closed session\'s tool call was still remembered');
+});

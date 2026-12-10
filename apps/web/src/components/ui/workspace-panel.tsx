@@ -92,6 +92,7 @@ export function WorkspacePanel({
   onToggleScript,
   onAddScript,
   onInitGit,
+  git,
   tasks = [],
   onStopTask,
   hidden = [],
@@ -113,6 +114,8 @@ export function WorkspacePanel({
   onAddScript: () => void
   /** Left out where nothing can start a repository: the empty state then shows no button. */
   onInitGit?: () => void
+  /** Under the git status: its actions, where the screen has them. */
+  git?: React.ReactNode
   /** Sections not drawn. */
   hidden?: WorkspaceSection[]
   /** Controls beside the card's name. */
@@ -302,10 +305,11 @@ export function WorkspacePanel({
               <div className="pl-5 text-[11.5px] text-muted-foreground">
                 {workspace.status}
               </div>
+              {git}
             </div>
           ) : (
             <div data-slot="workspace-git-empty" className="flex items-center justify-between gap-2 px-0.5">
-              <span className="text-[11.5px] text-muted-foreground">No git repository</span>
+              <span className="text-[11.5px] text-muted-foreground">{workspace.status || "No git repository"}</span>
               {onInitGit && (
               <Button
                 type="button"
