@@ -705,6 +705,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // macro (U11): a prompt macro's send carries its macro's id and rev, and goes only as that entry is now (macros.promptCheck).
   api.post('/chat/:id/prompt', async (c) => { const id = c.req.param('id'), body = await json(c), bad = await macros.promptCheck(id, body);
     return reply(c, bad ?? taken(id, await chat.prompt(id, body))); });
+  api.post('/chat/:id/upload', async (c) => reply(c, await chat.upload(c.req.param('id'), await json(c))));
   api.post('/chat/:id/answer', async (c) => reply(c, chat.answer(c.req.param('id'), await json(c))));
   // I3 worker window (the Sprint View's Note): the owner's note to a chat, as send_chat's note: it starts no turn, a
   // running turn takes it when it can, else it waits for the next message. Text only, at most 20000 characters.

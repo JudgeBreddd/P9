@@ -648,8 +648,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (cargo) filing.set(id, (filing.get(id) ?? 0) + 1);
     const go = async () => {
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
-      const body = async () => ({ id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(files.length && (await import('../attach.mjs')).attachBody(files)) });
-      const { r, start } = await body().then(b => liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
+      // A big file goes up first (sendBigFiles); one that fails is this send's refusal.
+      const body = async () => { const m = files.length && await import('../attach.mjs'), failed = m && await m.sendBigFiles(files, p => liveCall(chat, 'upload', { id, ...p }).then(x => x.r));
+        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(m && m.attachBody(files)) }; };
+      const { r, start } = await body().then(b => b.failed ? { r: b.failed, start: Date.now() } : liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       code = r.body?.error;
       if (r.status === 202 && r.body?.held && taken.get(r.body.held) === undefined) { if (!ours.has(id)) ours.set(id, new Set()); ours.get(id).add(r.body.held); }
       if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }

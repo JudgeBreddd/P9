@@ -772,6 +772,32 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   console.log('PASS files: saved 0600 in a 0700 chat folder, sent as links, clash and link renamed, 13 bad shapes 400, 8 MiB+ 413 plainly, delete took only its chat folder, resume carried the folder');
 });
 
+test('big files: one over 6 MiB goes to the chat folder in pieces and the message names it; offsets, names, sizes and chats checked (O383)', async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  const mine = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments', id), staging = path.join(path.dirname(mine), '.uploading');
+  const up = (chat, body) => json(call(instance, `/chat/${chat}/upload`, 'POST', body));
+  const MiB = 1024 * 1024, upload = randomUUID(), bytes = Buffer.alloc(7 * MiB + 5, 7);
+  const piece = (at) => bytes.subarray(at, at + MiB).toString('base64');
+  for (let at = 0; at < bytes.length; at += MiB) assert.deepEqual(await up(id, { upload, offset: at, data: piece(at) }), { status: 200, body: { size: Math.min(at + MiB, bytes.length) } });
+  const late = await up(id, { upload, offset: 0, data: piece(0) });
+  assert.deepEqual([late.status, late.body.error, late.body.size], [409, 'offset', bytes.length], 'a lost answer resumes from the size');
+  assert.equal((await up(id, { upload, name: 'big.bin', bytes: bytes.length - 1 })).status, 409, 'a short count is not finished');
+  for (const [why, body] of [['bad upload id', { upload: '../x', offset: 0, data: '' }], ['not base64', { upload, offset: bytes.length, data: '<x>' }], ['bad name', { upload, name: '../big.bin', bytes: bytes.length }], ['no name or data', { upload }]])
+    assert.equal((await up(id, body)).status, 400, why);
+  assert.equal((await up(randomUUID(), { upload, offset: 0, data: '' })).status, 404, 'not a chat');
+  await writeFile(path.join(mine, 'big.bin'), 'keep');
+  const done = await up(id, { upload, name: 'big.bin', bytes: bytes.length });
+  assert.equal(done.status, 200); assert.match(done.body.file, /^big-[0-9a-f]{8}\.bin$/, 'a taken name is not overwritten'); assert.equal(done.body.size, bytes.length);
+  assert.deepEqual([await readFile(path.join(mine, 'big.bin'), 'utf8'), (await readFile(path.join(mine, done.body.file))).equals(bytes), await readdir(staging)], ['keep', true, []]);
+  if (process.platform !== 'win32') assert.equal((await stat(path.join(mine, done.body.file))).mode & 0o777, 0o600);
+  assert.equal((await up(id, { upload, name: 'again.bin', bytes: bytes.length })).status, 409, 'a finished upload is gone');
+  assert.equal((await json(call(instance, `/chat/${id}/prompt`, 'POST', { text: 'take', images: [{ file: done.body.file, size: done.body.size }] }))).status, 202);
+  const { hit } = await until(instance, said(id, 'echo:'));
+  assert.equal(hit.data.content.text, `echo:take[file ${done.body.file} ${pathToFileURL(path.join(mine, done.body.file)).href}]`);
+  console.log('PASS big files: 7 MiB in 1 MiB pieces, resumed offset 409, short count 409, 4 bad shapes 400, other chat 404, taken name tagged, 0600, staging emptied, sent as a link');
+});
+
 test('files: an attachments folder swapped for a link is never written through or deleted through, on save, start or delete (A2 step 1 FIX1)', async (t) => {
   const instance = await start(t);
   const id = await create(instance), other = await create(instance);
