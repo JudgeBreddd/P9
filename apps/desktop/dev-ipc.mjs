@@ -12,8 +12,8 @@ export function devIpc(outer) {
   });
   // A folder outside the workspace: the write names the root this page was opened on, so the daemon refuses it once Dev Focus has
   // moved on. A restarted daemon has forgotten the root: set it again once, while it is still the open folder.
-  const devWrite = async (method, body) => {
-    const served = outer.devServing, write = () => daemonRequest(outer.state, method, '/files', served?.outside ? { ...body, root: served.path } : body);
+  const devWrite = async (method, body, route = '/files') => {
+    const served = outer.devServing, write = () => daemonRequest(outer.state, method, route, served?.outside ? { ...body, root: served.path } : body);
     const result = await write();
     if (result.body?.error !== 'dev-root-unset' || served !== outer.devFolder) return result;
     if ((await daemonRequest(outer.state, 'POST', '/dev/root', { path: served.path })).status !== 200) return result;
@@ -34,6 +34,17 @@ export function devIpc(outer) {
     try {
       const result = await devWrite('POST', { path: input.path, content: input.content });
       return result.status === 201 ? result.body : { kind: 'failed', error: result.body?.error ?? String(result.status) };
+    } catch { return { kind: 'failed', error: 'daemon-unavailable' }; }
+  });
+  // The file explorer's New Folder, rename and delete: the daemon's guarded /files routes, as save and create. Keys sorted.
+  const explorer = { mkdir: ['POST', ['path'], (input) => ({ path: input.path, folder: true })], rename: ['PATCH', ['path', 'to']], delete: ['POST', ['hash', 'path'], undefined, '/files/remove'] };
+  for (const [op, [method, keys, shape = (input) => input, route]] of Object.entries(explorer)) ipcMain.handle('p9dev:' + op, async (event, ...args) => {
+    const [input] = args;
+    if (!outer.fromDev(event) || args.length !== 1 || !input || Object.keys(input).sort().join() !== keys.join() || keys.some((key) => typeof input[key] !== 'string')) throw new Error('ipc-sender-refused');
+    if (!outer.state) return { kind: 'failed', error: 'daemon-unavailable' };
+    try {
+      const result = await devWrite(method, shape(input), route);
+      return result.status < 300 ? result.body : { kind: 'failed', error: result.body?.error ?? result.body?.kind ?? String(result.status) };
     } catch { return { kind: 'failed', error: 'daemon-unavailable' }; }
   });
   ipcMain.handle('p9dev:host-path', async (event, ...args) => {
