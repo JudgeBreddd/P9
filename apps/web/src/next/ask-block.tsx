@@ -54,7 +54,7 @@ export function AskBlock({ ask, onAnswer, onJump }: { ask: UserAsk; onAnswer: (t
   }, [open])
   if (!open) return <AskLine ask={ask} />
   const age = ago(Date.parse(ask.at))
-  const others = (ask.options ?? []).filter((o) => o !== ask.recommended && o !== NONE)
+  const others = [...new Set(ask.options ?? [])].filter((o) => o !== ask.recommended && o !== NONE)
   const busy = !!ask.sending
   // A long option wraps inside the block instead of widening it; on a touch screen each is a finger's height.
   const choice = "h-auto min-h-8 max-w-full whitespace-normal py-1 text-left pointer-coarse:min-h-11"

@@ -163,3 +163,19 @@ test('asks store: a failed delivery opens the Ask again and says so; meanwhile a
   assert.equal(sent.at(-1)[1].mode, 'Plan');
   assert.deepEqual(pushed.slice(-2), [['c1', 'answered'], ['n1', 'answered']], 'the archived asker and the new chat both end answered');
 });
+
+test('asks store: a P9 restart in the middle of a delivery opens the Ask again and pushes that to open windows', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT)');
+  const pushed = [];
+  const chat = { db, info: (id) => (id === 'c1' ? { id, provider: 'claude', folder: '/w', title: 'One', state: 'idle' } : null), note: async () => ({}),
+    askChanged: (id, ask) => pushed.push([id, ask.id, ask.state]), prompt: async () => ({ status: 202 }) };
+  const first = createAsks({ chat });
+  first.setOn(true);
+  const { askId } = first.ask('c1', { question: 'Q' });
+  db.prepare("UPDATE asks SET state = 'delivering', answer = 'A' WHERE id = ?").run(askId);
+  pushed.length = 0;
+  const again = createAsks({ chat });
+  assert.deepEqual(pushed, [['c1', askId, 'open']]);
+  assert.equal(again.list().asks[0].state, 'open');
+});
