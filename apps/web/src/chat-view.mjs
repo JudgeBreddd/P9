@@ -1055,7 +1055,7 @@ function cancelTurn(s, quiet) {
   // interrupt's message, queued first, goes now.
   // Review rounds 7-8: a turn started since the cancel (its count moved, or a prompt still in flight) keeps its Working
   // state and sends the queue at its end. The count is kept outside the chat, so a jump's rebuild cannot set it back.
-  if (s.live) { const t = turnsOf.get(s.id); if (!quiet) s.stops = {}, outer.liveChat.call('cancel', { id: s.id }).then(r => { if (r.status === 409 && r.body?.error === 'no-turn' && turnsOf.get(s.id) === t && !s.sending) { s.working = s.prompted = false; turnEnd(s, free(s)); } }); return; }
+  if (s.live) { const t = turnsOf.get(s.id); if (!quiet) s.stops = {}, outer.liveChat.call('cancel', { id: s.id }).then(r => { if (r.status === 409 && r.body?.error === 'no-turn' && turnsOf.get(s.id) === t && !s.sending) { s.working = s.prompted = false; s.turnAt = null; turnEnd(s, free(s)); } }); return; }
   s.turn = (s.turn || 0) + 1; s.streaming = false; // stale timers see a new turn number and stop
   s.events = s.events.filter(e => !(e.t === 'tool' && e.status === 'in_progress'));
   if (!quiet) s.events.push({t:'notice', text:'Turn cancelled.'});

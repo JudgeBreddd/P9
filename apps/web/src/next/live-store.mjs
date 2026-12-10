@@ -145,7 +145,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
 const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state ?? 'idle', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
-  pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, events: [], loaded: false });
+  pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
 // The old screen's words for a read P9 refused or never answered.
@@ -867,7 +867,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       stops.set(chatId, st); refused.delete(chatId); emit();
       call('cancel', { id: chatId }).then(r => {
         if (r?.status === 200) { if (stops.get(chatId) === st) st.t = setTimeout(st.end, STOP_WAIT); return; }
-        if (r?.status === 409 && r.body?.error === 'no-turn') { const c = chats.get(chatId); if (c && !sending.get(chatId)) { c.working = c.prompted = false; c.pending = null; } }
+        if (r?.status === 409 && r.body?.error === 'no-turn') { const c = chats.get(chatId); if (c && !sending.get(chatId)) { c.working = c.prompted = false; c.turnAt = c.pending = null; } }
         else refused.set(chatId, 'Not stopped (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + '). The turn may still be running.');
         st.end();
       });

@@ -44,6 +44,7 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   say(id(1), 'Warning: something the agent program printed\n\n'); // a warning is not the reply (agentWarning)
   tool(id(2)); // a tool call after the reply: the reply stays the last thing said
   add(id(3), 'user', { text: 'A prompt with no reply yet\nand a second line' }); // the prompt is the last thing said
+  db.prepare("UPDATE conversations SET state = 'turn' WHERE id = ?").run(id(3)); // #978: its turn is running
   add(id(4), 'approval', { request: 'r4', toolCall: { title: 'Write' }, options: [] }); // open: waiting
   add(id(5), 'approval', { request: 'r5', toolCall: { title: 'Write' }, options: [] });
   add(id(5), 'answered', { request: 'r5', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } }); // answered
@@ -70,5 +71,8 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   assert.equal(rows.get(id(7)).preview, 'x'.repeat(99) + '…');
   assert.equal(rows.get(id(37)).preview, '');
   assert.deepEqual([4, 5, 6, 8].map((n) => rows.get(id(n)).waiting), [true, false, false, false]);
+  // #978: a running chat carries its open turn's start (its prompt, past any page a window reads); an idle one none.
+  assert.equal(rows.get(id(3)).turnAt, db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id(3)).at);
+  assert.equal(rows.get(id(2)).turnAt, null);
 
 });

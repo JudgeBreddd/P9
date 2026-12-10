@@ -633,6 +633,9 @@ test('live store: a running chat\'s row counts from its turn\'s start, kept on a
   s = store.getState();
   assert.equal(a(s).since, T0 + 9000, 'a steer keeps the turn\'s start');
   assert.equal(s.usage.cacheFrom, T0 + 11000, 'output re-warms the cache');
+  b.push(ev(11.5, A, 'error', { message: 'hand-off refused' }), chunk(11.7, A, 'on')); // review #978 r1
+  await b.polled(11.7);
+  assert.equal(a(store.getState()).since, T0 + 9000, 'an error that does not end the turn keeps its start');
   b.push(ev(12, A, 'turn-end', { stopReason: 'end_turn' }));
   s = await until(store, s => a(s).state === 'idle');
   assert.equal(a(s).since, undefined, 'the turn\'s end clears it');
@@ -646,6 +649,18 @@ test('live store: a running chat\'s row counts from its turn\'s start, kept on a
   assert.ok(store.selectChat(B));
   s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).messages !== undefined && s.workspace.folder);
   assert.equal(s.usage.cacheFrom, undefined, 'a Codex chat has no cache clock');
+});
+
+// Review #978 r1: a chat already running when the window opened counts from its turn's start, as the daemon's list sends
+// it, before its events are read and after, though its prompt is past the page read.
+test('live store: a chat listed running counts from the turn start the list sends, read or not', async (t) => {
+  const list = [{ ...LIST[0], state: 'turn', turnAt: T0 + 2000 }, { id: C, provider: 'codex', title: 'Unread', folder: '/w', created: T0, used: T0 - 1, state: 'turn', turnAt: T0 + 500 }];
+  const b = bridge({ list, history: [chunk(3, A, 'still '), chunk(4, A, 'going')] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = s => s.chats.find(c => c.id === A);
+  let s = await until(store, s => a(s)?.messages.length);
+  assert.equal(s.chats.find(c => c.id === C).since, T0 + 500, 'a chat not read yet counts from the list\'s turn start');
+  assert.equal(a(s).since, T0 + 2000, 'a read chat whose prompt is past the page keeps the list\'s turn start');
 });
 
 test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
@@ -862,6 +877,10 @@ test('live store: a Stop with no answer says the turn may still be running; one 
   await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
   assert.equal(chat().sendError, null);
   assert.equal(store.toggleThreadState(A), false, 'no Stop on an idle chat');
+  // Review #978 r1: the next run counts from its own start, not the turn Stop found gone.
+  b.push(chunk(20, A, 'woke up'));
+  await until(store, s => s.chats.find(c => c.id === A).state === 'running');
+  assert.equal(chat().since, T0 + 20000, 'a run after a no-turn Stop counts from its own start');
 });
 
 test('live store: a send while the agent\'s question or approval is open goes bare, so the daemon steers it in and declines the ask', async (t) => {

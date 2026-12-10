@@ -13,7 +13,8 @@ function subscribe(fn: () => void) {
 /** The time now, kept current each second while on is true. */
 function useNow(on = true): number {
   const [now, setNow] = React.useState(() => Date.now())
-  React.useEffect(() => (on ? subscribe(() => setNow(Date.now())) : undefined), [on])
+  // Switched on: start from now, not the time it mounted or was last on, or a clock counting from a later time reads past its end.
+  React.useEffect(() => { if (!on) return; setNow(Date.now()); return subscribe(() => setNow(Date.now())) }, [on])
   return now
 }
 
