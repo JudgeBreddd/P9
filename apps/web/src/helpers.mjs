@@ -85,7 +85,7 @@ export const info = (tip, section) => `<button class="info" type="button" data-d
 // its "i" opening what it means: a known warning in plain words, any other with the generic line and the raw text.
 // A chat call main could not get an answer to says so in words, not as daemon-unavailable: which P9, for how long when it
 // was a while (a send waits up to 90 s, twice), and for a send that the message is back in the box (liveChat.prompt).
-const CHAT_VERB = { prompt: 'send', answer: 'send your answer', cancel: 'stop the turn', create: 'start the chat', stop: 'stop the chat' };
+const CHAT_VERB = { prompt: 'send', upload: 'send the file', answer: 'send your answer', cancel: 'stop the turn', create: 'start the chat', stop: 'stop the chat' };
 // macro: a prompt macro's send (#645 r6 4), which never took the box: nothing goes back into it, so it is not said to.
 export function chatFailed(action, body, ms, macro) {
   // The daemon refuses a new chat in an archived project (chat.mjs create): the project must come back first.
@@ -93,7 +93,7 @@ export function chatFailed(action, body, ms, macro) {
   // The daemon refuses a new chat's folder only (chat.mjs create): say what a folder needs.
   if (action === 'create' && body?.error === 'folder-unavailable') return 'Could not start the chat in that folder (folder-unavailable). It must exist on the server; a full path works only in Unrestricted mode.';
   // A send over the size limits (chat.mjs file-too-large, server.mjs body-too-large): the daemon's message says which.
-  if (action === 'prompt' && /too-large$/.test(body?.error)) return body.message ?? null;
+  if ((action === 'prompt' || action === 'upload') && /too-large$|-unreadable$/.test(body?.error)) return body.message ?? null;
   // O255: mid-turn sends wait in the daemon, so this refusal is a run nobody prompted (its end sends nothing waiting) or a Stop.
   if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? '. Check the chat before running the macro again.' : '. It is back in the box; check the chat before sending it again.');
   if (action === 'prompt' && (body?.error === 'macro-changed' || body?.error === 'unknown-macro')) return 'Not sent: this macro changed or is gone since the card read it. The menu shows it as it is now.'; // U11 (#645 B5)

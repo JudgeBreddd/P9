@@ -27,15 +27,60 @@ export const attachFull = (file, list) => { const photo = IMG_OK.includes(file.t
 // attached, with the reason, not after the send.
 const NAME_BAD = /[\x00-\x1f/\\:*?"<>|]|[. ]$|^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$) *(\.|$)/i;
 export const tooBig = (got, list) => list.reduce((n, a) => n + a.data.length, got.data.length) > MAX_SENT ? 'with the others it would be over 12 MiB, the most one message can carry' : '';
-export async function readAttachment(file, list) {
+// A file over 6 MiB does not ride the message: it is kept as the File (big, data '') and, at send, goes to the chat's own folder
+// on the machine its agent runs on, in pieces (POST /chat/:id/upload: over the tunnel from the desktop app, over HTTP from the
+// phone's /next); the message then names the saved file. small: the caller cannot send that way (no sendBigFiles). The old phone
+// page keeps its attached files in its own store, which holds no File, so there a file stays up to 6 MiB.
+export const MAX_BIG = 512 * 1024 * 1024;
+export async function readAttachment(file, list, small = false) {
   if (!IMG_OK.includes(file.type) && (NAME_BAD.test(file.name) || new TextEncoder().encode(file.name).length > 200)) throw new Error('its name cannot have / \\ : * ? " < > |, end in a dot or space, be over 200 bytes or be a Windows device name such as CON; rename it and attach it again');
-  if (!IMG_OK.includes(file.type) && file.size > MAX_FILE * 3 / 4) throw new Error('over 6 MiB, the most a file can be');
+  if (!IMG_OK.includes(file.type) && file.size > MAX_FILE * 3 / 4) {
+    if (small) throw new Error('over 6 MiB, the most this page can send; the P9 desktop app sends files up to 512 MiB');
+    if (file.size > MAX_BIG) throw new Error('over 512 MiB, the most a file can be');
+    return { file: true, name: file.name, size: file.size, big: file, data: '', ...(file.type && { mimeType: file.type }) };
+  }
   const got = IMG_OK.includes(file.type) ? await readImage(file) : { file: true, name: file.name, data: await base64(file), ...(file.type && { mimeType: file.type }) };
   const big = tooBig(got, list); if (big) throw new Error(big);
   return got;
 }
-// What POST /chat/:id/prompt takes: photos as images, the rest as files.
+// What POST /chat/:id/prompt takes: photos as images, the rest as files, a big file as the { file, size } its upload saved.
 export const attachBody = list => {
-  const images = list.filter(a => !a.file).map(({ mimeType, data }) => ({ mimeType, data })), files = list.filter(a => a.file).map(({ name, data, mimeType }) => ({ name, data, ...(mimeType && { mimeType }) }));
+  const images = [...list.filter(a => !a.file).map(({ mimeType, data }) => ({ mimeType, data })), ...list.filter(a => a.sent).map(a => a.sent)];
+  const files = list.filter(a => a.file && !a.big).map(({ name, data, mimeType }) => ({ name, data, ...(mimeType && { mimeType }) }));
   return { ...(images.length && { images }), ...(files.length && { files }) };
 };
+// Before the prompt: each big file not sent yet goes up, once. upload(payload) is the transport's 'upload' call for this chat,
+// answering { status, body }. Its saved name stays on it (sent), so a refused message sent again names the same file. Answers
+// null, or the failed reply, which the caller treats as the send's refusal (the message and its files go back in the box).
+const PIECE = 1024 * 1024; // ponytail: 1 MiB a call keeps a slow phone link well inside a request's idle timeout; 512 calls at most
+const piece64 = async blob => { const u = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+async function sendBig(a, upload, landed) {
+  const id = crypto.randomUUID();
+  for (let offset = 0, again = 0; offset < a.size;) {
+    const r = await upload({ upload: id, offset, data: await piece64(a.big.slice(offset, offset + PIECE)) });
+    if (r?.status === 200 && r.body?.size > offset) { offset = r.body.size; again = 0; landed(offset); continue; }
+    if (r?.status === 409 && r.body?.error === 'offset' && Number.isSafeInteger(r.body.size) && again++ < 2) { offset = r.body.size; continue; } // a lost answer: go on from what landed
+    return r ?? {};
+  }
+  return upload({ upload: id, name: a.name, bytes: a.size });
+}
+// share(n): the whole percent of every big file's bytes landed so far, after each piece (Sending… n%).
+export async function sendBigFiles(list, upload, share = () => {}) {
+  const big = list.filter(x => x.big && !x.sent), total = big.reduce((n, a) => n + a.size, 0);
+  for (let i = 0, before = 0; i < big.length; before += big[i++].size) {
+    const a = big[i], r = await sendBig(a, upload, at => share(Math.floor((before + at) * 100 / total))).catch(() => ({ status: 0, body: { error: 'file-unreadable', message: a.name + ' could not be read; attach it again.' } }));
+    if (r?.status !== 200) return r ?? {};
+    a.sent = { file: r.body.file, size: r.body.size };
+  }
+  return null;
+}
+// The desktop's send with files, here so the startup JS does not carry it: big files up first (s.sendShare is the working row's
+// "Sending… n%", render redraws it), then the prompt with the rest. call(action, payload) is liveChat.call, which toasts a
+// daemon refusal; a file that could not be read is toasted here. Answers the failed reply or the prompt's.
+export async function promptWith(s, list, body, call, render, toast) {
+  try {
+    const failed = await sendBigFiles(list, p => call('upload', { id: s.id, ...p }), n => { s.sendShare = 'Sending… ' + n + '%'; render(); });
+    if (failed?.status === 0) toast({ kind: 'chat', txt: failed.body.message, level: 'bad' }, true);
+    return failed ?? await call('prompt', { ...body, ...attachBody(list) });
+  } finally { s.sendShare = null; }
+}

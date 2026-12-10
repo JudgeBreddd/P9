@@ -1,12 +1,13 @@
 // Widget folders (phase 5). Every widget that isn't a Makunouchi built-in is a folder holding two files:
 //   widget.json  { "name": "Due count", "about": "What it shows, one line", "author"?: "you", "size"?: { "w": 3, "h": 3 },
-//                  "data"?: "<id of a P9 data tile or card>", "settings"?: [up to 8, see settings.mjs] }
+//                  "data"?: "<id of a P9 data tile or card>", "settings"?: [up to 8, see settings.mjs], "uses"?: ["asks"] }
 //   card.html    a small page with inline CSS and JS only. It runs in P9's card frame (sandbox="allow-scripts", CSP
 //                default-src 'none'): no network, no cookies, no window.p9. With data, K9 asks p9.mission('data', { id })
 //                every 30 s and hands the answer to the card as a p9data event (event.detail), as P9 does for its cards.
 //                Views (views.mjs): <html data-view="min|norm|exp"> is set before the card's own scripts. min = one line
 //                (shown only if the card reports a height of 48px or less; else K9's icon and title line), norm = as is,
 //                exp = everything (K9 sizes the frame to the height the card reports).
+//                uses: what more of P9 it may reach. "asks": the open Asks come as its data and p9answer answers one (card.mjs).
 // K9 reads no files: the host passes the folders in (mountK9's widgets: [{ from, json, html }]). Widgets made by hand in
 // K9 are the same two parts, kept in this browser (handLoad/handSave). Groups: tezukuri = yours, ekiben = community.
 import { esc } from './html.mjs';
@@ -16,7 +17,8 @@ import { parseSettings, withSettings } from './settings.mjs';
 
 export const FOLDERS = Symbol('k9 widget folders'); // overview[FOLDERS] = the parsed folders, read by the folder widget type
 export const HTML_MAX = 200 * 1024;
-const FIELDS = ['name', 'about', 'author', 'size', 'data', 'settings'];
+const FIELDS = ['name', 'about', 'author', 'size', 'data', 'settings', 'uses'];
+export const USES = ['asks'];
 const ID = /^[\w-]{1,64}$/;
 const str = (v, lo, hi) => typeof v === 'string' && v.trim().length >= lo && v.trim().length <= hi;
 const cells = (v) => Number.isInteger(v) && v >= 1 && v <= 12;
@@ -41,11 +43,15 @@ export function parseWidget(json, html) {
     return { error: '"size" in widget.json must be { "w": 1 to 12, "h": 1 to 12 }.' };
   if (w.data !== undefined && !(typeof w.data === 'string' && ID.test(w.data)))
     return { error: '"data" in widget.json must be the id of a P9 data tile or card (letters, digits, - and _).' };
+  if (w.uses !== undefined && !Array.isArray(w.uses)) return { error: '"uses" in widget.json must be a list, like ["asks"].' };
+  const uses = [...new Set(w.uses ?? [])], odd = uses.filter((u) => !USES.includes(u));
+  if (odd.length) return { error: `"uses" in widget.json can only list ${USES.map((u) => `"${u}"`).join(', ')}, not ${odd.map((u) => JSON.stringify(u)).join(', ')}.` };
+  if (uses.includes('asks') && w.data !== undefined) return { error: 'A widget that uses "asks" gets the Asks as its data, so it cannot also name "data".' };
   let settings;
   if (w.settings !== undefined) { const r = parseSettings(w.settings); if (r.error) return { error: r.error }; settings = r.settings; }
   if (typeof html !== 'string' || !html.trim()) return { error: 'card.html is missing or empty.' };
   if (html.length > HTML_MAX) return { error: `card.html is over ${HTML_MAX / 1024} KB.` };
-  return { widget: { name: w.name.trim(), about: w.about.trim(), author: w.author?.trim(), size: w.size ?? { w: 4, h: 4 }, data: w.data, ...(settings ? { settings } : {}), html } };
+  return { widget: { name: w.name.trim(), about: w.about.trim(), author: w.author?.trim(), size: w.size ?? { w: 4, h: 4 }, data: w.data, ...(settings ? { settings } : {}), ...(uses.length ? { uses } : {}), html } };
 }
 
 // The host's folders plus the hand-made ones -> { ok: [instance], refused: [{ from, error }] }. Keys are folder:<group>:<slug>,
@@ -60,7 +66,7 @@ export function loadFolders(list, group = 'tezukuri') {
     const key = f.hand ? handKeyOf(widget.name) : `folder:${g}:${slug(f.from ?? widget.name)}`;
     if (seen.has(key)) { refused.push({ from, error: `another widget is already called ${widget.name}.` }); continue; }
     seen.add(key);
-    ok.push({ key, title: widget.name, text: widget.about, size: widget.size, data: widget.data, html: widget.html, author: widget.author === 'Omakase' ? 'an agent' : widget.author, settings: widget.settings,
+    ok.push({ key, title: widget.name, text: widget.about, size: widget.size, data: widget.data, html: widget.html, author: widget.author === 'Omakase' ? 'an agent' : widget.author, settings: widget.settings, uses: widget.uses,
       group: f.hand ? 'tezukuri' : g, hand: !!f.hand, tone: 'live', ...(f.pin ? { pin: f.pin } : {}) });
   }
   return { ok, refused };
@@ -103,7 +109,7 @@ export default {
     if (!framePage) { box.innerHTML = view === 'min' ? '' : '<p class="k9-note">Widgets show inside P9 only (no card frame here).</p>'; return () => {}; }
     const m = mem?.of(inst.key) ?? { values: {}, kept: null };
     return frameWithData(el, box, { page: framePage, title: inst.title, html: withSettings(inst.html, m.values, m.kept), dataId: inst.data, bridge, view, onHeight,
-      onKeep: mem ? (value) => mem.keep(inst.key, value) : undefined });
+      onKeep: mem ? (value) => mem.keep(inst.key, value) : undefined, asks: inst.uses?.includes('asks') ? inst.title : undefined });
   },
 };
 
