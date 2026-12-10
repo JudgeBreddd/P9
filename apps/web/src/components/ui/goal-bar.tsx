@@ -64,7 +64,8 @@ export function GoalBar({
       </Button>
       {open && (
         <div data-slot="goal-bar-open" className="flex flex-col gap-1 border-t border-border px-3 py-2">
-          <p className="mb-1 break-words text-foreground">{title}</p>
+          {/* "Plan" is the live store's stand-in title for a plan with no stated goal: nothing to repeat */}
+          {title !== "Plan" && <p className="mb-1 break-words text-foreground">{title}</p>}
           {steps.length === 0 && <p className="text-[12px] text-muted-foreground">No plan yet</p>}
           {steps.map((step) => (
             <div key={step.id} className="flex items-center gap-2 text-[12px]">

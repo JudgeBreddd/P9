@@ -829,8 +829,8 @@ test('the goal bar opens to the whole goal and "No plan yet" when the plan is em
     const { page } = await openNext(t, viewport);
     if (viewport.width < 768) await page.click('button[aria-label="Open threads sidebar"]');
     await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Goal run reviewer' }).click();
-    await page.waitForTimeout(250);
-    const bar = page.locator('[data-slot="goal-bar"]');
+    const bar = page.locator('[data-slot="goal-bar"]', { hasText: 'Review every merged PR' });
+    await bar.waitFor();
     await bar.getByRole('button').click();
     const open = bar.locator('[data-slot="goal-bar-open"]');
     assert.equal(await open.isVisible(), true, `${viewport.width}px: the open bar shows something with an empty plan`);
@@ -840,4 +840,13 @@ test('the goal bar opens to the whole goal and "No plan yet" when the plan is em
     assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, `${viewport.width}px: the open bar fits the screen (${box.x}-${box.x + box.width})`);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT goal-bar-empty-${viewport.width} ` + (await page.screenshot()).toString('base64'));
   }
+  // A goal with steps still opens to its goal and its steps.
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Event Horizon 0.1.9 goal' }).click();
+  const bar = page.locator('[data-slot="goal-bar"]', { hasText: 'Finish Phase 3 chat layout' });
+  await bar.waitFor();
+  await bar.getByRole('button').click();
+  const text = await bar.locator('[data-slot="goal-bar-open"]').innerText();
+  for (const s of ['Finish Phase 3 chat layout on /next', 'Map every v4 element to library parts', 'Keep Macros fixed when Files opens', 'Verify drag-resizable sidebar']) assert.ok(text.includes(s), `the open bar shows "${s}"`);
+  assert.doesNotMatch(text, /No plan yet/, 'a plan with steps never says No plan yet');
 });
