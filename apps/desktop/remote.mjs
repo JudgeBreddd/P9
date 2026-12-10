@@ -46,7 +46,8 @@ const ownControl = () => {
     return true;
   } catch { return false; }
 };
-// Windows' OpenSSH has no control master. P9_SSH_NO_MASTER=1 takes that path on any platform, so the tests can run it.
+// Windows' OpenSSH has no control master. P9_SSH_NO_MASTER=1 takes that path on any platform, so the tests can run it
+// (source checkouts only, as P9_SSH: a packaged main.mjs removes it).
 export const noMaster = () => WINDOWS || process.env.P9_SSH_NO_MASTER === '1';
 const control = () => noMaster() ? [] : ['-o', 'ControlPath=' + (ownControl() ? CONTROL_DIR + '/%C' : 'none')];
 // U6 (threat model row 50 U6): trust on first use. An unknown host key is accepted and recorded; a changed one still refuses (CHANGED).
@@ -67,12 +68,26 @@ export const LOGIN = /Permission denied|Host key verification failed|No more aut
 export const CHANGED = /REMOTE HOST IDENTIFICATION HAS CHANGED/;
 export const knownHostsLine = (err) => { const m = /Offending \S+ key in ([^\x00-\x1f\x7f]{1,300}):(\d{1,7})$/m.exec(err); return m ? { file: m[1], line: Number(m[2]) } : null; };
 const changed = (err) => Object.assign(new Error('ssh-host-key-changed'), { knownHosts: knownHostsLine(err) });
-// Why an ssh read failed: key-only login refused is the password window's cue, on Windows too.
-export const sshFailure = (err) => CHANGED.test(err) ? changed(err) : new Error(LOGIN.test(err) ? 'ssh-login-needed' : 'server-unreachable');
+// Why an ssh read failed: key-only login refused is the password window's cue. keysOnly: this ssh cannot ask through P9
+// (askable below), so a remote that refuses every key needs one from this computer (ssh-key-needed), and how to add one; an
+// unknown host key there is not that, so it stays server-unreachable.
+const KEYLESS = /Permission denied|No more authentication methods/;
+export const sshFailure = (err, keysOnly = false) => CHANGED.test(err) ? changed(err)
+  : new Error(!LOGIN.test(err) ? 'server-unreachable' : !keysOnly ? 'ssh-login-needed' : KEYLESS.test(err) ? 'ssh-key-needed' : 'server-unreachable');
+// With no control master the password goes through SSH_ASKPASS_REQUIRE=force, OpenSSH 8.4 and later. Windows 10's own ssh
+// (OpenSSH_for_Windows_7.7p1) is older and would read a hidden console instead, so there P9 stays keys only. `ssh -V` once
+// per ssh program; a version it cannot read counts as too old.
+export const asksForce = (version) => { const m = /OpenSSH\S*?_(\d+)\.(\d+)/.exec(version); return !!m && Number(m[1]) * 100 + Number(m[2]) >= 804; };
+const versions = new Map();
+const askable = (ssh) => {
+  if (!noMaster()) return Promise.resolve(true); // the control master's login has no such need
+  if (!versions.has(ssh)) versions.set(ssh, new Promise((resolve) => execFile(ssh, ['-V'], { timeout: 10000, windowsHide: true }, (error, out, err) => resolve(asksForce(String(err) + String(out))))));
+  return versions.get(ssh);
+};
 
 // SECURITY.md "Server mode ssh passwords": with no control master, the password the login used is held here, in memory,
 // per host, for the window session, and given to each later ssh call to that host through a fresh askpass. Forgotten when
-// a connect to that host fails (connectServer) and when P9 quits (main.mjs). Never on a command line, in the env or a file.
+// ssh itself fails a connect to that host (connectServer) and when P9 quits (main.mjs). Never on a command line, in the env or a file.
 const held = new Map();
 export const holdPassword = (host, password) => { if (noMaster() && HOST.test(host) && PASSWORD(password)) held.set(host, password); };
 export const forgetPassword = (host) => { if (host === undefined) held.clear(); else held.delete(host); };
@@ -87,6 +102,8 @@ export const holdsPassword = (host) => held.has(host);
 const HELPER = "const c=require('net').connect(process.argv[3]);let o='';c.on('connect',()=>c.write(String(process.argv[2]||'').replace(/[\\r\\n]/g,' ')+'\\n'));"
   + "c.setEncoding('utf8').on('data',d=>{o+=d});c.on('end',()=>{if(!o)process.exit(1);process.stdout.write(o+'\\n')});c.on('error',()=>process.exit(1))";
 const q = (s) => "'" + String(s).replaceAll("'", "'\\''") + "'";
+// The Windows helper: cmd reads %name% as a variable even in quotes, so a % in the app's path or TEMP is doubled.
+export const askpassCmd = (exec, script, sock) => { const p = (s) => '"' + String(s).replaceAll('%', '%%') + '"'; return '@set ELECTRON_RUN_AS_NODE=1\r\n@' + p(exec) + ' ' + p(script) + ' "" ' + p(sock) + '\r\n'; };
 export async function askpass(answer, dir = CONTROL_DIR) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   if (!WINDOWS) { // Windows: os.tmpdir() is the user's own; it has no uid to check
@@ -113,15 +130,16 @@ export async function askpass(answer, dir = CONTROL_DIR) {
   try {
     if (!WINDOWS) await chmod(sock, 0o600);
     await writeFile(base + '.js', HELPER, { mode: 0o600 });
-    // ponytail: a % in the app's path would be read by cmd as a variable; Windows user folders do not have one.
-    await writeFile(helper, WINDOWS ? '@set ELECTRON_RUN_AS_NODE=1\r\n@"' + process.execPath + '" "' + base + '.js" "" "' + sock + '"\r\n'
-      : '#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ' + q(process.execPath) + ' ' + q(base + '.js') + ' "$1" ' + q(sock) + '\n', { mode: 0o700 });
+    await writeFile(helper, WINDOWS ? askpassCmd(process.execPath, base + '.js', sock)
+      :'#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ' + q(process.execPath) + ' ' + q(base + '.js') + ' "$1" ' + q(sock) + '\n', { mode: 0o700 });
   } catch (error) { await close(); throw error; }
   return { env: { SSH_ASKPASS: helper, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: process.env.DISPLAY || ':0' }, close };
 }
 // The options a call with a held password runs with, before the rest (ssh takes an option's first value): it may ask, once,
-// and only for password login, so a server's keyboard-interactive text never reaches the Windows helper.
-export const PASSWORD_ONLY = ['-o', 'PreferredAuthentications=publickey,password'];
+// and only for password login, so a server's keyboard-interactive text never reaches the Windows helper. Not publickey:
+// keys were already tried (BatchMode), and the helper never sees ssh's prompt, so a key's passphrase question would get
+// the server password. The askpass listens until that ssh ends (for the tunnel, the whole connection) and answers once.
+export const PASSWORD_ONLY = ['-o', 'PreferredAuthentications=password'];
 export const ASKING = ['-o', 'BatchMode=no', '-o', 'NumberOfPasswordPrompts=1', ...PASSWORD_ONLY];
 // Every ssh call to host goes through here: run (execFile or spawn) with ssh and argv as given, plus, when a password is held
 // for host, ASKING and an askpass that answers it once from memory, closed when ssh ends. -> the child.
@@ -168,7 +186,8 @@ function readServer(host, ssh, signal, script = READ) {
   // 60 s: a background start waits up to 30 s for its daemon.
   return new Promise((resolve, reject) => sshCall(execFile, ssh, host, [...sshOptions(), host, script], { timeout: 60000, maxBuffer: 65536, signal }, (error, out, err) => {
     // No ssh program on this computer: said as such, not as an unreachable remote.
-    if (error) return reject(error.code === 'ENOENT' ? new Error('ssh-missing') : sshFailure(err));
+    // An abort (P9 quits, or a newer attempt) is not ssh refusing: it keeps a held password (connectServer).
+    if (error) return error.code === 'ENOENT' ? reject(new Error('ssh-missing')) : error.name === 'AbortError' ? reject(error) : askable(ssh).then((asks) => reject(sshFailure(err, !asks)));
     // U8: a slim line before the JSON marks the Temporary remote's small P9 (remote-install.mjs slimScript).
     let [runtime, ...rest] = out.split('\n');
     const slim = rest[0] === 'slim';
@@ -268,8 +287,10 @@ export function restartServer(host, ssh = 'ssh') {
 // tcp (Windows): ssh forwards a loopback port to each server socket (Windows OpenSSH has no local Unix socket forward)
 // and a relay here carries socketPath's connections to it. Any local process can
 // reach the port; the server daemon's cookie still guards every route (threat model row 50, Windows).
-// A connect that fails forgets the password held for host; the next one asks again.
-export const connectServer = (options) => connectOnce(options).catch((error) => { forgetPassword(options.host); throw error; });
+// A connect that ssh itself refused forgets the password held for host; the next one asks again. Not one that logged in
+// and found no P9 (or none answering yet), nor an abort: setUp starts or installs P9 there with the same password.
+const SSH_REFUSED = new Set(['ssh-login-needed', 'ssh-host-key-changed', 'ssh-key-needed', 'server-unreachable']);
+export const connectServer = (options) => connectOnce(options).catch((error) => { if (SSH_REFUSED.has(error.message)) forgetPassword(options.host); throw error; });
 async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
   const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal);

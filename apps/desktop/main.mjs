@@ -193,6 +193,7 @@ export async function createDesktop({ state, open } = {}) {
   // daemon. Both daemons keep running; switching reloads the window onto the other. The choice is kept in p9-server.json.
   const localState = state;
   const sshCommand = (!app.isPackaged && process.env.P9_SSH) || 'ssh'; // P9_SSH: the tests' stand-in, source checkouts only
+  if (app.isPackaged) delete process.env.P9_SSH_NO_MASTER; // the same for remote.mjs noMaster's test switch
   // last: the host used before, so Local can show a one-click way back.
   const saved = await savedSoon.then(text => JSON.parse(text), () => ({})), named = h => typeof h === 'string' && HOST.test(h) ? h : null;
   // Aborted on quit: ends a forward connectServer is still waiting on (a quit mid-connect left its ssh running).
@@ -309,7 +310,7 @@ export async function createDesktop({ state, open } = {}) {
     } catch (error) {
       if (attempt !== serverTry) return; // an attempt replaced (O95: ended by its abort) says nothing over the new one
       serverError = error.message; knownHosts = error.knownHosts ?? null;
-      // Row 78: a changed host key (ssh-key-needed no longer comes: Windows asks for the password too) stops here until the person's
+      // Row 78: a changed host key, or a key needed (a Windows ssh too old to ask, remote.mjs asksForce), stops here until the person's
       // Try again: no password window, no timed retry.
       if (serverError === 'ssh-host-key-changed' || serverError === 'ssh-key-needed' || serverError === 'ssh-missing') return;
       // Row 78: key-only ssh refused. One login with the password window, then connect over it. Never retried on a timer:
