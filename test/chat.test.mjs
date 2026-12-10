@@ -779,14 +779,14 @@ test('big files: one over 6 MiB goes to the chat folder in pieces and the messag
   const up = (chat, body) => json(call(instance, `/chat/${chat}/upload`, 'POST', body));
   const MiB = 1024 * 1024, upload = randomUUID(), bytes = Buffer.alloc(7 * MiB + 5, 7);
   const piece = (at) => bytes.subarray(at, at + MiB).toString('base64');
-  for (let at = 0; at < bytes.length; at += MiB) assert.deepEqual(await up(id, { upload, offset: at, data: piece(at) }), { status: 200, body: { size: Math.min(at + MiB, bytes.length) } });
+  for (let at = 0; at < bytes.length; at += MiB) { const r = await up(id, { upload, offset: at, data: piece(at) }); assert.deepEqual([r.status, r.body], [200, { size: Math.min(at + MiB, bytes.length) }]); }
   const late = await up(id, { upload, offset: 0, data: piece(0) });
   assert.deepEqual([late.status, late.body.error, late.body.size], [409, 'offset', bytes.length], 'a lost answer resumes from the size');
   assert.equal((await up(id, { upload, name: 'big.bin', bytes: bytes.length - 1 })).status, 409, 'a short count is not finished');
   for (const [why, body] of [['bad upload id', { upload: '../x', offset: 0, data: '' }], ['not base64', { upload, offset: bytes.length, data: '<x>' }], ['bad name', { upload, name: '../big.bin', bytes: bytes.length }], ['no name or data', { upload }]])
     assert.equal((await up(id, body)).status, 400, why);
   assert.equal((await up(randomUUID(), { upload, offset: 0, data: '' })).status, 404, 'not a chat');
-  await writeFile(path.join(mine, 'big.bin'), 'keep');
+  await mkdir(mine, { recursive: true }); await writeFile(path.join(mine, 'big.bin'), 'keep');
   const done = await up(id, { upload, name: 'big.bin', bytes: bytes.length });
   assert.equal(done.status, 200); assert.match(done.body.file, /^big-[0-9a-f]{8}\.bin$/, 'a taken name is not overwritten'); assert.equal(done.body.size, bytes.length);
   assert.deepEqual([await readFile(path.join(mine, 'big.bin'), 'utf8'), (await readFile(path.join(mine, done.body.file))).equals(bytes), await readdir(staging)], ['keep', true, []]);
