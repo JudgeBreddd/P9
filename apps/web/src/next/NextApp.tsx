@@ -228,6 +228,7 @@ type ChatMessage = {
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
+  held?: { id: string; back: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box
   ask?: {
     question: string
     detail?: string
@@ -652,19 +653,30 @@ export default function NextApp() {
   // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
-  // opens the file in the editor (files.tsx openReplyPath; a toast where it cannot open here).
+  // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
+  // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: those stay text.
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
+  const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
+  // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
+  React.useEffect(() => { if (!showFiles && page !== "files") setFilesAt(null) }, [showFiles, page])
   React.useEffect(() => {
     const paths = (store as { paths?: (id: string, list: string[]) => Promise<unknown[] | null> }).paths
     if (!paths) return
+    const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
     Object.assign(pathAsk, { ask: paths, redraw: () => { pathsSeen++; redrawReplies() },
-      usable: (f: { type?: string; rel?: unknown; real?: unknown }) => ["text", "image", "svg"].includes(f.type ?? "") && (typeof f.rel === "string" || typeof f.real === "string") })
+      usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
+        : (["text", "image", "svg"].includes(f.type ?? "") || main && ["pdf", "other"].includes(f.type ?? "")) && (typeof f.rel === "string" || typeof f.real === "string") })
     const go = (e: MouseEvent | KeyboardEvent) => {
       const a = (e.target as Element).closest?.<HTMLElement>("[data-path-link]")
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
       e.preventDefault()
       const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
-      void import("./files").then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => open && setReplyFile(open))
+      void import("./files").then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => {
+        if (!open) return
+        if (!("dir" in open)) return setReplyFile(open)
+        setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 }))
+        if (isPhone) setPage("files"); else setShowFiles(true)
+      })
     }
     document.addEventListener("click", go); document.addEventListener("keydown", go)
     return () => { pathAsk.ask = null; document.removeEventListener("click", go); document.removeEventListener("keydown", go) }
@@ -730,9 +742,10 @@ export default function NextApp() {
   const [lastRemote, setLastRemote] = React.useState("")
   const [MoveFx, setMoveFx] = React.useState<null | typeof import("./move").default>(null)
   const [movePress, setMovePress] = React.useState<{ id: string; n: number } | null>(null)
+  const [filesPress, setFilesPress] = React.useState<{ folder: string; done: (ran: boolean) => void } | null>(null)
   const moveLoad = React.useRef<Promise<boolean> | null>(null)
   const loadMove = () => (moveLoad.current ??= import("./move").then((m) => { setMoveFx(() => m.default); return true }, () => false))
-  type MoveBridge = { sendToServer?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
+  type MoveBridge = { sendToServer?: unknown; xferPlan?: unknown; server?: () => Promise<{ last?: string } | null>; onMove?: (fn: (m: MoveEvent) => void) => void }
   const moveBridge = (window as { p9?: MoveBridge }).p9
   React.useEffect(() => {
     if (!isLive || !moveBridge?.sendToServer) return
@@ -750,6 +763,9 @@ export default function NextApp() {
     moves.setLeaving?.(id, true) // the button is off while move.tsx loads
     void loadMove().then((ok) => { if (ok) setMovePress({ id, n: Date.now() }); else { moves.setLeaving?.(id, false); moves.moveNote?.(id, NO_LOAD) } })
   }
+  // The Files panel's Send files: the local desktop window only (the old screen's #xferBtn); move.tsx asks and sends.
+  const sendFiles = moveBridge?.xferPlan && !daemon?.remote
+    ? (folder: string) => loadMove().then((ok) => ok ? new Promise<boolean>((done) => setFilesPress({ folder, done })) : null) : undefined
   const moveView = isLive && activeChat && moveBridge?.sendToServer && !remote ? moves.moveOf?.(activeChat.id) : undefined
   // A chat moving to the remote, or moved there, is frozen here with the old screen's words (chat-view.mjs): it carries on
   // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
@@ -1732,7 +1748,7 @@ export default function NextApp() {
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} onClose={() => setShowFiles(false)} className={panelClass} />
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
             </React.Suspense>
           </div>
         )}
@@ -1939,7 +1955,7 @@ export default function NextApp() {
             ) : page === "usage" ? (
               <UsagePage names={usageNames} onClose={() => setPage(null)} />
             ) : page === "files" ? (
-              <React.Suspense fallback={null}><PhoneFiles /></React.Suspense>
+              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} /></React.Suspense>
             ) : page ? (
               <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
                 <div className="flex items-center justify-between">
@@ -2021,7 +2037,24 @@ export default function NextApp() {
                     <div key={msg.id} className="flex justify-end">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
-                          {msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}
+                          <div className="flex items-center gap-1">
+                          <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}</span>
+                          {msg.held && activeChat && (() => {
+                            const { id, back } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean) => Promise<unknown> }).unhold
+                            return (
+                              <>
+                                {back && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
+                                    <PencilIcon />
+                                  </Button>
+                                )}
+                                <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                  <Trash2Icon />
+                                </Button>
+                              </>
+                            )
+                          })()}
+                          </div>
                         </div>
                         <div className="whitespace-pre-wrap">{msg.text}</div>
                         {pictures(msg.images, "Sent picture")}
@@ -2645,7 +2678,7 @@ export default function NextApp() {
               close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
           </React.Suspense>
         )}
-        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
+        {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} files={filesPress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
           openSetting={(k) => { setSettingsAt({ page: "Remote Connect", id: "xfer-" + k }); setSettingsOpen(true) }} />}
       </footer>
       {/* A phone's bottom nav: Chat is the chat (no page), the others are pages drawn in the reading column. Hidden while a

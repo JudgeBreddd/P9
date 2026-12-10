@@ -7,7 +7,7 @@ import path from 'node:path';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { acpAsk } from '../apps/server/chat.mjs';
 import { diffs, v1Stream } from '../apps/server/acp-v2.mjs';
-import { agentWarning, upKept } from '../apps/web/src/helpers.mjs';
+import { agentWarning, upKept, cutText } from '../apps/web/src/helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-v2-agent.mjs');
 const start = (t, env = {}) => daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], env }));
@@ -201,9 +201,14 @@ test('O219: a character split across pieces stays whole; at most 2,000 character
   await p.step({ sessionUpdate: 'terminal_output_chunk', terminalId: 't1', data: bytes.subarray(4).toString('base64') }, exit('t1'));
   assert.equal(p.joined('t1'), 'é✓\n', 'no piece holds half a character');
   assert.ok(p.texts('t1').every(([text]) => !text.includes('�')));
-  await p.step(...run('t2'), chunk('t2', 'z'.repeat(30000)), chunk('t2', '✓'.repeat(25000)), exit('t2'));
-  assert.deepEqual(p.texts('t2'), [['…\n' + 'z'.repeat(2000), '+'], ['…\n' + '✓'.repeat(2000), '+']], 'more than 2,000 characters in a second: the last 2,000, marked as cut');
-  await p.step(...run('t5'), chunk('t5', 'z'.repeat(5000)), chunk('t5', '😀'.repeat(1001) + 'x'), exit('t5'));
+  await p.step(...run('t2'), chunk('t2', 'z'.repeat(30000)), chunk('t2', '✓'.repeat(25000)));
+  await later(1200);
+  await p.step(exit('t2'));
+  assert.deepEqual(p.texts('t2'), [['…\n' + 'z'.repeat(2000), '+'], ['…\n' + '✓'.repeat(2000), '+'], ['✓'.repeat(20000), '=']],
+    'more than 2,000 characters in a second: live, the last 2,000, marked as cut; at the end, the whole text\'s last 20,000');
+  await p.step(...run('t5'), chunk('t5', 'z'.repeat(5000)), chunk('t5', '😀'.repeat(1001) + 'x'));
+  await later(1200);
+  await p.step();
   assert.deepEqual(p.texts('t5').at(-1), ['…\n' + '😀'.repeat(999) + 'x', '+'], 'the cut never leaves half an emoji');
   await p.step({ sessionUpdate: 'terminal_update', terminalId: 't6', command: 'make', cwd: '/w' }, chunk('t6', 'early\n'));
   await p.step({ sessionUpdate: 'tool_call_update', toolCallId: 't6', kind: 'execute', title: 'make', status: 'in_progress', content: [{ type: 'terminal', terminalId: 't6' }] });
@@ -216,6 +221,20 @@ test('O219: a character split across pieces stays whole; at most 2,000 character
   await p.step(chunk('t9', 'never announced\n'), exit('t9'));
   assert.deepEqual(p.texts('t9'), [], 'output of a terminal no tool call names is not shown, as before');
   console.log('PASS O219: split character, 2,000 a second, whole-text replace');
+});
+
+// The live cut is for the screen only: when the call ends, the chat's record gets the whole output (up to 20,000 characters).
+test('O336 v2: a burst of 10,000 characters in under a second reaches the finished tool call whole', async () => {
+  const p = await v2Pipe();
+  const lines = Array.from({ length: 200 }, (_, i) => 'line ' + String(i).padStart(3, '0') + ' ' + 'x'.repeat(40) + '\n'), all = lines.join('');
+  assert.equal(all.length, 10000);
+  await p.step(...run('t1'), ...lines.map((line) => chunk('t1', line)));
+  assert.ok(p.texts('t1').every(([, how]) => how === '+'), 'live, the screen still gets the throttled pieces');
+  await p.step(exit('t1'), { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' });
+  assert.equal(p.joined('t1'), all, 'the finished call holds every line, the middle too');
+  await p.step(...run('t2'), chunk('t2', 'a\n'), chunk('t2', 'b\n'), exit('t2'));
+  assert.deepEqual(p.texts('t2'), [['a\n', '+'], ['b\n', '+']], 'nothing cut: the end adds only what was held, as before');
+  console.log('PASS O336 v2: a fast burst ends whole');
 });
 
 // O220: codex-acp 2.6.0 ends a command with terminal_update {exitStatus: {exitCode, signal}}. A failed (non-zero) or killed
@@ -268,7 +287,7 @@ test('O221: a Codex notice reaches the window and phone as the warning line, nev
   assert.ok(said.every((m) => m.params.update.sessionUpdate === 'agent_message_chunk' && m.params.update.messageId === undefined));
 });
 
-// O266 review 6: a tool row keeps a run of streamed pieces as one update, its last 4,000 characters, so a command that
+// A tool row keeps a run of streamed pieces as one update, cut as the row cuts it, so a command that
 // streams thousands of pieces keeps one; any other update ends the run and is kept as it came.
 test('O266: a tool row keeps a run of streamed output pieces as one update', () => {
   const bit = (text) => ({ sessionUpdate: 'tool_call_update', toolCallId: 't', content: [{ type: 'content', content: { type: 'text', text } }], _meta: { 'p9/append': true } });
@@ -277,7 +296,7 @@ test('O266: a tool row keeps a run of streamed output pieces as one update', () 
   upKept(ups, status); upKept(ups, bit('a')); upKept(ups, bit('b'));
   assert.equal(ups.length, 3, 'one update per run, and the update between them');
   const text = (d) => d.content[0].content.text, all = Array.from({ length: 3000 }, (_, i) => i + ' ').join('');
-  assert.equal(text(ups[0]), all.slice(-4000), 'the run keeps its last 4,000 characters');
+  assert.equal(text(ups[0]), cutText(all), 'the run keeps its first 2,000 and last 4,000 characters, the cut said, as one cut of the whole would');
   assert.deepEqual(ups[0]._meta, { 'p9/append': true }, 'and is still a piece to add');
   assert.equal(ups[1], status);
   assert.equal(text(ups[2]), 'ab');

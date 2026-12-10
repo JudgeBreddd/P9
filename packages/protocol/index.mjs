@@ -4,7 +4,7 @@ export const MAX_BYTES = 2 * 1024 * 1024;
 export const PINS_BYTES = MAX_BYTES / 2;
 // Remote listener only (phase 10): the login page and passkey ceremonies. Everything else needs a device session.
 export const PUBLIC_ROUTES = Object.freeze(['/login', '/login.js', '/auth']);
-export const ROUTES = Object.freeze(['/health', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/duwop-boot.js', '/rebuild', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints']);
+export const ROUTES = Object.freeze(['/health', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/duwop-boot.js', '/rebuild', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints', '/asks']);
 // Item 19 (threat model row 65): the artifact frame page's CSP, desktop (p9://frame/) and phone (/frame/) alike; each adds its
 // frame-ancestors. The page is also framed with sandbox="allow-scripts": an opaque origin, no network, no forms, no top navigation.
 export const FRAME_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
@@ -47,7 +47,7 @@ export const TAIL_MAX = 200;
 // A chat's last used time (History, the panel, the phone) is its newest event but these: the stops a close, an exit or a
 // restart write, its created event, and the bookkeeping the user does to it (move to a project, rename, archive; Builder,
 // nightly 3: "moving a chat to a project changes the edited last timer").
-export const NOT_USE = Object.freeze(['created', 'stopped', 'closed', 'exited', 'interrupted', 'project', 'renamed', 'archived', 'askable', 'pinned', 'folder']);
+export const NOT_USE = Object.freeze(['created', 'stopped', 'closed', 'exited', 'interrupted', 'project', 'renamed', 'archived', 'askable', 'pinned', 'folder', 'ask']);
 // CAT-2: Mission's built-in widgets, the one list the space check (mission-fields.mjs), both pages and the shipped guide read.
 // tile: one of P9's own top-row tiles (W-D), not a panel; label: its name on the page and in the guide.
 export const WIDGETS = Object.freeze([
@@ -92,3 +92,9 @@ export function previewUrl(u) {
 // A program's file kind. Desktop main refuses to hand one to a default app, which would run it, as a second check behind the
 // daemon's own rule (only listed document and media kinds go to a default app); the executable bit is checked there too.
 export const PROGRAM = /\.(exe|com|scr|msi|msix|msp|appx|appxbundle|lnk|url|pif|hta|cpl|msc|jar|vbs|vbe|vb|jse|ws|wsf|wsh|wsc|sct|chm|hlp|application|appref-ms|gadget|xll|ppkg|settingcontent-ms|msu|mst|cab|diagcab|reg|inf|scf|app|command|pkg|dmg|appimage|desktop|deb|rpm|run|bin|flatpak|snap|apk|elf|so|dll|dylib|o|out|iso|img)$/i;
+
+// A command list (Codex's) as the shell line that ran: a part made only of safe characters stays bare, any other
+// (spaces, quotes, globs, pipes, redirects, ~, # and the rest) is single-quoted, empty as ''.
+// The chat row shows it and the daemon keeps a too-big call's command as it (chat.mjs inputKept).
+const shellWord = (x) => /^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`;
+export const shellLine = (list) => list.map(shellWord).join(' ');

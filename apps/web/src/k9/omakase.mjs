@@ -14,10 +14,13 @@ export const ASK_MAX = 500;
 // wizard reads them); when that read fails, or shows none, every agent is. Until P9 answers the list is empty and
 // Omakase offers the prompt to copy. Which one Omakase uses is picked in Edit layout and kept in this browser.
 export const AGENTS = [];
+// Every catalog agent's short name by id, installed or not (a usage window can belong to either), filled with AGENTS.
+export const NAMES = { claude: 'Claude', codex: 'Codex' }; // the seed until GET /agents answers, as the other name maps
 export async function loadAgents(bridge) {
   const read = (action) => Promise.resolve().then(() => bridge.chat(action, {})).catch(() => null);
   const [r, setup] = await Promise.all([read('agents'), read('setup')]);
   const list = r?.status === 200 && Array.isArray(r.body?.agents) ? r.body.agents.filter((a) => /^[a-z0-9-]+$/.test(a?.id ?? '')) : [];
+  for (const a of list) NAMES[a.id] = String(a.short || a.name || a.id).slice(0, 60);
   const has = setup?.status === 200 && setup.body && typeof setup.body === 'object' ? setup.body : null;
   const installed = has ? list.filter((a) => has[a.id + 'Cli'] === true || has[a.id] === true) : [];
   // Review #660 round 2: signed-in agents first (setup's <id>), so the automatic pick never puts an agent that is only

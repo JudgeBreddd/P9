@@ -16,7 +16,7 @@ import { connectServer, forwardPath, restartServer, startServer, stopServer, ssh
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
-import { AGENT_IDS, ADAPTER, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
+import { AGENT_IDS, ADAPTER, SHORT, SIGN_IN_KIND, publicAgents } from '../server/agents.mjs';
 import { trimLog, unitOf, windowsTaskName } from '../server/windows.mjs';
 import { createKeeper } from './keep.mjs';
 import { sendToServer } from './move.mjs';
@@ -76,9 +76,39 @@ const NAME = /^[^\p{Cc}\p{Cf}]{0,40}$/u;
 const exactly = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === keys;
 const petName = name => name === null || (typeof name === 'string' && PET_NAME.test(name));
 const spot = at => at === null || (Array.isArray(at) && at.length === 2 && at.every(n => Number.isFinite(n) && n >= 0 && n <= 1));
-const checkPet = p => exactly(p, 'claude,codex,on,pane,size,system,top') && typeof p.on === 'boolean' && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128
-  && [p.claude, p.codex, p.system].every(petName) && spot(p.top) && spot(p.pane)
-  && { on: p.on, size: p.size, claude: p.claude, codex: p.codex, system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
+// A pet per agent: any agent of the catalog (agents.mjs) may have its own key; one with none uses the System pet, so a file from
+// before an agent was added still loads. A key shaped like an agent id the catalog no longer has is dropped, not refused, so
+// the rest of the file is kept.
+const PET_KEYS = ['on', 'pane', 'size', 'system', 'top'];
+const checkPet = p => p && typeof p === 'object' && !Array.isArray(p) && PET_KEYS.every(k => Object.hasOwn(p, k)) && Object.keys(p).every(k => PET_KEYS.includes(k) || AGENT_IDS.includes(k))
+  && typeof p.on === 'boolean' && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128
+  && [p.system, ...AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => p[a])].every(petName) && spot(p.top) && spot(p.pane)
+  && { on: p.on, size: p.size, ...Object.fromEntries(AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => [a, p[a]])), system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
+// Older P9 versions refuse a settings file whose pet blocks hold any key but petLook's (their check is exact) and start
+// from defaults, then overwrite the file on the next save. So p9-settings.json keeps petLook's shape, and the other catalog
+// agents' pets live in p9-pets.json, { focus: { agent: pet } }, which older versions never read. Main merges the two on
+// load and splits them on save; an agent with no pet is not written.
+const FILE_PET = Object.keys(petLook(true)), FILE_ROLES = FILE_PET.filter(k => !PET_KEYS.includes(k));
+export function splitPets(settings) {
+  const side = {}, pet = {};
+  for (const [focus, p] of Object.entries(settings.pet)) {
+    const extra = Object.fromEntries(AGENT_IDS.filter(a => !FILE_ROLES.includes(a) && p[a] != null).map(a => [a, p[a]]));
+    if (Object.keys(extra).length) side[focus] = extra;
+    pet[focus] = Object.fromEntries(FILE_PET.map(k => [k, p[k] ?? null]));
+  }
+  return [{ ...settings, pet }, side];
+}
+// A side file that is missing, unreadable or holds a bad name adds nothing; it never costs the settings file.
+export function mergePets(file, side) {
+  if (!file?.pet || typeof file.pet !== 'object' || !side || typeof side !== 'object' || Array.isArray(side)) return file;
+  const pet = { ...file.pet };
+  for (const focus of ['chat', 'dev', 'mission']) {
+    const extra = side[focus], p = pet[focus];
+    if (!p || typeof p !== 'object' || Array.isArray(p) || !extra || typeof extra !== 'object' || Array.isArray(extra)) continue;
+    pet[focus] = { ...p, ...Object.fromEntries(AGENT_IDS.filter(a => !FILE_ROLES.includes(a) && Object.hasOwn(extra, a) && typeof extra[a] === 'string' && PET_NAME.test(extra[a])).map(a => [a, extra[a]])) };
+  }
+  return { ...file, pet };
+}
 export function checkSettings(file) {
   // nextChat (the Settings switch that opens /next for Chat at startup) is optional and off when missing, as bento is.
   const { nextChat, ...value } = file && typeof file === 'object' && !Array.isArray(file) ? file : {};
@@ -142,9 +172,9 @@ export async function createDesktop({ state, open } = {}) {
   app.commandLine.appendSwitch('enable-features', 'DocumentPolicyIncludeJSCallStacksInCrashReports');
   await app.whenReady();
   // F3 (list 21): these reads start together, beside appSite() below (accountName runs 'net user' on Windows); each is awaited where it was.
-  const settingsFile = path.join(app.getPath('userData'), 'p9-settings.json'), serverFile = path.join(app.getPath('userData'), 'p9-server.json');
+  const settingsFile = path.join(app.getPath('userData'), 'p9-settings.json'), sidePetsFile = path.join(app.getPath('userData'), 'p9-pets.json'), serverFile = path.join(app.getPath('userData'), 'p9-server.json');
   const petsFolder = path.join(app.getPath('userData'), 'pets');
-  const nameSoon = accountName(), settingsSoon = readFile(settingsFile, 'utf8'), savedSoon = readFile(serverFile, 'utf8'), petsSoon = lstat(petsFolder).catch(() => null);
+  const nameSoon = accountName(), settingsSoon = readFile(settingsFile, 'utf8'), sidePetsSoon = readFile(sidePetsFile, 'utf8').then(JSON.parse).catch(() => null), savedSoon = readFile(serverFile, 'utf8'), petsSoon = lstat(petsFolder).catch(() => null);
   settingsSoon.catch(() => {}); savedSoon.catch(() => {}); // read below; a missing file is handled there
   let rebuilding = false;
   // AU4: the AppImage's mount goes when it quits, so its daemon is copied out and the service installed, or restarted onto
@@ -187,8 +217,22 @@ export async function createDesktop({ state, open } = {}) {
   };
   protocol.handle('p9', serve('app', 'frame'));
   const name = await nameSoon;
-  let settings = checkSettings(await settingsSoon.then(text => upgradeSettings(JSON.parse(text), name)).catch(() => null)) ?? { ...structuredClone(DEFAULT_SETTINGS), name };
+  const sidePets = await sidePetsSoon;
+  let settings = checkSettings(await settingsSoon.then(text => mergePets(upgradeSettings(JSON.parse(text), name), sidePets)).catch(() => null)) ?? { ...structuredClone(DEFAULT_SETTINGS), name };
   let settingsSaving = Promise.resolve();
+  // One save at a time: saves share the .tmp files, and Ctrl = held down sends many at once. The side file goes first, so
+  // a crash between the two never leaves a pet only in neither file.
+  const writeSettings = (next) => {
+    const [file, side] = splitPets(next);
+    const saved = settingsSaving.then(async () => {
+      await writeFile(sidePetsFile + '.tmp', JSON.stringify(side, null, 2) + '\n', { mode: 0o600 });
+      await rename(sidePetsFile + '.tmp', sidePetsFile);
+      await writeFile(settingsFile + '.tmp', JSON.stringify(file, null, 2) + '\n', { mode: 0o600 });
+      await rename(settingsFile + '.tmp', settingsFile);
+    });
+    settingsSaving = saved.catch(() => {});
+    return saved;
+  };
   // Server mode (remote.mjs, threat model row 50): while a host is chosen, state is that server's forward, else this machine's
   // daemon. Both daemons keep running; switching reloads the window onto the other. The choice is kept in p9-server.json.
   const localState = state;
@@ -551,11 +595,12 @@ export async function createDesktop({ state, open } = {}) {
       // The agents: asked when this remote has no choice yet (or the machine menu asked again); a stored choice is fetched once per
       // connection (an update there may have brought new versions; ones already there are skipped); a finished job shows 30 s.
       if (h?.status === 'ok' && server?.slim) {
-        if (!Object.hasOwn(agentsFor, serverHost) || agentsAgain.has(serverHost)) there.agentsAsk = agentsFor[serverHost] ?? [];
+        // agentsCan: the catalog's agents that have a package to download there (an adapter), each with its short name.
+        if (!Object.hasOwn(agentsFor, serverHost) || agentsAgain.has(serverHost)) Object.assign(there, { agentsAsk: agentsFor[serverHost] ?? [], agentsCan: AGENT_IDS.filter(a => ADAPTER[a]).map(id => ({ id, name: SHORT[id] })) });
         else if (!agentsTried.has(server)) { agentsTried.add(server); fetchAgents(serverHost, agentsFor[serverHost]); }
       }
       const job = agentsJob?.host === serverHost && (agentsJob.phase !== 'done' || Date.now() - agentsJob.at < 30000) ? agentsJob : null;
-      if (job) there.agents = { phase: job.phase, names: job.names, ...(job.error && { error: job.error }) };
+      if (job) there.agents = { phase: job.phase, names: job.names, said: job.names.map(id => SHORT[id] ?? id), ...(job.error && { error: job.error }) };
       return h?.status === 'ok' ? { status: 'ok', mode: 'server', host: serverHost, ...there } : { status: 'unavailable', mode: 'server', host: serverHost, error: serverError ?? (server ? 'server-not-answering' : 'server-connecting'), ...(serverError === 'ssh-host-key-changed' && knownHosts && { knownHosts }), ...(remoteInstall && { install: remoteInstall }), ...(sshAsk && { sshAsk: { id: sshAsk.id, prompt: sshAsk.prompt, again: sshAsk.again, dropped: sshAsk.dropped } }) };
     }
     try {
@@ -1344,13 +1389,7 @@ export async function createDesktop({ state, open } = {}) {
     if (!args.length) return settings;
     const next = checkSettings(args[0]);
     if (!next) throw new Error('settings-refused');
-    // One save at a time: saves share the .tmp file, and Ctrl = held down sends many at once.
-    const saved = settingsSaving.then(async () => {
-      await writeFile(settingsFile + '.tmp', JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-      await rename(settingsFile + '.tmp', settingsFile);
-    });
-    settingsSaving = saved.catch(() => {});
-    await saved;
+    await writeSettings(next);
     settings = next;
     window.webContents.setZoomFactor(settings.zoom);
     devView?.webContents.setZoomFactor(settings.zoom);
@@ -1369,12 +1408,7 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:next-chat', async (event, ...args) => {
     if (!fromPage(event) || args.length !== 1 || typeof args[0] !== 'boolean') throw new Error('ipc-sender-refused');
     const next = checkSettings({ ...settings, nextChat: args[0] });
-    const saved = settingsSaving.then(async () => {
-      await writeFile(settingsFile + '.tmp', JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-      await rename(settingsFile + '.tmp', settingsFile);
-    });
-    settingsSaving = saved.catch(() => {});
-    await saved;
+    await writeSettings(next);
     settings = next;
     // Not a quit: "Dies with app" stops chats only when the user leaves P9, so before-quit's Stop All is skipped.
     stoppingBeforeQuit = true;
@@ -1525,14 +1559,14 @@ export async function createDesktop({ state, open } = {}) {
     else await shell.openExternal(url.href);
     return { opened: true };
   });
-  // A pdf or a file of another kind that a reply links. The page names only the chat and the
+  // A pdf or a file of another kind that a reply links, on either screen. The page names only the chat and the
   // words as written; the daemon finds the file again now (POST /chat/:id/paths, its access rules), never a path the page
   // gives. A pdf shows in its own window (the built-in viewer: no preload, its own session, no navigation, no new windows);
   // the rest opens in this computer's default app. Programs never run on a click: an executable file or a program's kind is
   // refused here even when the daemon calls it 'other'. A chat on a remote has the file there, not here: refused, named.
   ipcMain.handle('p9:open-found', async (event, ...args) => {
     const [chat, text] = args;
-    if (!fromApp(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
     if (serverHost) return { opened: false, why: 'remote' };
     if (!state) return { opened: false, why: 'daemon-unavailable' };
     const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
