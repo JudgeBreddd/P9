@@ -62,8 +62,10 @@ export function GoalBar({
           )}
         </span>
       </Button>
-      {open && steps.length > 0 && (
-        <div className="flex flex-col gap-1 border-t border-border px-3 py-2">
+      {open && (
+        <div data-slot="goal-bar-open" className="flex flex-col gap-1 border-t border-border px-3 py-2">
+          <p className="mb-1 break-words text-foreground">{title}</p>
+          {steps.length === 0 && <p className="text-[12px] text-muted-foreground">No plan yet</p>}
           {steps.map((step) => (
             <div key={step.id} className="flex items-center gap-2 text-[12px]">
               {step.done ? (

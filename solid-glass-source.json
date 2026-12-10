@@ -101,7 +101,7 @@
     {
       "path": "apps/web/src/components/ui/goal-bar.tsx",
       "source": "p9/composed/goal-bar",
-      "sha256": "04da5d378e72554a03e1ca5caddddf2bde1a0398be4c1303a8729d0df05431cb"
+      "sha256": "a78b8a950df64b9b0c02eae7866da5cde1d67e9a10684df47dd3a2cee65b60ad"
     },
     {
       "path": "apps/web/src/components/ui/macro-card.tsx",

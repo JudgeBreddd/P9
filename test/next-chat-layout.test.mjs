@@ -822,3 +822,22 @@ test('phone: New chat says the project it starts in, and one tap opens a chat th
   assert.equal(await drawerGone(page), 0, 'the drawer closes on the new chat');
   assert.match(await page.locator('body').innerText(), /Dockyard\s*\/\s*New chat/, 'the new chat is in Dockyard');
 });
+
+test('the goal bar opens to the whole goal and "No plan yet" when the plan is empty, on desktop and phone', { timeout: 40000 }, async (t) => {
+  const goal = 'Review every merged PR of the goal run against the review bar and file a row for each finding that holds';
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const { page } = await openNext(t, viewport);
+    if (viewport.width < 768) await page.click('button[aria-label="Open threads sidebar"]');
+    await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Goal run reviewer' }).click();
+    await page.waitForTimeout(250);
+    const bar = page.locator('[data-slot="goal-bar"]');
+    await bar.getByRole('button').click();
+    const open = bar.locator('[data-slot="goal-bar-open"]');
+    assert.equal(await open.isVisible(), true, `${viewport.width}px: the open bar shows something with an empty plan`);
+    assert.equal((await open.innerText()).replace(/\s+/g, ' ').includes(goal), true, `${viewport.width}px: the whole goal text is there`);
+    assert.match(await open.innerText(), /No plan yet/, `${viewport.width}px: an empty plan says so`);
+    const box = await open.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, `${viewport.width}px: the open bar fits the screen (${box.x}-${box.x + box.width})`);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT goal-bar-empty-${viewport.width} ` + (await page.screenshot()).toString('base64'));
+  }
+});
