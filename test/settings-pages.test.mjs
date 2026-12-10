@@ -232,9 +232,10 @@ test('Settings → Mission Control files: rows save to settings.json and survive
   console.log('PASS Settings → Mission Control files: rows save and survive a restart, refused values stay with the reason');
 });
 
-// With Bento on, Mission is shown as Bento: its Settings page and files box, the space menu and the palette say Bento, and
+// With Bento on, Mission is shown as Bento: its Settings page and files box, the space menu, the empty-space card and the
+// palette say Bento, and
 // its own focus mode says Bento list (Bento's board sits beside it). Off, every one says Mission Control again.
-test('Bento on: Mission\'s Settings page, files box, rail, palette, top bar and space menu say Bento; off, Mission Control again', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
+test('Bento on: Mission\'s Settings page, files box, rail, palette, top bar, space menu and empty-space card say Bento; off, Mission Control again', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
   const instance = await missionDaemon(t, true);
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-bento-names-')), 'profile');
   const { page } = await launchOn(t, instance, profile);
@@ -244,8 +245,9 @@ test('Bento on: Mission\'s Settings page, files box, rail, palette, top bar and 
     files: document.querySelector('#setMission legend').firstChild.textContent.trim(),
     rail: document.querySelector('#rMission').title, seg: document.querySelector('#rMission span').textContent,
     space: document.querySelector('#spaceBtn').title.split('.')[0], top: document.querySelector('#focusTitle').textContent,
+    card: document.querySelector('#onboardTitle')?.textContent,
   }));
-  const named = (name, mode, seg) => ({ nav: name, mode, files: name + ' files', rail: mode + ' (Ctrl 3)', seg, space: 'The space ' + name + ' shows', top: mode });
+  const named = (name, mode, seg) => ({ nav: name, mode, files: name + ' files', rail: mode + ' (Ctrl 3)', seg, space: 'The space ' + name + ' shows', top: mode, card: 'Build your ' + name });
   const settings = async () => { await page.click('#setBtn'); await page.click('[data-set-page="Mission Control"]'); await page.locator('#setMission').waitFor({ timeout: 10000 }); };
   const bento = async (on) => {
     if (await page.locator('#setF-bento').isChecked() !== on) await page.locator('#setF-bento').click();

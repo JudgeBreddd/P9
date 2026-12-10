@@ -2,11 +2,12 @@ import { PROTECT_AFTER } from '../../../packages/protocol/index.mjs';
 // The onboarding card on an empty Mission (M4, threat model row 72) and the space picker (row 71), drawn the same on the desktop
 // and the phone. esc is the caller's escaper. Every word is P9's own; template names, titles, space names and the agents' names
 // (CAT-1h: agents, [{ id, name }], one build button each; the phone gives none) come from the daemon.
+// name: what Mission is called on screen (Bento while Bento is on).
 // protect: File protection is on, so an agent cannot write the space yet: say so, with a button to that setting.
-export function onboardCard({ templates = /** @type {any[]} */ ([]), spaces = [], current = null, protect = false, agents = [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }] }, esc) {
+export function onboardCard({ templates = /** @type {any[]} */ ([]), spaces = [], current = null, protect = false, agents = [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }], name = 'Mission Control' }, esc) {
   return '<section class="onboard" data-onboard aria-labelledby="onboardTitle">'
-    + '<h3 id="onboardTitle">Build your Mission Control</h3>'
-    + '<p>Mission Control is your control room: buttons that run your scripts, live numbers, log views, notes and links, in sections you choose. It is empty for now.</p>'
+    + `<h3 id="onboardTitle">Build your ${name}</h3>`
+    + `<p>${name} is your control room: buttons that run your scripts, live numbers, log views, notes and links, in sections you choose. It is empty for now.</p>`
     + '<p class="muted">Have an agent build it with you, or start from a template and fill it in. You can change all of it later.</p>'
     + '<div class="onboard-go">'
     + agents.map((a, i) => `<button type="button" data-slot="button" data-variant="${i ? 'outline' : 'default'}" data-build="${esc(a.id)}">Have ${esc(a.name)} build it</button>`).join('')
