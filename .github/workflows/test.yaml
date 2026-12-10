@@ -217,7 +217,7 @@ jobs:
             run "${SKIP[@]}" $FILES || rc=$?
           done
           exit $rc
-      # #631 r1 (O308): morph.mjs's fallback for browsers without Element.moveBefore (older Safari), in a real WebKit as well as
+      # morph.mjs's fallback for browsers without Element.moveBefore (older Safari), in a real WebKit as well as
       # in Chromium with moveBefore deleted. Shard 0 only, after Tests, so neither hides the other's result.
       - name: WebKit (moveBefore fallback)
         if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' }}

@@ -18,7 +18,7 @@ const tile = (count, label = 'Open') => `<p class="count">${count}</p><button id
   + `<div id="s" style="height:60px;overflow:auto"><div style="height:600px">rows</div></div><input id="i" value="">`;
 
 // One page per test, so each of (a), (b), (c) passes or fails on its own. The moveBefore fallback tests take `fallback`:
-// with P9_WEBKIT=1 (CI's webkit job, #631 r1) they run in WebKit, a real engine of the kind the fallback is for.
+// with P9_WEBKIT=1 (CI's linux shard 0) they run in WebKit, a real engine of the kind the fallback is for.
 const fallback = process.env.P9_WEBKIT === '1' ? webkit : chromium;
 async function open(t, engine = chromium) {
   const browser = await engine.launch();
