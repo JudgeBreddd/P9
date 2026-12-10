@@ -1182,6 +1182,58 @@ test('Delegate: archive_chat refuses a worker whose own worker is still in a tur
   console.log('PASS O350 r2: a busy worker under the archived one refused the archive by name; once idle, both were stopped and archived, and the reply listed it');
 });
 
+// O350 r3 (review-852-r3 6 to 9): archive_chat's close over a worker (mid) with two workers of its own (d1, d2; d2 stops
+// first). A stand-in chat: states are set by hand, and one stop can be held to open the gap between two stops.
+const archiveFamily = (states, { fail, hold } = {}) => {
+  const [lead, mid, d1, d2] = ['b1', 'b2', 'b3', 'b4'].map((n) => `00000000-0000-0000-0000-0000000000${n}`);
+  const family = [{ id: lead }, { id: mid, parent: lead, title: 'Mid' }, { id: d1, parent: mid, title: 'D1' }, { id: d2, parent: mid, title: 'D2' }];
+  const state = new Map([[lead, 'turn'], [mid, 'running'], [d1, 'idle'], [d2, 'idle'], ...Object.entries(states)]), archived = [], stops = [];
+  let release, holding;
+  const held = new Promise((resolve) => { release = resolve; }), reached = new Promise((resolve) => { holding = resolve; });
+  const chat = { lock: () => ({ on: false }), family: () => family.map((c) => ({ ...c, state: state.get(c.id) })), list: () => family.map((c) => ({ ...c, archived: archived.includes(c.id) })),
+    info: (id) => ({ ...family.find((c) => c.id === id), state: state.get(id), asks: [] }),
+    stop: async (id) => { stops.push(id); if (id === hold) { holding(); await held; } if (id === fail) return { status: 500 }; state.set(id, 'stopped'); return { status: 200 }; },
+    projects: { chats: { archive: (id) => { archived.push(id); return { status: 200 }; } } },
+    gauge: () => ({}), note: async () => {}, pin: () => {}, turnEnded: () => {}, settled: () => {}, restarted: async () => ({ chats: [], storm: false }) };
+  const tools = createDelegate({ chat });
+  return { ids: { lead, mid, d1, d2 }, state, archived, stops, release, reached, archive: () => tools.archive_chat({ chat: mid }, lead) };
+};
+test('Delegate O350 r3: archive_chat names the chat whose stop failed and the ones already stopped', async () => {
+  const f = archiveFamily({}, { fail: '00000000-0000-0000-0000-0000000000b3' }), { mid, d1, d2 } = f.ids;
+  assert.deepEqual(await f.archive(), { error: 'stop-failed', chat: d1, stopped: [d2] });
+  assert.deepEqual(f.archived, [], 'a chat was archived after a failed stop');
+  assert.ok(!f.stops.includes(mid), 'the worker was stopped after one of its own failed to stop');
+  console.log('PASS O350 r3 stop-failed: the reply named the failed chat and the one already stopped');
+});
+test('Delegate O350 r3: a cleanup-failed sub-worker is stopped again and archived with its parent; a stopping one refuses as chat-not-settled', async () => {
+  const f = archiveFamily({ '00000000-0000-0000-0000-0000000000b3': 'cleanup-failed' }), { mid, d1, d2 } = f.ids;
+  assert.deepEqual(await f.archive(), { chat: mid, action: 'archived', stopped: [d2, d1], archived: [d2, d1] });
+  const g = archiveFamily({ '00000000-0000-0000-0000-0000000000b3': 'stopping' });
+  const no = await g.archive();
+  assert.deepEqual({ ...no, detail: undefined }, { error: 'chat-not-settled', state: 'stopping', detail: undefined, chat: g.ids.d1 });
+  assert.deepEqual(g.stops, [], 'a chat was stopped before the refusal');
+  console.log('PASS O350 r3 settled: cleanup-failed sub-worker archived with its parent; stopping one refused by name');
+});
+test('Delegate O350 r3: a sub-worker that starts a turn while an earlier stop is awaited is refused, not cut off; one that starts again after its own stop is kept', async () => {
+  const f = archiveFamily({}, { hold: '00000000-0000-0000-0000-0000000000b4' }), { mid, d1, d2 } = f.ids;
+  const closing = f.archive();
+  await f.reached;
+  f.state.set(d1, 'turn'); // a queued prompt starts d1 while d2's stop is awaited
+  f.release();
+  const no = await closing;
+  assert.equal(no.error, 'chat-working', JSON.stringify(no));
+  assert.deepEqual([no.chat, no.stopped], [d1, [d2]]);
+  assert.equal(f.state.get(d1), 'turn', 'the working sub-worker was stopped');
+  assert.ok(!f.stops.includes(mid) && !f.archived.length, 'the worker was stopped or something archived');
+  const g = archiveFamily({}, { hold: mid }), { d2: e2, d1: e1 } = g.ids;
+  const later = g.archive();
+  await g.reached;
+  g.state.set(e2, 'turn'); // d2 starts again after its own stop, while the worker's stop is awaited
+  g.release();
+  assert.deepEqual(await later, { chat: mid, action: 'archived', stopped: [e2, e1], archived: [e1], kept: [{ chat: e2, error: 'chat-working', state: 'turn' }] });
+  console.log('PASS O350 r3 race: a sub-worker busy at its own stop refused the archive by name; one busy after it was kept');
+});
+
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.
 const sevenSetup = async (t) => {
   const instance = await start(t);
