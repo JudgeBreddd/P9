@@ -152,7 +152,8 @@ The one place for these rules. Workflow and script comments say only what their 
   2. It covers code the PR did not touch, on a Linux shard: quarantine it in the PR with an entry in
      `test/quarantine.json` (`file`, `name`, `row`, `since`) and an open row for its root cause, then push. The
      automatic shards skip it and the `quarantine` job runs it and reports, never blocking; a Tests dispatch that names
-     the file runs it in full. `test/quarantine.test.mjs` checks each entry's test exists, its row id is well formed and
+     the file runs it in full. The retry reruns a file's quarantined entries together, so an entry that passed first can
+     report "passed and failed" when its sibling's retry turns it red: a real red for its row, not a bug in the report. `test/quarantine.test.mjs` checks each entry's test exists, its row id is well formed and
      it is at most 14 days old; that the row is still open is checked by hand, and whoever closes the row removes the
      entry. A test leaves quarantine as fixed only after its fix merged and two Tests dispatches naming its file
      (`gh workflow run test.yaml --ref main -f files=<file>`) passed it on `main` on the first attempt (no `P9_FLAKE`
