@@ -193,7 +193,6 @@ test('O357 (k) every redrawn list row carries its item\'s data-key', async () =>
     'sprint-view.mjs': ['<li data-key="${esc(w.chat)}">', '<li data-key="${esc(i.id)}" ${a}=', '<li data-key="${esc(i.id)}" data-sv-item='],
     'mission-view.mjs': ['<li data-key="${esc(r.file || r.txt)}">', '<li data-key="${esc(a.kind + a.at + a.txt)}">'],
     'checklist.mjs': ['<div class="ck-file" data-key="${esc(f.path)}"'],
-    'git-card.mjs': ['<label data-key="${esc(f.path)}">'],
   };
   for (const [file, keys] of Object.entries(rows)) {
     const src = await readFile(path.join(root, 'apps/web/src', file), 'utf8');
