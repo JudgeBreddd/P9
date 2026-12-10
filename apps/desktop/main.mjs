@@ -76,9 +76,10 @@ const exactly = (value, keys) => value && typeof value === 'object' && !Array.is
 const petName = name => name === null || (typeof name === 'string' && PET_NAME.test(name));
 const spot = at => at === null || (Array.isArray(at) && at.length === 2 && at.every(n => Number.isFinite(n) && n >= 0 && n <= 1));
 // A pet per agent: any agent of the catalog (agents.mjs) may have its own key; one with none uses the System pet, so a file from
-// before an agent was added still loads.
+// before an agent was added still loads. A key shaped like an agent id the catalog no longer has is dropped, not refused, so
+// the rest of the file is kept.
 const PET_KEYS = ['on', 'pane', 'size', 'system', 'top'];
-const checkPet = p => p && typeof p === 'object' && !Array.isArray(p) && PET_KEYS.every(k => Object.hasOwn(p, k)) && Object.keys(p).every(k => PET_KEYS.includes(k) || AGENT_IDS.includes(k))
+const checkPet = p => p && typeof p === 'object' && !Array.isArray(p) && PET_KEYS.every(k => Object.hasOwn(p, k)) && Object.keys(p).every(k => PET_KEYS.includes(k) || /^[a-z0-9-]{1,40}$/.test(k))
   && typeof p.on === 'boolean' && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128
   && [p.system, ...AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => p[a])].every(petName) && spot(p.top) && spot(p.pane)
   && { on: p.on, size: p.size, ...Object.fromEntries(AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => [a, p[a]])), system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
