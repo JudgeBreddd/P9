@@ -68,11 +68,18 @@ export function openFilesAt(outer, folder) {
 // the daemon again and shows a pdf in its own window or opens the rest in this computer's default app. A file outside the
 // workspace (Unrestricted mode, no rel) opens by its real path; the daemon checks the mode again at each read and save.
 // A click asks again (the file may have gone since the reply), then opens what is there now.
+// A click on a path link asks the daemon again, since the file may have gone since the reply: the found entry while it is
+// still the kind the reply named, 'gone' (the link drops) or null (no answer). missWords: the toast for the last two.
+export async function askAgain(id, text) {
+  const was = pathFound(id, text), now = await pathAsk.ask(id, [text]).catch(() => null), f = now?.[0];
+  if (!now) return null;
+  return f && pathAsk.usable(f) && f.type === was?.type ? f : (pathGone(id, text), 'gone');
+}
+export const missWords = (text, miss) => miss ? text + ' is not there any more.' : 'P9 did not answer, so ' + text + ' did not open.';
 const outer = pathAsk.outer, OPENS = new Set(['text', 'image', 'svg', 'pdf', 'other', 'dir']);
 async function openPath(s, text) {
-  const was = pathFound(s.id, text), now = await pathAsk.ask(s.id, [text]).catch(() => null), f = now?.[0];
-  if (now && (!f || !pathAsk.usable(f) || f.type !== was?.type)) pathGone(s.id, text);
-  if (!f || !pathAsk.usable(f) || f.type !== was?.type) return outer.toast({ kind: 'chat', txt: now ? text + ' is not there any more.' : 'P9 did not answer, so ' + text + ' did not open.', level: 'warn' }, true);
+  const f = await askAgain(s.id, text);
+  if (!f?.type) return outer.toast({ kind: 'chat', txt: missWords(text, f), level: 'warn' }, true);
   if (f.type === 'dir') return openFilesAt(outer, f.rel);
   if (f.type === 'pdf' || f.type === 'other') {
     const r = await window.p9.openFound(s.id, text).catch(() => null);

@@ -730,6 +730,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     listChats: () => order().map(thread),
     listProjects: () => projects.map(p => ({ ...p })),
     readProject: id => call('project', { id }),
+    // The paths the daemon finds in a chat's reply (chat-paths.mjs pathAsk.ask): its found list, or null with no answer.
+    paths: (id, list) => call('chatPaths', { id, paths: list }).then(r => r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found : null),
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.
     updateProject: (id, body) => call('updateProject', { id, ...body }).then(r => { if (r?.status === 200 && ('name' in body)) loadProjects(); return r; }),
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
