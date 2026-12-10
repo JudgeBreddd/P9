@@ -79,7 +79,7 @@ const spot = at => at === null || (Array.isArray(at) && at.length === 2 && at.ev
 // before an agent was added still loads. A key shaped like an agent id the catalog no longer has is dropped, not refused, so
 // the rest of the file is kept.
 const PET_KEYS = ['on', 'pane', 'size', 'system', 'top'];
-const checkPet = p => p && typeof p === 'object' && !Array.isArray(p) && PET_KEYS.every(k => Object.hasOwn(p, k)) && Object.keys(p).every(k => PET_KEYS.includes(k) || /^[a-z0-9-]{1,40}$/.test(k))
+const checkPet = p => p && typeof p === 'object' && !Array.isArray(p) && PET_KEYS.every(k => Object.hasOwn(p, k)) && Object.keys(p).every(k => PET_KEYS.includes(k) || AGENT_IDS.includes(k))
   && typeof p.on === 'boolean' && Number.isInteger(p.size) && p.size >= 24 && p.size <= 128
   && [p.system, ...AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => p[a])].every(petName) && spot(p.top) && spot(p.pane)
   && { on: p.on, size: p.size, ...Object.fromEntries(AGENT_IDS.filter(a => Object.hasOwn(p, a)).map(a => [a, p[a]])), system: p.system, top: p.top && [...p.top], pane: p.pane && [...p.pane] };
