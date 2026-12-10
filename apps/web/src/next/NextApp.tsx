@@ -1087,7 +1087,7 @@ export default function NextApp() {
       const full = m.attachFull(file, now())
       if (full) { why.push(full + "."); continue }
       try {
-        const got = (await m.readAttachment(file, now(), true)) as Att, late = m.attachFull(file, now()) || m.tooBig(got, now())
+        const got = (await m.readAttachment(file, now())) as Att, late = m.attachFull(file, now()) || m.tooBig(got, now())
         if (late) throw new Error(late)
         draftsRef.current = { ...draftsRef.current, [id]: { ...(draftsRef.current[id] ?? { text: "", chips: [] }), files: [...now(), got] } }
         setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), files: [...(all[id]?.files ?? []), got] } }))
