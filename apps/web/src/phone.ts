@@ -1992,7 +1992,7 @@ async function attachNow(id: string, files: Iterable<File>) {
   for (const file of files) {
     const full = attachFull(file, boxFiles(id)); if (full) { ok = false; say('Not attached: ' + full.toLowerCase() + '.'); continue; }
     // the list as it is now: a send answered meanwhile took its own files from it
-    try { const got: Attached = { ...await readAttachment(file, boxFiles(id)), id: crypto.randomUUID() }; attached.set(id, [...attached.get(id) ?? [], got]); } catch (error) { ok = false; say(`Not attached: ${file.name}: ${(error as Error)?.message ?? error}.`); }
+    try { const got: Attached = { ...await readAttachment(file, boxFiles(id), true), id: crypto.randomUUID() }; attached.set(id, [...attached.get(id) ?? [], got]); } catch (error) { ok = false; say(`Not attached: ${file.name}: ${(error as Error)?.message ?? error}.`); }
   }
   renderAttached(); return ok;
 }

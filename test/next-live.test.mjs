@@ -862,6 +862,30 @@ test('live store: a send carries its pictures and files, files alone send, and a
   assert.equal('images' in sends(b)[2], false, 'no empty images list');
 });
 
+// A file over 6 MiB goes to the chat's folder in pieces first; the message names the saved file, and a refused send keeps
+// it uploaded, so sending again does not carry it twice.
+test('live store: a big file goes up in pieces before its message, which names it; a refused send does not upload it twice', async (t) => {
+  let refuse = false, size = 0;
+  const shown = [], share = () => store.getState().chats.find(c => c.id === A).sendShare;
+  const b = bridge({ act: (a, body) => a === 'upload' ? (shown.push(share()), body.data !== undefined ? { status: 200, body: { size: size = body.offset + Buffer.from(body.data, 'base64').length } } : { status: 200, body: { file: 'big-1.bin', size } })
+    : a === 'prompt' && (refuse ? { status: 409, body: { error: 'turn-running' } } : { status: 202, body: {} }) });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const MiB = 1024 * 1024, blob = new Blob([new Uint8Array(2 * MiB + 3).fill(9)]), doc = { file: true, name: 'big.bin', size: blob.size, big: blob, data: '' };
+  refuse = true;
+  await store.sendMessage(A, 'look', 'user', { files: [doc] });
+  const ups = b.calls.filter(([a]) => a === 'upload').map(([, x]) => x);
+  assert.deepEqual(ups.map(({ offset, name, bytes, data }) => [offset ?? name, data === undefined ? bytes : Buffer.from(data, 'base64').length]), [[0, MiB], [MiB, MiB], [2 * MiB, 3], ['big.bin', 2 * MiB + 3]]);
+  assert.ok(ups.every(x => x.id === A && x.upload === ups[0].upload), 'one upload id, to its own chat');
+  assert.deepEqual(sends(b)[0].images, [{ file: 'big-1.bin', size: 2 * MiB + 3 }]);
+  assert.equal('files' in sends(b)[0], false, 'its bytes are not in the message');
+  assert.deepEqual([...shown, share()], [null, 49, 99, 100, null], 'Sending… n% after each piece, gone when the send is answered');
+  refuse = false;
+  await store.sendMessage(A, 'again', 'user', { files: [doc] });
+  assert.equal(b.calls.filter(([a]) => a === 'upload').length, 4, 'sent again, not uploaded again');
+  assert.deepEqual(sends(b)[1].images, [{ file: 'big-1.bin', size: 2 * MiB + 3 }]);
+});
+
 test('live store: an approval is answered once, by the option clicked', async (t) => {
   const ask = ev(9, A, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
   const b = bridge({ history: [...HISTORY, ask], act: a => a === 'answer' && { status: 200, body: {} } });

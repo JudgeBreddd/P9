@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, readFile, readdir, mkdir, chmod, unlink, symlink, rename, truncate, utimes, rm, stat } from 'node:fs/promises';
+import { writeFile, readFile, readdir, mkdir, chmod, unlink, symlink, rename, truncate, utimes, rm, stat, mkdtemp } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, readFileSync } from 'node:fs';
@@ -9,8 +9,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { daemon, restart, http, authenticated, root } from './helpers.mjs';
 import { formSpec } from '../apps/server/chat.mjs';
+import { linkOrCopy } from '../apps/server/pieces.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 import { zElicitationSchema } from '../node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/zod.gen.js';
@@ -802,6 +804,71 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   const resumed = (await readFile(path.join(instance.workspace, 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((d) => d.what === 'resume');
   assert.deepEqual(resumed.at(-1)?.dirs, [mine, tmp]);
   console.log('PASS files: saved 0600 in a 0700 chat folder, sent as links, clash and link renamed, 13 bad shapes 400, 8 MiB+ 413 plainly, delete took only its chat folder, resume carried the folder');
+});
+
+test('big files: one over 6 MiB goes to the chat folder in pieces and the message names it; offsets, names, sizes and chats checked (O383)', async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  const mine = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments', id), staging = path.join(path.dirname(mine), '.uploading');
+  const up = (chat, body) => json(call(instance, `/chat/${chat}/upload`, 'POST', body));
+  const MiB = 1024 * 1024, upload = randomUUID(), bytes = Buffer.alloc(7 * MiB + 5, 7);
+  const piece = (at) => bytes.subarray(at, at + MiB).toString('base64');
+  for (let at = 0; at < bytes.length; at += MiB) { const r = await up(id, { upload, offset: at, data: piece(at) }); assert.deepEqual([r.status, r.body], [200, { size: Math.min(at + MiB, bytes.length) }]); }
+  const late = await up(id, { upload, offset: 0, data: piece(0) });
+  assert.deepEqual([late.status, late.body.error, late.body.size], [409, 'offset', bytes.length], 'a lost answer resumes from the size');
+  assert.equal((await up(id, { upload, name: 'big.bin', bytes: bytes.length - 1 })).status, 409, 'a short count is not finished');
+  for (const [why, body] of [['bad upload id', { upload: '../x', offset: 0, data: '' }], ['not base64', { upload, offset: bytes.length, data: '<x>' }], ['bad name', { upload, name: '../big.bin', bytes: bytes.length }], ['no name or data', { upload }]])
+    assert.equal((await up(id, body)).status, 400, why);
+  assert.equal((await up(randomUUID(), { upload, offset: 0, data: '' })).status, 404, 'not a chat');
+  await mkdir(mine, { recursive: true }); await writeFile(path.join(mine, 'big.bin'), 'keep');
+  const done = await up(id, { upload, name: 'big.bin', bytes: bytes.length });
+  assert.equal(done.status, 200); assert.match(done.body.file, /^big-[0-9a-f]{8}\.bin$/, 'a taken name is not overwritten'); assert.equal(done.body.size, bytes.length);
+  assert.deepEqual([await readFile(path.join(mine, 'big.bin'), 'utf8'), (await readFile(path.join(mine, done.body.file))).equals(bytes), await readdir(staging)], ['keep', true, []]);
+  if (process.platform !== 'win32') assert.equal((await stat(path.join(mine, done.body.file))).mode & 0o777, 0o600);
+  assert.equal((await up(id, { upload, name: 'again.bin', bytes: bytes.length })).status, 409, 'a finished upload is gone');
+  assert.equal((await json(call(instance, `/chat/${id}/prompt`, 'POST', { text: 'take', images: [{ file: done.body.file, size: done.body.size }] }))).status, 202);
+  const { hit } = await until(instance, said(id, 'echo:'));
+  assert.equal(hit.data.content.text, `echo:take[file ${done.body.file} ${pathToFileURL(path.join(mine, done.body.file)).href}]`);
+  console.log('PASS big files: 7 MiB in 1 MiB pieces, resumed offset 409, short count 409, 4 bad shapes 400, other chat 404, taken name tagged, 0600, staging emptied, sent as a link');
+});
+
+test('big files: a piece past 512 MiB is refused with its reason and the stage removed', async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  const staging = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments', '.uploading'), upload = randomUUID();
+  const up = (body) => json(call(instance, `/chat/${id}/upload`, 'POST', body));
+  const first = await up({ upload, offset: 0, data: Buffer.from('x').toString('base64') });
+  assert.deepEqual([first.status, first.body.size], [200, 1]);
+  const stage = path.join(staging, `${id}-${upload}`), MAX = 512 * 1024 * 1024;
+  await truncate(stage, MAX); // sparse: the size the daemon reads, without writing 512 MiB
+  const over = await up({ upload, offset: MAX, data: Buffer.from('y').toString('base64') });
+  assert.deepEqual([over.status, over.body.error, over.body.message], [413, 'file-too-large', 'A file is over 512 MiB; nothing was sent.']);
+  assert.deepEqual(await readdir(staging), [], 'the stage is removed');
+  assert.equal((await up({ upload, name: 'big.bin', bytes: MAX + 1 })).status, 409, 'nothing left to finish');
+  console.log('PASS big files: 512 MiB + 1 refused 413 with its message, stage removed, finish 409');
+});
+
+test('big files: where a hard link fails the stage is moved, or copied across file systems, never over a taken name', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'p9-link-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fail = (code) => () => { throw Object.assign(new Error(code), { code }); };
+  const stage = async (name) => { const at = path.join(dir, name); await writeFile(at, 'whole', { mode: 0o600 }); return at; };
+  const mode = async (at) => process.platform === 'win32' || ((await stat(at)).mode & 0o777) === 0o600;
+  for (const code of ['EXDEV', 'EPERM', 'ENOTSUP']) {
+    const from = await stage('s-' + code), to = path.join(dir, 'moved-' + code);
+    linkOrCopy(from, to, fail(code));
+    assert.deepEqual([await readFile(to, 'utf8'), existsSync(from), await mode(to)], ['whole', false, true], code + ': moved');
+  }
+  const from = await stage('s-copy'), to = path.join(dir, 'copied');
+  linkOrCopy(from, to, fail('EXDEV'), fail('EXDEV'));
+  assert.deepEqual([await readFile(to, 'utf8'), await mode(to)], ['whole', true], 'across file systems: copied');
+  await writeFile(path.join(dir, 'taken'), 'keep');
+  assert.throws(() => linkOrCopy(from, path.join(dir, 'taken'), fail('EXDEV')), { code: 'EEXIST' });
+  assert.equal(await readFile(path.join(dir, 'taken'), 'utf8'), 'keep', 'a taken name is not overwritten');
+  assert.throws(() => linkOrCopy(from, path.join(dir, 'other'), fail('EXDEV'), fail('EIO')), { code: 'EIO' });
+  assert.equal(existsSync(path.join(dir, 'other')), false, 'a failed move leaves no empty file');
+  assert.throws(() => linkOrCopy(from, path.join(dir, 'other'), fail('EACCES')), { code: 'EACCES' }, 'other link errors still throw');
+  console.log('PASS big files: link fails EXDEV, EPERM, ENOTSUP -> moved at 0600; move fails EXDEV -> copied; taken name EEXIST, kept; EIO leaves nothing; EACCES thrown');
 });
 
 test('files: an attachments folder swapped for a link is never written through or deleted through, on save, start or delete (A2 step 1 FIX1)', async (t) => {

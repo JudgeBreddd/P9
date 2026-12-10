@@ -389,6 +389,7 @@ type ChatThread = {
   earlierError?: string | null
   pages?: number
   sending?: boolean
+  sendShare?: number | null // live: the share of a big file's bytes sent so far (Sending… n%)
   sendError?: string | null
   canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
   stopping?: boolean
@@ -2230,7 +2231,7 @@ export default function NextApp() {
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
               {(liveError || !liveReady || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : "Sending…")}
+                  {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
                 </div>
               )}
               {/* Its own line, so a refusal's reason above never hides that more wait. */}

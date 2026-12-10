@@ -1697,6 +1697,19 @@ Photos still go as photos (§ Photos you send). The desktop paperclip and the ph
 or WebP goes as a photo, anything else as a file. Both check the limits above before sending and say why a file was not
 attached; the daemon checks them again. A file is shown before sending by its name only, never opened or drawn.
 
+A file over 6 MiB, from the desktop app (its old screen and `/next`, so also `/next` on a phone), does not ride the message.
+Before the message, it goes in base64 pieces of 1 MiB to `POST /chat/:id/upload` on the daemon that runs the chat (through
+the tunnel when that is a remote), and the message then names the saved file as above. The pieces are appended to one stage
+file, `<attachments>/.uploading/<chat>-<upload id>` (0600, in the 0700 attachments folder, not the agent's folder), only at
+its exact size (a lost answer gets 409 `offset` with the size that landed), one writer at a time, so the daemon holds one
+piece in memory. The upload id is a UUID and the chat must exist (404) before anything is written. The stage stops at 512 MiB
+(413 `file-too-large`, the stage removed); a full disk removes it too (507 `file-not-saved`). The last call names the file
+and its size: the size must match the stage (409 otherwise), the name passes the same rule as above, and the stage is
+hard-linked into the chat's folder under that name or a tagged one (copied where links do not work: another file system,
+or one without them), never over a taken name or through a link, then removed.
+A stage left by a send never finished is removed a day after its last piece, at the next upload's start. The old phone page
+keeps attached files in its own store and still refuses a file over 6 MiB, saying the desktop app sends up to 512 MiB.
+
 ## Files sent to the server
 
 A send from the laptop stages each file's pieces on the server, in P9's state folder (folder 0700, files 0600), until

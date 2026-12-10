@@ -7,6 +7,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdi
 import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { found } from './deps.mjs';
+import { appendPiece, linkOrCopy, validPiece } from './pieces.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -55,7 +56,7 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp
 // message, 8 MiB of base64 (6 MiB) each; the request as a whole stays under the server's body limit. A saved file rides in
 // the images list as { file, size }, so a held, paused or joined message carries it; its path is always that chat's folder
 // plus the name, so a forged entry can only name a file already in its own chat's folder.
-const MAX_FILES = 4, MAX_FILE = 8 * 1024 * 1024, BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+const MAX_FILES = 4, MAX_FILE = 8 * 1024 * 1024, MAX_BIG = 512 * 1024 * 1024, BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 // FIX2 (Reviewer): a name is also refused if Windows would read it as something else: a device (CON, NUL, COM1, LPT\u00b9,
 // CONIN$... with or without an extension, any case), a name it would trim (a trailing dot or space) or a stream (':', above).
 // 200 bytes is under every system's 255 per name; a taken name's tag is cut to fit the same 200 (tagged, below). Node opens
@@ -515,18 +516,48 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     while (base.length && Buffer.byteLength(base.join('') + tag) > 200) base.pop();
     return base.join('') + tag;
   };
-  const save = (id, files) => files.map(({ name, data }) => {
-    const dir = filesOf(id), bytes = Buffer.from(data, 'base64'), ext = path.extname(name);
+  // put(target) makes the file at target and throws EEXIST when the name is taken (never overwrites, never follows a link).
+  const claim = (id, name, put) => {
+    const dir = filesOf(id), ext = path.extname(name);
     for (let n = 0, file = name; ; n += 1, file = tagged(name, ext)) {
       if (!fileName(file)) throw new Error('file-name');
-      let fd;
-      try { fd = openSync(path.join(dir, file), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600); }
-      catch (error) { if (error.code === 'EEXIST' && n < 8) continue; throw error; }
-      // A write that fails (a full disk) leaves no half file behind.
-      try { writeFileSync(fd, bytes); } catch (error) { closeSync(fd); fd = undefined; unlinkSync(path.join(dir, file)); throw error; } finally { if (fd !== undefined) closeSync(fd); }
-      return { file, size: bytes.length };
+      try { put(path.join(dir, file)); return file; } catch (error) { if (error.code === 'EEXIST' && n < 8) continue; throw error; }
     }
+  };
+  const save = (id, files) => files.map(({ name, data }) => {
+    const bytes = Buffer.from(data, 'base64');
+    const file = claim(id, name, (target) => {
+      const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
+      // A write that fails (a full disk) leaves no half file behind.
+      try { writeFileSync(fd, bytes); } catch (error) { closeSync(fd); unlinkSync(target); throw error; }
+      closeSync(fd);
+    });
+    return { file, size: bytes.length };
   });
+  // SECURITY.md § Files you send in a chat: a file over the message's 6 MiB comes in pieces (pieces.mjs), staged in
+  // <attachments>/.uploading/<chat>-<upload> (never the agent's folder), then linked (or copied, linkOrCopy) into the chat's folder by claim. The
+  // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start.
+  const uploading = new Set();
+  const upload = async (id, body) => {
+    if (!(ID.test(id) && row(id))) return refused(404, 'unknown-conversation');
+    if (!attachDir || !body || typeof body !== 'object' || typeof body.upload !== 'string' || !ID.test(body.upload)) return refused(400, 'request-refused');
+    const stages = filesOf('.uploading'), stage = path.join(stages, id + '-' + body.upload);
+    if (body.data !== undefined) {
+      if (!validPiece(body.offset, body.data)) return refused(400, 'request-refused');
+      if (body.offset === 0) for (const name of readdirSync(stages)) { const at = path.join(stages, name); if (Date.now() - (lstatSync(at, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 86_400_000) rmSync(at, { force: true }); }
+      try {
+        const r = await appendPiece(stage, body.offset, body.data, MAX_BIG, uploading, 'file-too-large');
+        if (r.status === 413) { rmSync(stage, { force: true }); return { ...r, message: 'A file is over 512 MiB; nothing was sent.' }; }
+        return r;
+      } catch { rmSync(stage, { force: true }); return refused(507, 'file-not-saved'); }
+    }
+    if (!fileName(body.name) || !Number.isSafeInteger(body.bytes)) return refused(400, 'request-refused');
+    const size = lstatSync(stage, { throwIfNoEntry: false })?.size;
+    if (size !== body.bytes || uploading.has(stage)) return { ...refused(409, 'offset'), size: size ?? 0 };
+    const file = claim(id, body.name, (target) => linkOrCopy(stage, target));
+    rmSync(stage, { force: true });
+    return { status: 200, file, size };
+  };
   // What an event shows of a message's images and files: photos by hash (keep), files by name and size.
   const shown = (images) => {
     const kept = photos(images), files = images.filter(linked);
@@ -2375,6 +2406,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and
     // again on a click. Bases: the chat's folder, then its project's; a chat whose folder is gone still has its project's.
+    upload,
     async paths(id, list) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
