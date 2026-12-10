@@ -6,7 +6,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChartNoAxesColumnIcon,
-  ClockIcon,
   FileTextIcon,
   FolderIcon,
   MessageCircleQuestionIcon,
