@@ -258,16 +258,17 @@ test('board: once the user chose, a file whose board is gone draws the default, 
 
 // A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it
 // comes back after a reload, and the board's saved Normal size does not change. Styled as P9 draws it, so the handle is real.
-test('Minimal tile resizes in Edit layout and keeps its own size; the Normal size is untouched', { timeout: 60000 }, async (t) => {
+test('Minimal tile resizes in Edit layout and keeps its own size in the space file; the browser\'s views move there on the first save', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const KEY = 'section:ops', board = layout(12), store = { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: { [KEY]: 'min' }, secs: {} } }) };
-  const styled = async (page, store) => {
-    await mount(page, url, { overviews: [overview(board)], store, answers: [{ status: 200, body: { action: 'board' } }] });
+  const styled = async (page, store, file = board) => {
+    await mount(page, url, { overviews: [overview(file)], store, answers: [{ status: 200, body: { action: 'board' } }] });
     for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
   };
   const size = (page) => page.evaluate((key) => { const n = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key)?.gridstackNode; return n && { w: n.w, h: n.h, view: n.el.dataset.view }; }, KEY);
-  const mins = (page) => page.evaluate((key) => JSON.parse(window.mem['k9.views.v1.main'] ?? '{}').Main?.mins?.[key] ?? null, KEY);
+  // The Minimal width as the space file gets it: the last board saved (a save goes a second after a change).
+  const mins = async (page, w) => { await until(page, ([key, w]) => window.sent.at(-1)?.board.layouts[0].views?.mins?.[key]?.w === w, [KEY, w]); return page.evaluate((key) => window.sent.at(-1)?.board.layouts[0].views?.mins?.[key] ?? null, KEY); };
   const tile = (page) => page.locator('.grid-stack-item').filter({ has: page.locator('.k9-min') }).first();
 
   let page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -283,11 +284,12 @@ test('Minimal tile resizes in Edit layout and keeps its own size; the Normal siz
   for (let i = 1; i <= 10; i++) await page.mouse.move(b.x + b.width / 2 + 20 * i, b.y + b.height / 2);
   await page.mouse.up();
   assert.deepEqual(await size(page), { w: 12, h: 1, view: 'min' }, 'the drag made it 12 columns wide, still Minimal');
-  assert.deepEqual(await mins(page), { w: 12 }, 'kept as its own Minimal width');
+  assert.deepEqual(await mins(page, 12), { w: 12 }, 'kept as its own Minimal width, in the space file');
+  assert.equal(await page.evaluate((key) => window.sent[0].board.layouts[0].views.tiles[key], KEY), 'min', 'the first save takes in the view this browser had');
   // Shift and an arrow key resize it too.
   await el.focus();
   await page.keyboard.press('Shift+ArrowRight');
-  assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }]);
+  assert.deepEqual([await size(page), await mins(page, 13)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }]);
   // Its bottom edge dragged 2 rows down: it goes back to one line, its width kept.
   await el.hover();
   const s = await el.locator('.ui-resizable-s').boundingBox();
@@ -296,28 +298,36 @@ test('Minimal tile resizes in Edit layout and keeps its own size; the Normal siz
   for (let i = 1; i <= 10; i++) await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2 + 10 * i);
   await page.mouse.up();
   await page.waitForFunction((key) => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key)?.gridstackNode.h === 1, KEY);
-  assert.deepEqual([await size(page), await mins(page)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }], 'a taller drag is put back to one line');
+  assert.deepEqual([await size(page), await mins(page, 13)], [{ w: 13, h: 1, view: 'min' }, { w: 13 }], 'a taller drag is put back to one line');
   await el.focus();
   // A Minimal tile stays one line: Shift and down, and Bigger in the tile menu, change its width only.
   await page.keyboard.press('Shift+ArrowDown');
   await page.keyboard.press('Shift+F10'); // the tile menu, from the keyboard
   await page.getByRole('menuitem', { name: /Bigger/ }).click();
-  assert.deepEqual([await size(page), await mins(page)], [{ w: 14, h: 1, view: 'min' }, { w: 14 }], 'one row tall after Shift+Down and Bigger');
+  assert.deepEqual([await size(page), await mins(page, 14)], [{ w: 14, h: 1, view: 'min' }, { w: 14 }], 'one row tall after Shift+Down and Bigger');
   await page.getByRole('button', { name: 'Done' }).click();
   assert.deepEqual(await size(page), { w: 14, h: 1, view: 'min' }, 'Done keeps it');
   // The file's board holds only Normal sizes: it has nothing new to save (a save, if one went, keeps 12 by 6).
   await page.waitForTimeout(1500);
   const sent = await page.evaluate((key) => window.sent.map((x) => x.board.layouts[0].items[key]).map(({ w, h }) => [w, h]), KEY);
   assert.ok(sent.every(([w, h]) => w === 12 && h === 6), 'the Normal size is not changed: ' + JSON.stringify(sent));
-  const kept = await page.evaluate(() => window.mem);
+  const kept = await page.evaluate(() => window.mem), saved = await page.evaluate(() => window.sent.at(-1).board);
+  assert.deepEqual([kept['k9.views.v1.main'], kept['k9.views.moved.v1.main']], [store['k9.views.v1.main'], '1'], 'the browser\'s views are left as they were, and no longer read');
   await page.close();
 
+  // A reload draws the space file's board: the Minimal width comes from there.
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await styled(page, kept);
+  await styled(page, kept, saved);
   assert.deepEqual(await size(page), { w: 14, h: 1, view: 'min' }, 'the Minimal width comes back after a reload');
   await page.getByRole('button', { name: 'Edit layout' }).click();
   await tile(page).hover();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-minimal-resized ' + (await page.locator('#o').screenshot({ type: 'png' })).toString('base64'));
+  await page.close();
+
+  // The file is the only source now: an agent took the views out of it, so the tile is Normal, whatever the browser kept.
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await styled(page, kept, { ...saved, layouts: saved.layouts.map((l) => { const c = { ...l }; delete c.views; return c; }) });
+  assert.deepEqual(await size(page), { w: 12, h: 6, view: 'norm' }, 'the browser\'s old views are not read again');
   await page.close();
 });
 
@@ -334,6 +344,7 @@ test('Minimal tile shown again from Hidden widgets is one line at its default wi
   await page.getByRole('button', { name: 'Hide Ops' }).click();
   await page.locator('[data-k9="show"]').click();
   assert.deepEqual(await size(), { w: 8, h: 1, view: 'min' });
-  assert.equal(await page.evaluate((key) => JSON.parse(window.mem['k9.views.v1.main']).Main.mins?.[key] ?? null, KEY), null, 'no Minimal width saved');
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate((key) => window.sent.some((x) => x.board.layouts[0].views?.mins?.[key]), KEY), false, 'no Minimal width saved');
   await page.close();
 });
