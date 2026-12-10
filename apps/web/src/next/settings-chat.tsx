@@ -72,10 +72,11 @@ function Chats() {
   const [idle, setIdle] = React.useState<Idle | null>(null)
   const [idleNote, setIdleNote] = React.useState("")
   const [asks, setAsks] = React.useState<boolean | null>(null)
+  const [asksNote, setAsksNote] = React.useState("")
   // Read once per opening of Settings: a P9 without the routes, or one that failed, is not asked again in a loop.
   React.useEffect(() => {
     p9().chat("autoArchive", {}).then((r: any) => { if (r?.status === 200) setArchive(r.body); else setNone(r?.status === 404 ? "none" : "failed") }, () => setNone("failed"))
-    p9().chat("asks", {}).then((r: any) => { if (r?.status === 200) setAsks(r.body.on === true); else if (r?.status === 404) setIdleNote(CHATS.asksNone) }, () => {})
+    p9().chat("asks", {}).then((r: any) => { if (r?.status === 200) setAsks(r.body.on === true); else setAsksNote(r?.status === 404 ? CHATS.asksNone : CHATS.asksFailed) }, () => setAsksNote(CHATS.asksFailed))
     p9().chat("idleStop", {}).then((r: any) => { if (r?.status === 200) setIdle(r.body); else setIdleNote(r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed) }, () => setIdleNote(CHATS.idleFailed))
   }, [])
   const hours = async (h: number) => {
@@ -88,7 +89,7 @@ function Chats() {
   }
   const asking = async (on: boolean) => {
     const r = await p9().chat("asksSetting", { on }).catch(() => null)
-    if (r?.status === 200) setAsks(r.body.on); else setIdleNote(CHATS.notSaved)
+    if (r?.status === 200) { setAsks(r.body.on); setAsksNote("") } else setAsksNote(CHATS.notSaved)
   }
   return (
     <div data-slot="settings-chats" className="flex flex-col divide-y divide-border">
@@ -105,6 +106,7 @@ function Chats() {
       {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
       {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}
       {idleNote && <Note alert={idleNote === CHATS.notSaved}>{idleNote}</Note>}
+      {asksNote && <Note alert={asksNote === CHATS.notSaved}>{asksNote}</Note>}
     </div>
   )
 }
