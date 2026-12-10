@@ -228,6 +228,7 @@ type ChatMessage = {
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
+  held?: { id: string; back: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box
   ask?: {
     question: string
     detail?: string
@@ -2021,7 +2022,24 @@ export default function NextApp() {
                     <div key={msg.id} className="flex justify-end">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
-                          {msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}
+                          <div className="flex items-center gap-1">
+                          <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}</span>
+                          {msg.held && activeChat && (() => {
+                            const { id, back } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean) => Promise<unknown> }).unhold
+                            return (
+                              <>
+                                {back && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
+                                    <PencilIcon />
+                                  </Button>
+                                )}
+                                <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                  <Trash2Icon />
+                                </Button>
+                              </>
+                            )
+                          })()}
+                          </div>
                         </div>
                         <div className="whitespace-pre-wrap">{msg.text}</div>
                         {pictures(msg.images, "Sent picture")}

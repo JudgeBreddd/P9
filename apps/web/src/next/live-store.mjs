@@ -117,7 +117,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
-  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end' });
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from } }); // back: the daemon hands it to the box (toBox)
   return out;
 }
 
@@ -158,6 +158,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // or sent before its 202 came is marked (taken: 1 = its files go back in the box, 0 = sent, none kept): the old screen's
   // sentImgs and takenBack. ponytail: IDs whose 202 never comes here (other windows', text-only ones) stay in taken; a few bytes each.
   const carry = new Map(), taken = new Map();
+  // dropped: held IDs the user dropped (unhold, as Take back), so their unheld puts nothing in the box and their 202 brings no files.
+  const dropped = new Set();
   // A message handed back while a send with files still waits for its answer may be that send: its text waits (parked:
   // held ID -> chat and text) so text and files go back in one piece, never text alone to be sent again without them.
   // filing: chat -> sends with files not yet answered. Unclaimed once they all answered, the text goes back alone.
@@ -408,7 +410,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
-    if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
+    if (ev.type === 'unheld' && !dropped.delete(ev.data?.id) && toBox(ev.data) && !stopped) {
       const h = ev.data.id, text = ev.data.text ?? '', c = carry.get(h);
       // One whose files are known waits behind one parked before it, so they all go back in the order handed back.
       if (c) { parked.set(h, { chat: ev.conversation, text, files: c.files, keep: c.keep }); flush(ev.conversation, false); }
@@ -873,6 +875,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const e = asked(chatId, messageId, 'question');
       if (!e || (vals && e.unsupported)) return false;
       return answerOnce(chatId, e, vals ? { action: 'accept', content: answerContent(e.fields, vals, touched) } : { action: 'decline' });
+    },
+    // A waiting message's Take back, or its Drop (drop: true): the old screen's x (unhold); the daemon hands it back unsent.
+    unhold(chatId, held, drop) {
+      if (drop) dropped.add(held);
+      return call('unhold', { id: chatId, held }).then(r => { if (r?.status !== 200) dropped.delete(held); return r; });
     },
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
