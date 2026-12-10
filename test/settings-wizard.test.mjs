@@ -172,7 +172,7 @@ test('Setup wizard UI: every screen in order, sign-in through the fake CLI, star
   await until(async () => (await readFile(opened, 'utf8')).includes(PETDEX_URL), 'petdex opened');
   // The usage ping: asked here, off until ticked; ticking saves a random ID (SECURITY.md § Usage ping).
   assert.equal(await page.locator('#welPing').isChecked(), false, 'off unless ticked');
-  assert.equal(await pinged(), null, 'nothing saved before an answer');
+  assert.deepEqual(await until(pinged, 'the ask saved'), { on: false }, 'asked: saved as No until ticked, so What\'s new never asks again');
   await page.check('#welPing');
   const yes = await until(async () => { const p = await pinged(); return p?.on && p; }, 'the ping switched on');
   assert.match(yes.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
