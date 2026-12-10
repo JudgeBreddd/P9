@@ -168,6 +168,7 @@ export function applyEvent(s, ev, into, on = {}) {
       // usage_update (the one with a cost) marks it done.
       // turnAt: when the turn started (the /next row counts from it), set by its first prompt or output, or for a run
       // already going when the list came by the list's turnAt; only a real end clears it (settle, this costed usage, a no-turn Stop).
+      // The list's server turnAt (chat.mjs, list) follows this same rule; change both together.
       if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)) { s.turnAt ??= ev.at; s.working = true; }
       else if (d.sessionUpdate === 'usage_update' && d.cost && !s.prompted) s.working = false, s.turnAt = null;
       // Every agent request reads and re-warms the prompt cache, so the cache clock starts again from any agent output: a
