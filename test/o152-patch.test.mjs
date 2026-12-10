@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
+import { chromium, webkit } from '@playwright/test';
 import { root } from './helpers.mjs';
 
 // morph.mjs has no imports, so the whole module runs in the page as a plain script (its export keywords dropped).
@@ -17,9 +17,11 @@ const code = source.replace(/^export /gm, '') + '\nwindow.setHTML = setHTML;';
 const tile = (count, label = 'Open') => `<p class="count">${count}</p><button id="b" style="width:120px;height:40px">${label}</button>`
   + `<div id="s" style="height:60px;overflow:auto"><div style="height:600px">rows</div></div><input id="i" value="">`;
 
-// One page per test, so each of (a), (b), (c) passes or fails on its own.
-async function open(t) {
-  const browser = await chromium.launch();
+// One page per test, so each of (a), (b), (c) passes or fails on its own. The moveBefore fallback tests take `fallback`:
+// with P9_WEBKIT=1 (CI's webkit job, #631 r1) they run in WebKit, a real engine of the kind the fallback is for.
+const fallback = process.env.P9_WEBKIT === '1' ? webkit : chromium;
+async function open(t, engine = chromium) {
+  const browser = await engine.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.setContent('<div id="box"></div>');
@@ -67,9 +69,10 @@ test('O152 (c) the hovered button is patched in place; ordinary patches land; an
 
 // O311 split (#630 r2): with data-key, a keyed row drawn under a row that goes away keeps its node; where the browser has no
 // Element.moveBefore (older Safari), putting a kept node in place with insertBefore drops its focus, so the row that went away
-// has to be gone before the kept one is placed. Chromium has moveBefore, so it is deleted here to run the fallback.
+// has to be gone before the kept one is placed. Chromium has moveBefore, so it is deleted here to run the fallback (a no-op
+// where the browser lacks it).
 test('O152 (d) without moveBefore, removing a keyed row above keeps focus in the keyed row below', { timeout: 30000 }, async (t) => {
-  const page = await open(t);
+  const page = await open(t, fallback);
   const row = '<div data-key="card:a"><button id="x">×</button></div>';
   const kept = await page.evaluate(([html, after]) => {
     const box = document.getElementById('box');
@@ -84,7 +87,7 @@ test('O152 (d) without moveBefore, removing a keyed row above keeps focus in the
 
 // Without moveBefore, two kept keyed rows that swap: the focused one stays put and the other moves past it.
 test('O152 (d2) without moveBefore, two keyed rows that swap keep focus in the focused row', { timeout: 30000 }, async (t) => {
-  const page = await open(t);
+  const page = await open(t, fallback);
   const a = '<div data-key="a"><button id="a">a</button></div>', b = '<div data-key="b"><button id="b">b</button></div>';
   const kept = await page.evaluate(([before, after]) => {
     const box = document.getElementById('box');

@@ -217,6 +217,16 @@ jobs:
             run "${SKIP[@]}" $FILES || rc=$?
           done
           exit $rc
+      # #631 r1 (O308): morph.mjs's fallback for browsers without Element.moveBefore (older Safari), in a real WebKit as well as
+      # in Chromium with moveBefore deleted. Shard 0 only, after Tests, so neither hides the other's result.
+      - name: WebKit (moveBefore fallback)
+        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' }}
+        run: pnpm exec playwright install --with-deps webkit
+      - name: moveBefore fallback tests in WebKit
+        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' }}
+        env:
+          P9_WEBKIT: '1'
+        run: node --test --test-reporter=spec --test-name-pattern="without moveBefore" test/o152-patch.test.mjs
       # #580 r1 (O293): a setup step that failed (install, build) skips the Tests step and its summary; say so.
       - name: Quarantine summary
         if: ${{ always() && matrix.shard == 'quarantine' }}
