@@ -368,7 +368,7 @@ function renderSpaceBtn() {
   b.hidden = !outer.live.on;
   b.dataset.spaceCurrent = outer.live.spaceName || '';
   b.innerHTML = esc(outer.live.spaceName || 'Main') + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-  b.title = 'The space Mission Control shows. Click to switch spaces or add one.';
+  b.title = 'The space ' + outer.missionName() + ' shows. Click to switch spaces or add one.';
   outer.spacePop ??= outer.popover(b, pop, () => { pop.style.left = Math.max(8, Math.min(b.offsetLeft, innerWidth - pop.offsetWidth - 8)) + 'px'; outer.spaceForm = null; renderSpaceMenu(); refreshMission(); });
   if (!pop.hidden && !outer.spaceForm) renderSpaceMenu(true);
 }

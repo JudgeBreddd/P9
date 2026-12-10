@@ -27,6 +27,9 @@ function applySettings() {
   if (!outer.focusOn(outer.S.focus)) outer.setFocus(Object.keys(outer.settings.focus).find(outer.focusOn), true);
   if (!outer.focusOn('bento')) bentoOff(); // Bento turned off: K9's board stops (k9-mount.mjs)
   if (outer.live.on) outer.dataNote(); // the status bar names Bento while it is on
+  // Bento on or off renames Mission (missionName): the rail, the top bar and the space menu say it again.
+  const m = outer.focusNames.mission, r = outer.$('#rMission'); r.title = m + ' (Ctrl 3)'; r.lastChild.textContent = m.replace(' Control', '');
+  outer.$('#focusTitle').textContent = outer.focusNames[outer.S.focus]; outer.renderMission();
   if (outer.$('#setDlg').open) renderSettings();
   outer.loadPetLook();
 }
@@ -86,7 +89,7 @@ function wirePetSettings() {
 }
 function missionGroup() {
   const s = outer.missionFiles.settings;
-  return `<fieldset class="set-group" id="setMission"><legend>Mission Control files ${info('The files and folders Mission Control reads, from its settings file (for the Mission Control focus). Each row saves when you leave it.', 'mission-control-files')}</legend>`
+  return `<fieldset class="set-group" id="setMission"><legend>${outer.missionName()} files ${info('The files and folders Mission Control reads, from its settings file (for the Mission Control focus). Each row saves when you leave it.', 'mission-control-files')}</legend>`
     + missionKeys().map(([k, name, kind, tip]) => `<label class="set-row"><span><strong>${esc(name)}</strong></span><span class="spacer"></span>`
       + (k === 'notes_roots' ? `<textarea data-slot="input" class="mono" data-mission="${k}" rows="2" maxlength="8000" spellcheck="false">${esc(missionShown(k, s[k]))}</textarea>`
         : `<input data-slot="input" class="mono" data-mission="${k}" value="${esc(missionShown(k, s[k]))}" title="${esc(missionShown(k, s[k]))}" maxlength="400" autocomplete="off" spellcheck="false">`)
@@ -182,7 +185,7 @@ async function setUnrestricted(on) {
 // Attempt 2 items 6 and 7 (the owner): five pages, picked on the left; every row moves, unchanged, to the page it mainly
 // affects. The wiring below finds rows by id in #setBody, so it does not care which page holds them.
 const SET_PAGES = ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Mission Control', 'Remote Connect'];
-const SET_PAGE_OF = { 'New chats start in': 'Chat Focus', 'Provider profiles': 'Chat Focus', Chats: 'Chat Focus', Notices: 'Chat Focus', 'Mission Control files': 'Mission Control', Remote: 'Remote Connect', Devices: 'Remote Connect', 'Send files': 'Remote Connect' };
+const SET_PAGE_OF = { 'New chats start in': 'Chat Focus', 'Provider profiles': 'Chat Focus', Chats: 'Chat Focus', Notices: 'Chat Focus', 'Mission Control files': 'Mission Control', 'Bento files': 'Mission Control', Remote: 'Remote Connect', Devices: 'Remote Connect', 'Send files': 'Remote Connect' };
 // Settings opened at one row (Add a machine, a send limit): show the page that holds it, then the row.
 const settingsAt = el => { if (!el) return; outer.$('[data-set-page="' + el.closest('.set-page').dataset.page + '"]').click(); el.scrollIntoView({ block: 'center' }); };
 function settingsPages() {
@@ -204,7 +207,7 @@ function settingsPages() {
   const nav = document.createElement('nav'); nav.className = 'set-pages'; nav.setAttribute('aria-label', 'Settings pages');
   const show = () => { for (const p of Object.values(pages)) p.hidden = p.dataset.page !== outer.setPage; nav.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.setPage === outer.setPage)); };
   for (const n of SET_PAGES) {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = n; b.dataset.setPage = n;
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = n === 'Mission Control' ? outer.missionName() : n; b.dataset.setPage = n; // Bento while it is on
     b.onclick = () => { outer.setPage = n; show(); body.scrollTop = 0; }; nav.append(b);
   }
   show(); outer.$('#setDlg .dlg-head').after(nav);
