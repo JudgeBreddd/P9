@@ -137,7 +137,7 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) { h.text = d.text; if (d.when) h.when = d.when; } break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
-    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !['noted', 'resumed'].includes(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
+    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !['noted', 'resumed', 'dropped'].includes(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
     case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; break;
     // The model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
     case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;

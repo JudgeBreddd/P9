@@ -34,7 +34,7 @@ export const chatRoutes = (AGENT_IDS) => {
     answer: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/answer`, body],
     cancel: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/cancel`],
     note: ({ id: chat, text, ...rest }) => uuid(chat) && typeof text === 'string' && text.length <= 20000 && !Object.keys(rest).length && ['POST', `/chat/${chat}/note`, { text }], // I3: the Sprint View's Note
-    unhold: ({ id: chat, held, now }) => uuid(chat) && uuid(held) && (now === undefined || now === true) && ['POST', `/chat/${chat}/unhold`, { held, ...(now && { now }) }], // now: the bolt, send it now
+    unhold: ({ id: chat, held, now, drop }) => uuid(chat) && uuid(held) && (now === undefined || now === true) && (drop === undefined || drop === true) && ['POST', `/chat/${chat}/unhold`, { held, ...(now && { now }), ...(drop && { drop }) }], // now: the bolt, send it now; drop: /next's bin
     goal: ({ id: chat, action, ...rest }) => uuid(chat) && (action === 'set' || action === 'clear') && !Object.keys(rest).length && ['POST', `/chat/${chat}/goal`, { action }], // the goal line's buttons
     heldText: ({ id: chat, held, text, was }) => uuid(chat) && uuid(held) && typeof text === 'string' && text.length <= 100000 && typeof was === 'string' && was.length <= 100000 && ['POST', `/chat/${chat}/held-text`, { held, text, was }], // A2 step 3: edit a queued one
     stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
