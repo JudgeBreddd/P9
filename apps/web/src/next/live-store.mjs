@@ -32,6 +32,12 @@ const labels = options => {
   });
 };
 const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 'running';
+// An Ask (asks.mjs) as a block, applied here and not in chat-events.mjs: only /next draws one, and that file is the old
+// shell's startup JS too (test/shell-bundle.test.mjs). The block stays where it was first asked, each later change
+// (answered, withdrawn) updating it there; the event also comes on a chat an answer opened in the asker's place, which
+// draws no block for it. 'ask' is in NOT_USE, so applyEvent would do nothing else with it.
+const apply = (s, ev, into, on) => { const d = ev.data; if (ev.type !== 'ask') return applyEvent(s, ev, into, on);
+  if (d?.chat === s.id && typeof d.id === 'string') { const e = s.events.find(x => x.t === 'userAsk' && x.ask.id === d.id); if (e) e.ask = d; else s.events.push({ t: 'userAsk', ask: d, at: ev.at }); } };
 // A tool's diff rows (chat-events.mjs toolDiff) as the unified patch a step draws as a diff: a file's name and a mark
 // (Deleted, Renamed from…) read as hunk lines; rows with no hunk of their own start one. A hunk's header gets its line
 // counts, so a removed line starting "-- " after it is drawn as a line, not taken for a file's header.
@@ -78,7 +84,7 @@ const partsOf = e => {
 };
 export function toMessages(s, titleOf = () => null, skip = null) {
   const out = [], author = NAMES[s.agent] ?? s.agent;
-  // An Ask (chat-events.mjs 'ask'): one block, where it was first asked, in its newest state (Show earlier can put an older
+  // An Ask (apply's 'ask', above): one block, where it was first asked, in its newest state (Show earlier can put an older
   // copy of it in front).
   const asks = new Map();
   for (const e of s.events) if (e.t === 'userAsk') asks.set(e.ask.id, e.ask);
@@ -421,7 +427,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const s = chats.get(ev.conversation); if (!s) return;
     if (s.reading) s.buf.push(ev);
     const was = picks(s);
-    try { applyEvent(s, ev, null, on); } catch {}
+    try { apply(s, ev, null, on); } catch {}
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); finished(s); }
     if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { unseen[s.id] = 'failed'; keepUnseen(); }
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
@@ -464,9 +470,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1)); }
     const was = picks(s), f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true };
     tailed(f, r?.body ?? { events: [] });
-    for (const ev of r?.body.events ?? []) try { applyEvent(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
+    for (const ev of r?.body.events ?? []) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
-    for (const ev of s.buf) try { applyEvent(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
+    for (const ev of s.buf) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     settle(f, was);
     if (chats.get(s.id) === s) chats.set(s.id, f);
     emit();
@@ -481,7 +487,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (chats.get(s.id) !== s || stopped || s.more !== from) return;
     if (r?.status !== 200 || !Array.isArray(r.body?.events)) { s.earlierError = why(r).replace('Retrying…', 'Press Show earlier to try again.'); emit(); return; }
     const old = { ...stubOf({ id: s.id, provider: s.agent }), loaded: true };
-    for (const ev of earlierEvents(s, r.body)) try { applyEvent(old, ev, old, {}); } catch {}
+    for (const ev of earlierEvents(s, r.body)) try { apply(old, ev, old, {}); } catch {}
     // An older page holds no open asks: one still open is in the newest events, and an answer below this page would
     // never reach its approval here, which would come back as Needs your decision.
     old.events = old.events.filter(e => e.t !== 'approval' && e.t !== 'question');
