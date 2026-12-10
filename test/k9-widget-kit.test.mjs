@@ -80,10 +80,15 @@ test('the widget checks flag fixed colours, and every community widget passes th
   }
 });
 
-test('the widget checks read SVG colour attributes in tags only, quoted or not', () => {
+test('the widget checks read SVG colour attributes in tags only, quoted or not, comments out, script strings in', () => {
   assert.equal(cardNotes('<svg><circle fill=crimson r="2"/></svg>').length, 1, 'an unquoted fill=crimson writes a colour');
   assert.equal(cardNotes('<svg><circle fill="red" r="2"/></svg>').length, 1, 'a quoted fill="red" still does');
   assert.deepEqual(cardNotes('<script>let color = "red"; const fill="blue";</script>'), [], 'a colour word in a script body is no attribute');
+  assert.equal(cardNotes('<script>el.innerHTML = \'<circle fill="red"/>\'</script>').length, 1, 'SVG a script builds as a string is a tag too');
+  assert.equal(cardNotes('<svg><path title="a>b" fill="red"/></svg>').length, 1, 'a > inside a quoted value does not end the tag');
+  assert.deepEqual(cardNotes('<!-- <circle fill="red"> -->'), [], 'a tag in a comment draws nothing');
+  assert.equal(cardNotes('<b style=color:red>x</b>').length, 1, 'an unquoted style= writes a colour');
+  assert.deepEqual(cardNotes('<script>const style = "color: red";</script>'), [], 'a style word in a script body is no attribute');
 });
 
 test('one theme observer serves every card frame, and a frame gone from the page is dropped without its stop', async () => {

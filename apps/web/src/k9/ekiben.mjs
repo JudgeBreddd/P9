@@ -53,12 +53,13 @@ export function pinSave(storage, w) {
 const NAMED = 'red|green|blue|black|white|gr[ae]y|silver|maroon|purple|fuchsia|lime|olive|yellow|navy|teal|aqua|orange|pink|gold|brown|tan|crimson|coral|salmon|tomato|violet|indigo|cyan|magenta|beige|ivory|khaki|lavender|plum|orchid|turquoise|chocolate|firebrick|hotpink|deeppink|skyblue|steelblue|royalblue|dodgerblue|seagreen|forestgreen|limegreen|rebeccapurple|whitesmoke|(?:dark|light)(?:red|blue|green|gr[ae]y)';
 const CSS_OWN = new RegExp(`:[^;{}]*#[0-9a-f]{3,8}\\b(?![^;{}]*\\{)|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(|(?:^|[;{\\s"'])(?:color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|fill|stroke|caret-color|accent-color|(?:box|text)-shadow)\\s*:[^;{}"]*\\b(?:${NAMED})\\b`, 'i');
 const JS_OWN = new RegExp(`(?:\\.style\\.\\w+\\s*=|\\b(?:fillStyle|strokeStyle|shadowColor)\\s*=|\\bsetProperty\\([^,)]*,)\\s*(['"\`])[^'"\`\\n]*?(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})(?![\\w-])|\\b(?:${NAMED})\\b)[^'"\`\\n]*\\1`, 'i');
-// Only where a colour is set: style blocks, style="" and SVG colour attributes (fill="", stroke="", ...) and scripts, with url() and var() taken out (a file or token name is no colour).
+// Only where a colour is set: style blocks; style= and the SVG colour attributes (fill, stroke, ...) in tags, quoted or
+// not, comments out (a tag a script builds as a string counts, a script's own words do not; a quoted > does not end a tag);
+// and scripts. url() and var() are taken out (a file or token name is no colour).
 const noRefs = (text) => text.replace(/\b(?:url|var)\([^()]*\)/gi, '');
 const ownColours = (html) => [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style[^>]*>/gi)].map(([, css]) => css)
-  .concat([...html.matchAll(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/gi)].map(([, , css]) => ';' + css))
-  // SVG colour attributes, quoted or not, read in tags only: a script's text is no attribute.
-  .concat((html.replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, '').match(/<[a-z][^>]*>/gi) ?? []).flatMap((tag) => [...tag.matchAll(/\s(?:fill|stroke|color|stop-color|flood-color|lighting-color)\s*=\s*(?:(["'])([\s\S]*?)\1|([^\s>"'`=]+))/gi)].map(([, , q, u]) => ';fill:' + (q ?? u)))).some((css) => CSS_OWN.test(noRefs(css)))
+  .concat((html.replace(/<!--[\s\S]*?-->/g, '').match(/<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi) ?? []).flatMap((tag) => [...tag.matchAll(/\s(style|fill|stroke|color|stop-color|flood-color|lighting-color)\s*=\s*(?:(["'])([\s\S]*?)\2|([^\s>"'`=]+))/gi)]
+    .map(([, name, , q, u]) => (/^style$/i.test(name) ? ';' : ';fill:') + (q ?? u)))).some((css) => CSS_OWN.test(noRefs(css)))
   || [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].some(([, js]) => JS_OWN.test(noRefs(js)));
 
 // Things in a card.html that P9's card frame blocks (no network, no storage, no parent page), as sentences for the
