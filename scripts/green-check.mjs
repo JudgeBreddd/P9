@@ -143,11 +143,11 @@ async function main() {
     const flakes = hits.filter((s) => s.flake && s.file === t.file), bad = failures.filter((s) => s.title.includes(t.title));
     if (bad.length) refuse(`item ${item}: ${name} failed in CI (${bad.length} ✖ line${bad.length > 1 ? 's' : ''})`);
     if (!ok.length) refuse(`item ${item}: ${name} has no passed line in CI on ${commit.slice(0, 8)}`);
-    // One name must pick one test: one title across all jobs, and one line per job. The same test in two runs
-    // (a reopened PR) or on two platforms is still one test.
+    // One name must pick one test: one title across all jobs, and one place per job. The same test in two runs
+    // (a reopened PR), on two platforms, or run again with its file by the retry is still one test.
     const titles = new Set(ok.map((s) => s.title));
     if (titles.size > 1) refuse(`item ${item}: ${name} matches ${titles.size} passed tests; name it so it matches exactly one`);
-    const most = Math.max(...Object.values(Object.groupBy(ok, (s) => s.job)).map((l) => l.length));
+    const most = Math.max(...Object.values(Object.groupBy(ok, (s) => s.job)).map((l) => new Set(l.map((s) => s.id ?? s)).size));
     if (most > 1) refuse(`item ${item}: ${name} matches ${most} passed lines in one CI job; name it so it matches exactly one`);
     if (flakes.length) retried.push(name);
   }
