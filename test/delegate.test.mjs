@@ -9,7 +9,7 @@ import { DELEGATE_TOOLS, createDelegate } from '../apps/server/delegate.mjs';
 // The shared setup (a daemon on the stand-in agent, routes, events, an MCP client per chat): delegate-helpers.mjs.
 import { fake, boot, start, call, pause, until, events, agent, connect, rows } from './delegate-helpers.mjs';
 
-const ROW = { agent: '', model: '', effort: '' }, five = (...set) => Array.from({ length: 5 }, (_, i) => set[i] ?? ROW);
+const ROW = { agent: '', model: '', effort: '' }, opus = { agent: 'claude', model: 'opus', effort: 'high' }, five = (...set) => Array.from({ length: 5 }, (_, i) => set[i] ?? ROW);
 const notices = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'user' && e.data.from === 'p9').map((e) => e.data.text);
 // O188: everything P9 told a chat, its notes (which start no turn) and its prompts, in order.
 const told = async (instance, id) => (await events(instance, id)).filter((e) => (e.type === 'note' || e.type === 'user') && e.data.from === 'p9').map((e) => e.data.text);
@@ -1044,7 +1044,6 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   assert.equal((await a.tool('read_chat', { chat: second.chat })).error, undefined);
 
   // One row per worker, taken in the order they start: First and Second hold rows 1 and 2, so the next worker is Worker 3.
-  const opus = { agent: 'claude', model: 'opus', effort: 'high' };
   let picks = five(ROW, ROW, opus, opus, { agent: 'claude', model: 'gone-model', effort: 'gone-effort' });
   assert.deepEqual((await set({ start: 'agent', max: 5, workers: picks })).body, { start: 'agent', max: 5, workers: picks });
   const third = await a.tool('open_chat', { text: 'config', title: 'Third' });
@@ -1113,6 +1112,74 @@ test('Delegate: Settings > Delegation: Ask me first asks before a chat\'s first 
   assert.equal((await a.tool('send_chat', { chat: first.chat, text: 'config' })).sent, 'started a turn');
   await a.done(first.chat);
   console.log('PASS Delegate Settings: Ask me first asked once in Unrestricted (reject made nothing), Off gave delegate-off, Worker 3 ran on its row (opus/high), haiku, opus/low and codex from the call were refused by field with nothing made, opus/high from the call opened on Worker 4, an unlisted pick was passed over, a sixth worker was refused at 5, a stopped worker freed its row for a Codex worker, a profile row gave its worker the profile');
+});
+
+test('Delegate: an archived worker holds no place under Workers per chat, whatever its state, and takes one back only under the cap; too-many-chats names the chats it counted', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
+  const a = await agent(t, instance, { project }), kids = [];
+  // Row 1 runs on the parent's settings, row 2 starts opus on high: the archived worker's row must be free again too.
+  await call(instance, '/delegation', 'POST', { start: 'agent', max: 2, workers: five(ROW, opus) });
+  // Two leaves a background command running, so the idle stop never takes it once the user archives it: it stays running.
+  for (const [title, text] of [['One', 'hello'], ['Two', 'bg-hold']]) { const k = await a.tool('open_chat', { text, title }); assert.equal((await a.done(k.chat)).state, 'idle'); kids.push(k.chat); }
+  const over = await a.tool('open_chat', { text: 'hello', title: 'Over' });
+  assert.equal(over.error, 'too-many-chats', JSON.stringify(over));
+  for (const [i, id] of kids.entries()) assert.match(over.detail, new RegExp(id + ' \\(' + ['One', 'Two'][i] + ', '), 'the refusal did not name ' + id);
+  // The user's own Archive (the sidebar) leaves it running; it still gives up its place.
+  assert.equal((await call(instance, '/chat/' + kids[1] + '/archive', 'POST', { archived: true })).status, 200);
+  await pause(500);
+  assert.ok(!['stopped', 'stopping'].includes((await rows(instance)).find((c) => c.id === kids[1]).state), 'the archived worker was stopped, so this does not test O350');
+  const room = await a.tool('open_chat', { text: 'hello', title: 'Room', model: opus.model, effort: opus.effort });
+  assert.equal(room.error, undefined, 'an archived worker still held a place: ' + JSON.stringify(room));
+  await a.done(room.chat);
+  // Brought back at the cap, the archived worker would make three: refused, and it stays archived. With a place free it comes back.
+  const back = await a.tool('archive_chat', { chat: kids[1], archived: false });
+  assert.equal(back.error, 'too-many-chats', JSON.stringify(back));
+  assert.equal((await a.tool('send_chat', { chat: kids[1], text: 'still away?' })).error, 'chat-archived');
+  // A chat that is not archived takes no new place: unarchiving it at the cap changes nothing and is not refused.
+  assert.equal((await a.tool('archive_chat', { chat: kids[0], archived: false })).action, 'unarchived');
+  assert.equal((await a.tool('stop_chat', { chat: room.chat, close: true })).action, 'stopped');
+  assert.equal((await a.tool('archive_chat', { chat: kids[1], archived: false })).action, 'unarchived');
+  console.log('PASS O350: at Workers per chat 2 the refusal named both workers; archiving one freed its place and its Settings row; bringing it back at the cap was refused, and allowed once a place was free');
+});
+
+test('Delegate: an agent\'s archive_chat stops a worker its background command keeps running, so no archived worker runs past the cap', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
+  const a = await agent(t, instance, { project });
+  const kid = (await a.tool('open_chat', { text: 'bg-hold', title: 'Held' })).chat;
+  assert.equal((await a.done(kid)).state, 'idle');
+  const done = await a.tool('archive_chat', { chat: kid });
+  assert.equal(done.action, 'archived', JSON.stringify(done));
+  let state; for (let i = 0; i < 50 && (state = (await rows(instance)).find((c) => c.id === kid).state) === 'stopping'; i += 1) await pause(100);
+  assert.equal(state, 'stopped', 'the archived worker still runs');
+  assert.equal((await a.tool('send_chat', { chat: kid, text: 'still away?' })).error, 'chat-archived');
+  console.log('PASS O350 r1: archive_chat stopped the worker its background command held, and archived it');
+});
+
+test('Delegate: archive_chat refuses a worker whose own worker is still in a turn, and names that chat; once it is idle both are stopped and archived', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
+  const a = await agent(t, instance, { project });
+  const mid = (await a.tool('open_chat', { text: 'mcp', title: 'Mid' })).chat, m = await connect(t, instance, mid);
+  await a.done(mid);
+  const deep = (await m.tool('open_chat', { text: 'slow', title: 'Deep' })).chat;
+  for (let i = 0; i < 100 && (await rows(instance)).find((c) => c.id === deep)?.state !== 'turn'; i += 1) await pause(100);
+  const busy = await a.tool('archive_chat', { chat: mid });
+  assert.equal(busy.error, 'chat-working', JSON.stringify(busy));
+  assert.equal(busy.chat, deep, 'the refusal did not name the busy chat');
+  const live = await rows(instance);
+  assert.equal(live.find((c) => c.id === deep).state, 'turn', 'the busy worker was stopped');
+  assert.ok(!live.find((c) => c.id === mid).archived, 'the refused chat was archived');
+  // Its turn ended (interrupted), the worker under it is idle: the archive takes both and says so.
+  assert.equal((await m.tool('stop_chat', { chat: deep })).action, 'interrupted');
+  await a.done(deep);
+  const done = await a.tool('archive_chat', { chat: mid });
+  assert.deepEqual(done, { chat: mid, action: 'archived', stopped: [deep], archived: [deep] });
+  console.log('PASS O350 r2: a busy worker under the archived one refused the archive by name; once idle, both were stopped and archived, and the reply listed it');
 });
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.

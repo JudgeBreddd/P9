@@ -28,7 +28,7 @@ import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfil
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE, TAIL_MAX } from '../../packages/protocol/index.mjs';
+import { NOT_USE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { counted, eachImage, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
@@ -284,13 +284,25 @@ function agentImages(update) {
 }
 
 // Event payloads are stored as sent by the adapter, minus oversized tool output. The text made to measure one is kept
-// (measured) for the ledger to store, so a streamed update is serialized once (finding 16).
+// (measured) for the ledger to store, so a streamed update is serialized once (finding 16). An oversized one keeps the
+// call's input: whole up to MAX_INPUT as JSON, else its command (a Codex list as its shell line) as { command } (or the JSON as text), cut to fit MAX_INPUT.
 const measured = new WeakMap();
+const MAX_INPUT = 16 * 1024;
+export const inputKept = (raw) => {
+  const json = JSON.stringify(raw) ?? '';
+  if (json.length <= MAX_INPUT) return raw;
+  const c = raw?.command, list = Array.isArray(c) && c.every((x) => typeof x === 'string'), text = typeof c === 'string' ? c : list ? shellLine(c) : typeof raw === 'string' ? raw : json;
+  // Cut by stored (escaped) size, a whole character at a time, so the kept text stays under MAX_INPUT and no emoji is split.
+  let size = 0, end = 0;
+  for (const ch of text) { size += JSON.stringify(ch).length - 2; if (size > MAX_INPUT - 32) break; end += ch.length; }
+  const cut = end < text.length ? text.slice(0, end) + '…' : text;
+  return typeof c === 'string' || list ? { command: cut } : cut; // { command }: where memory.mjs and inputText read a command
+};
 function trim(update) {
   const text = JSON.stringify(update);
   if (text.length <= MAX_EVENT) { if (update && typeof update === 'object') measured.set(update, text); return update; }
   const { _meta, rawOutput, rawInput, ...rest } = update;
-  return { ...rest, truncated: text.length };
+  return { ...rest, ...(rawInput !== undefined && { rawInput: inputKept(rawInput) }), truncated: text.length };
 }
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
@@ -2255,6 +2267,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // pin_card and unpin_card (artifacts.mjs checked the card).
     pin: (id, card) => emit(id, 'card', card),
     unpin: (id, card) => emit(id, 'unpin', { id: card }),
+    // An Ask opened, answered or withdrawn (asks.mjs): the live update the Asks list and badges redraw from.
+    askChanged: (id, ask) => emit(id, 'ask', ask),
     // Desktop only (server.mjs). Live sessions switch now; one whose mode change fails is stopped rather than left writable.
     // O267b: rev, as POST /file-protection's (server.mjs): sent, the change is made only if it is still the last one.
     async setLock(body) {
@@ -2819,13 +2833,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 200, ok: true };
     },
     // CP1: the x on a message still waiting in this turn. Gone already (sent, or handed back at the turn's end): 409.
+    // drop: /next's bin: unheld says 'dropped', so no window puts it back in its box (toBox).
     unhold(id, body) {
       const session = ID.test(id) && live.get(id);
-      if (typeof body?.held !== 'string' || (body.now !== undefined && body.now !== true)) return refused(400, 'request-refused');
+      if (typeof body?.held !== 'string' || (body.now !== undefined && body.now !== true) || (body.drop !== undefined && body.drop !== true)) return refused(400, 'request-refused');
       if (body.now) return session ? sendNow(id, session, body.held) : refused(409, 'not-held'); // a promise: the route awaits it
       for (const list of session ? [session.held, session.queued] : []) {
         const at = list.findIndex((item) => item.id === body.held);
-        if (at >= 0) { const [item] = list.splice(at, 1); unheld(id, [item], 'removed'); return { status: 200, ok: true, text: item.body.text }; } // text: as edited (A2 step 3)
+        if (at >= 0) { const [item] = list.splice(at, 1); unheld(id, [item], body.drop ? 'dropped' : 'removed'); return { status: 200, ok: true, text: item.body.text }; } // text: as edited (A2 step 3)
       }
       return refused(409, 'not-held');
     },
@@ -2908,11 +2923,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const c = ID.test(id ?? '') && row(id);
       if (!c) return null;
       const session = live.get(id), effort = session?.pickers?.find((o) => o.category === 'thought_level');
+      // asks: the approvals and questions the agent waits on now (session.pending), not the Asks of asks.mjs (ask_user).
       const asks = session && !session.stopping ? [...session.pending].map(([request, p], _, __, full = String(p.kind === 'approval' ? p.request.toolCall?.title ?? '' : p.request.message ?? '')) => ({ kind: p.kind, request,
         text: full.slice(0, 2000), ...(full.length > 2000 && { cut: true }), ...(p.form && { form: p.form }),
         // daemon-9: an approval's answer is one of its options' optionId; without them a parent chat cannot answer it.
         ...(p.kind === 'approval' && { options: (p.request.options ?? []).map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })) }) })) : [];
-      return { id: c.id, provider: c.provider, title: c.title, state: c.state, folder: c.folder, project: c.project, parent: c.parent, key: c.key,
+      return { id: c.id, provider: c.provider, title: c.title, state: c.state, archived: c.archived === 1, folder: c.folder, project: c.project, parent: c.parent, key: c.key,
         // session.back: during and after a turn that answered another chat, the chat's own mode is the one it returns to.
         mode: (session?.back ?? session?.mode) ? Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === (session.back ?? session.mode)) ?? null : null,
         model: session?.models?.current ?? null, effort: effort ? { id: effort.id, value: effort.current } : null,

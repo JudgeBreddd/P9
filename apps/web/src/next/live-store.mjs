@@ -4,7 +4,7 @@
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, recent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
-import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot } from '../helpers.mjs';
+import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
@@ -12,6 +12,7 @@ import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
+// Names until GET /agents answers; loadAgents adds every catalog agent's short name.
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
 const hhmm = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -82,7 +83,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (e.t === 'tool') {
-      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
+      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
       if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
       // A tool's pictures (a data: address, or shot:<place> fetched by imageOf) show under its group of steps.
       if (e.images?.length) steps.images = [...steps.images ?? [], ...e.images];
@@ -117,7 +118,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
-  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end' });
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from } }); // back: the daemon hands it to the box (toBox)
   return out;
 }
 
@@ -506,7 +507,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped || me !== agentsAsk) return;
       if (r?.status === 200 && Array.isArray(r.body?.agents)) {
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
-        agentList = ok.map(a => ({ id: a.id, name: a.short || a.name })); fillAgents(ok);
+        agentList = ok.map(a => ({ id: a.id, name: NAMES[a.id] = a.short || a.name })); fillAgents(ok);
         seed(ok);
         emit(); flushNew(); return;
       }
@@ -874,6 +875,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!e || (vals && e.unsupported)) return false;
       return answerOnce(chatId, e, vals ? { action: 'accept', content: answerContent(e.fields, vals, touched) } : { action: 'decline' });
     },
+    // A waiting message's Take back, or its Drop (drop: true): the old screen's x (unhold); the daemon hands it back unsent.
+    unhold(chatId, held, drop) { return call('unhold', { id: chatId, held, ...(drop && { drop: true }) }); }, // dropped: unheld why 'dropped', back in no box
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
     onReplaced(fn) { swappers.add(fn); return () => swappers.delete(fn); },

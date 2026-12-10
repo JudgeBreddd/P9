@@ -390,6 +390,27 @@ test('an "A:" line holding only an italic placeholder is answerable like an empt
   console.log('PASS phase5 A: placeholder: listed as answerable, answer replaces the placeholder line, item leaves the queue');
 });
 
+test('an "Answer: (not answered)" line is answerable and the answer keeps the Answer: marker; a hint is not an answer, A: text is', async (t) => {
+  const instance = await start(t, BUILDER);
+  const text = '# Which NAS?\n\nAnswer: (not answered)\n';
+  await writeFile(path.join(instance.workspace, BUILDER.waiting, 'nas.md'), text);
+  await writeFile(path.join(instance.workspace, BUILDER.waiting, 'hint.md'), '# Ship it?\n\nA. _yes or no_\n');
+  await writeFile(path.join(instance.workspace, BUILDER.waiting, 'done.md'), '# Which disk?\n\nA: the big one\n');
+  const bare = '# Which room?\n\nAnswer: _closet or desk_\n';
+  await writeFile(path.join(instance.workspace, BUILDER.waiting, 'bare.md'), bare);
+  const names = JSON.parse((await call(instance, '/mission')).text).queue.map((q) => q.name);
+  assert.ok(names.includes('hint.md') && names.includes('bare.md') && !names.includes('done.md'), names.join());
+  const room = await call(instance, '/mission/answer', 'POST', { name: 'bare.md', hash: hash(bare), answer: 'closet' });
+  assert.equal(room.status, 200, room.text);
+  assert.equal(await readFile(path.join(instance.workspace, BUILDER.waiting, 'bare.md'), 'utf8'), '# Which room?\n\nAnswer: closet\n');
+  const item = JSON.parse((await call(instance, '/mission')).text).queue.find((q) => q.name === 'nas.md');
+  assert.equal(item.answerable, true);
+  const saved = await call(instance, '/mission/answer', 'POST', { name: 'nas.md', hash: hash(text), answer: 'Synology' });
+  assert.equal(saved.status, 200, saved.text);
+  assert.equal(await readFile(path.join(instance.workspace, BUILDER.waiting, 'nas.md'), 'utf8'), '# Which NAS?\n\nAnswer: Synology\n');
+  assert.equal(JSON.parse((await call(instance, '/mission')).text).queue.some((q) => q.name === 'nas.md'), false);
+});
+
 // ---- v0.1.5 chunk 3: Mission live (M1, M2/M3, M5, M6) ----
 import { parseSettings, parseSpace, argRefusal } from '../apps/server/mission.mjs';
 

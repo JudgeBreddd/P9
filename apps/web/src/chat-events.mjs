@@ -3,7 +3,7 @@
 // turn(s) a user turn counted, macroList(s, project) the macro card's list, modes(s, modes) the agent's mode list,
 // lists(agent, at, model, pickers) the newest model lists, commands(agent, list) its slash commands, usage() and
 // queue() after a turn, deleted(s) the chat removed.
-import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns } from './helpers.mjs';
+import { imgSrc, agentWarning, toolImages, exitTag, upKept, folderTakes, mergeRun as mergeRuns, cutText, grow, inputText, textIn } from './helpers.mjs';
 import { applyCard, isReport } from './pinned.mjs';
 import { diffRows, diffCreated, diffDeleted, diffLine } from './composer.mjs';
 import { NOT_USE, TAIL_MAX } from '../../../packages/protocol/index.mjs';
@@ -76,13 +76,13 @@ const editFiles = (d, tool) => {
   const line = p => { const c = diffs.find(c => c.path === p); return c ? diffLine(c, at(p)) : was(p)?.line ?? at(p); };
   return paths.length ? [...new Set(paths)].slice(0, 50).map(p => ({ path: p, created: created(p), ...(deleted(p) && { deleted: true }), ...(typeof from(p) === 'string' && { from: from(p) }), diff: rows(p), line: line(p), ...(at(p) !== undefined && { at: at(p) }) })) : tool.files;
 };
-const toolText = content => (content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(-4000);
+const toolText = content => cutText(textIn(content));
 // Plan view: Claude's plan-mode plan (ExitPlanMode: the adapter's "Approve Plan" call, kind switch_mode), kept whole.
 const planText = d => d?.kind === 'switch_mode' && (d.content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(0, 200000) || undefined;
 // One tool_call_update on its row, the live rule. ups: the row's own updates, so Show earlier can put them on the row where
-// the call first ran, after a compaction sent it again. A run of streamed pieces is kept as one (its last 4,000 characters, all the row
-// shows), so a noisy command keeps one update, not thousands. ponytail: other updates are kept whole while the chat is open.
-export function toolUpdate(tool, d) { if (typeof d.status === 'string') tool.status = d.status; if (d.title) tool.title = String(d.title); if (typeof d.kind === 'string') tool.kind = d.kind; tool.files = editFiles(d, tool); if (d._meta?.['p9/append'] === true) { const piece = toolText(d.content); tool.output = ((tool.output ?? '') + piece).slice(-4000); } else if (d.content) { tool.diff = toolDiff(d.content); tool.output = toolText(d.content); tool.images = toolImages(d.content); } const exit = exitTag(d._meta?.['p9/exit']); if (exit) tool.exit = exit; }
+// the call first ran, after a compaction sent it again. A run of streamed pieces is kept as one (cut as the row cuts it, grow),
+// so a noisy command keeps one update, not thousands. ponytail: other updates are kept whole while the chat is open.
+export function toolUpdate(tool, d) { if (typeof d.status === 'string') tool.status = d.status; if (d.title) tool.title = String(d.title); if (typeof d.kind === 'string') tool.kind = d.kind; tool.files = editFiles(d, tool); const input = inputText(d.rawInput); if (input) tool.input = input; if (d._meta?.['p9/append'] === true) tool.output = grow(tool.output ?? '', textIn(d.content)); else if (d.content) { tool.diff = toolDiff(d.content); tool.output = toolText(d.content); tool.images = toolImages(d.content); } const exit = exitTag(d._meta?.['p9/exit']); if (exit) tool.exit = exit; }
 // Updates kept for a row not drawn yet (s.loose) go on it one by one, each under the guard every event
 // has (the caller's try), so a malformed one is skipped and the rest still apply, on this Show earlier and every later one.
 // Only one a row could take is kept (tried on a blank row), as a drawn row keeps only those (its ups, after toolUpdate).
@@ -132,12 +132,12 @@ export function applyEvent(s, ev, into, on = {}) {
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
     // A message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
-    case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }) }); break;
+    case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }), ...(d.from && { from: d.from }) }); break;
     case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') on.macroList?.(s); } break; // a macro run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) { h.text = d.text; if (d.when) h.when = d.when; } break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
-    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !['noted', 'resumed'].includes(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
+    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !['noted', 'resumed', 'dropped'].includes(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
     case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; break;
     // The model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
     case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
@@ -175,7 +175,7 @@ export function applyEvent(s, ev, into, on = {}) {
         if (warn) s.events.push({ t: 'warn', text: warn }); // the adapter's warning, a notice line above the reply (helpers.mjs)
         else { const to = last?.t === t ? last : t === 'agent' && sameReply(s.events, d.messageId); if (to) { to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, at: ev.at, ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
       } else if (d.sessionUpdate === 'tool_call' && d.toolCallId != null && s.events.some(e => e.t === 'tool' && e.id === d.toolCallId)) { /* after a compaction the adapter sends earlier calls again, pending, each followed by its update: the row it has is kept, not drawn twice and left pending */ }
-      else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, at: ev.at, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool);
+      else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, at: ev.at, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), input: inputText(d.rawInput), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool);
         const l = s.loose?.get(d.toolCallId); if (l) { s.loose.delete(d.toolCallId); putLoose(tool, l); } }
       // A command's streamed output comes as pieces to add; a failed or killed one's exit, a tag. One whose
       // call is not loaded (above the chat's newest blocks, or not drawn yet) is kept (s.loose) for when its row is drawn:
