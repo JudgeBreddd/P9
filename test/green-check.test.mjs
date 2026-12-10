@@ -223,8 +223,8 @@ test('green check: a run still going only for its quarantine job passes; one sti
   refused(run({ runs: [going], jobs: jobs.map((j) => j.id === 11 ? { ...j, conclusion: 'failure' } : j), logs: { 11: LOG, 12: 'tests ok' } }), 'is not green (Tests failed job)');
 });
 
-// A failed test file runs once more in the same job (scripts/retry-once.mjs, CI's test command), only its tests that have not
-// passed: a pass then is green with one P9_FLAKE line in the log and the job summary; a second failure stays red. The green
+// A failed test file runs once more in the same job (scripts/retry-once.mjs, CI's test command), whole and in its order:
+// a pass of the failed test then is green with one P9_FLAKE line in the log and the job summary; a second failure stays red. The green
 // check takes a P9_FLAKE test as passed and says so; one that failed twice it refuses.
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // runner: the command before --test (node, or a stand-in runner, or with-tmp in front). count[name]: that fixture's run count.
@@ -246,8 +246,8 @@ test('retry once: a test that fails once then passes is green with one P9_FLAKE 
   assert.deepEqual(lines(flaky.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/flaky-once.test.mjs:7:1 :: flaky fails once'], flaky.log);
   assert.equal(flaky.summary, '### Passed on retry\n- P9_FLAKE test/fixtures/retry/flaky-once.test.mjs:7:1 :: flaky fails once\n');
   assert.equal(flaky.flaky, '2');
-  assert.equal(flaky.steady, '1', 'the test that passed ran again on the retry');
-  assert.equal(lines(flaky.log, 'P9_PASS test/fixtures/retry/flaky-once.test.mjs:6:1 :: steady passes').length, 1, flaky.log);
+  assert.equal(flaky.steady, '2', 'the test that passed ran again on the retry, with its file');
+  assert.equal(lines(flaky.log, 'P9_PASS test/fixtures/retry/flaky-once.test.mjs:6:1 :: steady passes').length, 2, flaky.log);
   const broken = retried('always-fails.test.mjs');
   assert.notEqual(broken.status, 0, broken.log);
   assert.equal(lines(broken.log, '✖ failed now: broken always fails (test/fixtures/retry/always-fails.test.mjs:').length, 2, broken.log);
@@ -316,22 +316,31 @@ test('retry once: a test declared in an imported helper is retried by its entry 
   assert.equal(r.count.helper, '2', r.log);
   assert.deepEqual(lines(r.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/helper-fails-once.mjs:6:1 :: helper fails once'], r.log);
 });
+// The retry runs the failed test's whole file in its order, so a test that fails only after an earlier one changed shared
+// state fails again: red, not P9_FLAKE.
+test('retry once: a test red only after an earlier test in its file ran stays red', () => {
+  const r = retried('order-dependent.test.mjs');
+  assert.notEqual(r.status, 0, r.log);
+  assert.equal(lines(r.log, '✖ failed now: second needs it unused').length, 2, r.log);
+  assert.deepEqual(lines(r.log, 'P9_FLAKE'), [], r.log);
+});
 // Node numbers a repeated place in the order it creates the tests, not the order it reports them: two parents running at
-// once create their children in either order, and each failure carries Node's number. Only a fresh pass of that number is
-// green; the retry's replay of a passed parent can make Node renumber or replay the failed child, and that stays red.
-test('retry once: a repeated place created by two parents running at once is matched by Node\'s number, or stays red', () => {
+// once create their children in either order, and each failure carries Node's number; the retry reruns both parents, and
+// the fresh pass of that number is green.
+test('retry once: a repeated place created by two parents running at once is matched by Node\'s number', () => {
   const line = readFileSync(join(ROOT, 'test/fixtures/retry/concurrent-site.test.mjs'), 'utf8').split('\n').findIndex((l) => l.startsWith('const child')) + 1;
   const at = (occurrence) => new RegExp(`^test/fixtures/retry/concurrent-site\\.test\\.mjs:${line}:\\d+${occurrence.replace(/[()]/g, '\\$&')} :: shared child$`);
-  // [slow parent, failing parent, its failure's number, green]: created in report order, then twice in reverse order.
-  for (const [slow, failing, occurrence, green] of [['second', 'second', ':(1)', true], ['first', 'first', ':(1)', false], ['first', 'second', '', false]]) {
+  // [slow parent, failing parent, its failure's number]: created in report order, then twice in reverse order.
+  for (const [slow, failing, occurrence] of [['second', 'second', ':(1)'], ['first', 'first', ':(1)'], ['first', 'second', '']]) {
     const r = retried('concurrent-site.test.mjs', undefined, { RETRY_SLOW_PARENT: slow, RETRY_FAILING_PARENT: failing }), why = `${slow} slow, ${failing} fails\n` + r.log;
     const failed = marked(r.log, 'P9_FAIL').filter((l) => l.endsWith(' :: shared child'));
     assert.equal(failed.length, 1, why);
     assert.match(failed[0], at(occurrence), why);
     assert.equal(r.count['concurrent-site'], '2', why);
     const flake = marked(r.log, 'P9_FLAKE').filter((l) => l.endsWith(' :: shared child'));
-    if (green) { assert.equal(r.status, 0, why); assert.equal(flake.length, 1, why); assert.match(flake[0], at(occurrence), why); }
-    else { assert.notEqual(r.status, 0, why); assert.deepEqual(flake, [], why); }
+    assert.equal(r.status, 0, why);
+    assert.equal(flake.length, 1, why);
+    assert.match(flake[0], at(occurrence), why);
   }
 });
 // A parent that failed only because its child did is green when both pass on the retry; one whose own setup fails stays red.

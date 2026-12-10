@@ -2839,13 +2839,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 200, ok: true };
     },
     // CP1: the x on a message still waiting in this turn. Gone already (sent, or handed back at the turn's end): 409.
+    // drop: /next's bin: unheld says 'dropped', so no window puts it back in its box (toBox).
     unhold(id, body) {
       const session = ID.test(id) && live.get(id);
-      if (typeof body?.held !== 'string' || (body.now !== undefined && body.now !== true)) return refused(400, 'request-refused');
+      if (typeof body?.held !== 'string' || (body.now !== undefined && body.now !== true) || (body.drop !== undefined && body.drop !== true)) return refused(400, 'request-refused');
       if (body.now) return session ? sendNow(id, session, body.held) : refused(409, 'not-held'); // a promise: the route awaits it
       for (const list of session ? [session.held, session.queued] : []) {
         const at = list.findIndex((item) => item.id === body.held);
-        if (at >= 0) { const [item] = list.splice(at, 1); unheld(id, [item], 'removed'); return { status: 200, ok: true, text: item.body.text }; } // text: as edited (A2 step 3)
+        if (at >= 0) { const [item] = list.splice(at, 1); unheld(id, [item], body.drop ? 'dropped' : 'removed'); return { status: 200, ok: true, text: item.body.text }; } // text: as edited (A2 step 3)
       }
       return refused(409, 'not-held');
     },

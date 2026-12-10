@@ -77,19 +77,21 @@ export async function askAgain(id, text) {
   return f && pathAsk.usable(f) && f.type === was?.type ? f : (pathGone(id, text), 'gone');
 }
 export const missWords = (text, miss) => miss ? text + ' is not there any more.' : 'P9 did not answer, so ' + text + ' did not open.';
+// A pdf or any other kind, sent to main (p9:open-found); both screens. Null once it opened, else the toast's words.
+// toast: a big file on a remote's server is copied here first, so say so when it takes a while, and nobody clicks again.
+export async function openFound(id, text, toast) {
+  const slow = setTimeout(() => toast({ kind: 'chat', txt: text + ' is opening: a file on the server is copied here first.', level: 'ok' }, true), 1500);
+  const r = await window.p9.openFound(id, text).catch(() => null);
+  clearTimeout(slow);
+  return r?.opened ? null : text + (r?.why === 'no-app' ? ' has no app on this computer to open it.'
+    : r?.why === 'program' ? ' did not open: P9 never runs a program from a link.' : ' did not open.');
+}
 const outer = pathAsk.outer, OPENS = new Set(['text', 'image', 'svg', 'pdf', 'other', 'dir']);
 async function openPath(s, text) {
   const f = await askAgain(s.id, text);
   if (!f?.type) return outer.toast({ kind: 'chat', txt: missWords(text, f), level: 'warn' }, true);
   if (f.type === 'dir') return openFilesAt(outer, f.rel);
-  if (f.type === 'pdf' || f.type === 'other') {
-    // A big file on a remote's server is copied here first: say so when it takes a while, so nobody clicks again.
-    const slow = setTimeout(() => outer.toast({ kind: 'chat', txt: text + ' is opening: a file on the server is copied here first.', level: 'ok' }, true), 1500);
-    const r = await window.p9.openFound(s.id, text).catch(() => null);
-    clearTimeout(slow);
-    return r?.opened || outer.toast({ kind: 'chat', txt: text + (r?.why === 'no-app' ? ' has no app on this computer to open it.'
-      : r?.why === 'program' ? ' did not open: P9 never runs a program from a link.' : ' did not open.'), level: 'warn' }, true);
-  }
+  if (f.type === 'pdf' || f.type === 'other') { const why = await openFound(s.id, text, outer.toast); return why && outer.toast({ kind: 'chat', txt: why, level: 'warn' }, true); }
   // A picture's window reads the image route, a text file's the file route; svg takes the image route by its name.
   const name = f.rel === undefined ? f.real : f.project ? ':project-files/' + s.project + '/' + f.rel : f.rel;
   outer.openModal({ kind: 'file', name, live: true, ...(f.line && { line: f.line }) });
