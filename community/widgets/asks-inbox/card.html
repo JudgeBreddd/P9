@@ -34,7 +34,7 @@
 </style>
 <ul class="p9-list" id="list"></ul>
 <p class="empty" id="empty" role="status">Your open Asks show here.</p>
-<div id="line"></div>
+<div id="line">Your open Asks show here.</div>
 <script>
   // The open Asks come from P9 as the p9data event ({ asks: [...] }, oldest first, read again whenever one opens or
   // closes). Each is answered with p9answer(id, text), called straight from a click or Enter: Bento sends an answer only
@@ -42,6 +42,9 @@
   const NONE = 'None of these';
   const $ = (id) => document.getElementById(id);
   const rows = new Map(); // Ask id -> { ask, el, got: when its age was read }, so a refresh keeps typed text and focus
+  // Typed text of an Ask that left the list while its answer was on its way: P9 leaves out an Ask it is delivering, and
+  // puts it back if the delivery fails, so its new row gets the text again.
+  const drafts = new Map();
   const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const ago = (ms) => {
     const m = Math.floor(ms / 60000), h = Math.floor(m / 60);
@@ -53,9 +56,10 @@
   // drops an answered Ask, or turns a failed one's controls back on with the typed text still there.
   const lock = (r, on) => {
     r.busy = on;
+    if (on) r.focus = r.el.contains(document.activeElement) ? document.activeElement : null;
     r.el.querySelectorAll('button, input').forEach((c) => { c.disabled = on; });
     r.send.textContent = on ? 'Sending…' : 'Send';
-    if (!on) r.send.disabled = !r.box.value.trim();
+    if (!on) { r.send.disabled = !r.box.value.trim(); r.focus?.focus(); }
   };
   const answer = (r, text) => {
     if (!text || r.busy || typeof window.p9answer !== 'function') return;
@@ -82,7 +86,9 @@
     r.box.setAttribute('aria-label', 'Your answer');
     r.send = own.appendChild(make('button', '', 'Send'));
     r.send.type = 'button';
-    r.send.disabled = true;
+    r.box.value = drafts.get(ask.id) || '';
+    drafts.delete(ask.id);
+    r.send.disabled = !r.box.value.trim();
     r.box.oninput = () => { r.send.disabled = r.busy || !r.box.value.trim(); };
     r.box.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); answer(r, r.box.value.trim()); } };
     r.send.onclick = () => answer(r, r.box.value.trim());
@@ -93,7 +99,7 @@
   const draw = (detail) => {
     const asks = (Array.isArray(detail?.asks) ? detail.asks : []).filter((a) => a && typeof a.id === 'string' && typeof a.question === 'string');
     const ids = new Set(asks.map((a) => a.id));
-    for (const [id, r] of rows) if (!ids.has(id)) { r.el.remove(); rows.delete(id); }
+    for (const [id, r] of rows) if (!ids.has(id)) { if (r.busy && r.box.value.trim()) drafts.set(id, r.box.value); r.el.remove(); rows.delete(id); }
     let prev = null;
     for (const a of asks) {
       let r = rows.get(a.id);
