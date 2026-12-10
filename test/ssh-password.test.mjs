@@ -360,6 +360,52 @@ test('sshFailure: a refused key asks for the password, on Windows too; a changed
   assert.deepEqual(changed.knownHosts, { file: 'C:\\Users\\tester\\.ssh\\known_hosts', line: 4 });
 });
 
+// What Linux can check of the Windows helper: the .cmd text. cmd reads %name% as a variable even in quotes.
+test('Windows askpass helper: a percent sign in the app path or TEMP is doubled for cmd', { timeout: 10000 }, async () => {
+  const { askpassCmd } = await import('../apps/desktop/remote.mjs');
+  assert.equal(askpassCmd('C:\\Users\\a%b%\\P9\\P9.exe', 'C:\\Users\\a%b%\\AppData\\Local\\Temp\\p9-ssh-0\\ask-1.js', '\\\\.\\pipe\\p9-askpass-1'),
+    '@set ELECTRON_RUN_AS_NODE=1\r\n@"C:\\Users\\a%%b%%\\P9\\P9.exe" "C:\\Users\\a%%b%%\\AppData\\Local\\Temp\\p9-ssh-0\\ask-1.js" "" "\\\\.\\pipe\\p9-askpass-1"\r\n');
+  assert.equal(askpassCmd('C:\\P9\\P9.exe', 'C:\\T\\ask-1.js', '\\\\.\\pipe\\x'), '@set ELECTRON_RUN_AS_NODE=1\r\n@"C:\\P9\\P9.exe" "C:\\T\\ask-1.js" "" "\\\\.\\pipe\\x"\r\n');
+});
+
+// Windows 10's own ssh (7.7) predates SSH_ASKPASS_REQUIRE=force (8.4): there a refused key says a key is needed, as before H2.
+test('Windows ssh older than OpenSSH 8.4 says a key is needed; 8.4 and later asks for the password', { skip, timeout: 60000 }, async (t) => {
+  const { asksForce, connectServer, holdsPassword } = await import('../apps/desktop/remote.mjs');
+  const { keyNeeded, REMOTE_WHY } = await import('../apps/web/src/daemon-label.mjs');
+  for (const [v, asks] of [['OpenSSH_for_Windows_7.7p1, LibreSSL 2.6.5', false], ['OpenSSH_for_Windows_8.1p1, LibreSSL 3.0.2', false],
+    ['OpenSSH_for_Windows_8.6p1, LibreSSL 3.4.3', true], ['OpenSSH_8.4p1 Debian-5', true], ['OpenSSH_9.6p1, OpenSSL 3.0.13', true], ['OpenSSH_10.0p2', true], ['', false]]) assert.equal(asksForce(v), asks, v);
+  const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_SSH_VERSION: process.env.FAKE_SSH_VERSION };
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  process.env.P9_SSH_NO_MASTER = '1';
+  const old = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') }), current = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') });
+  process.env.FAKE_SSH_VERSION = 'OpenSSH_for_Windows_7.7p1, LibreSSL 2.6.5';
+  await assert.rejects(connectServer({ host: 'password-host', ssh: old.ssh, runtime: old.local }), /ssh-key-needed/);
+  process.env.FAKE_SSH_VERSION = 'OpenSSH_for_Windows_8.6p1, LibreSSL 3.4.3';
+  await assert.rejects(connectServer({ host: 'password-host', ssh: current.ssh, runtime: current.local }), /ssh-login-needed/);
+  assert.equal(holdsPassword('password-host'), false);
+  for (const said of [keyNeeded('password-host'), REMOTE_WHY['ssh-key-needed']]) { assert.match(said, /older than OpenSSH 8\.4/); assert.doesNotMatch(said, /on Windows, P9 connects/); }
+});
+
+// Review 1 finding 1: only ssh's own refusal forgets the password. A login that finds no P9 keeps it, so setUp can start
+// or install P9 there with it, and the retry does not ask again.
+test('Windows: a login that finds no P9 there keeps the held password, and the start after it gets the password', { skip, timeout: 60000 }, async (t) => {
+  const { holdPassword, holdsPassword, forgetPassword, connectServer, startServer } = await import('../apps/desktop/remote.mjs');
+  const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_PASSWORD: process.env.FAKE_PASSWORD };
+  t.after(() => { forgetPassword(); for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const s = await stage({ state: path.join(os.tmpdir(), 'p9-h2-no-server') });
+  process.env.FAKE_PASSWORD = PASSWORD; process.env.P9_SSH_NO_MASTER = '1';
+  holdPassword('password-host', PASSWORD);
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local }), /server-no-p9/);
+  assert.equal(holdsPassword('password-host'), true, 'kept: ssh logged in, there is just no P9 there');
+  assert.equal(await startServer('password-host', s.ssh), 'none', 'the start logged in with it (nothing to start there)');
+  const asks = (await s.calls()).filter((c) => 'askpass' in c);
+  assert.equal(asks.length, 2, 'the read and the start each asked once: ' + JSON.stringify(asks));
+  assert.ok(asks.every((a) => a.askpass === 0 && a.leaked.length === 0), JSON.stringify(asks));
+  // An abort is not ssh refusing either.
+  await assert.rejects(connectServer({ host: 'password-host', ssh: s.ssh, runtime: s.local, signal: AbortSignal.abort() }));
+  assert.equal(holdsPassword('password-host'), true, 'kept after an abort');
+});
+
 test('Windows: a held password is forgotten when a connect fails and when P9 quits, and is never on a command line, in the environment or a file', { skip, timeout: 60000 }, async (t) => {
   const { holdPassword, holdsPassword, forgetPassword, connectServer } = await import('../apps/desktop/remote.mjs');
   const was = { P9_SSH_NO_MASTER: process.env.P9_SSH_NO_MASTER, FAKE_PASSWORD: process.env.FAKE_PASSWORD };
@@ -410,7 +456,7 @@ test('Windows: no ssh key, P9 asks for the password once, every later ssh call g
   assert.ok(asks.every((a) => a.askpass === 0 && a.leaked.length === 0), JSON.stringify(asks));
   assert.ok(!calls.some((c) => c.argv.some((a) => /^Control(Master|Path|Persist)=/.test(a))), 'no control master on this path');
   assert.ok(calls.some((c) => c.argv.includes('-L') && c.argv.includes('BatchMode=no')), 'the tunnel got the held password');
-  assert.ok(calls.filter((c) => c.argv.includes('BatchMode=no')).every((c) => c.argv.includes('PreferredAuthentications=publickey,password')), 'password login only');
+  assert.ok(calls.filter((c) => c.argv.includes('BatchMode=no')).every((c) => c.argv.includes('PreferredAuthentications=password')), 'password login only, never a key passphrase');
   assert.ok(calls.every((c) => !c.argv.some((a) => a.includes(PASSWORD))), 'never on a command line');
   assert.deepEqual([...await filesHolding(s.directory, PASSWORD), ...await filesHolding(local.state, PASSWORD)], [], 'in no file or log');
   // Nothing kept it: a new start asks again.
