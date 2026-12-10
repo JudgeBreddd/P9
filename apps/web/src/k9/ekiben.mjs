@@ -57,7 +57,8 @@ const JS_OWN = new RegExp(`(?:\\.style\\.\\w+\\s*=|\\b(?:fillStyle|strokeStyle|s
 const noRefs = (text) => text.replace(/\b(?:url|var)\([^()]*\)/gi, '');
 const ownColours = (html) => [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style[^>]*>/gi)].map(([, css]) => css)
   .concat([...html.matchAll(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/gi)].map(([, , css]) => ';' + css))
-  .concat([...html.matchAll(/\s(?:fill|stroke|color|stop-color|flood-color|lighting-color)\s*=\s*(["'])([\s\S]*?)\1/gi)].map(([, , v]) => ';fill:' + v)).some((css) => CSS_OWN.test(noRefs(css)))
+  // SVG colour attributes, quoted or not, read in tags only: a script's text is no attribute.
+  .concat((html.replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, '').match(/<[a-z][^>]*>/gi) ?? []).flatMap((tag) => [...tag.matchAll(/\s(?:fill|stroke|color|stop-color|flood-color|lighting-color)\s*=\s*(?:(["'])([\s\S]*?)\1|([^\s>"'`=]+))/gi)].map(([, , q, u]) => ';fill:' + (q ?? u)))).some((css) => CSS_OWN.test(noRefs(css)))
   || [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi)].some(([, js]) => JS_OWN.test(noRefs(js)));
 
 // Things in a card.html that P9's card frame blocks (no network, no storage, no parent page), as sentences for the

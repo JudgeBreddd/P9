@@ -80,6 +80,12 @@ test('the widget checks flag fixed colours, and every community widget passes th
   }
 });
 
+test('the widget checks read SVG colour attributes in tags only, quoted or not', () => {
+  assert.equal(cardNotes('<svg><circle fill=crimson r="2"/></svg>').length, 1, 'an unquoted fill=crimson writes a colour');
+  assert.equal(cardNotes('<svg><circle fill="red" r="2"/></svg>').length, 1, 'a quoted fill="red" still does');
+  assert.deepEqual(cardNotes('<script>let color = "red"; const fill="blue";</script>'), [], 'a colour word in a script body is no attribute');
+});
+
 test('one theme observer serves every card frame, and a frame gone from the page is dropped without its stop', async () => {
   const { kitFollow } = await import('../apps/web/src/k9/kit.mjs');
   const saved = { document: globalThis.document, getComputedStyle: globalThis.getComputedStyle, mo: globalThis.MutationObserver };
