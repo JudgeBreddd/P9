@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { FILE_IMAGE, fileImageError, fileImageSrc, md, pathAsk, saveWords } from "../helpers.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords } from "../helpers.mjs"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 
@@ -119,7 +119,8 @@ function takeKept(): string | null {
 
 // The modal editor for name: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
 // read-only, and so is a project's own file. readMd: a Markdown file opens rendered, with Edit and Preview to switch (the phone's).
-export function FileEditor({ files, name, onClose, readMd }: { files: Files; name: string | null; onClose: () => void; readMd?: boolean }) {
+// line: open with the cursor on that line, scrolled to it (a `file:line` path from a reply), once per open.
+export function FileEditor({ files, name, line, onClose, readMd }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const [error, setError] = React.useState<string | null>(null)
   const [image, setImage] = React.useState<{ src: string } | Failed | null>(null)
@@ -127,7 +128,7 @@ export function FileEditor({ files, name, onClose, readMd }: { files: Files; nam
   const [answer, setConflict] = React.useState<{ name: string; diskContent?: string; diskHash?: string } | null>(null)
   const [reads, setReads] = React.useState(0)
   const [copied, setCopied] = React.useState("")
-  const gutter = React.useRef<HTMLPreElement>(null)
+  const gutter = React.useRef<HTMLPreElement>(null), area = React.useRef<HTMLTextAreaElement>(null), jumped = React.useRef("")
   const project = name ? PROJECT.exec(name) : null
   const shownName = project ? project[2] ?? "" : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
@@ -169,6 +170,14 @@ export function FileEditor({ files, name, onClose, readMd }: { files: Files; nam
     redraw()
   }
   const lines = d ? d.text.split("\n").length : 0
+  React.useEffect(() => {
+    const t = area.current, at = key + ":" + line
+    if (!line || !t || !d || jumped.current === at) return
+    jumped.current = at
+    const i = d.text.split("\n", line - 1).join("\n").length + (line > 1 ? 1 : 0)
+    t.focus(); t.setSelectionRange(i, i)
+    t.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(t).lineHeight))
+  })
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent data-slot="file-editor" className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-4 max-sm:h-[70dvh] max-sm:translate-y-0 sm:max-w-4xl">
@@ -210,6 +219,7 @@ export function FileEditor({ files, name, onClose, readMd }: { files: Files; nam
                 {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
               </pre>
               <Textarea
+                ref={area}
                 data-slot="file-text"
                 aria-label={shownName}
                 value={d.text}
@@ -244,27 +254,25 @@ export function FileEditor({ files, name, onClose, readMd }: { files: Files; nam
 // A path linked in a chat's reply (chat-paths.mjs marks and finds it; NextApp sets pathAsk): asked again on the click, since
 // the file may have gone since the reply, then the name FileEditor opens it by. A workspace file by its path, a project's own
 // file by its project, a file outside the workspace (Unrestricted mode) by its real path; the daemon checks each read and save
-// again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. null: not opened.
-type Found = { type: string; rel?: string; real?: string; project?: boolean }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<string | null> {
-  const { pathFound, pathGone } = await import("../chat-paths.mjs")
-  const was = pathFound(chat, text) as Found | null, now = await pathAsk.ask?.(chat, [text]).catch(() => null), f = now?.[0] as Found | undefined
-  const fine = !!f && pathAsk.usable(f) && f.type === was?.type
-  if (now && !fine) pathGone(chat, text)
-  if (!f || !fine) return say({ kind: "chat", txt: now ? text + " is not there any more." : "P9 did not answer, so " + text + " did not open.", level: "warn" }, true), null
+// again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. line: a `file:line`
+// path's line, where the editor opens. null: not opened.
+type Found = { type: string; rel?: string; real?: string; project?: boolean; line?: number }
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<{ name: string; line?: number } | null> {
+  const { askAgain, missWords } = await import("../chat-paths.mjs")
+  const f = await askAgain(chat, text) as Found | "gone" | null
+  if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
   if (phone && (f.rel === undefined || f.project))
     return say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true), null
-  if (f.rel === undefined) return f.real ?? null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
-  if (f.project) return ":project-files/" + project + "/" + f.rel
-  return f.rel
+  const name = f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
+  return name ? { name, line: f.line } : null
 }
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them.
-export function ReplyFile({ name, host, phone, onClose }: { name: string | null; host?: string; phone: boolean; onClose: () => void }) {
+export function ReplyFile({ name, line, host, phone, onClose }: { name: string | null; line?: number; host?: string; phone: boolean; onClose: () => void }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => phone ? phoneFiles(null, () => {}) : mission ? desktopFiles(mission, host) : null, [phone, mission, host])
-  return files && <FileEditor files={files} name={name} onClose={onClose} readMd={phone} />
+  return files && <FileEditor files={files} name={name} line={line} onClose={onClose} readMd={phone && !line} />
 }
 
 type Scope = "project" | "workspace"

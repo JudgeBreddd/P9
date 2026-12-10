@@ -7,7 +7,7 @@ import { pinned, applyCard, isReport, openReport, reportKey, SHUT, planNow } fro
 import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs';
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
-import { pathLinks, pathFound, pathGone, pathsVersion } from './chat-paths.mjs';
+import { pathLinks, askAgain, pathsVersion } from './chat-paths.mjs';
 import { MAINTENANCE } from './maintenance.mjs';
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, freeLocked, modesKnown, modesNote, changeFree, sentMode } from './security.mjs';
 import { missionKeys, missionShown, missionValue } from './mission-files.mjs';
@@ -2253,9 +2253,8 @@ Object.assign(pathAsk, {
   redraw: (id: string) => { if (openId === id) render(); },
 });
 async function openPath(text: string) {
-  const id = openId, was = pathFound(id, text) as PathFound | null, now = await pathAsk.ask!(id, [text]) as PathFound[] | null, f = now?.[0];
-  if (!now) return; // no answer: the link stays, a tap tries again
-  if (!f || !pathAsk.usable(f) || f.type !== was?.type) return pathGone(id, text);
+  const f = await askAgain(openId, text) as PathFound | 'gone' | null;
+  if (!f || f === 'gone') return; // no answer: the link stays, a tap tries again; gone: the link drops
   // An unsaved draft is never replaced by a link: its file stays open, with its save and discard.
   if (dirty()) { show('files'); one('#fileState').textContent = 'Save or discard this file first'; return; }
   if (state.file) toBrowser();

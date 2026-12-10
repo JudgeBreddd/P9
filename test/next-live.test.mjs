@@ -7640,7 +7640,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
 // A path in a reply (chat-paths.mjs marks it; the daemon finds it through chatPaths) is a link; a click or Enter opens it in
 // the Files editor: a workspace file by its path, a file outside the workspace by its real path, a project's own file
 // read-only by its project. A path the daemon no longer finds says so and stops being a link; one it never found stays text.
-test('/next: a path in a reply opens in the Files editor; one gone since the reply says so and stops being a link', { timeout: 60000 }, async (t) => {
+test('/next: a path in a reply opens in the Files editor, at its line; one gone since the reply says so and stops being a link', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -7654,18 +7654,19 @@ test('/next: a path in a reply opens in the Files editor; one gone since the rep
   const P3 = '44444444-4444-4444-8444-444444444444';
   const list = LIST.map(c => c.id === A ? { ...c, project: P3 } : c);
   const history = [ev(1, A, 'user', { text: 'Where is it?' }),
-    chunk(2, A, 'See `docs/plan.md`, `/srv/out/notes.txt`, `brief.md`, `old/gone.txt` and `not/here.md`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+    chunk(2, A, 'See `docs/plan.md`, `/srv/out/notes.txt`, `brief.md`, `old/gone.txt`, `docs/long.txt:30` and `not/here.md`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' }),
+    chunk(4, B, 'Also `brief.md`.'), ev(5, B, 'turn-end', { stopReason: 'end_turn' })];
   await page.addInitScript(({ list, history, P3 }) => {
     window.__asked = []; window.__reads = [];
     window.__found = { 'docs/plan.md': { type: 'text', rel: 'docs/plan.md' }, '/srv/out/notes.txt': { type: 'text', real: '/srv/out/notes.txt' },
-      'brief.md': { type: 'text', rel: 'brief.md', project: true }, 'old/gone.txt': { type: 'text', rel: 'old/gone.txt' } };
-    const disk = { 'docs/plan.md': 'the plan', '/srv/out/notes.txt': 'outside notes' };
+      'brief.md': { type: 'text', rel: 'brief.md', project: true }, 'old/gone.txt': { type: 'text', rel: 'old/gone.txt' }, 'docs/long.txt:30': { type: 'text', rel: 'docs/long.txt', line: 30 } };
+    const disk = { 'docs/plan.md': 'the plan', '/srv/out/notes.txt': 'outside notes', 'docs/long.txt': Array.from({ length: 60 }, (_, i) => 'line ' + (i + 1)).join('\n') };
     window.p9 = {
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: P3, name: 'Plans', work: { kind: 'p9', folder: null } }] } };
-        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
-        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 5 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 5 } };
         if (action === 'chatPaths') { window.__asked.push([body.id, ...body.paths]); return { status: 200, body: { found: body.paths.filter(p => window.__found[p]).map(p => ({ text: p, real: '/w/' + p, ...window.__found[p] })) } }; }
         return new Promise(() => {});
       },
@@ -7682,7 +7683,7 @@ test('/next: a path in a reply opens in the Files editor; one gone since the rep
   const ed = page.locator('[data-slot="file-editor"]'), text = ed.locator('[data-slot="file-text"]');
   const toast = (w) => page.locator('[data-slot="toast-title"]', { hasText: w }).first().waitFor();
   await link('docs/plan.md').waitFor({ timeout: 15000 });
-  assert.deepEqual(await page.evaluate(() => window.__asked[0]), [A, 'docs/plan.md', '/srv/out/notes.txt', 'brief.md', 'old/gone.txt', 'not/here.md'], 'the reply\'s paths, asked once, for its chat');
+  assert.deepEqual(await page.evaluate(() => window.__asked[0]), [A, 'docs/plan.md', '/srv/out/notes.txt', 'brief.md', 'old/gone.txt', 'docs/long.txt:30', 'not/here.md'], 'the reply\'s paths, asked once, for its chat');
   assert.equal(await reply.locator('[data-path="not/here.md"]').count(), 1, 'a path the daemon did not find is still marked');
   assert.equal(await link('not/here.md').count(), 0, '... but is no link');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT reply-path-links ' + (await page.screenshot()).toString('base64'));
@@ -7705,14 +7706,30 @@ test('/next: a path in a reply opens in the Files editor; one gone since the rep
   assert.equal(await text.getAttribute('readonly'), '', 'a project file is read-only');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
-  assert.deepEqual(await page.evaluate(() => window.__reads), [['read', '', 'docs/plan.md'], ['read', '', '/srv/out/notes.txt'], ['projectRead', P3, 'brief.md']]);
+  // A path with a line: the editor opens with the cursor on that line, scrolled to it.
+  await link('docs/long.txt:30').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value.startsWith('line 1\n'));
+  const at = await text.evaluate(t => ({ line: t.value.slice(0, t.selectionStart).split('\n').length, top: t.scrollTop, focused: document.activeElement === t }));
+  assert.equal(at.line, 30, 'the cursor is on line 30');
+  assert.ok(at.top > 0 && at.focused, 'scrolled to it, in focus: ' + JSON.stringify(at));
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.__reads), [['read', '', 'docs/plan.md'], ['read', '', '/srv/out/notes.txt'], ['projectRead', P3, 'brief.md'], ['read', '', 'docs/long.txt']]);
   // Gone since the reply: the click asks again, says so, opens nothing, and the link goes.
   await page.evaluate(() => { delete window.__found['old/gone.txt']; });
   await link('old/gone.txt').click();
   await toast('old/gone.txt is not there any more.');
   await link('old/gone.txt').waitFor({ state: 'detached' });
   assert.equal(await ed.count(), 0, 'nothing opened');
-  assert.deepEqual(await page.evaluate(() => window.__reads.length), 3, 'no read for a gone file');
+  assert.deepEqual(await page.evaluate(() => window.__reads.length), 4, 'no read for a gone file');
+  // A project's own file in a chat the store has outside any project (it left its project since): it says so, opens nothing.
+  await page.getByText('Old chat', { exact: true }).first().click();
+  const other = page.locator('[data-reply]').first().locator('[data-path-link][data-path="brief.md"]');
+  await other.waitFor({ timeout: 15000 });
+  await other.click();
+  await toast("brief.md is a project's own file, and this chat is not in a project any more.");
+  assert.equal(await ed.count(), 0, 'nothing opened for it');
+  assert.deepEqual(await page.evaluate(() => window.__reads.length), 4, 'no read for it');
   assert.deepEqual(errors, []);
 });
 

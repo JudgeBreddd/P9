@@ -651,7 +651,7 @@ export default function NextApp() {
   const isLive = "live" in snap
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor (files.tsx openReplyPath; a toast where it cannot open here).
-  const [replyFile, setReplyFile] = React.useState<string | null>(null)
+  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
   React.useEffect(() => {
     const paths = (store as { paths?: (id: string, list: string[]) => Promise<unknown[] | null> }).paths
     if (!paths) return
@@ -662,7 +662,7 @@ export default function NextApp() {
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
       e.preventDefault()
       const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
-      void import("./files").then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((name) => name && setReplyFile(name))
+      void import("./files").then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => open && setReplyFile(open))
     }
     document.addEventListener("click", go); document.addEventListener("keydown", go)
     return () => { pathAsk.ask = null; document.removeEventListener("click", go); document.removeEventListener("keydown", go) }
@@ -2395,7 +2395,7 @@ export default function NextApp() {
         <SetupHost />
         {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />
-        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
+        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
