@@ -266,6 +266,9 @@ body {
 [data-md] :is(th, td) { border: 1px solid var(--border); padding: .25em .6em; text-align: left; }
 [data-md] th { font-weight: 600; background: var(--muted); }
 [data-md] a.link { color: var(--ring); text-decoration: underline; text-underline-offset: 2px; }
+/* A path in a reply the daemon found (chat-paths.mjs): a link to the file, opened in the Files editor. */
+[data-md] [data-path-link] { color: var(--ring); text-decoration: underline; text-underline-offset: .15em; cursor: pointer; }
+[data-md] [data-path-link]:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }
 [data-md] .link-host { color: var(--muted-foreground); font-size: .85em; }
 [data-md] hr { border-color: var(--border); }
 /* The saved drafts menu (drafts.mjs), as the old screen draws it. */

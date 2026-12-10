@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords } from "../helpers.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, md, pathAsk, saveWords } from "../helpers.mjs"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 
@@ -239,6 +239,32 @@ export function FileEditor({ files, name, onClose, readMd }: { files: Files; nam
       </DialogContent>
     </Dialog>
   )
+}
+
+// A path linked in a chat's reply (chat-paths.mjs marks and finds it; NextApp sets pathAsk): asked again on the click, since
+// the file may have gone since the reply, then the name FileEditor opens it by. A workspace file by its path, a project's own
+// file by its project, a file outside the workspace (Unrestricted mode) by its real path; the daemon checks each read and save
+// again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. null: not opened.
+type Found = { type: string; rel?: string; real?: string; project?: boolean }
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<string | null> {
+  const { pathFound, pathGone } = await import("../chat-paths.mjs")
+  const was = pathFound(chat, text) as Found | null, now = await pathAsk.ask?.(chat, [text]).catch(() => null), f = now?.[0] as Found | undefined
+  const fine = !!f && pathAsk.usable(f) && f.type === was?.type
+  if (now && !fine) pathGone(chat, text)
+  if (!f || !fine) return say({ kind: "chat", txt: now ? text + " is not there any more." : "P9 did not answer, so " + text + " did not open.", level: "warn" }, true), null
+  if (phone && (f.rel === undefined || f.project))
+    return say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true), null
+  if (f.rel === undefined) return f.real ?? null
+  if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
+  if (f.project) return ":project-files/" + project + "/" + f.rel
+  return f.rel
+}
+
+// The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them.
+export function ReplyFile({ name, host, phone, onClose }: { name: string | null; host?: string; phone: boolean; onClose: () => void }) {
+  const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
+  const files = React.useMemo(() => phone ? phoneFiles(null, () => {}) : mission ? desktopFiles(mission, host) : null, [phone, mission, host])
+  return files && <FileEditor files={files} name={name} onClose={onClose} readMd={phone} />
 }
 
 type Scope = "project" | "workspace"

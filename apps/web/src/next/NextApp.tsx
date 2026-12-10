@@ -84,7 +84,7 @@ import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { phoneChat } from "./phone-chat.mjs"
 import { ProjectPage } from "./project-page"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk } from "../helpers.mjs"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
@@ -114,6 +114,7 @@ const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default
 const DevFocus = React.lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
 const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
 const PhoneFiles = React.lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
+const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -263,14 +264,18 @@ const replyNodes = (el: Element) => {
   return { nodes, full }
 }
 // A reply's text as Markdown (helpers.mjs mdReply: escaped text, raw HTML shown as text, links only plain http(s)), drawn
-// again when a late code colour or the path marks arrive. Parsed once per text, so a streaming reply re-parses only the
-// part that changed.
+// again when a late code colour, the path marks or the daemon's found paths arrive. Parsed once per text, so a streaming
+// reply re-parses only the part that changed. chat: a live chat's id, so a path the daemon finds in it is a link
+// (chat-paths.mjs pathLinks; pathAsk is set by NextApp for a live store only).
 const colourSubs = new Set<() => void>()
-onCodeColours(() => colourSubs.forEach((f) => f()))
+const redrawReplies = () => colourSubs.forEach((f) => f())
+onCodeColours(redrawReplies)
 const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
-function Markdown({ text }: { text: string }) {
-  const v = React.useSyncExternalStore(subscribeColours, codeColoursVersion)
-  const html = React.useMemo(() => copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), [text, v])
+let pathsSeen = 0
+const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
+function Markdown({ text, chat }: { text: string; chat?: string }) {
+  const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
+  const html = React.useMemo(() => pathAsk.links(copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), chat), [text, chat, v])
   return <div data-part data-md dangerouslySetInnerHTML={{ __html: html }} />
 }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
@@ -644,6 +649,24 @@ export default function NextApp() {
   const liveOffline = !!(snap as { live?: { offline?: boolean } }).live?.offline
   // Live: chats come from the daemon, and what is not wired to it yet (Add project) is not offered.
   const isLive = "live" in snap
+  // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
+  // opens the file in the editor (files.tsx openReplyPath; a toast where it cannot open here).
+  const [replyFile, setReplyFile] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    const paths = (store as { paths?: (id: string, list: string[]) => Promise<unknown[] | null> }).paths
+    if (!paths) return
+    Object.assign(pathAsk, { ask: paths, redraw: () => { pathsSeen++; redrawReplies() },
+      usable: (f: { type?: string; rel?: unknown; real?: unknown }) => ["text", "image", "svg"].includes(f.type ?? "") && (typeof f.rel === "string" || typeof f.real === "string") })
+    const go = (e: MouseEvent | KeyboardEvent) => {
+      const a = (e.target as Element).closest?.<HTMLElement>("[data-path-link]")
+      if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
+      e.preventDefault()
+      const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
+      void import("./files").then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((name) => name && setReplyFile(name))
+    }
+    document.addEventListener("click", go); document.addEventListener("keydown", go)
+    return () => { pathAsk.ask = null; document.removeEventListener("click", go); document.removeEventListener("keydown", go) }
+  }, [store, isPhone])
   const readProject = React.useCallback((id: string) => (store as unknown as { readProject: (id: string) => Promise<{ status?: number; body?: { project?: never } }> }).readProject(id), [store])
   const updateProject = React.useCallback((id: string, body: Record<string, string>) => (store as unknown as { updateProject: (id: string, body: Record<string, string>) => Promise<{ status?: number; body?: { project?: never } }> }).updateProject(id, body), [store])
   const addProjectFile = React.useCallback((id: string, name: string, data: string) => (store as unknown as { addProjectFile: (id: string, name: string, data: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).addProjectFile(id, name, data), [store])
@@ -2030,7 +2053,7 @@ export default function NextApp() {
                       )}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} className={cn("text-[14px] leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
-                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <Markdown key={k} text={p.text} />)) : <Markdown text={msg.text ?? ""} />}
+                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <Markdown key={k} text={p.text} chat={activeChat?.id} />)) : <Markdown text={msg.text ?? ""} chat={activeChat?.id} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.ask && (
@@ -2151,7 +2174,7 @@ export default function NextApp() {
                   {activeChat.cards.map((c) => (
                     <div key={c.id} data-slot="pinned-card" data-card={c.id} className="rounded-xl border border-border bg-panel/95 px-3 py-2 text-sm">
                       <div className="text-xs tracking-wide text-muted-foreground uppercase">{c.id} · {c.kind}</div>
-                      <Markdown text={c.text} />
+                      <Markdown text={c.text} chat={activeChat.id} />
                     </div>
                   ))}
                 </div>
@@ -2172,7 +2195,7 @@ export default function NextApp() {
                         <XIcon />
                       </Button>
                     </div>
-                    {up && <div className="max-h-[45vh] overflow-y-auto px-3 pb-2"><Markdown text={rep.text} /></div>}
+                    {up && <div className="max-h-[45vh] overflow-y-auto px-3 pb-2"><Markdown text={rep.text} chat={activeChat.id} /></div>}
                   </div>
                 )
               })()}
@@ -2372,6 +2395,7 @@ export default function NextApp() {
         <SetupHost />
         {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />
+        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
