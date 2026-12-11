@@ -383,6 +383,14 @@ export function activeOnly(before, after) {
   const a = rest(before), b = rest(after);
   return a !== null && b !== null && isDeepStrictEqual(a, b);
 }
+// What a pick (activeOnly) writes under File protection: the file as read with only the board's active from now, so nothing
+// else the new text holds (a repeated key, an added id) lands; or the board's problem when that active makes it one Bento cannot draw.
+// ponytail: written back as 2-space JSON, so hand formatting in the space file is lost; a text-level splice if that matters.
+export function pickedText(was, now) {
+  const board = { ...was.board, active: now.board.active };
+  const problem = boardProblem(board);
+  return problem ? { problem } : { text: JSON.stringify({ ...was, board }, null, 2) + '\n' };
+}
 // The file P9 makes for the space when settings names none, next to settings.json (threat model row 69).
 export const SPACE_FILE = 'mission-space.json';
 // A scratch space's name (threat model row 71) becomes <settings folder>/spaces/<name>.json, so it is checked before any

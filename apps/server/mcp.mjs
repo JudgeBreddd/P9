@@ -16,7 +16,7 @@ import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
-import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, COMMUNITY } from './mission-fields.mjs';
+import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, pickedText, COMMUNITY } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -300,15 +300,19 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (before !== undefined) data.sections = withIds(data.sections);
     const done = change(data);
     if (done.error) return { file, ...done };
+    let text;
     if (refused) {
       // Through File protection only the pick goes: compared with the file as read (its ids filled in the same way), and the file
       // is written as it was read with only active changed, so no section id or filled-in default lands while protection is on.
       if (!activeOnly(before !== undefined ? { ...was, sections: withIds(was.sections) } : was, data)) return refused;
-      data = { ...was, board: { ...was.board, active: data.board.active } };
+      const picked = pickedText(was, data);
+      if (picked.problem) return { error: 'request-refused', file, detail: picked.problem };
+      text = picked.text;
       before = undefined;
+    } else {
+      // ponytail: the file is written back as 2-space JSON, so hand formatting is lost; a text-level splice if that matters.
+      text = JSON.stringify(data, null, 2) + '\n';
     }
-    // ponytail: the file is written back as 2-space JSON, so hand formatting is lost; a text-level splice if that matters.
-    const text = JSON.stringify(data, null, 2) + '\n';
     let all;
     try { all = which === 'registry' ? merged(text, both.space?.content) : merged(both.registry.content, text, true); }
     catch (error) { return { file, ...unparsable(error) }; }

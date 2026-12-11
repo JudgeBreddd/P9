@@ -16,7 +16,7 @@ import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
 import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames, stripBom } from './mission.mjs';
-import { SETTINGS, SPACES_DIR, TEMPLATES, activeOnly, boardProblem } from './mission-fields.mjs';
+import { SETTINGS, SPACES_DIR, TEMPLATES, activeOnly, pickedText } from './mission-fields.mjs';
 import { GUIDE, buildPrompt } from './templates/guide.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -391,19 +391,23 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await reloadSettings();
     // Read-only names are workspace paths; the second root and a file outside the workspace have none. The space file still
     // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash). The server
-    // writes its own text, the file as read with only active changed: the sent bytes could hide more in a repeated key.
+    // writes its own text (pickedText), the file as read with only active changed: the sent bytes could hide more in a repeated key.
+    // null: not a pick, so File protection refuses it.
     const activePick = async () => {
       if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return null;
       try {
         const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot });
         const was = JSON.parse(stripBom(disk.content)), now = JSON.parse(stripBom(input.content));
-        if (disk.hash !== input.hash || !activeOnly(was, now)) return null;
-        const board = { ...was.board, active: now.board.active };
-        return boardProblem(board) ? null : JSON.stringify({ ...was, board }, null, 2) + '\n';
+        return disk.hash === input.hash && activeOnly(was, now) ? pickedText(was, now) : null;
       } catch { return null; }
     };
     let content = input.content;
-    if (!dev && !outside && readOnly(input.path) && (content = await activePick()) === null) return c.json({ error: 'registry-read-only' }, 403);
+    if (!dev && !outside && readOnly(input.path)) {
+      const picked = await activePick();
+      if (!picked) return c.json({ error: 'registry-read-only' }, 403);
+      if (picked.problem) return c.json({ error: 'request-refused', detail: picked.problem }, 400);
+      content = picked.text;
+    }
     const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));

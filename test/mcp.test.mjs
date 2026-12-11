@@ -818,8 +818,13 @@ test('Bento layout pick: a write that changes only the board\'s active layout pa
   assert.equal(took.status, 200, 'the pick in it is saved');
   assert.doesNotMatch(written, /sneak/, 'an earlier duplicate key does not reach the file');
   assert.deepEqual([JSON.parse(written).board.active, took.body.content], ['Main', written], 'only active changed; the reply has the text written');
-  assert.equal((await call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(written), content: written.replace('"active": "Main"', '"active": {"x":1}') })).status, 403, 'an active that is not a name is refused');
-  assert.equal((await call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(written), content: written.replace('"active": "Main"', '"active": "Nope"') })).status, 403, 'an active that names no layout is refused');
+  // A pick that would leave a board Bento cannot draw is refused for that reason, not for File protection.
+  const badPick = async (active) => {
+    const r = await call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(written), content: written.replace('"active": "Main"', '"active": ' + active) });
+    return [r.status, r.body.error, r.body.detail];
+  };
+  assert.deepEqual(await badPick('{"x":1}'), [400, 'request-refused', 'active names one of the layouts'], 'an active that is not a name is refused');
+  assert.deepEqual(await badPick('"Nope"'), [400, 'request-refused', 'active names one of the layouts'], 'an active that names no layout is refused');
   assert.equal(await file(instance, SETTINGS.space), written);
   // A stale hash on a valid pick says the file changed (read it again), not File protection.
   assert.equal((await tool('show_layout', { layout: 'School', hash: hash(fresh) })).error, 'hash-conflict');
