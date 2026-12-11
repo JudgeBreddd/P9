@@ -300,8 +300,9 @@ test('O127 card room smooth: a smooth scroll on its way still arrives when the r
   assert.ok(left > 200, `the scroll had already arrived when the window narrowed, so this test proves nothing: ${left} px left`);
   await c.roomIs(true);
   await c.settle();
-  const o = await c.offset('reply 101.');
-  assert.ok(o !== null && Math.abs(o - 100) <= 2, `the smooth scroll stopped short: its target is at ${o} px, wanted 100`);
+  // It arrives at the place it set out for: the text there sits lower by at most the room that grew on the way.
+  const o = await c.offset('reply 101.'), r = parseFloat(await c.room());
+  assert.ok(o !== null && o >= 98 && o <= 100 + r + 2, `the smooth scroll stopped short: its target is at ${o} px, wanted 100 to ${100 + r}`);
   assert.deepEqual(c.errors, [], 'the page threw');
 });
 
