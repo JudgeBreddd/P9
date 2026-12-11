@@ -83,6 +83,13 @@ test('the widget checks flag fixed colours, and every community widget passes th
   }
 });
 
+test('every name on the built-in widget list has its folder, with widget.json and card.html', () => {
+  const dir = path.join(root, 'community/widgets'), list = JSON.parse(readFileSync(path.join(dir, 'built-in.json'), 'utf8'));
+  assert.ok(Array.isArray(list) && list.length > 0, 'a list of names');
+  const missing = list.filter((s) => !['widget.json', 'card.html'].every((f) => { try { return readFileSync(path.join(dir, s, f), 'utf8').length > 0; } catch { return false; } }));
+  assert.deepEqual(missing, [], 'on the list but without a widget.json and card.html');
+});
+
 test('the widget checks read SVG colour attributes in tags only, quoted or not, comments out, script strings in', () => {
   assert.equal(cardNotes('<svg><circle fill=crimson r="2"/></svg>').length, 1, 'an unquoted fill=crimson writes a colour');
   assert.equal(cardNotes('<svg><circle fill="red" r="2"/></svg>').length, 1, 'a quoted fill="red" still does');

@@ -934,6 +934,36 @@ test('Bento community widget that comes with P9: Remove on a copy that does not 
   assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /uses the copy that comes with P9 again/);
 });
 
+// A board using a widget's built-in copy, after that widget leaves the built-in list (never installed): the tile's spot
+// stays, the bar says the widget no longer comes with P9, and its button opens + Add, where it installs from GitHub.
+test('Bento: a tile whose widget left the built-in list keeps its spot and offers Install from Community', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:moon';
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 3, h: 2 } }, hidden: [], sections: [] }] };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(url);
+  await page.evaluate(async ({ overview, board }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    window.board = board;
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action, body) => {
+      if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
+      if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
+      return { status: 404, body: {} };
+    } };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets: [] });
+  }, { overview: overview(null), board });
+  const lost = page.locator('.k9-bar [data-k9-lost]');
+  await lost.waitFor({ timeout: 10000 });
+  assert.match(await lost.innerText(), /moon no longer comes with P9\. Install from Community/);
+  await page.locator('.k9-bar [data-k9="lost"]').click();
+  await page.locator('#k9-add-title').waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('.k9-bar [data-k9="done"]').count(), 1, 'it opened Edit layout with + Add');
+  assert.deepEqual(await page.evaluate((k) => window.board.layouts[0].items[k], KEY), { x: 6, y: 0, w: 3, h: 2 }, 'its spot is kept');
+});
+
 // A community widget that does not come with P9 (and one in community/widgets that is not on the built-in list), added from the catalog in the real app: the daemon reads a loopback
 // stand-in for GitHub (P9_GITHUB_API), so nothing leaves the machine. Added, it says it is installed at that commit and
 // has Remove; the space file holds the copy, and a reload draws the same.
