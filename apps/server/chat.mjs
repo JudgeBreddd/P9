@@ -19,6 +19,7 @@ import { agentDirs, claudeWindow } from './limits.mjs';
 import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
 import { launchTree, endTree, hasUserManager, memoryDelegated } from './process-tree.mjs';
+import { createHolders, heldChild } from './holders.mjs';
 export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this user has no systemd user manager P9 can reach '
   + '($XDG_RUNTIME_DIR/systemd/private), or it has no memory controller. A tool that grows very large can make P9 stop answering. '
   + 'Fix: run "loginctl enable-linger" as this user; in a container, also let it pass the memory controller to its users. Then restart P9.';
@@ -328,6 +329,10 @@ function trim(update) {
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
 export function createChat({ ledger, workspace, adapterOverride, share = SHARED, instance, lifecycle, socketPath, state, ownership }) {
   let httpMcp = null; // O316: the loopback MCP URL, set by mcpUrl
+  const holders = createHolders(instance ?? 'run'); // an update keeps the agents running (holders.mjs)
+  const holderArgv = holders.enabled ? holders.argv : null;
+  // What a reattached chat carries over (detach, connect): plain values of the session the agent still has open.
+  const KEPT = ['sessionId', 'mode', 'models', 'pickers', 'listed', 'mcpToken', 'account', 'keyHash', 'told', 'goalHeld', 'tmpNote'];
   const db = ledger.db;
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
   // A2 step 5 (goal, server half): an agent that keeps a goal (claude-agent-acp: /goal in a prompt or _session/goal) sends
@@ -1654,14 +1659,44 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   db.prepare("DELETE FROM prefs WHERE key = 'cut-by-shutdown'").run();
   const starts = [...pref('starts').filter((at) => Number.isFinite(at) && Date.now() - at < 600000), Date.now()].slice(-3);
   setPref('starts', starts);
+  // Chats an update kept running: taken back below (reattach), so not interrupted or marked here.
+  const kept = holders.take() ?? [];
+  const keptIds = new Set(kept.map((h) => h.conversation));
   for (const conversation of leftover) {
+    if (keptIds.has(conversation.id)) continue;
     if (conversation.state === 'turn') { emit(conversation.id, 'interrupted', { reason: 'daemon-restart' }); cut.add(conversation.id); }
     setState(conversation.id, 'cleanup-failed');
   }
   for (const id of cut) cutBy(id, 'a P9 restart');
-  const recovered = sweep().then((result) => {
+  const recovered = reattach(kept).then(() => sweep()).then((result) => {
     if (result === 'stopped') for (const { id } of leftover) db.prepare("UPDATE conversations SET state = 'stopped' WHERE id = ? AND state = 'cleanup-failed'").run(id);
   });
+
+  // An update kept these agents running (holders.mjs): each chat is taken back on its holder's socket, as it was when the
+  // last daemon left. A chat that cannot be (its holder gone, its chat changed) is one the restart cut, and the sweep after
+  // this stops its scope. A shared process is attached once; each of its chats joins it.
+  async function reattach(list) {
+    await null; // after createChat has returned: connect uses what is set up below
+    const procs = new Map();
+    for (const held of list) {
+      const conversation = typeof held?.conversation === 'string' && ID.test(held.conversation) && row(held.conversation);
+      try {
+        if (!conversation || conversation.provider !== held.provider || typeof held.unit !== 'string' || !held.unit.startsWith(`p9-chat-${instance}-`)) throw new Error('changed');
+        let proc = procs.get(held.unit);
+        if (!proc) {
+          proc = { unit: held.unit, job: false };
+          proc.child = heldChild(await holders.attach(held.unit));
+          procs.set(held.unit, proc);
+        }
+        if (proc.child.exitCode !== null) throw new Error('holder-gone'); // a shared one whose first chat failed it
+        await connect(conversation, { ...held, proc });
+      } catch {
+        if (live.has(held.conversation)) continue;
+        if (held.turn && conversation) { emit(conversation.id, 'interrupted', { reason: 'daemon-restart' }); cutBy(conversation.id, 'a P9 restart'); }
+        if (conversation) setState(conversation.id, 'cleanup-failed');
+      }
+    }
+  }
 
   // Records a cleanup outcome. Only a confirmed stop reopens the conversation.
   function settle(id, proc, result) {
@@ -1671,10 +1706,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
 
   // The shared process's messages go to the chat whose session they name. One for a session not yet known (sent before
   // session/new answers) waits for it; a question for none is cancelled.
-  function poolOf(provider, env) {
+  function poolOf(provider, env, held) {
     const had = pools.get(provider);
     if (had) return had;
-    const pool = { provider, proc: launchTree(command(provider), workspace, { instance, scope: true, env, shared: true }), users: new Set(), sessions: new Map(), early: new Map(), stderr: '' };
+    const pool = { provider, proc: held ?? launchTree(command(provider), workspace, { instance, scope: true, env, shared: true, hold: holderArgv }), users: new Set(), sessions: new Map(), early: new Map(), stderr: '' };
     pool.proc.child.setMaxListeners(0); // each chat in it waits for its exit
     pool.proc.child.stderr.on('data', (chunk) => { pool.stderr = (pool.stderr + chunk).slice(-4096); });
     pool.proc.child.once('exit', () => { if (pools.get(provider) === pool) pools.delete(provider); });
@@ -1720,7 +1755,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return pool.end;
   }
 
-  async function connect(conversation) {
+  // held: a manifest entry with its reattached holder (reattach above): the agent's session is already open, so it is
+  // taken back as the last daemon left it instead of resumed or started.
+  async function connect(conversation, held = null) {
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
@@ -1739,8 +1776,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const env = { ...ENV[conversation.provider], ...(tmp && !shared && { TMPDIR: tmp, TMP: tmp, TEMP: tmp }),
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
-    const pool = shared ? poolOf(conversation.provider, env) : null;
-    const proc = pool ? pool.proc : launchTree(command(conversation.provider), workspace, { instance, scope: true, env });
+    if (held && !!held.pool !== shared) throw new Error('changed');
+    const pool = shared ? poolOf(conversation.provider, env, held?.proc) : null;
+    const proc = pool ? pool.proc : held ? held.proc : launchTree(command(conversation.provider), workspace, { instance, scope: true, env, hold: holderArgv });
     // On Linux a chat without its scope runs in the daemon's own cgroup, and a scope without the memory controller has no
     // cap either: a runaway tool can freeze P9. Said once per chat per daemon run, to the user only (not parked for the agent).
     if (process.platform === 'linux' && (!proc.unit || !memoryDelegated()) && !uncapped.has(conversation.id)) {
@@ -1751,7 +1789,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!pool) proc.child.stderr.on('data', (chunk) => { errText = (errText + chunk).slice(-4096); });
     const stderr = () => (pool ? pool.stderr : errText);
     // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
-    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: randomBytes(32).toString('hex'), ...(profile && { profile }), ...(pool && { shared: pool }) };
+    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: held?.mcpToken ?? randomBytes(32).toString('hex'), ...(profile && { profile }), ...(pool && { shared: pool }) };
     pool?.users.add(session);
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
@@ -1841,6 +1879,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // O214: an ACP v2 agent took this turn's message (v1 has no such answer): it reached the agent even if P9 stops
       // before the turn ends. A failed turn undoes it (the prompt's failure handler).
       promptTaken: () => { if (live.get(conversation.id) === session && session.turn) take(conversation.id, session.turn); },
+      // The last daemon's prompt ended (an agent kept through an update, holders.mjs). A pool cannot tell whose it was: quiet time ends that one.
+      oldAnswer: (m) => { if (!pool && m?.result?.stopReason) unpromptedEnd(session, conversation.id, true); },
       // O190: a result from a run Claude Code started itself (OWN_RUNS) is stored as a 'usage' event, which the ledger adds
       // to the chat's tokens. Only with no prompted turn open: during one, a result from these origins that names the
       // pending prompt (user_message_uuids) is in that turn's usage (stored at turn-end), and the raw message does not say
@@ -1890,58 +1930,68 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // O48: the base URL and key go to this one agent in the session request itself (its stdin), on new and on resume:
       // the adapter keeps neither between runs. Never the adapter's environment or a command line; the adapter itself puts
       // both in the environment of the agent it starts, so that agent's commands can read the key (SECURITY.md).
-      const own = conversation.provider === 'claude' ? { emitRawSDKMessages: rawResults } : {}; // O190, rawResults above
-      let _meta = own.emitRawSDKMessages ? { claudeCode: own } : undefined;
-      if (profile) {
-        const creds = await bounded(profiles.credentials(profile.id));
-        session.account = poolOfProfile(creds);
-        session.keyHash = session.account ? credentialHash(creds.key) : null;
-        _meta = { claudeCode: { ...own, options: { env: { ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key } } } };
-      }
-      // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
-      // #633: and its temp folder, so writing there never asks (the agent is told to use it).
-      const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : [])] } : {};
-      // #633: told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
-      if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp, !!pool) }] };
-      else if (tmp) session.tmpNote = tmpText(tmp, !!pool);
-      if (conversation.session) {
-        // Joined before the resume, so what the agent sends while resuming reaches this chat; nothing held from an earlier start does.
-        if (pool) { session.sessionId = conversation.session; pool.early.delete(session.sessionId); if (!session.stopping) joinPool(pool, session); }
-        const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
-        if (pool && session.stopping) await closeLate();
-        session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
-        session.sessionId = conversation.session;
-        // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
-        const was = lastPicks(conversation.id);
-        await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
-        await bounded(carry(session, conversation, resumed?.configOptions, was));
-        const label = (item) => item?.options?.find((o) => o.value === item.current)?.name ?? item?.current ?? 'unknown';
-        const changes = [];
-        if (was.config?.model?.current && was.config.model.current !== session.models?.current) changes.push('Model: ' + label(session.models));
-        for (const previous of was.config?.pickers ?? []) {
-          if (previous.category !== 'thought_level') continue;
-          const current = session.pickers?.find((p) => p.id === previous.id);
-          if (previous.current !== current?.current) changes.push('Effort: ' + label(current));
-        }
-        // O53: with the agent lock on, the mode is the lock's on purpose; that is not a setting that failed to come back.
-        if (!locked && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (Object.keys(MODES[conversation.provider]).find((k) => MODES[conversation.provider][k] === session.mode) ?? session.mode ?? 'unknown'));
-        // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
-        if (session.mode && was.mode !== session.mode) tellMode(session, conversation.provider); else session.told = true;
-        emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
+      if (held) {
+        // The agent never left: its session, settings and MCP token are the last daemon's. Its old prompt, if one was
+        // still running, shows as a run the agent started itself, ended by that prompt's answer (oldAnswer) or quiet time.
+        for (const key of KEPT) if (held[key] !== undefined) session[key] = held[key];
+        if (pool && !session.stopping) joinPool(pool, session);
+        emit(conversation.id, 'resumed', { session: session.sessionId, ...(session.models && { model: session.models.options?.find((o) => o.value === session.models.current)?.name ?? session.models.current }) });
         if (session.models) emit(conversation.id, 'config', configOf(session));
+        if (held.turn) quiet(session, conversation.id);
       } else {
-        const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
-        session.sessionId = created.sessionId;
-        if (pool && session.stopping) await closeLate();
-        if (pool) joinPool(pool, session);
-        db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
-        // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
-        // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
-        await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
-        emit(conversation.id, 'connected', { session: session.sessionId });
-        session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
-        models(session, conversation.id, created.configOptions);
-        session.fresh = false;
+        const own = conversation.provider === 'claude' ? { emitRawSDKMessages: rawResults } : {}; // rawResults above
+        let _meta = own.emitRawSDKMessages ? { claudeCode: own } : undefined;
+        if (profile) {
+          const creds = await bounded(profiles.credentials(profile.id));
+          session.account = poolOfProfile(creds);
+          session.keyHash = session.account ? credentialHash(creds.key) : null;
+          _meta = { claudeCode: { ...own, options: { env: { ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key } } } };
+        }
+        // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
+        // And its temp folder, so writing there never asks (the agent is told to use it).
+        const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : [])] } : {};
+        // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
+        if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp, !!pool) }] };
+        else if (tmp) session.tmpNote = tmpText(tmp, !!pool);
+        if (conversation.session) {
+          // Joined before the resume, so what the agent sends while resuming reaches this chat; nothing held from an earlier start does.
+          if (pool) { session.sessionId = conversation.session; pool.early.delete(session.sessionId); if (!session.stopping) joinPool(pool, session); }
+          const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
+          if (pool && session.stopping) await closeLate();
+          session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
+          session.sessionId = conversation.session;
+          // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
+          const was = lastPicks(conversation.id);
+          await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
+          await bounded(carry(session, conversation, resumed?.configOptions, was));
+          const label = (item) => item?.options?.find((o) => o.value === item.current)?.name ?? item?.current ?? 'unknown';
+          const changes = [];
+          if (was.config?.model?.current && was.config.model.current !== session.models?.current) changes.push('Model: ' + label(session.models));
+          for (const previous of was.config?.pickers ?? []) {
+            if (previous.category !== 'thought_level') continue;
+            const current = session.pickers?.find((p) => p.id === previous.id);
+            if (previous.current !== current?.current) changes.push('Effort: ' + label(current));
+          }
+          // With the agent lock on, the mode is the lock's on purpose; that is not a setting that failed to come back.
+          if (!locked && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (Object.keys(MODES[conversation.provider]).find((k) => MODES[conversation.provider][k] === session.mode) ?? session.mode ?? 'unknown'));
+          // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
+          if (session.mode && was.mode !== session.mode) tellMode(session, conversation.provider); else session.told = true;
+          emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
+          if (session.models) emit(conversation.id, 'config', configOf(session));
+        } else {
+          const created = await bounded(session.agent.newSession({ cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
+          session.sessionId = created.sessionId;
+          if (pool && session.stopping) await closeLate();
+          if (pool) joinPool(pool, session);
+          db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
+          // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
+          // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
+          await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
+          emit(conversation.id, 'connected', { session: session.sessionId });
+          session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
+          models(session, conversation.id, created.configOptions);
+          session.fresh = false;
+        }
       }
       if (!session.stopping) setState(conversation.id, 'running');
       session.ready = true; // #540 review 13: started; until now an Interrupt is refused (prompt), as with no session yet
@@ -1969,6 +2019,24 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // Only under an update's pass (holders.mjs): every started chat with a holder is left running and written down for the
+  // next daemon, which takes it back (reattach). Its open asks are not answered (an answer would reach the agent as a
+  // cancel): they close on screen here, and the holder asks them again of the next daemon. The rest stop as always.
+  function detach() {
+    const kept = [], ids = new Set();
+    for (const [id, session] of live) {
+      if (!session.ready || session.stopping || session.solo || !session.proc.unit || session.proc.child.exitCode !== null) continue;
+      live.delete(id);
+      session.unwatch?.();
+      for (const [request] of session.pending) emit(id, 'answered', { request, answer: { outcome: { outcome: 'cancelled' } } });
+      const entry = { conversation: id, provider: session.provider, unit: session.proc.unit, turn: !!session.turn || unpromptedOn(id), ...(session.shared && { pool: true }) };
+      for (const key of KEPT) if (session[key] !== undefined) entry[key] = session[key];
+      kept.push(entry); ids.add(id);
+    }
+    if (kept.length) holders.keep(kept);
+    return ids;
   }
 
   // The agent's open asks answered cancelled (an approval's cancelled outcome, a question's cancel), so its wait on them ends.
@@ -2338,6 +2406,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // O316: the loopback MCP listener's URL (main.mjs), once it is bound; chats started after get it.
     mcpUrl(url) { httpMcp = url; },
+    holders, // the update's pass (update.mjs)
     // The P9 MCP server (mcp.mjs): which live chat a relay's or agent's token belongs to, or null.
     mcpConversation(token) {
       if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
@@ -3401,9 +3470,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await Promise.all(reading.values());
       // A startup sweep still stopping a crashed daemon's scopes finishes before exit.
       await recovered;
+      const keep = holders.passing() ? detach() : new Set();
       // A7: read at the next start. A prompt still reading its project note holds its claim and gives up on its own
       // (shutting-down), so no turn of it ran: it is not one a restart cut.
-      setPref('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id).filter((id) => !claims.has(id)));
+      setPref('cut-by-shutdown', db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().map(({ id }) => id).filter((id) => !claims.has(id) && !keep.has(id)));
       // Every conversation that may own work: live, mid-Stop (already out of live), or left by a failed cleanup.
       return stopAll();
     },

@@ -320,7 +320,9 @@ export async function diagnose(c) {
         confirm: `p9 doctor shows "The server answers: P9 ${c.version}."` }) });
   } else if (!service.running) {
     lines.push({ ok: false, text: `P9's background service is installed but not running (${service.detail}).`, act: 'repair',
-      fix: `Repair it: P9 starts the service again from its own settings. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."`, log: daemonLog });
+      fix: `Repair it: P9 starts the service again from its own settings. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."`
+        // An update keeps chats' agents running while P9 restarts (apps/server/holders.mjs); with P9 down they stop on their own within 20 min.
+        + (c.platform === 'linux' ? ' To stop every chat agent and what it started now: systemctl --user stop p9.slice' : ''), log: daemonLog });
   } else lines.push({ ok: true, text: `P9's background service is running (${service.name}).` });
 
   const WORDS = { ENOENT: 'nothing is running at its address', ECONNREFUSED: 'nothing is running at its address', timeout: 'no answer in 2 s',

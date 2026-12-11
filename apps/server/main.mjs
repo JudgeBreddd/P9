@@ -1,4 +1,4 @@
-import { mkdir, open, lstat, chmod, unlink, readdir, realpath, readFile, rm } from 'node:fs/promises';
+import { mkdir, open, lstat, chmod, unlink, readdir, realpath, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -217,7 +217,11 @@ try {
   }
   // O316: the MCP listener for agents that take HTTP. A free port on 127.0.0.1; if it cannot bind, chats keep the relay.
   try {
-    await new Promise((resolve, reject) => { server.mcp.once('error', reject); server.mcp.listen(0, '127.0.0.1', resolve); });
+    // The last start's port first: an agent an update kept running (holders.mjs) still calls the URL it was given.
+    const portFile = path.join(values.state, 'mcp-port'), last = Number(await readFile(portFile, 'utf8').catch(() => ''));
+    const bind = (port) => new Promise((resolve, reject) => { server.mcp.once('error', reject); server.mcp.listen(port, '127.0.0.1', () => { server.mcp.off('error', reject); resolve(); }); });
+    await (Number.isInteger(last) && last > 1023 && last < 65536 ? bind(last).catch(() => bind(0)) : bind(0));
+    await writeFile(portFile, String(server.mcp.address().port), { mode: 0o600 }).catch(() => {});
     server.chat.mcpUrl('http://127.0.0.1:' + server.mcp.address().port + '/mcp');
   } catch (error) { console.error(JSON.stringify({ event: 'P9_MCP_LISTEN_FAILED', code: String(error?.code ?? 'unknown').slice(0, 40) })); }
   if (!windows) await chmod(socketPath, 0o600);
