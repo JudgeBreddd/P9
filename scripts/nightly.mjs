@@ -132,6 +132,17 @@ export function nightlyNotes(before, now) {
   return now.filter(line => !had.has(line));
 }
 
+// The notes when whats-new.mjs gained no lines: the dispatch's notes input (the server writes it from the merged PRs),
+// else main's commit subjects since the last nightly (squash merges: the PR titles), so a release never says nothing.
+// ponytail: 8 given lines and 15 subjects, 200 characters each; the app's update popup shows a short list.
+export function notesOr(changes, given = '', subjects = []) {
+  if (changes.length) return changes;
+  const clip = (line) => (line.length > 200 ? line.slice(0, 199) + '…' : line);
+  const lines = given.split('\n').map((l) => l.trim().replace(/^[-*•]\s+/, '')).filter(Boolean);
+  if (lines.length) return lines.slice(0, 8).map(clip);
+  return subjects.map((l) => l.trim()).filter((l) => l && !/^(nightly version commit for |Merge |Revert ")/.test(l)).slice(0, 15).map(clip);
+}
+
 // whats-new.mjs as one nightly build carries it: its own version, so the popup shows its lines.
 export function whatsNewSource(version, changes) {
   return `// Written by the nightly for this build only (scripts/nightly.mjs); the repo's copy lists what is coming.\n`
@@ -183,8 +194,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for (const problem of problems) console.log(`::error::${problem}`);
     if (problems.length) process.exitCode = 1;
   } else if (command === 'notes') {
-    // notes <last nightly's whats-new.mjs, or ''> <the coming whats-new.mjs>: the JSON list.
-    console.log(JSON.stringify(nightlyNotes(await listOf(args[0]), await listOf(args[1]))));
+    // notes <last nightly's whats-new.mjs, or ''> <the coming whats-new.mjs> [given lines] [commit subjects, one a line]: the JSON list.
+    console.log(JSON.stringify(notesOr(nightlyNotes(await listOf(args[0]), await listOf(args[1])), args[2] ?? '', (args[3] ?? '').split('\n'))));
   } else if (command === 'whats-new') {
     console.log(whatsNewSource(args[0], JSON.parse(args[1])));
   } else if (command === 'body') {
