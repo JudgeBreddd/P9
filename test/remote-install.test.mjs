@@ -325,6 +325,7 @@ test('one install: Server mode on a machine whose service runs P9 from another f
   const broken = await installRemote({ host: 'test-host', ssh: s.ssh, archive: s.archive(), version: '0.1.9', keep: true });
   assert.equal(broken.phase, 'failed', JSON.stringify(broken));
   assert.equal(broken.error, 'service-broken');
+  assert.match(broken.tail, /does not stay running\. See: journalctl --user -u p9-foundation/, 'the window shows why');
   assert.equal(await exists(path.join(s.home, 'p9')), false, 'no second copy');
   // The copy the service names is gone: nothing owns the service any more, so the install goes on into ~/p9.
   await systemctl(0);
