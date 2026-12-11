@@ -26,6 +26,15 @@ p9_tools() {
   done
 }
 
+# p9_runs_other ROOT: P9's user service runs a P9 other than the one in ROOT: the last ExecStart of its unit and then
+# its drop-ins, in name order, does not name ROOT's apps/server/main.mjs. No unit: false (no P9 owns the service).
+# ponytail: plain "ExecStart=" lines as install-service.mjs writes them; teh.mjs useInstalledDaemon reads the full syntax.
+p9_runs_other() {
+  p9_u="$HOME/.config/systemd/user/p9-foundation.service"
+  [ -f "$p9_u" ] || return 1
+  case $(cat -- "$p9_u" "$p9_u.d"/*.conf 2>/dev/null | grep '^ExecStart=.' | tail -n 1) in *"\"$1/apps/server/main.mjs\""*) return 1 ;; esac
+}
+
 # p9_install_command " pkg pkg": the package manager's command, with no sudo in it (p9_admin runs it as admin). Empty when
 # this machine has none P9 knows.
 p9_install_command() {

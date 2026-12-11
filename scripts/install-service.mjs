@@ -5,7 +5,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { daemonRequest } from './teh.mjs';
+import { daemonRequest, followDropins } from './teh.mjs';
 import { childEnv } from '../apps/server/child-env.mjs';
 
 // O6: --unit p9-dev installs a dev daemon beside the daily p9-foundation, with its own state, ledger and tmux socket
@@ -70,6 +70,10 @@ KillMode=process
 [Install]
 WantedBy=default.target
 `, { mode: 0o600 });
+// A drop-in that runs P9 (one that resets ExecStart) follows this install's node and source, its own flags kept.
+for (const name of await followDropins(directory, unit, `${launcher}${quote(process.execPath)} ${quote(main)}`)) {
+  console.log(`P9: the drop-in ${unit}.service.d/${name} now runs ${main} with ${process.execPath}.`);
+}
 async function answers() {
   // Up to 15 s for the first start (sqlite, tmux); a daemon that crashes keeps restarting and never answers.
   for (let tries = 0; tries < 30; tries += 1) {

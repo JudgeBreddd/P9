@@ -240,6 +240,23 @@ export async function writeCommand(home = os.homedir()) {
   return 'written: ' + file;
 }
 
+// A drop-in that resets ExecStart to run P9 (remote.conf on a server, for the phone flags) named a node and a
+// source folder that nothing refreshed when the install moved them. install-service.mjs passes the program and main.mjs it
+// writes into the unit (head, quoted as the unit is); each drop-in line that runs a P9 main.mjs gets that head, its own
+// flags kept. -> the names of the drop-ins rewritten.
+export async function followDropins(directory, unit, head) {
+  const dropins = path.join(directory, unit + '.service.d'), changed = [];
+  for (const name of (await readdir(dropins).catch(() => [])).filter((n) => n.endsWith('.conf')).sort()) {
+    const file = path.join(dropins, name), text = await readFile(file, 'utf8');
+    const next = text.replace(/^ExecStart=(?:"(?:[^"\\]|\\.)*" )*"(?:[^"\\]|\\.)*\/apps\/server\/main\.mjs"/gm, () => 'ExecStart=' + head);
+    if (next === text) continue;
+    await writeFile(file + '.new', next, { mode: 0o600 });
+    await rename(file + '.new', file);
+    changed.push(name);
+  }
+  return changed;
+}
+
 export async function appImageService(resources, image = process.env.APPIMAGE) {
   const share = path.join(os.homedir(), '.local', 'share', 'p9'), log = path.join(share, 'service-install.log');
   const say = (text) => appendFile(log, new Date().toISOString() + ' ' + text + '\n').catch(() => {});

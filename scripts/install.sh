@@ -136,8 +136,11 @@ write_menu() {
 
 # p9 on PATH (p9 doctor, scripts/doctor.mjs): ~/.local/bin/p9 runs this folder's scripts/p9.mjs with this node. A self-update
 # replaces the folder's contents in place, so the file stays right. Another program's p9 there is left alone.
+# So is P9's own while the service runs another copy: p9 doctor and the service must be the same P9. The fresh
+# install below writes it again once its service step made this copy the one the service runs.
 write_command() {
   local bin="$HOME/.local/bin"
+  if p9_runs_other "$PWD"; then echo "$bin/p9 stays on the P9 this machine's service runs; this copy's p9 doctor: $1 $PWD/scripts/p9.mjs doctor"; return 0; fi
   if [ -e "$bin/p9" ] && ! sed -n 2p "$bin/p9" | grep -q "^# Written by P9"; then echo "$bin/p9 is not P9's; left as is. Run p9 doctor as: $1 $PWD/scripts/p9.mjs doctor"; return 0; fi
   mkdir -p -- "$bin" || return 0
   {
@@ -265,7 +268,7 @@ if [ -n "$headless" ]; then write_start; fi
 # on the server's editor server. If it fails, Dev Focus offers the same install as a button. It runs before the service step, so a
 # service step that stops the install cannot skip it.
 node scripts/install-editor.mjs || echo "Dev Focus's editor server was not installed; Dev Focus offers Install the editor server."
-if [ -n "$background" ]; then sh "$run_dir/start" up; else node scripts/install-service.mjs "$workspace"; fi
+if [ -n "$background" ]; then sh "$run_dir/start" up; else node scripts/install-service.mjs "$workspace"; write_command "$node"; fi
 write_menu
 if [ ${#path_added[@]} -gt 0 ]; then
   new_path=$(IFS=:; echo "${path_added[*]}")

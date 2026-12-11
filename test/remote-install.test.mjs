@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { installRemote, script, slimArchive, sourceArchive } from '../apps/desktop/remote-install.mjs';
+import { repointCommand } from '../apps/server/update.mjs';
+import { followDropins } from '../scripts/teh.mjs';
 
 const skip = process.platform === 'win32' ? 'sh' : false;
 
@@ -262,4 +264,81 @@ test('U8: the full ~/p9 records its version, refuses an older one unless forced,
   assert.equal((await installRemote({ host: 'test-host', ssh: s.ssh, archive: Readable.from([Buffer.from('not a tarball')]), version: '0.1.9' })).phase, 'failed');
   assert.equal(await exists(path.join(d, 'README.md')), true, 'a bad archive removes nothing');
   assert.equal(await exists(path.join(d, 'scripts', 'install.sh')), true);
+});
+
+// Server mode on a machine whose service already runs a full P9 (the self-updated
+// ~/.local/share/p9/source, put there by a drop-in that resets ExecStart) unpacked a second one into ~/p9, stopped the service
+// for 10 minutes for its install.sh, and that install.sh pointed ~/.local/bin/p9 at the second copy, which nothing updates.
+test('one install: Server mode on a machine whose service runs P9 from another folder uses that install: no ~/p9, the launcher and the service stay on it, the service never stops', { skip, timeout: 60000 }, async () => {
+  const s = await stage(), bin = path.dirname(s.ssh);
+  const source = path.join(s.home, '.local', 'share', 'p9', 'source'), units = path.join(s.home, '.config', 'systemd', 'user');
+  await mkdir(path.join(source, 'apps', 'server'), { recursive: true }); await writeFile(path.join(source, 'apps', 'server', 'main.mjs'), '');
+  await mkdir(path.join(units, 'p9-foundation.service.d'), { recursive: true });
+  // The unit names ~/p9 (what the old install.sh wrote); the drop-in's reset and ExecStart are what systemd runs.
+  await writeFile(path.join(units, 'p9-foundation.service'), '[Service]\nExecStart="/n/node" "' + s.home + '/p9/apps/server/main.mjs" --workspace "/w"\n');
+  await writeFile(path.join(units, 'p9-foundation.service.d', 'remote.conf'), '[Service]\nExecStart=\nExecStart="/n/node" "' + source + '/apps/server/main.mjs" --workspace "/w"\n');
+  const launcher = path.join(s.home, '.local', 'bin', 'p9'), command = "#!/bin/sh\n# Written by P9's install.sh: p9 doctor.\nexec '/n/node' '" + source + "/scripts/p9.mjs' \"$@\"\n";
+  await mkdir(path.dirname(launcher), { recursive: true }); await writeFile(launcher, command);
+  await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\necho "$*" >> "$HOME/systemctl.txt"\ncase "$*" in *is-active*) exit 0;; esac\nexit 0\n');
+  await chmod(path.join(bin, 'systemctl'), 0o755);
+  // The slim Temporary P9 is not put beside it; main.mjs then runs the full install (keep, as Always on does), which uses it.
+  assert.equal((await installRemote({ host: 'test-host', ssh: s.ssh, archive: slimArchive(await slimFolder(s.dir, 'v1')), version: '0.1.9', slim: true })).phase, 'full-there');
+  const events = [], full = await installRemote({ host: 'test-host', ssh: s.ssh, archive: s.archive(), version: '0.1.9', keep: true, tell: (e) => events.push(e) });
+  assert.equal(full.phase, 'done', JSON.stringify(full));
+  // A packaged app's install (no archive) downloads nothing either.
+  assert.equal((await installRemote({ host: 'test-host', ssh: s.ssh, version: '0.1.9' })).phase, 'done');
+  assert.equal(await exists(path.join(s.home, 'p9')), false, 'no second copy');
+  assert.equal(await exists(path.join(s.home, 'args.txt')), false, 'no install.sh ran');
+  assert.equal(await exists(path.join(s.dir, 'urls.txt')), false, 'nothing downloaded');
+  assert.equal(await exists(path.join(s.home, '.local', 'share', 'p9', 'remote')), false, 'no slim copy');
+  assert.equal(await readFile(launcher, 'utf8'), command, 'the launcher still runs the copy the service runs');
+  const calls = (await readFile(path.join(s.home, 'systemctl.txt'), 'utf8')).trim().split('\n');
+  assert.ok(calls.every((c) => !/stop|restart/.test(c)), 'the service never stopped: ' + calls.join('; '));
+  assert.ok(calls.includes('--user start p9-foundation.service'), 'started if it was not running: ' + calls.join('; '));
+  assert.ok(events.some((e) => /P9_INSTALL in-place/.test(e.line ?? '')), JSON.stringify(events));
+  // install.sh's launcher rule (write_command): only the copy the service runs writes ~/.local/bin/p9.
+  const tools = new URL('../apps/desktop/tools.sh', import.meta.url).pathname;
+  const runsOther = (root) => new Promise((resolve) => spawn('sh', ['-c', '. "$0"; p9_runs_other "$1"', tools, root], { env: { ...process.env, HOME: s.home }, stdio: 'ignore' })
+    .once('close', (code) => resolve(code === 0)));
+  assert.equal(await runsOther(source), false);
+  assert.equal(await runsOther(path.join(s.home, 'p9')), true);
+  assert.match(await readFile(new URL('../scripts/install.sh', import.meta.url), 'utf8'), /write_command\(\) \{\n[^}]*p9_runs_other "\$PWD"/);
+});
+
+// A drop-in that resets ExecStart (remote.conf adds the phone flags) pinned node-v26.10.0 after install.sh moved
+// to 26.14.0, and nothing refreshed it. install-service.mjs now points each such drop-in at the node and source it installs.
+test('one install: a drop-in naming an old node and source follows the install, keeping its own flags', { skip, timeout: 20000 }, async () => {
+  const units = await mkdtemp(path.join(os.tmpdir(), 'p9-dropin-')), d = path.join(units, 'p9-foundation.service.d');
+  await mkdir(d);
+  const flags = ' --workspace "/w" --state %t/p9-foundation --remote-port 8743 --remote-origin https://h.example:8445';
+  await writeFile(path.join(d, 'remote.conf'), '[Service]\nExecStart=\nExecStart="/s/node-v26.10.0-linux-x64/bin/node" "/s/source/apps/server/main.mjs"' + flags + '\n');
+  await writeFile(path.join(d, 'env.conf'), '[Service]\nEnvironment="A=1"\n');
+  const head = '"/s/node-v26.14.0-linux-x64/bin/node" "/s/source/apps/server/main.mjs"';
+  assert.deepEqual(await followDropins(units, 'p9-foundation', head), ['remote.conf']);
+  assert.equal(await readFile(path.join(d, 'remote.conf'), 'utf8'), '[Service]\nExecStart=\nExecStart=' + head + flags + '\n');
+  assert.equal(await readFile(path.join(d, 'env.conf'), 'utf8'), '[Service]\nEnvironment="A=1"\n');
+  assert.deepEqual(await followDropins(units, 'p9-foundation', head), [], 'nothing to change the second time');
+  assert.deepEqual(await followDropins(path.join(units, 'none'), 'p9-foundation', head), [], 'no drop-ins');
+});
+
+// A machine left with ~/.local/bin/p9 on a second copy heals on its next update: the update points it at the
+// copy the service runs and says so in its log. Another program's p9, and the AppImage's own, are left alone.
+test('one install: an update points install.sh\'s p9 command at the copy it updates, once, and leaves other p9 files alone', { skip, timeout: 20000 }, async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-repoint-')), file = path.join(home, '.local', 'bin', 'p9'), root = path.join(home, "it's source");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, "#!/bin/sh\n# Written by P9's install.sh: p9 doctor.\nexec '/n/node' '" + home + "/p9/scripts/p9.mjs' \"$@\"\n");
+  assert.match(await repointCommand(root, '/n/node-new', home), /now runs the one this service runs/);
+  const now = await readFile(file, 'utf8');
+  assert.equal(now.split('\n')[1].startsWith("# Written by P9's install.sh"), true);
+  const ran = await new Promise((resolve) => { let out = ''; const c = spawn('sh', ['-c', 'sed -n 3p "$0" | sed "s/^exec/printf \'%s|\'/" | sh', file]);
+    c.stdout.on('data', (b) => { out += b; }); c.once('close', () => resolve(out)); });
+  assert.equal(ran, '/n/node-new|' + root + '/scripts/p9.mjs|', 'the quoted paths read back as they are');
+  assert.equal(await repointCommand(root, '/n/node-new', home), null, 'already right: nothing written');
+  for (const other of ['#!/bin/sh\necho mine\n', "#!/bin/sh\n# Written by P9's AppImage: p9 doctor.\nexec \"$d/node\" \"$d/scripts/p9.mjs\"\n"]) {
+    await writeFile(file, other);
+    assert.equal(await repointCommand(root, '/n/node-new', home), null);
+    assert.equal(await readFile(file, 'utf8'), other);
+  }
+  await rm(file);
+  assert.equal(await repointCommand(root, '/n/node-new', home), null, 'no p9 command: none is written');
 });
