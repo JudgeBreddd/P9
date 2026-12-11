@@ -24,7 +24,8 @@ export const stateOf = (s, busy) => s.pending ? 'needs' : s.failed ? 'failed' : 
 // The strip (the collapsed sidebar): every chat that is not stopped, idle ones already read included, and every stopped chat
 // whose result is not seen yet (unread or failed), in one order. A stopped chat leaves it when it is opened (renderChats clears done and failed).
 // The order (O304), here and in the list: the chat the owner wrote in last is first (said, the daemon's; a chat they never wrote
-// in counts from when it was made). The agent's work, a worker's notice or a stop never moves a row: its icon says those.
+// in counts from when it was made), or one whose turn ended or that asked something since (raised; recent, chat-events.mjs).
+// The agent's output, a worker's notice or a stop never moves a row: its icon says those.
 const when = s => s.used || s.created || 0;
 export const stripChats = sessions => { const live = s => s.state !== 'stopped', ok = sessions.filter(s => !s.archived);
   return ok.filter(s => live(s) || s.done || s.failed).sort(recent); };

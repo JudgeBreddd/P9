@@ -29,7 +29,7 @@ import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfil
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE, PROGRAM, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
+import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { readPiece } from './pieces.mjs';
 import { counted, eachImage, openAsk, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
@@ -1088,7 +1088,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: a tool call that never completes keeps the run open; a run that pauses longer than the quiet time ends twice.
   const UNPROMPTED_QUIET_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_QUIET_MS) > 0 ? Number(process.env.P9_UNPROMPTED_QUIET_MS) : 60000;
   const unpromptedOn = (id) => { const session = live.get(id); return !!session && !session.turn && !!(session.quiet || session.ghost); };
-  const unpromptedEnd = (session, id) => {
+  // ended: the run ended (its quiet time, its end mark, or Codex's ghost timer), and this is the one place its turn-end is
+  // written: every timer that could end it again is cleared. Not while a Stop's cancel is still being sent (the Stop writes the
+  // cancelled end once it is; what the agent sends after that is kept from opening a run by unprompted()),
+  // an ask is open (the ask moved the chat already), or a compaction holds the run (a compaction's end runs the hooks only).
+  const unpromptedEnd = (session, id, ended = false) => {
+    if (ended) { clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null; }
+    if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.unstop && !session.compacting && !session.pending.size) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
   };
   // O194 FIX1: a marked run whose end mark never comes (the adapter crashed mid-run, a lost update) falls back to the
@@ -1106,14 +1112,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const ms = () => (session.marked ? UNPROMPTED_MARK_MS : UNPROMPTED_QUIET_MS);
     session.quiet = setTimeout(function end() {
       if (session.tools.size) { session.quiet = setTimeout(end, ms()); session.quiet.unref?.(); return; }
-      session.quiet = null;
-      session.marked = null;
-      unpromptedEnd(session, id);
+      unpromptedEnd(session, id, true);
     }, ms());
     session.quiet.unref?.();
   };
+  // afterStop: a self-started run was stopped. The agent still closes its open tool calls after the cancel (the Claude
+  // adapter sends the interrupted tool results); those are the stopped run's last words, not a new run. A new tool call or
+  // message is a new run, and a prompt clears the flag.
   const unprompted = (session, id, update) => {
     if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
+    if (session.afterStop && update?.sessionUpdate !== 'tool_call' && update?.sessionUpdate !== 'agent_message_chunk') return;
+    session.afterStop = false;
     if (!session.quiet && !['tool_call', 'tool_call_update', 'agent_message_chunk'].includes(update?.sessionUpdate)) return;
     quiet(session, id);
   };
@@ -1133,9 +1142,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.marked = update.asyncTaskId;
       quiet(session, id);
     } else if (update?.sessionUpdate === 'async_task_state_update' && update.asyncTaskId === session.marked && ['completed', 'failed', 'stopped'].includes(update.state)) {
-      clearTimeout(session.quiet); session.quiet = null;
-      session.marked = null;
-      unpromptedEnd(session, id);
+      unpromptedEnd(session, id, true);
     }
   };
   const compacting = (session, id) => {
@@ -2088,13 +2095,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (held?.length) crashAt('steer-taken');
     emit(id, 'user', user());
     // CP8: Codex started a turn of its own that P9 never prompted, so no end comes for it. ponytail: it is taken as
-    // ended after 10 s with no update from the agent; a long silent tool call ends it early (the next update shows anyway).
+    // ended after 10 s with no update from the agent and no tool call open.
     if (result.outcome === 'startedNewTurn' && !session.ghost) session.ghost = setTimeout(function ended() {
       // O253: during a Stop's pending cancel the run stays open; the cancel sends its one end, or a failed cancel leaves
-      // it open for a retry (checked again in 1 s).
-      if (session.unstop) { session.ghost = setTimeout(ended, 1000); return; }
-      session.ghost = null;
-      if (!session.turn && live.get(id) === session) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
+      // it open for a retry. An open tool call (a silent command) holds it like the quiet time. Checked again in 1 s.
+      if (session.unstop || session.tools.size) { session.ghost = setTimeout(ended, 1000); return; }
+      unpromptedEnd(session, id, true);
     }, 10000);
     return { status: 202, steered: true };
   }
@@ -2385,6 +2391,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // of its delivery: a message held for a running turn counts from its held event (which says who sent it; again: a restart's
     // second hold of one already counted), and the user event that later carries it (held: [ids]) does not. Not counted: what an
     // agent or P9 sent (from), a note (info), a command (the goal buttons). It reads the events_user and events_held indexes.
+    // raised: when the chat last ended a turn or asked the user something (RAISE, protocol), or null; the list moves a chat
+    // up by the later of it and said, so a chat that needs a look comes up once while its output never moves it.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     writeOnce, ownWriter,
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
@@ -2397,6 +2405,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
           COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
+        (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) ORDER BY cursor DESC LIMIT 1) AS raised,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
         EXISTS (SELECT 1 FROM events a WHERE ${openAsk('c.id')}) AS waiting
       FROM conversations c ORDER BY used DESC, created DESC`).all()
@@ -2775,6 +2784,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       clearTimeout(session.ghost); session.ghost = null; // this turn's own end comes; no unprompted one to wait for
       clearTimeout(session.quiet); session.quiet = null; // O192: likewise for a resumed run
       session.marked = null; // O194: the prompt ends a marked run too (the adapter ends its mark as it takes the prompt)
+      session.afterStop = false;
       compacted.end(session, id, false);
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
@@ -2919,6 +2929,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const open = !!(session.quiet || session.ghost);
           clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null;
           emit(id, 'turn-end', { stopReason: 'cancelled', unprompted: true });
+          session.afterStop = true;
           if (open) unpromptedEnd(session, id);
         })();
         await session.unstop;
