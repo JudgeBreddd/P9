@@ -2335,6 +2335,7 @@ test('/next: the project page lists the folder sprints; a review shows the chang
     window.p9 = { nextChat: async () => new Promise(() => {}),
       mission: async (action, body) => {
         window.calls.push([action, body]);
+        if (action === 'sprintCopies' && window.none) return { status: 200, body: { copies: [] } };
         if (action === 'sprintCopies') return { status: 200, body: { copies: [{ id: 'c-wait', source: '/work/notes', applied }, { id: 'c-done', source: '/work/app', applied: true }] } };
         if (action === 'sprintClose') return body.id === 'c-wait' && !applied ? { status: 404, body: { error: 'not-applied' } } : { status: 200, body: record[body.id] ?? { lines: ['All 2 files written.'], written: ['src/x.ts', 'src/y.ts'], rolledBack: [], left: [] } };
         if (action === 'sprintPreview') return { status: 200, body: { changes: [{ path: 'src/x.ts', status: 'M' }, { path: 'src/y.ts', status: 'A' }], left: [{ path: '.env', reason: 'not copied: a secret' }], shown: 'digest-1' } };
@@ -2392,6 +2393,13 @@ test('/next: the project page lists the folder sprints; a review shows the chang
   assert.deepEqual(await text(review.locator('code')), ['src/a.ts', 'src/b.ts', 'big.bin']);
   assert.match(await review.textContent(), /Rolled backNone\.Left or failedbig\.bin: over the size limit/);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT folder-sprint-applied ' + (await page.screenshot()).toString('base64'));
+  // No copies on this computer: the list read again on close leaves the page with no Folder sprints section at all.
+  await page.evaluate(() => { window.none = true; });
+  const asked = (await sent('sprintCopies')).length;
+  await page.keyboard.press('Escape');
+  await page.waitForFunction((n) => window.calls.filter(([a]) => a === 'sprintCopies').length > n, asked);
+  await list.waitFor({ state: 'detached' });
+  assert.doesNotMatch(await pj.textContent(), /Folder sprints|No folder sprints/);
   assert.deepEqual(errors, []);
 });
 
