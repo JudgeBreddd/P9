@@ -25,6 +25,19 @@ export function folderError(error, server) {
   }[error] ?? 'P9 could not open that folder' + there + ' (' + error + ').';
 }
 
+// The words for a refusal from the guarded New folder, rename and delete routes (POST /files, PATCH /files, POST
+// /files/remove), by the reply's error or kind: Dev Focus's explorer and the /next Files panel show the same ones.
+const EXPLORER_WORDS = { 'request-refused': 'a locked name, a link, or a folder outside this one', 'unsafe-file': 'it is a link or has another name (a hard link)',
+  gone: 'it is no longer there', 'not-found': 'it is no longer there', changed: 'it changed on disk since it was read', 'private-folder': "it is in P9's own folders",
+  'file-exists': 'that name is taken', 'registry-read-only': 'File protection keeps it read-only', 'too-big': 'it is over 2 MB; use the terminal',
+  'daemon-unavailable': 'P9 did not answer; try again', 'dev-root-changed': 'the folder changed; open it again', 'dev-root-unset': 'the outside folder closed; open it again' };
+export const explorerWords = (code) => EXPLORER_WORDS[code] ?? code;
+
+// A name typed for a new file or folder or a rename: one name in the shown folder, as the routes take each part of a path.
+// null when it may be sent; the routes check it again (locked names, links, the folder).
+export const explorerName = (typed) => typeof typed !== 'string' || !typed || typed === '.' || typed === '..' || /[\\/\0]/.test(typed) || typed.length > 255
+  ? 'Type one name, with no / or \\ (not . or ..).' : null;
+
 // "Don't ask again" on Trust this folder? (U2; review 2 L4): kept per place, 'local' or the server's host, in p9-trust.json's
 // text. A check that finds the mode off drops that place's flag, so turning the mode on again asks again. An older file with
 // one global trustOutside: true trusts nowhere.

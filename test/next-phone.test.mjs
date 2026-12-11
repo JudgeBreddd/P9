@@ -427,6 +427,94 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.deepEqual(errors, []);
 });
 
+// The phone's Files view changes files through the daemon's own guarded routes (POST /files, PATCH /files, POST /files/remove),
+// behind its session and CSRF token: New file, New folder, rename, a rename onto a taken name and a locked name refused in
+// words, delete asked first, and New file in the phone's outside folder.
+test('a phone\'s /next Files makes, renames and deletes files and folders through the guarded routes', { timeout: 120000 }, async (t) => {
+  let outside;
+  const server = await remoteDaemon(t, { setup: async (paths) => {
+    await writeFile(path.join(paths.workspace, 'readme.md'), '# Hello\n');
+    outside = path.join(paths.directory, 'outside');
+    await mkdir(outside, { recursive: true });
+    return setup(paths);
+  } });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-files-edit-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const errors = [], refused = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('response', (r) => { if (r.status() >= 400) refused.push(r.status() + ' ' + r.request().method() + ' ' + new URL(r.url()).pathname); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
+  const view = page.locator('[data-slot="footer-page"][data-page="files"]');
+  await view.locator('[data-file="readme.md"]').waitFor({ timeout: 30000 });
+  refused.length = 0;
+  const ask = page.locator('[data-slot="file-name-ask"]'), name = ask.getByRole('textbox', { name: 'Name' }), note = ask.locator('[data-slot="file-ask-note"]');
+  const del = page.locator('[data-slot="file-delete-ask"]');
+  const menu = async (p, item) => { await view.getByRole('button', { name: 'More for ' + p.split('/').pop() }).click(); await page.getByRole('menuitem', { name: item }).click(); };
+  const on = (p) => readFile(path.join(server.workspace, p), 'utf8').then((s) => s, () => null);
+  // New folder, then New file inside it from its menu: both on disk.
+  await view.getByRole('button', { name: 'New folder' }).click();
+  await name.fill('box');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await view.locator('[data-dir="box"]').waitFor();
+  await menu('box', 'New file…');
+  await name.fill('made.txt');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await view.locator('[data-file="box/made.txt"]').waitFor();
+  assert.equal(await on('box/made.txt'), '', 'an empty file is made');
+  await shot(page, 'phone-next-files-edit');
+  // A locked name (File protection is on by default): refused by the daemon, in words, nothing made.
+  await view.getByRole('button', { name: 'New file' }).click();
+  await name.fill('.env');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await note.getByText(/^Not made: /).waitFor();
+  assert.equal(await on('.env'), null);
+  await page.keyboard.press('Escape');
+  // Rename onto a taken name: refused, both files as they were; then a free name.
+  await menu('box/made.txt', 'Rename…');
+  await name.fill('made.txt');
+  await name.fill('../readme.md');
+  await ask.getByRole('button', { name: 'Rename' }).click();
+  await note.getByText(/one name, with no \/ or \\/).waitFor();
+  await writeFile(path.join(server.workspace, 'box', 'taken.txt'), 'keep me\n');
+  await name.fill('taken.txt');
+  await ask.getByRole('button', { name: 'Rename' }).click();
+  await note.getByText('Not renamed: that name is taken.').waitFor();
+  assert.equal(await on('box/taken.txt'), 'keep me\n');
+  await name.fill('renamed.txt');
+  await ask.getByRole('button', { name: 'Rename' }).click();
+  await view.locator('[data-file="box/renamed.txt"]').waitFor();
+  assert.equal(await on('box/renamed.txt'), '');
+  assert.equal(await on('box/made.txt'), null);
+  // Delete asks first, then the file goes (test/dev-explorer.test.mjs checks the recovery copy).
+  await menu('readme.md', 'Delete…');
+  await del.getByText(/readme\.md/).first().waitFor();
+  await del.getByRole('button', { name: 'Delete' }).click();
+  await view.locator('[data-file="readme.md"]').waitFor({ state: 'detached' });
+  assert.equal(await on('readme.md'), null);
+  // The phone's outside folder: New file lands there, not in the workspace.
+  await view.getByRole('button', { name: 'Change folder' }).click();
+  await page.locator('#files-folder-path').fill(outside);
+  await page.getByRole('button', { name: 'Open folder' }).click();
+  await view.locator('[data-slot="files-where"]').getByText('outside', { exact: true }).waitFor();
+  await view.getByRole('button', { name: 'New file' }).click();
+  await name.fill('away.txt');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await view.locator('[data-file="away.txt"]').waitFor();
+  assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), '');
+  assert.equal(await on('away.txt'), null);
+  assert.deepEqual(refused, ['400 POST /files', '409 PATCH /files'], 'only the locked name and the taken name are refused');
+  assert.deepEqual(errors, []);
+});
+
 // A path in a reply on a phone's /next: the daemon finds it over the phone's own route, a workspace file opens in the Files
 // editor on a tap, a folder in the Files tab, and a file outside the workspace (found in Unrestricted mode) says where it
 // opens instead; a pdf stays text.

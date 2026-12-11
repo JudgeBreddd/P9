@@ -97,8 +97,11 @@ test('Phase 11: phone editor, offline cursor replay, operation retry and usage s
   assert.deepEqual((await server.remote('/agent-lock', { method: 'POST', session: reader, body: { on: false }, headers: { 'x-p9-op': crypto.randomUUID() } })).body.on, false);
   assert.deepEqual((await server.remote('/file-protection', { session: reader })).body.on, true);
   assert.equal((await server.remote('/file-protection', { method: 'POST', session: reader, body: { on: true, x: 1 }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 400);
-  // Threat model row 4: creating files from the editor is desktop-only.
-  assert.equal((await server.remote('/files', { method: 'POST', session: reader, body: { path: 'phone-made.txt', content: 'x' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 404);
+  // Threat model row 4, amended for the phone's Files view: a phone creates files through the same guarded create-only route,
+  // behind its session and CSRF token, and never over a name that exists.
+  assert.equal((await server.remote('/files', { method: 'POST', session: reader, body: { path: 'phone-made.txt', content: 'x' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 201);
+  assert.equal(await readFile(path.join(server.workspace, 'phone-made.txt'), 'utf8'), 'x');
+  assert.equal((await server.remote('/files', { method: 'POST', session: reader, body: { path: 'phone-made.txt', content: 'y' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 409);
   // Conversations are labelled title · start time · state; New chat creates one and selects it.
   assert.match(await page.locator('#conversation option').first().innerText(), /^(claude|codex) · .+ · idle$/);
   await page.click('#newChat'); await page.click('#sheet [data-new="codex"]');

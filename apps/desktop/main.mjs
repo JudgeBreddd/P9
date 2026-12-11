@@ -46,7 +46,7 @@ import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS } from './chat-routes.
 export const APP_URL = 'p9://app/';
 // The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
 export const NEXT_URL = 'p9://app/next/index.html';
-const NEXT_MISSION = ['folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save'];
+const NEXT_MISSION = ['folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove'];
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
 export const WEBVIEW_URL = 'p9://webview/';
@@ -731,6 +731,13 @@ export async function createDesktop({ state, open } = {}) {
     // The Chat Focus file window's Save (row 23): exactly the guarded PUT /files, which re-checks the path, locked names and the hash.
     save: ({ path: file, hash, content, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
       && typeof content === 'string' && Buffer.byteLength(content) <= 2 * 1024 * 1024 && ['PUT', '/files', { path: file, hash, content }],
+    // The /next Files panel's New file, New folder, rename and delete: exactly Dev Focus's guarded POST /files, PATCH /files and
+    // POST /files/remove, which check the path, locked names, links and (for a delete) the hash again.
+    fileMake: ({ path: file, folder, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof folder === 'boolean'
+      && ['POST', '/files', folder ? { path: file, folder } : { path: file, content: '' }],
+    fileRename: ({ path: file, to, ...rest }) => !Object.keys(rest).length && [file, to].every(v => typeof v === 'string' && v.length <= 1000) && ['PATCH', '/files', { path: file, to }],
+    fileRemove: ({ path: file, hash, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
+      && ['POST', '/files/remove', { path: file, hash }],
     // Notes (threat model row 34): the daemon checks the root name against settings, the path, .md and File protection.
     notes: ({ root }) => id(root) && ['GET', '/mission/notes?' + new URLSearchParams({ root })],
     noteRead: ({ root, path: file }) => id(root) && typeof file === 'string' && ['GET', '/mission/notes/file?' + new URLSearchParams({ root, path: file })],
@@ -766,7 +773,7 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:mission', async (event, ...args) => {
     const [action, payload = {}] = args;
     // /next asks only these: the server folder picker's walks (next/remote-folders.tsx: folders, or list with a switch on),
-    // the waiting folder's queue and answers (next/waiting.tsx), and the Files panel's browse, read, image and save
+    // the waiting folder's queue and answers (next/waiting.tsx), and the Files panel's browse, read, image, save, new, rename and delete
     // (next/files.tsx, the daemon's own checks unchanged); the rest stays the old screen's.
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== (NEXT_MISSION.includes(action) ? PAGE_URL : APP_URL)
         || args.length > 2 || !Object.hasOwn(missionRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
