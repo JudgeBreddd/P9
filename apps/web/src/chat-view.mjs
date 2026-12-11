@@ -172,14 +172,14 @@ function chatFilesFollow(ids) {
   const want = !outer.side.current() && ids.find(id => localStorage.getItem(cfKey(id)) && outer.S.sessions.some(s => s.id === id && !s.stub && chatItems(s).length));
   if (want) openChatFiles(want); else renderChatFiles();
 }
-function focus(id) { const s = sess(id); if (s?.hidden) s.hidden = false; show(id); outer.renderTabs(); renderChats(); }
+function focus(id) { const s = sess(id); if (s?.hidden) s.hidden = false; show(id); redraw(); }
 // The chat shown goes first and the one before it second, so Split has the last two (replacing only
 // the first kept a one-tab start at one open chat, and Split showed one pane).
 const show = (id, auto) => { if (!auto) outer.S.nav++; outer.S.view = null; outer.S.open = [id, ...outer.S.open.filter(x => x !== id)].slice(0, 2); if (outer.S.files) outer.renderTree(); }; // Current project files follow the chat shown
 // N1: Stop is final (no Undo): on the chat's row and first in its menu (panel.mjs), and in its header. The chat stays in
 // the panel's list; a message sent to it starts it again.
-function stopChat(s) { if (s.live) return outer.liveChat.stop(s); cancelTurn(s, true); s.state = 'stopped'; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); s.events.push({t:'notice', text:'Stopped. Resume continues the native session.'}); outer.renderTabs(); renderChats(); }
-const untab = id => { outer.S.open = outer.S.open.map(o => o === id ? (outer.S.sessions.find(x => !x.hidden && !outer.S.open.includes(x.id)) || {}).id : o).filter(Boolean); outer.renderTabs(); renderChats(); };
+function stopChat(s) { if (s.live) return outer.liveChat.stop(s); cancelTurn(s, true); s.state = 'stopped'; s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); s.events.push({t:'notice', text:'Stopped. Resume continues the native session.'}); redraw(); }
+const untab = id => { outer.S.open = outer.S.open.map(o => o === id ? (outer.S.sessions.find(x => !x.hidden && !outer.S.open.includes(x.id)) || {}).id : o).filter(Boolean); redraw(); };
 let waitingNew = null;
 function newSession(agent, model, project = null, profile = '') {
   outer.S.nav++; // O261: a project click still waiting for its code is dropped (the daemon's chat is shown later, as auto)
@@ -192,7 +192,7 @@ function newSession(agent, model, project = null, profile = '') {
   if (!outer.sampleView && window.p9?.chat) { waitingNew = [agent, model, project, profile];
     return outer.toast({ kind: 'chat', txt: 'Connecting to the P9 daemon. Your new chat opens once it answers.', level: 'warn' }, true); }
   const s = { id: 's-' + Date.now(), agent, title: `${outer.names[agent]} ${outer.S.sessions.filter(x => x.agent === agent).length + 1}`, model, mode: outer.startMode(agent), queue: [], effort: 'Medium', state: 'idle', pending: null, context: null, limits: outer.M.sessions?.[agent === 'claude' ? 0 : 1]?.limits ?? { h5: 0, d7: 0 }, cacheMin: null, cwd: outer.M.sessions?.[0]?.cwd ?? 'P9 workspace', events: [] };
-  s.project = project; outer.S.sessions.push(s); show(s.id); outer.renderTabs(); renderChats();
+  s.project = project; outer.S.sessions.push(s); show(s.id); redraw();
 }
 // U4 on a remote (no window opened, and a normal file picker beats clicking ".." through folders):
 // a folder dialog like the system's. A path bar (type or paste, Enter goes there), Up, clickable breadcrumbs, the folder
@@ -524,7 +524,7 @@ function swapIn(id) {
   outer.S.open = w.open.map(x => x === w.from.id ? id : x).filter(x => outer.S.sessions.some(o => o.id === x));
   if (w.side === w.from.id) outer.S.sideId = id;
   if (outer.S.modal?.kind === 'chat' && outer.S.modal.id === w.from.id) outer.S.modal.id = id; // opened from the panel in another focus
-  outer.renderTabs(); renderChats();
+  redraw();
   [...document.querySelectorAll(`.pane[data-id="${CSS.escape(id)}"] [data-pill="Agent"]`)].find(b => b.offsetParent)?.focus(); // the one on screen: a pane, or beside the editor
   return true;
 }
@@ -634,6 +634,8 @@ outer.keepUnseen = () => { if (unseenKept) try { localStorage.setItem('p9-unseen
 // N6-1 (d): each drawn <details> -> [its event, open as drawn]. A click opens it at once but toggle comes a task later, so a
 // redraw in between would draw it shut from the event; the redraw first keeps any open state the user changed.
 const DRAWN = new WeakMap();
+// The tabs and the chat list together (only: just those chats).
+const redraw = (only) => { outer.renderTabs(); renderChats(only); };
 function renderChats(only) {
   const ids = outer.S.split ? outer.S.open.slice(0, 2) : outer.S.open.slice(0, 1);
   const ss = ids.map(id => outer.S.sessions.find(s => s.id === id)).filter(Boolean);
@@ -739,7 +741,7 @@ function paint(root, ss, only) {
     // CP1: mid-turn, when says how (composer.mjs): Enter or Steer steers it in after the current step, Tab or Queue sends it after the turn,
     // Ctrl Enter or Interrupt (when 'now') stops the turn and sends it.
     const go = (now, when) => { const typed = ta.value.trim(), cmd = (n => !!n && (s.commands || outer.lastCommands[s.agent] || []).some(c => c.name === n))(/^\/(\S+)/.exec(typed)?.[1]), t = cmd ? typed : quoted(s.quotes, typed); if (t.length > MAX_TEXT) { s.boxSay = `Not sent: the message is ${t.length.toLocaleString()} characters with its quotes, over the ${MAX_TEXT.toLocaleString()} one message can hold. It is still in the box.`; return renderChats(); } if (adding.has(s.id)) return outer.toast({ kind: 'not sent', txt: 'Still attaching a file. Send again in a moment.', level: 'warn' }, true); if (!canSend(s, t, now)) return; s.draft = ''; s.boxSay = null; s.recall = null; const from = !cmd && s.quotes?.length ? { draft: typed, quotes: s.quotes } : undefined; if (from) { from.quotes.forEach(q => quoteSent.set(q, from)); s.quotes = []; } sendText(s, t, now, when, from); if (s.waiting?.length) { nextWaiting(s); renderChats(); } if (bare && outer.settings.closeOnSend) outer.closeModal(); };
-    const stopTurn = (reason) => { cancelTurn(s, false, reason); outer.renderTabs(); renderChats(); };
+    const stopTurn = (reason) => { cancelTurn(s, false, reason); redraw(); };
     ta.onkeydown = e => {
       plainPaste = !e.isComposing && e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === 'KeyV' ? ta : null;
       if ((e.key === 'Tab' || e.key === 'Enter' && ta.value !== '/' + slash.querySelector('[data-cmd]')?.dataset.cmd) && !e.shiftKey && !slash.hidden) { e.preventDefault(); slash.querySelector('[data-cmd]').onmousedown(e); return; }
@@ -860,9 +862,9 @@ function paint(root, ss, only) {
       s.tail = (s.tail || TAIL) + TAIL; delete s.grown; renderChats(); h.scrollTop = h.scrollHeight - below;
     };
     const folder = p.querySelector('[data-chat-folder]'); if (folder) folder.onclick = () => void pickChatFolder(s);
-    const st = p.querySelector('[data-start]'); if (st) st.onclick = () => { s.state = 'running'; s.events.push({t:'notice', text:'Connected over ACP · ' + s.model}); outer.renderTabs(); renderChats(); };
+    const st = p.querySelector('[data-start]'); if (st) st.onclick = () => { s.state = 'running'; s.events.push({t:'notice', text:'Connected over ACP · ' + s.model}); redraw(); };
     const stop = p.querySelector('[data-stop]'); if (stop) stop.onclick = () => stopChat(s);
-    const res = p.querySelector('[data-resume]'); if (res) res.onclick = () => { if (s.live) return p.querySelector('.composer textarea').focus(); s.state = 'running'; s.readonly = false; s.events.push({t:'notice', text:'Resumed natively (session/resume).'}); outer.renderTabs(); renderChats(); };
+    const res = p.querySelector('[data-resume]'); if (res) res.onclick = () => { if (s.live) return p.querySelector('.composer textarea').focus(); s.state = 'running'; s.readonly = false; s.events.push({t:'notice', text:'Resumed natively (session/resume).'}); redraw(); };
     const cf = p.querySelector('[data-chat-files]'); if (cf) cf.onclick = () => outer.side.current()?.slot === 'chat-files' && CF.sid === s.id ? outer.side.close('chat-files') : openChatFiles(s.id);
     p.querySelector('[data-steps]').onclick = () => { outer.hideSteps = !outer.hideSteps; localStorage.setItem('p9-hide-steps', outer.hideSteps ? '1' : '0'); renderChats(); };
     const nt = p.querySelector('[data-notes]'); if (nt) nt.onclick = () => outer.side.current()?.slot === 'worker-notes' && notesSid === s.id ? outer.side.close('worker-notes') : openNotes(s);
@@ -871,7 +873,7 @@ function paint(root, ss, only) {
 }
 function answered(s) {
   if (outer.mdl.open && outer.S.modal?.kind === 'chat' && outer.S.modal.id === s.id) outer.closeModal();
-  outer.renderTabs(); renderChats(new Set([s.id]));
+  redraw(new Set([s.id]));
 }
 // Paperclip (it only drew a blue square). Threat model row 20; the daemon checks the same limits.
 function pickImages(s) {
@@ -1102,7 +1104,7 @@ function turnEnd(s, send = true) {
   if (s.boxSay === ESC_AGAIN) s.boxSay = null; // the turn the hint was about is over
   autoArtifact(s);
   if (s.modeNext) { setMode(s, s.modeNext); s.modeNext = null; s.events.push({t:'notice', text:'Mode is now ' + modeNow(s) + '.'}); }
-  if (send && s.queue.length) outer.startTurn(s, s.queue.shift().t, 'queue'); else { outer.renderTabs(); renderChats(new Set([s.id])); } // an interrupt may queue '' (images only)
+  if (send && s.queue.length) outer.startTurn(s, s.queue.shift().t, 'queue'); else { redraw(new Set([s.id])); } // an interrupt may queue '' (images only)
 }
 function reply(s, text) {
   const turn = s.turn = (s.turn || 0) + 1; s.streaming = true;
@@ -1208,7 +1210,7 @@ function history(s, until = outer.liveChat.cursor) {
       else if (s.hedit && s.hedit.saving == null) editGone(s, false);
       s.loadError = null;
       s.stub = false;
-      try { outer.renderTabs(); renderChats(); } catch (e) { console.error('chat paint', e); }
+      try { redraw(); } catch (e) { console.error('chat paint', e); }
       return true;
     } catch (e) {
       console.error('chat history', e);
@@ -1284,7 +1286,7 @@ async function loadChat() {
   };
   // O259: the remote answering for the first time (shell-start.ts p9:remote-up) asks again at once, not at the next 2 s.
   const list = async () => { let l; while ((l = await window.p9.chat('list', {}).catch(() => ({}))).status !== 200 && !outer.lifetime.signal.aborted) await waitRetry(2000); await loadAgents(); lists(l.body); await outer.loadProfiles(); await outer.loadStarts(); return l.body?.conversations || []; };
-  let sprintStale = false, sprintAt = 0;
+  let sprintStale = false, sprintAt = 0, memoryAt;
   // The sessions from the list, once caught up: a chat not held here comes as a stub, and each one's archive, project and
   // sprint fields come from the list. After the launch's replay, and after a jump (O251), whose skipped events made chats too.
   // A chat from the daemon's list, not loaded yet (its events read when opened). O251: the launch and jump() both make them.
@@ -1342,7 +1344,7 @@ async function loadChat() {
     for (const ev of skipped) carry(ev); // after caughtUp, so a chat made in the gap gets its own too
     outer.S.open = outer.S.open.filter(id => outer.S.sessions.some(s => s.id === id && !s.hidden));
     lastTwo();
-    try { outer.renderTabs(); renderChats(); } catch (e) { console.error('chat paint', e); }
+    try { redraw(); } catch (e) { console.error('chat paint', e); }
     if (again) late();
     outer.readArchived?.(); // #601 r2: a check's events were skipped too
     return true;
@@ -1423,7 +1425,7 @@ async function loadChat() {
       for (const e of buffered) take(e, ended, answered_);
       const end = ended.length ? [ended.at(-1)] : [];
       settle(end, answered_);
-      try { outer.renderTabs(); renderChats(new Set([s.id])); } catch (e) { console.error('chat paint', e); }
+      try { redraw(new Set([s.id])); } catch (e) { console.error('chat paint', e); }
     }), (e) => console.error('chat history', e));
     load();
   };
@@ -1437,6 +1439,8 @@ async function loadChat() {
       // A refused narrowed replay (a listed ID the bridge or daemon will not take) replays everything, as before E2.
       if (r?.status === 400 && replaying && scope?.only) { scope = {}; continue; }
       if (r?.status !== 200 || !Array.isArray(r.body?.events)) { if (!outer.liveChat.on && outer.sampleView) return; await waitRetry(outer.liveChat.on ? 2000 : 5000); continue; }
+      // P9 near its memory cap (server memory-guard.mjs): its notice rides on the feed; a new one is toasted once.
+      const mem = r.body.memory; if (mem?.at !== memoryAt && (memoryAt = mem?.at)) outer.toast(mem);
       if (!outer.liveChat.on) { outer.liveChat.on = true; outer.S.sessions = []; outer.S.open = []; dataNote(); outer.readArchived?.(); if (waitingNew) { const a = waitingNew; waitingNew = null; newSession(...a); } }
       // O251: a full page while live means this window fell behind (a sleep, a dropped link), and drawing every update since,
       // 500 at a time, took minutes over a remote. Jump instead, as a fresh launch would (jump, below).
@@ -1460,7 +1464,7 @@ async function loadChat() {
         late();
       }
       else if (!replaying) settle(ended, answered_);
-      try { outer.renderTabs(); renderChats(new Set(r.body.events.map(ev => ev.conversation))); } catch (e) { console.error('chat paint', e); }
+      try { redraw(new Set(r.body.events.map(ev => ev.conversation))); } catch (e) { console.error('chat paint', e); }
     } catch (e) {
       console.error('chat loop', e);
       await waitRetry(2000);
