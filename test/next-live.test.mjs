@@ -9161,9 +9161,10 @@ test('live store Asks: a failed list read is tried again, and a failed answer ke
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.openAsks.length === 1);
   assert.equal(reads, 2, 'read again after the failure');
-  reply = () => { b.push(ev(20, A, 'ask', ASK1)); return { status: 409, body: { error: 'not-delivered' } }; };
+  reply = () => ({ status: 409, body: { error: 'not-delivered' } });
   store.answerAsk('k1', 'Yes', 'chat');
   await until(store, s => /Your answer was not sent \(not-delivered\)/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(20, A, 'ask', ASK1));
   await b.polled(20);
   assert.match(store.getState().openAsks[0].error, /not sent/, 'the reopen push does not wipe it');
   reply = () => ({ status: 404, body: { error: 'unknown-conversation' } });
@@ -9173,4 +9174,47 @@ test('live store Asks: a failed list read is tried again, and a failed answer ke
   // outcome-unknown is not faked here: liveCall asks again under the same ID until its 60 s deadline, so only then does the store see it.
   b.push(ev(21, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
   await until(store, s => !s.openAsks.length);
+});
+
+test('live store Asks: a not-sent note survives the delivering and open pushes that land after the reply', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k2', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
+    if (a === 'answerAsk') return { status: 409, body: { error: 'not-delivered' } };
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  store.answerAsk('k2', 'Yes', 'chat');
+  await until(store, s => /Your answer was not sent \(not-delivered\)/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(20, A, 'ask', { ...ASK1, state: 'delivering' }), ev(21, A, 'ask', ASK1));
+  await b.polled(21);
+  const ask = store.getState().openAsks[0];
+  assert.equal(ask.state, 'open');
+  assert.match(ask.error ?? '', /Your answer was not sent \(not-delivered\)/, 'the delivering push does not wipe it');
+  b.push(ev(22, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
+  await until(store, s => !s.openAsks.length);
+});
+
+test('live store Asks: another window\'s answer that fails opens the Ask again with its note gone', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k3', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
+    if (a === 'answerAsk') return { status: 409, body: { error: 'ask-delivering' } };
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  store.answerAsk('k3', 'Yes', 'chat');
+  await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(30, A, 'ask', ASK1));
+  await b.polled(30);
+  assert.equal(store.getState().openAsks[0]?.error, undefined, 'the reopen took the waiting note with it');
+  store.answerAsk('k3', 'Yes', 'chat');
+  await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(31, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
+  await until(store, s => !s.openAsks.length);
+  b.push(ev(32, A, 'ask', ASK1));
+  await b.polled(32);
+  assert.equal(store.getState().openAsks[0]?.error, undefined, 'the answered push took the note with it');
 });
