@@ -549,37 +549,6 @@ test('O133 Settings: the Default model and effort show as kept after a failed fi
   const reply3 = pane3.locator('.hist', { hasText: 'config:model=' }).first();
   await reply3.waitFor({ timeout: 20000 });
   assert.match(await reply3.innerText(), /effort=high,/, '(6) a New chat starts on the held save, not the read served before it');
-  // (7) N6-2b: two saves applied out of send order. High is picked and held 3 s on its way; Low is picked after it and goes at once,
-  // so the daemon applies Low, then High, and keeps High. The page must keep what the daemon kept (its revision), not the
-  // newest send (Low).
-  await app.evaluate(({ ipcMain }) => {
-    const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); globalThis.held7 = 0; globalThis.held7Done = false;
-    ipcMain.handle('p9:chat', (e, ...args) => args[0] === 'newChatDefaults' && args[1]?.set?.claude?.effort === 'high' && !globalThis.held7++
-      ? new Promise((res) => setTimeout(res, 3000)).then(() => h(e, ...args)).then((r) => { globalThis.held7Done = true; return r; }) : h(e, ...args));
-  });
-  await open();
-  await page.selectOption('[data-default-effort="claude"]', 'medium');
-  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'medium', 'Medium saved');
-  await page.selectOption('[data-default-effort="claude"]', 'high');
-  await until(async () => await app.evaluate(() => globalThis.held7) >= 1, 'the High save was sent (and held)');
-  await page.selectOption('[data-default-effort="claude"]', 'low');
-  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'low', 'the Low save, sent second, applied first');
-  await page.focus('[data-default-effort="claude"]'); // a focused row is not drawn again, so the select itself must follow
-  await until(async () => await app.evaluate(() => globalThis.held7Done), 'the High save answered', 10000);
-  await until(async () => await page.evaluate(() => document.activeElement?.dataset?.defaultEffort === 'claude' && document.activeElement.value === 'high'),
-    '(7) the focused Settings select shows what the daemon kept (High), not the last pick (Low)');
-  await close();
-  assert.equal((await call(instance, '/start-defaults')).claude.effort, 'high', '(7) the daemon applied High last');
-  const before4 = await ids();
-  await page.click('#newBtn');
-  let id4;
-  await until(async () => (id4 = (await ids()).find((x) => !before4.includes(x))), 'the fourth New chat listed');
-  await page.locator('#nav .row[data-chat="' + id4 + '"]').click();
-  const pane4 = page.locator('#chats .pane[data-id="' + id4 + '"]');
-  await pane4.locator('.composer textarea').fill('config'); await pane4.locator('.composer textarea').press('Enter');
-  const reply4 = pane4.locator('.hist', { hasText: 'config:model=' }).first();
-  await reply4.waitFor({ timeout: 20000 });
-  assert.match(await reply4.innerText(), /effort=high,/, '(7) a New chat starts on what the daemon kept (High), not the newest send (Low)');
   assert.deepEqual(errors, []);
   console.log('PASS O133 Settings: Defaults shown as kept; a late read never puts back an older one');
 });
@@ -652,6 +621,69 @@ test('N6-2: a Default effort row drawn again while its save is out shows the sav
   await until(async () => await page.locator('[data-default-effort="claude"]').inputValue() === 'high', 'the row shows the save once it answered', 5000);
   assert.equal(await page.locator('[data-default-model="claude"]').inputValue(), 'haiku');
   console.log('PASS N6-2: a Defaults row drawn while its save was out shows the save once it answers');
+});
+
+// Two Default saves from one window, held on their way and released in reverse: each goes to the daemon on a socket of its
+// own and the daemon reads its body on its own time, so the order they were sent in is not the order they are applied in.
+// The later pick (Low) must be the one kept, in the daemon, in the Settings select and in a New chat.
+test('Default saves: two held and released in reverse order, the later pick wins', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
+  const { app, instance, page, errors } = await setup(t, 'save-order');
+  const open = async () => { await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Chat Focus"]');
+    await page.locator('[data-default-effort="claude"] option[value="low"]').waitFor({ state: 'attached', timeout: 15000 }); };
+  await open();
+  await page.selectOption('[data-default-effort="claude"]', 'medium');
+  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'medium', 'Medium saved');
+  // Every effort save is held in main until released; once release starts, later ones go straight on.
+  await app.evaluate(({ ipcMain }) => {
+    const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); globalThis.holds = []; globalThis.free = false;
+    ipcMain.handle('p9:chat', async (e, ...args) => { if (args[0] === 'newChatDefaults' && args[1]?.set?.claude?.effort && !globalThis.free) await new Promise((resolve) => globalThis.holds.push(resolve));
+      return h(e, ...args); });
+  });
+  await page.selectOption('[data-default-effort="claude"]', 'high');
+  await until(async () => await app.evaluate(() => globalThis.holds.length) >= 1, 'the High save held');
+  await page.selectOption('[data-default-effort="claude"]', 'low');
+  await new Promise((resolve) => setTimeout(resolve, 1000)); // a Low save sent at once is held by now
+  const held = await app.evaluate(() => globalThis.holds.length);
+  for (let i = held - 1; i >= 0; i--) { await app.evaluate((_, i) => { globalThis.free = true; globalThis.holds[i](); }, i); await new Promise((resolve) => setTimeout(resolve, 800)); }
+  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'low', 'the daemon keeps Low');
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal((await call(instance, '/start-defaults')).claude.effort, 'low', 'the later pick wins, held ' + held);
+  await until(async () => await page.locator('[data-default-effort="claude"]').inputValue() === 'low', 'the Settings select shows Low');
+  await page.keyboard.press('Escape'); await page.locator('#setDlg').waitFor({ state: 'hidden', timeout: 5000 });
+  const ids = () => page.locator('#navList .row[data-chat]').evaluateAll((rows) => rows.map((r) => r.dataset.chat));
+  const before = await ids();
+  await page.click('#newBtn');
+  let id;
+  await until(async () => (id = (await ids()).find((x) => !before.includes(x))), 'the New chat listed');
+  await page.locator('#nav .row[data-chat="' + id + '"]').click();
+  const pane = page.locator('#chats .pane[data-id="' + id + '"]');
+  await pane.locator('.composer textarea').fill('config'); await pane.locator('.composer textarea').press('Enter');
+  const reply = pane.locator('.hist', { hasText: 'config:model=' }).first();
+  await reply.waitFor({ timeout: 20000 });
+  assert.match(await reply.innerText(), /effort=low,/, 'a New chat starts on the later pick');
+  assert.deepEqual(errors, []);
+});
+
+// A throw inside one queued Default save (here renderChats, made to throw through document.hasFocus, its first call)
+// must lose only that save. Before, the queue stayed rejected and every later pick was skipped until a reload.
+test('Default saves: a save that throws does not block the next pick', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
+  const { app, instance, page } = await setup(t, 'save-throw');
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Chat Focus"]');
+  await page.locator('[data-default-effort="claude"] option[value="low"]').waitFor({ state: 'attached', timeout: 15000 });
+  await app.evaluate(({ ipcMain }) => {
+    const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); globalThis.answered = 0;
+    ipcMain.handle('p9:chat', async (e, ...args) => { const r = await h(e, ...args); if (args[0] === 'newChatDefaults' && args[1]?.set?.claude?.effort) globalThis.answered++; return r; });
+  });
+  // Every renderChats throws from just before the High pick until 1 s after its save answered, so the save's own one surely does.
+  await page.evaluate(() => { document.hasFocus = () => { throw new Error('held throw'); }; });
+  await page.selectOption('[data-default-effort="claude"]', 'high');
+  await until(async () => await app.evaluate(() => globalThis.answered) >= 1, 'the High save answered');
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await page.evaluate(() => { delete document.hasFocus; });
+  assert.equal((await call(instance, '/start-defaults')).claude.effort, 'high', 'the throwing save still reached the daemon');
+  await page.selectOption('[data-default-effort="claude"]', 'low');
+  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'low', 'the next pick reaches the daemon', 10000);
+  console.log('PASS a throwing Default save does not block the next pick');
 });
 
 // O32: a chat on Opus, High and Plan is still on them after the daemon restarts and the app restarts (an update does both):
