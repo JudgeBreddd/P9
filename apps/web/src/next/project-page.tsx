@@ -7,6 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Textarea } from "@/components/ui/textarea"
 import { askText, sprintAsk } from "../phone-projects.mjs"
 
+const FolderSprints = React.lazy(() => import("./folder-sprints"))
+
 // A project's page on /next: its name and line, where its chats start, its instructions and its chats. The daemon's
 // record (GET /projects/:id) as the old page reads it (projects-view.mjs openProject); the chats are the store's own
 // rows, so a chat starting or ending shows without reading the project again. The name, the line and the instructions
@@ -83,7 +85,7 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, chats, onOpenChat, onNewChat, onClose }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, chats, onOpenChat, onNewChat, onClose }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -94,6 +96,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   onSprint?: (lead: string, prep: boolean) => void // a sprint's Setup (prep) or page here; missing on a phone, which the daemon refuses
   onAskSprint?: (text: string, leads: string[]) => void // a phone: types a sprint's Start or Close ask into a chat of the project
   onScripts?: (lead: string) => void // the Sprint scripts window (sprint-scripts.tsx); missing on a phone, which the daemon refuses
+  folderSprints?: boolean // the Folder sprints list and its review (folder-sprints.tsx); off on a phone, which the daemon refuses
   chats: Row[]
   onOpenChat: (id: string) => void
   onNewChat: () => void
@@ -366,6 +369,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
               {!onOpenSprint && onAskSprint && <p className="px-2 text-xs text-muted-foreground">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>}
             </section>
           )}
+          {folderSprints && <React.Suspense fallback={null}><FolderSprints /></React.Suspense>}
 
           <div>
             <Button type="button" variant="ghost" size="xs" className="px-0 text-muted-foreground hover:text-destructive" onClick={() => setAsking(true)}>Delete project…</Button>

@@ -1,5 +1,6 @@
 // The Sprint window's body, loaded only when the window opens so it stays out of the shell's startup JS (O233).
 import { esc, sprintTimes } from './helpers.mjs';
+import { copiesFailed, copiesNone, copyFolder, copyState } from './sprint-view-rules.mjs';
 
 // The status file's rings when there is one, its error when it does not read, nothing about it when there is none; then
 // the Folder sprints list.
@@ -15,13 +16,13 @@ export function sprintBody(outer, m, body) {
 // The Sprint window's Folder sprints list (O233): it always says what it found and on which machine, so an empty list and a
 // failed call are not both blank; each button names its folder. Each copy opens its review (SECURITY.md "Applying to your folder is a yes").
 function copiesBox(outer, m, body) {
-  const where = outer.serverInfo?.host || 'this computer', folder = c => (c.source || '').split(/[\\/]/).filter(Boolean).pop() || c.id;
+  const where = outer.serverInfo?.host || 'this computer';
   // This draw's own box: a later draw replaces it, so a late answer to an earlier open finds it gone and draws nothing.
   const box = body.querySelector('[data-copies]');
   return window.p9.mission('sprintCopies').catch(e => ({ status: 0, body: { error: e?.message || String(e) } })).then(r => { if (!box?.isConnected) return;
-    box.innerHTML = r.status !== 200 || !Array.isArray(r.body?.copies) ? `<p class="sm" role="status" data-copies-error>P9 could not list the folder sprints on ${esc(where)} (${esc(r.body?.error || r.status)}).</p>`
-      : r.body.copies.length ? `<h3>Folder sprints</h3>${r.body.copies.map(c => `<button data-slot="button" data-variant="outline" data-copy="${esc(c.id)}">${c.applied ? 'Applied' : 'Review change'}: ${esc(folder(c))}</button>`).join(' ')}`
-      : `<p class="sm muted" data-copies-none>No folder sprints on ${esc(where)}.</p>`;
+    box.innerHTML = r.status !== 200 || !Array.isArray(r.body?.copies) ? `<p class="sm" role="status" data-copies-error>${esc(copiesFailed(where, r))}</p>`
+      : r.body.copies.length ? `<h3>Folder sprints</h3>${r.body.copies.map(c => `<button data-slot="button" data-variant="outline" data-copy="${esc(c.id)}">${copyState(c)}: ${esc(copyFolder(c))}</button>`).join(' ')}`
+      : `<p class="sm muted" data-copies-none>${esc(copiesNone(where))}</p>`;
     box.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => outer.openModal({ kind: 'sprintcopy', id: b.dataset.copy, back: m }));
   });
 }

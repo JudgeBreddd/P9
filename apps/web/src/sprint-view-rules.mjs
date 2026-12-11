@@ -53,6 +53,16 @@ export const CLOSE_TITLE = 'Stops every chat of this sprint, keeps its record, t
 export const CHANGE = { A: 'added', M: 'changed', D: 'removed' };
 export const unnamedText = c => c.unnamed ? `The copy's main line has ${c.unnamed} ${c.unnamed === 1 ? 'commit' : 'commits'} since the sprint started that no review names: P9 cannot tie ${c.unnamed === 1 ? 'it' : 'them'} to an item, so the count above leaves ${c.unnamed === 1 ? 'it' : 'them'} out.` : '';
 export const copyAsk = source => `Not applied: this sprint's change is only in P9's copy, not in ${source}. These are the files that were edited during the sprint. Do you want to save them to your linked project folder?`;
+// The Folder sprints list and one copy's review (mission-sprint.mjs, sprint-copy-view.mjs and next/folder-sprints.tsx): plain
+// text, each screen escapes it. A copy is named by its folder's last part; a record that does not read, by its id.
+export const copyFolder = c => (c.source || '').split(/[\\/]/).filter(Boolean).pop() || c.id;
+export const copyState = c => c.applied ? 'Applied' : 'Review change';
+export const copiesFailed = (where, r) => `P9 could not list the folder sprints on ${where} (${r.body?.error || r.status}).`;
+export const copiesNone = where => `No folder sprints on ${where}.`;
+export const COPY_SHOWN = 'These are the files that were edited during the sprint, only in P9. Do you want to save them to your linked project folder?';
+export const COPY_STALE = 'A file changed since this was shown is refused.';
+export const copyRefusal = b => b?.refused || b?.error || b?.cause || 'refused';
+export const copyChanges = p => p.changes.map(c => `${c.status} ${c.path}`);
 export const closeSaid = r => r.status === 200 ? '' : 'Not closed: ' + (r.body?.detail || r.body?.error || r.status || 'no answer');
 export const applySaid = r => r.status === 200 ? '' : 'Not saved: ' + (r.body?.refused || r.body?.detail || r.body?.error || r.status || 'no answer');
 // Sprint Setup's Roles rows, both screens: why roles.json does not read, and what each role is.

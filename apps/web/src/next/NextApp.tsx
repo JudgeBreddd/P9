@@ -2063,6 +2063,7 @@ export default function NextApp() {
                 onSprint={isPhone ? undefined : (lead, prep) => setSprintOpen({ lead, prep })}
                 onAskSprint={askSprint}
                 onScripts={isPhone ? undefined : (lead) => setSprintScripts({ project: projectPage, lead })}
+                folderSprints={!isPhone}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
