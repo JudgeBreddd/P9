@@ -8120,7 +8120,8 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await ed.waitFor();
   await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
   assert.equal(await panel.locator('[data-file="proj/README.md"]').getAttribute('aria-current'), 'true', 'the open file is marked in the tree');
-  await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
+  // The first save's answer carries the text the daemon wrote (another than the one sent): the editor shows it, saved.
+  await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2', content: '# Hi\nmine, as written\n' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
     { status: 409, body: { diskContent: 'disk again', diskHash: 'h4' } }, { status: 200, body: { hash: 'h5' } }, { status: 500, body: { error: 'EACCES' } }));
   await text.fill('# Hi\nmine\n');
   await foot.getByText('draft', { exact: true }).waitFor();
@@ -8128,6 +8129,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await text.press('Control+s');
   await toast('Saved proj/README.md');
   await foot.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await text.inputValue(), '# Hi\nmine, as written\n', 'the editor shows the text the file holds');
   // Changed on disk: the bar says so; Load disk version takes the disk's text and hash.
   await text.fill('second');
   await text.press('Control+s');
@@ -8586,8 +8588,8 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
 
 // A folder in a reply opens the Files panel on Workspace with every folder down to it open; a pdf or another kind goes to
 // main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
-// browser) a pdf or another kind opens Files at its folder.
-test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and opens its folder without main', { timeout: 60000 }, async (t) => {
+// browser) a pdf or another kind comes over in pieces and is shared, opened or downloaded there.
+test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and opens on the phone without main', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -8596,13 +8598,14 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip` and `far.zip`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip`, `far.zip`, `big.pdf` and `slow.pdf`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
   const open = async (main, host = 'far-host') => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
     await page.addInitScript(({ list, history, main, host }) => {
-      window.__opened = []; localStorage.setItem('eh-file-scope', 'project');
-      const found = { 'docs/deep/sub': { type: 'dir', rel: 'docs/deep/sub' }, 'doc.pdf': { type: 'pdf', rel: 'doc.pdf' }, 'pack.zip': { type: 'other', rel: 'pack.zip' }, 'far.zip': { type: 'other', rel: 'far.zip' } };
+      window.__opened = []; localStorage.setItem('eh-file-scope', 'project'); sessionStorage.setItem('p9-csrf', 'token');
+      const found = { 'docs/deep/sub': { type: 'dir', rel: 'docs/deep/sub' }, 'doc.pdf': { type: 'pdf', rel: 'doc.pdf' }, 'pack.zip': { type: 'other', rel: 'pack.zip' }, 'far.zip': { type: 'other', rel: 'far.zip' },
+        'big.pdf': { type: 'pdf', rel: 'big.pdf' }, 'slow.pdf': { type: 'pdf', rel: 'slow.pdf' } };
       const tree = { '': ['docs/', 'top.txt'], docs: ['deep/'], 'docs/deep': ['sub/'], 'docs/deep/sub': ['in.txt'] };
       window.p9 = {
         chat: async (action, body) => {
@@ -8645,17 +8648,64 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   await here.page.waitForFunction(() => window.__answered === 1, null, { timeout: 5000 });
   assert.equal(await here.page.locator('[data-slot="toast-title"]', { hasText: 'is opening' }).count(), 0, 'no "copied here first" toast for a chat on this computer');
   assert.deepEqual(here.errors, []);
-  // No main (a browser): a pdf and another kind are links too; one opens Files at its folder and says where the file opens.
-  const plain = await open(false);
+  // No main (the phone): a pdf and another kind are links too. The daemon's pieces (two for doc.pdf) are put together here,
+  // typed by the kind; with no file share a pdf opens in a new tab and another kind downloads.
+  const plain = await open(false), pg = plain.page, pdf = '%PDF-1.4 ' + 'x'.repeat(100), pieces = [];
+  await pg.route('**/chat/*/found-piece', async (route) => {
+    const { text, offset } = route.request().postDataJSON(); pieces.push([text, offset, route.request().headers()['x-p9-csrf']]);
+    if (text === 'far.zip') return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'program' }) });
+    if (text === 'slow.pdf') await new Promise(r => setTimeout(r, 1300));
+    const all = text === 'pack.zip' ? 'PK zip' : pdf, part = offset ? all.slice(offset) : text === 'doc.pdf' ? all.slice(0, 40) : all;
+    const size = text === 'big.pdf' ? 70 * 1024 * 1024 : all.length;
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 200, bytes: part.length, data: Buffer.from(part).toString('base64'), size, mtimeMs: 1, ctimeMs: 1, ino: 1, type: text.endsWith('.zip') ? 'other' : 'pdf', name: text }) });
+  });
+  await pg.evaluate(() => {
+    window.__got = [];
+    const keep = (how, url, name) => fetch(url).then(r => r.blob()).then(async b => window.__got.push([how, name, b.type, await b.text()]));
+    HTMLAnchorElement.prototype.click = function () { if (this.href.startsWith('blob:')) keep(this.download ? 'download' : 'tab ' + this.target + ' ' + this.rel, this.href, this.download); };
+  });
+  const got = (n) => pg.waitForFunction((n) => window.__got.length === n, n, { timeout: 10000 }).then(() => pg.evaluate(() => window.__got.splice(0)));
+  const toastSays = (words) => pg.locator('[data-slot="toast-title"]', { hasText: words }).first().waitFor({ timeout: 10000 });
   await plain.link('pack.zip').waitFor({ timeout: 15000 });
-  await plain.link('docs/deep/sub').waitFor({ timeout: 5000 });
   await plain.link('doc.pdf').click();
-  const box = plain.page.locator('[data-slot="files-panel"]');
-  await box.locator('[data-file="top.txt"]').waitFor({ timeout: 10000 });
-  assert.equal(await box.locator('[data-slot="files-where"]').innerText(), 'Workspace', 'on the Workspace scope');
-  await plain.page.locator('[data-slot="toast-title"]', { hasText: 'doc.pdf opens in the P9 desktop app; its folder is open in Files.' }).first().waitFor();
+  assert.deepEqual(await got(1), [['tab _blank noopener', '', 'application/pdf', pdf]], 'the pdf, from its two pieces, opens in a new tab');
+  assert.deepEqual(pieces.splice(0), [['doc.pdf', 0, 'token'], ['doc.pdf', 40, 'token']], 'asked in pieces, with the CSRF token');
+  await plain.link('pack.zip').click();
+  assert.deepEqual(await got(1), [['download', 'pack.zip', 'application/octet-stream', 'PK zip']], 'another kind downloads, never typed by its name');
+  // A slow pdf has spent the tap, so a new tab would be blocked: the toast's button opens it.
+  await plain.link('slow.pdf').click();
+  // dispatchEvent: the toast stack is still moving in as the new toast lands, so a pointer click waits on it.
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open slow.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
+  assert.deepEqual(await got(1), [['tab _blank noopener', '', 'application/pdf', pdf]], 'a slow pdf opens from the button');
+  pieces.splice(0);
+  await plain.link('far.zip').click(); await toastSays('far.zip did not open: P9 never runs a program from a link.');
+  await plain.link('big.pdf').click(); await toastSays('big.pdf is over 64 MiB, so it opens in the P9 desktop app.');
   assert.equal(await plain.page.locator('[data-slot="file-editor"]').count(), 0, 'no editor for a pdf');
-  assert.deepEqual(plain.errors, []);
+  // Where files can be shared, the share sheet gets the file. A share refused for want of a fresh tap, or a fetch that took
+  // over a second, puts the share on a toast's button; a closed sheet says nothing.
+  await pg.evaluate(() => {
+    window.__shared = []; window.__deny = [];
+    navigator.canShare = (d) => d?.files?.length === 1;
+    navigator.share = async ({ files: [f] }) => { const no = window.__deny.shift(); if (no) throw new DOMException('no', no); window.__shared.push([f.name, f.type, await f.text()]); };
+  });
+  const shared = (n) => pg.waitForFunction((n) => window.__shared.length === n, n, { timeout: 10000 }).then(() => pg.evaluate(() => window.__shared.splice(0)));
+  await plain.link('doc.pdf').click();
+  assert.deepEqual(await shared(1), [['doc.pdf', 'application/pdf', pdf]]);
+  await pg.evaluate(() => window.__deny.push('NotAllowedError'));
+  await plain.link('doc.pdf').click();
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open doc.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
+  assert.deepEqual(await shared(1), [['doc.pdf', 'application/pdf', pdf]], 'the toast button shares it');
+  await plain.link('slow.pdf').click();
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open slow.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
+  assert.deepEqual(await shared(1), [['slow.pdf', 'application/pdf', pdf]], 'a slow fetch shares from the button');
+  await pg.evaluate(() => window.__deny.push('AbortError'));
+  await plain.link('doc.pdf').click();
+  await pg.waitForFunction(() => !window.__deny.length);
+  await pg.waitForTimeout(300);
+  assert.equal(await pg.locator('[data-slot="toast-title"]', { hasText: 'doc.pdf did not open' }).count(), 0, 'a closed sheet says nothing');
+  assert.deepEqual(await pg.evaluate(() => window.__got.length), 0, 'and nothing opens instead');
+  // The browser logs far.zip's refusal (403) as a failed load; nothing else.
+  assert.deepEqual(plain.errors.filter(e => !e.includes('status of 403')), []);
 });
 
 // The first start after an update says so on /next too, as the old screen does: the version, one line per change and the
@@ -9113,9 +9163,10 @@ test('live store Asks: a failed list read is tried again, and a failed answer ke
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.openAsks.length === 1);
   assert.equal(reads, 2, 'read again after the failure');
-  reply = () => { b.push(ev(20, A, 'ask', ASK1)); return { status: 409, body: { error: 'not-delivered' } }; };
+  reply = () => ({ status: 409, body: { error: 'not-delivered' } });
   store.answerAsk('k1', 'Yes', 'chat');
   await until(store, s => /Your answer was not sent \(not-delivered\)/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(20, A, 'ask', ASK1));
   await b.polled(20);
   assert.match(store.getState().openAsks[0].error, /not sent/, 'the reopen push does not wipe it');
   reply = () => ({ status: 404, body: { error: 'unknown-conversation' } });
@@ -9125,4 +9176,47 @@ test('live store Asks: a failed list read is tried again, and a failed answer ke
   // outcome-unknown is not faked here: liveCall asks again under the same ID until its 60 s deadline, so only then does the store see it.
   b.push(ev(21, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
   await until(store, s => !s.openAsks.length);
+});
+
+test('live store Asks: a not-sent note survives the delivering and open pushes that land after the reply', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k2', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
+    if (a === 'answerAsk') return { status: 409, body: { error: 'not-delivered' } };
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  store.answerAsk('k2', 'Yes', 'chat');
+  await until(store, s => /Your answer was not sent \(not-delivered\)/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(20, A, 'ask', { ...ASK1, state: 'delivering' }), ev(21, A, 'ask', ASK1));
+  await b.polled(21);
+  const ask = store.getState().openAsks[0];
+  assert.equal(ask.state, 'open');
+  assert.match(ask.error ?? '', /Your answer was not sent \(not-delivered\)/, 'the delivering push does not wipe it');
+  b.push(ev(22, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
+  await until(store, s => !s.openAsks.length);
+});
+
+test('live store Asks: another window\'s answer that fails opens the Ask again with its note gone', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k3', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
+    if (a === 'answerAsk') return { status: 409, body: { error: 'ask-delivering' } };
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  store.answerAsk('k3', 'Yes', 'chat');
+  await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(30, A, 'ask', ASK1));
+  await b.polled(30);
+  assert.equal(store.getState().openAsks[0]?.error, undefined, 'the reopen took the waiting note with it');
+  store.answerAsk('k3', 'Yes', 'chat');
+  await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(31, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
+  await until(store, s => !s.openAsks.length);
+  b.push(ev(32, A, 'ask', ASK1));
+  await b.polled(32);
+  assert.equal(store.getState().openAsks[0]?.error, undefined, 'the answered push took the note with it');
 });

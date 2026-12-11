@@ -15,8 +15,8 @@ import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDir
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
-import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames } from './mission.mjs';
-import { SETTINGS, SPACES_DIR, TEMPLATES } from './mission-fields.mjs';
+import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames, stripBom } from './mission.mjs';
+import { SETTINGS, SPACES_DIR, TEMPLATES, activeOnly, pickedText } from './mission-fields.mjs';
 import { GUIDE, buildPrompt } from './templates/guide.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -389,12 +389,30 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (target.error) return reply(c, target);
     const input = parseSave(outside ? { ...body, path: target.file } : withoutRoot(body));
     await reloadSettings();
-    // Read-only names are workspace paths; the second root and a file outside the workspace have none.
-    if (!dev && !outside && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
+    // Read-only names are workspace paths; the second root and a file outside the workspace have none. The space file still
+    // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash). The server
+    // writes its own text (pickedText), the file as read with only active changed: the sent bytes could hide more in a repeated key.
+    // null: not a pick, so File protection refuses it.
+    const activePick = async () => {
+      if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return null;
+      try {
+        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot });
+        const was = JSON.parse(stripBom(disk.content)), now = JSON.parse(stripBom(input.content));
+        return disk.hash === input.hash && activeOnly(was, now) ? pickedText(was, now) : null;
+      } catch { return null; }
+    };
+    let content = input.content;
+    if (!dev && !outside && readOnly(input.path)) {
+      const picked = await activePick();
+      if (!picked) return c.json({ error: 'registry-read-only' }, 403);
+      if (picked.problem) return c.json({ error: 'request-refused', detail: picked.problem }, 400);
+      content = picked.text;
+    }
+    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
-    return c.json(result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
+    // A text other than the one sent comes back, so the editor shows what the file holds.
+    return c.json(result.kind === 'saved' && content !== input.content ? { ...result, content } : result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
   });
   // New files and folders, rename and delete (threat model row 4, amended for the phone's Files view): Dev Focus's editor and
   // the /next Files panel on the desktop and a paired phone, behind the phone's session and CSRF token. A root names the
@@ -742,6 +760,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
   api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths)); });
+  // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
+  // from them and opens or shares it itself (files.tsx openReplyPath). A phone gets workspace files only (chat.foundPiece).
+  api.post('/chat/:id/found-piece', async (c) => reply(c, await chat.foundPiece(c.req.param('id'), await json(c), !!c.get('device'))));
   // O302: a chat the unused-chats check archived comes back, with its group, once its message or note is taken (#601 r2).
   const taken = (id, r) => { if (r.status < 300) chat.projects.chats.used(id); return r; };
   // macro (U11): a prompt macro's send carries its macro's id and rev, and goes only as that entry is now (macros.promptCheck).
@@ -904,8 +925,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.get('/profiles', (c) => reply(c, chat.profiles.list()));
   app.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
   app.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
-  // A linked pdf or document in pieces, for desktop main to open on its own machine (desktop only, never the phone).
-  app.post('/chat/:id/found-piece', async (c) => reply(c, await chat.foundPiece(c.req.param('id'), await json(c))));
   app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
   app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
   app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));
