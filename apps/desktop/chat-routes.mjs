@@ -80,6 +80,10 @@ export const NEXT_ACTIONS = [
   'allowScripts',
   'approveScripts',
   'runSprintScript',
+  // The Sprint page (next/sprint-page.tsx): its status, Close, and closing an owner's item.
+  'sprintStatus',
+  'closeSprint',
+  'ownerDone',
 ];
 
 export const chatRoutes = (AGENT_IDS) => {

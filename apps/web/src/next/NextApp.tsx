@@ -115,6 +115,7 @@ import { SetupHost, firstStart } from "./setup-open"
 const MacroForm = React.lazy(() => import("./macro-form"))
 const ScheduleDialog = React.lazy(() => import("./schedule"))
 const SprintScripts = React.lazy(() => import("./sprint-scripts"))
+const SprintPage = React.lazy(() => import("./sprint-page"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
@@ -601,6 +602,9 @@ export default function NextApp() {
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
   const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string } | null>(null)
+  // The sprint whose page shows in the project page's place; leaving or changing the project page leaves it too.
+  const [sprintLead, setSprintLead] = React.useState<string | null>(null)
+  React.useEffect(() => setSprintLead(null), [projectPage])
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
@@ -2010,7 +2014,18 @@ export default function NextApp() {
             data-slot="thread-column"
             className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
           >
-            {projectPage && isLive && !page ? (
+            {projectPage && isLive && !page && sprintLead ? (
+              <React.Suspense fallback={null}>
+                <SprintPage
+                  lead={sprintLead}
+                  project={snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
+                  onBack={() => setSprintLead(null)}
+                  onOpenChat={handleSelectThread}
+                  onSetup={openSprint && (() => openSprint(sprintLead))}
+                  onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
+                />
+              </React.Suspense>
+            ) : projectPage && isLive && !page ? (
               <ProjectPage
                 id={projectPage}
                 read={readProject}
@@ -2019,6 +2034,7 @@ export default function NextApp() {
                 addFile={addProjectFile}
                 removeFile={removeProjectFile}
                 onOpenSprint={openSprint}
+                onSprint={isPhone ? undefined : setSprintLead}
                 onAskSprint={askSprint}
                 onScripts={isPhone ? undefined : (lead) => setSprintScripts({ project: projectPage, lead })}
                 chats={chats}
