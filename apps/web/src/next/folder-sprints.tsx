@@ -3,11 +3,11 @@
 // the user says yes. Applied: the three lists, partial marked partial, a reason for each path. Not applied: the change to
 // show, and the user's yes for exactly that change (its digest, checked again by the daemon); No closes without writing
 // anything. The words are sprint-view-rules.mjs's, shared with the old screen. The list is every copy on this computer,
-// as the old one is. Desktop only, as the daemon serves these routes to the desktop alone; project-page.tsx loads it lazily.
+// as the old one is, and is left off the page when there are none. Desktop only, as the daemon serves these routes to the desktop alone; project-page.tsx loads it lazily.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
-import { COPY_SHOWN, COPY_STALE, copiesFailed, copiesNone, copyChanges, copyFolder, copyRefusal, copyState } from "../sprint-view-rules.mjs"
+import { COPY_SHOWN, COPY_STALE, copiesFailed, copyChanges, copyFolder, copyRefusal, copyState } from "../sprint-view-rules.mjs"
 
 type Answer = { status?: number; body?: any }
 type Copy = { id: string; source: string; applied: boolean }
@@ -94,15 +94,16 @@ export default function FolderSprints() {
     return () => { live = false }
   }, [tries])
   const copies: Copy[] | null = r?.status === 200 && Array.isArray(r.body?.copies) ? r.body.copies : null
+  // Nothing on the page until the first answer, and nothing when this computer has no copies: most projects never have
+  // one, so their pages carry no empty section. A list that does not read still says so.
+  if (!r || (copies && !copies.length && !open)) return null
 
   return (
     <section aria-labelledby="pj-copies" data-slot="folder-sprints" className="flex flex-col gap-1">
       <h2 id="pj-copies" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
         Folder sprints {!!copies?.length && <span className="ml-1 font-normal">{copies.length}</span>}
       </h2>
-      {!r ? <p role="status" className="px-2 text-sm text-muted-foreground">Reading the folder sprints…</p>
-        : !copies ? <p role="status" data-slot="folder-sprints-said" className="px-2 text-sm">{copiesFailed(WHERE, r)}</p>
-        : !copies.length ? <p data-slot="folder-sprints-said" className="px-2 text-sm text-muted-foreground">{copiesNone(WHERE)}</p>
+      {!copies ? <p role="status" data-slot="folder-sprints-said" className="px-2 text-sm">{copiesFailed(WHERE, r)}</p>
         : copies.map((c) => (
           <Button key={c.id} type="button" variant="ghost" data-slot="folder-sprint" data-applied={c.applied} title={(c.source || c.id) + (c.applied ? ": what was written to it" : ": the change waiting for your yes")}
             className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal" onClick={() => setOpen(c)}>
