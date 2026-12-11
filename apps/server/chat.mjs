@@ -368,6 +368,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // sessions: Map(sessionId -> session), early: Map(sessionId -> [calls]), stderr, init, ready, end }.
   // ponytail: one crash or memory kill of that process stops every chat of the agent, and they share one scope's cap.
   const pools = new Map();
+  const heldPools = new Map(); // a pool an update kept, by its reattached process: never joined by a new chat (poolOf)
   // preview: the list's second line for a chat whose events the phone has not read, by its own rule (digest() in phone.ts):
   // the newest prompt or reply, the reply being its run of chunks since the prompt or tool call before it, warnings left
   // out. Each read walks the events_conversation index back from the chat's end, as used does.
@@ -713,7 +714,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // #646: called when a chat is archived, and at each turn end of an archived chat, so the idle stop (idle-stop.mjs) frees
   // an archived chat's agent as soon as it is idle, never mid-turn.
   const archivedHooks = new Set();
-  settledHooks.add((id) => { if (archivedHooks.size && row(id)?.archived) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
+  settledHooks.add((id) => { if (archivedHooks.size && (row(id)?.archived || live.get(id)?.kept)) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
   const askedHooks = new Set(); // O84: called when a chat starts waiting on an approval or question (delegate.mjs: the parent's note)
   // A7 list_chats: a chat's model and context use, from its newest config and usage_update events. Read from the ledger
   // once per chat (gauge, below), then kept current here.
@@ -1706,13 +1707,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
 
   // The shared process's messages go to the chat whose session they name. One for a session not yet known (sent before
   // session/new answers) waits for it; a question for none is cancelled.
+  // held: a pool an update kept. It only carries the chats it had (heldPools); a new chat starts a pool on this version.
   function poolOf(provider, env, held) {
-    const had = pools.get(provider);
+    const had = held ? heldPools.get(held) : pools.get(provider);
     if (had) return had;
     const pool = { provider, proc: held ?? launchTree(command(provider), workspace, { instance, scope: true, env, shared: true, hold: holderArgv }), users: new Set(), sessions: new Map(), early: new Map(), stderr: '' };
     pool.proc.child.setMaxListeners(0); // each chat in it waits for its exit
     pool.proc.child.stderr.on('data', (chunk) => { pool.stderr = (pool.stderr + chunk).slice(-4096); });
-    pool.proc.child.once('exit', () => { if (pools.get(provider) === pool) pools.delete(provider); });
+    pool.proc.child.once('exit', () => { if (pools.get(provider) === pool) pools.delete(provider); heldPools.delete(held); });
     const to = (name, none) => (params) => {
       const session = pool.sessions.get(params?.sessionId);
       if (session) return session.handlers[name]?.(params);
@@ -1726,7 +1728,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       sessionUpdate: to('sessionUpdate'), asyncTask: to('asyncTask'), promptTaken: to('promptTaken'), sdkMessage: to('sdkMessage'),
       requestPermission: to('requestPermission', Promise.resolve({ outcome: { outcome: 'cancelled' } })), createElicitation: to('createElicitation', Promise.resolve({ action: 'cancel' })),
     });
-    pools.set(provider, pool);
+    if (held) heldPools.set(held, pool); else pools.set(provider, pool);
     return pool;
   }
   function joinPool(pool, session) {
@@ -1746,6 +1748,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   }
   async function retirePool(pool) {
     if (pools.get(pool.provider) === pool) pools.delete(pool.provider);
+    heldPools.delete(pool.proc);
     const child = pool.proc.child;
     pool.end ??= (async () => { // once, however many of its chats end it at the same time
       child.stdin.end();
@@ -1789,7 +1792,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!pool) proc.child.stderr.on('data', (chunk) => { errText = (errText + chunk).slice(-4096); });
     const stderr = () => (pool ? pool.stderr : errText);
     // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
-    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: held?.mcpToken ?? randomBytes(32).toString('hex'), ...(profile && { profile }), ...(pool && { shared: pool }) };
+    const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: held?.mcpToken ?? randomBytes(32).toString('hex'), ...(profile && { profile }), ...(pool && { shared: pool }), ...(held && { kept: true }) };
     pool?.users.add(session);
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
@@ -2024,10 +2027,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Only under an update's pass (holders.mjs): every started chat with a holder is left running and written down for the
   // next daemon, which takes it back (reattach). Its open asks are not answered (an answer would reach the agent as a
   // cancel): they close on screen here, and the holder asks them again of the next daemon. The rest stop as always.
+  const keepable = (session) => !!session && session.ready && !session.stopping && !session.solo && !!session.proc.unit && session.proc.child.exitCode === null;
   function detach() {
     const kept = [], ids = new Set();
     for (const [id, session] of live) {
-      if (!session.ready || session.stopping || session.solo || !session.proc.unit || session.proc.child.exitCode !== null) continue;
+      if (!keepable(session)) continue;
       live.delete(id);
       session.unwatch?.();
       for (const [request] of session.pending) emit(id, 'answered', { request, answer: { outcome: { outcome: 'cancelled' } } });
@@ -2471,7 +2475,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     offeredModes: () => offered, // review 670 #6
     search, // O200
     // How many chats have a turn running: the idle watch and the update's turn wait ask only this (finding 12).
-    turning: () => db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE state = 'turn'").get().n,
+    // unkept: only the turns an update's pass would not keep (detach), which the update still waits for.
+    turning: (unkept = false) => db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().filter(({ id }) => !unkept || !keepable(live.get(id))).length,
+    // A chat an update kept (reattach): a bridge to finish its work on the old version, stopped at its first idle point (idle-stop.mjs).
+    kept: (id) => !!live.get(id)?.kept,
     list: (plans = new Map()) => db.prepare(`SELECT id, provider, title, state, created, folder, project, archived, parent, key,
         COALESCE((SELECT at FROM events WHERE conversation = c.id AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) ORDER BY cursor DESC LIMIT 1), created) AS used,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,

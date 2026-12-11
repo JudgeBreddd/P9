@@ -94,7 +94,8 @@ function end(code) {
   process.exit(code);
 }
 function killScope() {
-  if (unit) { try { execFileSync('systemctl', ['--user', 'stop', unit + '.scope'], { stdio: 'ignore', timeout: 5000 }); } catch {} }
+  // --no-block: the stop job signals this holder too; a blocking call would hold its exit until the stop timeout's SIGKILL.
+  if (unit) { try { execFileSync('systemctl', ['--user', 'stop', '--no-block', unit + '.scope'], { stdio: 'ignore', timeout: 5000 }); } catch {} }
   try { process.kill(-agent.pid, 'SIGKILL'); } catch {}
 }
 // Stops the whole scope: the agent, this holder and everything they started. Its stdin closed first, so an agent that

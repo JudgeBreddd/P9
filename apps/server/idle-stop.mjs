@@ -25,9 +25,11 @@ export function idleStop({ chat, db, now = Date.now(), only }) {
   const ids = chat.idleLive();
   if (!ids.length) return [];
   // Never: only an archived chat can stop, so with none running there is no list to read.
-  if (!minutes) { let any = true; try { const one = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND archived = 1'); any = ids.some((id) => one.get(id)); } catch { /* no table: read the list */ } if (!any) return []; }
+  if (!minutes) { let any = true; try { const one = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND archived = 1'); any = ids.some((id) => chat.kept?.(id) || one.get(id)); } catch { /* no table: read the list */ } if (!any) return []; }
   const before = minutes ? now - minutes * 60_000 : -Infinity, all = chat.list(), idle = new Set(ids);
-  const old = (c) => c.archived || c.used <= before;
+  // A chat an update kept runs the old version's agent: it counts as unused, so it stops at its first idle point and its
+  // next prompt resumes it on this version.
+  const old = (c) => c.archived || chat.kept?.(c.id) || c.used <= before;
   const byId = new Map(all.map((c) => [c.id, c]));
   const root = (c) => { for (let n = 0; c.parent && !c.archived && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
   const families = new Map();

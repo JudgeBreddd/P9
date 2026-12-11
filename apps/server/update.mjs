@@ -134,15 +134,15 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       }
       // The turn wait: a restart now would cut a turn off. Hold new starts, then look again: a prompt admitted before the
       // hold is already 'turn' (chat.mjs sets it in the same tick as its lifecycle start), so this second look sees it.
-      // With holders (holders.mjs) a running turn survives the restart, so there is no wait: only new starts are held.
+      // With holders (holders.mjs) a turn the pass keeps survives the restart, so only the others are waited for (an
+      // ask_chat answer, a chat with no scope of its own).
       const keeps = chat.holders?.enabled === true;
       job.phase = 'waiting-turns';
-      if (keeps) lifecycle.hold('updating');
-      else for (const end = Date.now() + turnLimit; ;) {
-        job.turns = chat.turning();
+      for (const end = Date.now() + turnLimit; ;) {
+        job.turns = chat.turning(keeps);
         if (!job.turns) {
           lifecycle.hold('updating');
-          job.turns = chat.turning();
+          job.turns = chat.turning(keeps);
           if (!job.turns) break;
           lifecycle.release('updating');
         }

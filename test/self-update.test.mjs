@@ -4,7 +4,7 @@
 // directly against a tiny daemon that a stand-in systemctl restarts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -182,6 +182,10 @@ test('update with holders on: no wait for the running turn, the pass is written 
   await mkdir(path.join(runtime, 'systemd'));
   await writeFile(path.join(runtime, 'systemd', 'private'), ''); // what hasUserManager looks for
   const instance = await server(t, { env: { XDG_RUNTIME_DIR: runtime }, scopes: true });
+  // The stubbed swap never removes the pass: removed here, so the daemon's close stops its chat (no holder left), then the folder.
+  let pass = null;
+  t.after(async () => { if (pass) await rm(pass, { force: true }); });
+  t.after(() => rm(runtime, { recursive: true, force: true }));
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   assert.equal((await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'slow' })).status, 202);
   await until(async () => (await call(instance, '/chat')).conversations.find((c) => c.id === id).state === 'turn', 'the slow turn started');
@@ -190,7 +194,7 @@ test('update with holders on: no wait for the running turn, the pass is written 
   await until(async () => (await job(instance))?.phase === 'restarting', 'the swap started with the turn still running');
   assert.equal((await call(instance, '/chat')).conversations.find((c) => c.id === id).state, 'turn', 'the turn was not stopped');
   const [holders] = await readdir(path.join(runtime, 'p9-foundation', 'holders'));
-  const pass = path.join(runtime, 'p9-foundation', 'holders', holders, 'pass.json');
+  pass = path.join(runtime, 'p9-foundation', 'holders', holders, 'pass.json');
   const { deadline } = JSON.parse(await readFile(pass, 'utf8'));
   assert.ok(deadline > Date.now() + 15 * 60_000 && deadline <= Date.now() + 20 * 60_000, 'a 20-minute pass');
   assert.match(await swapCall(instance), new RegExp(' --pass ' + pass.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '( |$)'));
