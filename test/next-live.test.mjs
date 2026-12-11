@@ -405,7 +405,7 @@ test('live store: two running chats emitting output keep their order; a send mov
 
 // A turn end or an ask (question, approval) moves its chat up once, as a send does; output between them never does. The
 // list's raised carries the newest one across a reload. Opening still picks the chat the user wrote in last.
-test('live store: a turn end or a question moves its chat up once, output does not, and opening picks the chat last written in', async (t) => {
+test('live store: a turn end, a question or an open Ask moves its chat up once, output and an answered Ask do not, and opening picks the chat last written in', async (t) => {
   const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
   const list = [{ id: D, provider: 'claude', title: 'Said last', folder: '/w', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'turn' },
     { id: E, provider: 'codex', title: 'Ended last', folder: '/w', created: T0 - 9000, used: T0 - 1000, said: T0 - 3000, raised: T0 - 1000, state: 'turn' }];
@@ -427,6 +427,13 @@ test('live store: a turn end or a question moves its chat up once, output does n
   assert.deepEqual(ids(), [E, D], 'an error that ended the turn moves its chat to the top');
   b.push(ev(18, D, 'error', { message: 'A warning mid-turn' })); await b.polled(18);
   assert.deepEqual(ids(), [E, D], 'an error the turn goes on after moves nothing');
+  const ask = (state) => ({ id: 'k1', chat: D, from: E, question: 'Which branch?', state });
+  b.push(ev(19, D, 'ask', ask('open'))); await b.polled(19);
+  assert.deepEqual(ids(), [D, E], 'an open Ask moves its chat to the top');
+  b.push(ev(20, E, 'turn-end', { stopReason: 'end_turn' }), ev(21, D, 'ask', ask('answered'))); await b.polled(21);
+  assert.deepEqual(ids(), [E, D], 'its answer does not move it back up');
+  b.push(ev(22, D, 'ask', ask('withdrawn'))); await b.polled(22);
+  assert.deepEqual(ids(), [E, D], 'nor does its withdrawal');
 });
 
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
@@ -8509,8 +8516,8 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await ask.getByText('No remote yet: add one in Settings > Remote Connect first.', { exact: true }).waitFor();
   await ask.getByRole('button', { name: 'Close' }).click();
   // While main plans, a dialog says so. A folder the remote lacks: the server folder picker, then the plan again to the folder picked.
-  await page.evaluate(p => { window.__plan = (folder, to) => to !== undefined ? { ...p, asked: 0, deletes: 0, send: 0, syncthing: { laptop: [], server: [] } }
-    : new Promise(r => { window.__planned = () => r({ error: 'pick-folder', message: 'The remote has no folder proj.' }); }); }, plan);
+  await page.evaluate(p => { window.__plan = (folder, to) => new Promise(r => { window.__planned = () => r(to !== undefined ? { ...p, asked: 0, deletes: 0, send: 0, syncthing: { laptop: [], server: [] } }
+    : { error: 'pick-folder', message: 'The remote has no folder proj.' }); }); }, plan);
   await btn.click();
   await ask.getByText('Checking proj…', { exact: true }).waitFor();
   await page.evaluate(() => window.__planned());
@@ -8518,6 +8525,8 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await pick.getByText('Choose where the files go on the remote', { exact: true }).waitFor();
   await pick.getByText('The remote has no folder proj.', { exact: true }).waitFor();
   await pick.getByRole('button', { name: 'Select' }).click();
+  await ask.getByText('Checking proj…', { exact: true }).waitFor(); // the plan again, with the folder picked, says so too
+  await page.evaluate(() => window.__planned());
   await ask.getByText('Nothing to send', { exact: true }).waitFor();
   assert.equal((await calls(page, 'xferPlan')).at(-1).length, 2, 'the plan again, with the folder picked');
   await ask.getByRole('button', { name: 'Close' }).click();

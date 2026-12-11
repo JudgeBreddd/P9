@@ -95,13 +95,15 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     try { await sendAway(id, v.folder) } finally { store.setLeaving(id, false); store.moveNote(id, note, false) }
   }
   // Main's plan for a folder. U4: a folder outside the workspace that the remote does not have (or may not use): pick where
-  // it lands there, then plan again. null: the pick was cancelled, nothing frozen, nothing sent.
-  const plan = async (folder: string, title: string): Promise<Plan | null> => {
+  // it lands there, then plan again (again: what shows while it does). null: the pick was cancelled, nothing frozen, nothing sent.
+  const plan = async (folder: string, title: string, again?: () => void): Promise<Plan | null> => {
     const p = await p9.xferPlan!(folder).catch(failed)
     if (p.error !== "pick-folder" || !p9.xferFolders) return p
     setXfer(null)
     const to = await pickRemote({ ask: p9.xferFolders, title, note: p.message, verb: "Lands in" })
-    return to === undefined ? null : p9.xferPlan!(folder, to).catch(failed)
+    if (to === undefined) return null
+    again?.()
+    return p9.xferPlan!(folder, to).catch(failed)
   }
   const sendAway = async (id: string, folder: string) => {
     let files: [string, string | null, boolean] | [] = []
@@ -123,10 +125,11 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   }
 
   // The Files panel's Send files (files-view.mjs sendFiles): a plan with nothing to ask sends at once, one press.
-  // While main plans (up to half a minute) a dialog says so; the plan's own dialog takes its place.
+  // While main plans (up to half a minute, and again after a remote folder is picked) a dialog says so; the plan's own dialog takes its place.
   const sendFiles = async (folder: string): Promise<boolean> => {
-    setXfer({ said: { title: "Checking " + (folder || "the workspace") + "…", text: "P9 compares it with the remote. This can take half a minute." } })
-    const p = await plan(folder, "Choose where the files go on the remote")
+    const checking = () => setXfer({ said: { title: "Checking " + (folder || "the workspace") + "…", text: "P9 compares it with the remote. This can take half a minute." } })
+    checking()
+    const p = await plan(folder, "Choose where the files go on the remote", checking)
     if (!p) return false
     if (p.error) return setXfer({ refused: p }), false
     const where = (p.folder || "The workspace") + " on " + p.host
