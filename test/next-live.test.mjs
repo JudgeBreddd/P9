@@ -403,6 +403,32 @@ test('live store: two running chats emitting output keep their order; a send mov
   assert.deepEqual(store.getState().chats.slice(0, 3).map(c => c.id), [P, 'new-one', E], 'a new chat is on top, under the pinned one');
 });
 
+// A turn end or an ask (question, approval) moves its chat up once, as a send does; output between them never does. The
+// list's raised carries the newest one across a reload. Opening still picks the chat the user wrote in last.
+test('live store: a turn end or a question moves its chat up once, output does not, and opening picks the chat last written in', async (t) => {
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
+  const list = [{ id: D, provider: 'claude', title: 'Said last', folder: '/w', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'turn' },
+    { id: E, provider: 'codex', title: 'Ended last', folder: '/w', created: T0 - 9000, used: T0 - 1000, said: T0 - 3000, raised: T0 - 1000, state: 'turn' }];
+  const b = bridge({ list, history: [] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const ids = () => store.getState().chats.map(c => c.id);
+  await until(store, s => s.activeChatId);
+  assert.deepEqual(ids(), [E, D], 'the list\'s raised: the turn that ended after the last send is on top');
+  assert.equal(store.getState().activeChatId, D, 'opening picks the chat last written in, not the one raised');
+  b.push(chunk(9, D, 'working'), chunk(10, E, 'working'), chunk(11, D, 'still working')); await b.polled(11);
+  assert.deepEqual(ids(), [E, D], 'agent output moves no row');
+  b.push(ev(12, D, 'turn-end', { stopReason: 'end_turn' })); await b.polled(12);
+  assert.deepEqual(ids(), [D, E], 'a turn end moves its chat to the top');
+  b.push(chunk(13, D, 'more'), ev(14, E, 'question', { request: 'q1', message: 'Deploy where?', form: null })); await b.polled(14);
+  assert.deepEqual(ids(), [E, D], 'a question moves its chat to the top');
+  b.push(ev(15, D, 'approval', { request: 'r1', toolCall: { title: 'Run rm' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }), chunk(16, E, 'waiting')); await b.polled(16);
+  assert.deepEqual(ids(), [D, E], 'an approval moves its chat to the top, and output after it does not move the other back');
+  b.push(ev(17, E, 'error', { message: 'Usage limit reached', ends: true })); await b.polled(17);
+  assert.deepEqual(ids(), [E, D], 'an error that ended the turn moves its chat to the top');
+  b.push(ev(18, D, 'error', { message: 'A warning mid-turn' })); await b.polled(18);
+  assert.deepEqual(ids(), [E, D], 'an error the turn goes on after moves nothing');
+});
+
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
 // the current state (head, list, the open chat's tail) instead of every page of the gap, as the old phone page's jump does.
 // Reload chats reads it again on demand; the page shown again asks a new poll at once instead of waiting on one a sleep cut.
@@ -8311,8 +8337,8 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
 
 // A folder in a reply opens the Files panel on Workspace with every folder down to it open; a pdf or another kind goes to
 // main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
-// browser) a pdf or another kind is no link.
-test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and is text without main', { timeout: 60000 }, async (t) => {
+// browser) a pdf or another kind opens Files at its folder.
+test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and opens its folder without main', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -8370,11 +8396,16 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   await here.page.waitForFunction(() => window.__answered === 1, null, { timeout: 5000 });
   assert.equal(await here.page.locator('[data-slot="toast-title"]', { hasText: 'is opening' }).count(), 0, 'no "copied here first" toast for a chat on this computer');
   assert.deepEqual(here.errors, []);
-  // No main (the phone's page, a browser): the folder is still a link, a pdf and another kind are text.
+  // No main (a browser): a pdf and another kind are links too; one opens Files at its folder and says where the file opens.
   const plain = await open(false);
-  await plain.link('docs/deep/sub').waitFor({ timeout: 15000 });
-  assert.equal(await plain.page.locator('[data-reply] [data-path="doc.pdf"]').count(), 1, 'the pdf is marked');
-  assert.equal(await plain.link('doc.pdf').count() + await plain.link('pack.zip').count(), 0, '... but no link without main');
+  await plain.link('pack.zip').waitFor({ timeout: 15000 });
+  await plain.link('docs/deep/sub').waitFor({ timeout: 5000 });
+  await plain.link('doc.pdf').click();
+  const box = plain.page.locator('[data-slot="files-panel"]');
+  await box.locator('[data-file="top.txt"]').waitFor({ timeout: 10000 });
+  assert.equal(await box.locator('[data-slot="files-where"]').innerText(), 'Workspace', 'on the Workspace scope');
+  await plain.page.locator('[data-slot="toast-title"]', { hasText: 'doc.pdf opens in the P9 desktop app; its folder is open in Files.' }).first().waitFor();
+  assert.equal(await plain.page.locator('[data-slot="file-editor"]').count(), 0, 'no editor for a pdf');
   assert.deepEqual(plain.errors, []);
 });
 

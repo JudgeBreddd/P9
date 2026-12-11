@@ -663,7 +663,8 @@ export default function NextApp() {
   const [newProject, setNewProject] = React.useState(false)
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
-  // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: those stay text.
+  // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
+  // kind opens Files at its folder instead.
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
   // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
@@ -674,7 +675,8 @@ export default function NextApp() {
     const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
     Object.assign(pathAsk, { ask: paths, redraw: () => { pathsSeen++; redrawReplies() },
       usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
-        : (["text", "image", "svg"].includes(f.type ?? "") || main && ["pdf", "other"].includes(f.type ?? "")) && (typeof f.rel === "string" || typeof f.real === "string") })
+        : ["pdf", "other"].includes(f.type ?? "") ? main ? typeof f.rel === "string" || typeof f.real === "string" : typeof f.rel === "string" && !f.project
+        : ["text", "image", "svg"].includes(f.type ?? "") && (typeof f.rel === "string" || typeof f.real === "string") })
     const go = (e: MouseEvent | KeyboardEvent) => {
       const a = (e.target as Element).closest?.<HTMLElement>("[data-path-link]")
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
