@@ -418,10 +418,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // An Ask's change comes on the asking chat, or on a chat its answer opened: it is kept by its ID either way.
     if (ev.type === 'ask' && typeof ev.data?.id === 'string') { asks.set(ev.data.id, ev.data); askTouched.add(ev.data.id);
       // A note goes when the Ask ends (answered, withdrawn), never on 'delivering': that push and the reopen can both land
-      // after the reply. On 'open' an own answer still on its way did not land, and a note about another window's answer is
-      // stale; an own not-sent note stays.
+      // after the reply. On 'open' an own answer still on its way did not land; a note about another window's answer goes with
+      // it (the buttons are back); an own not-sent note stays.
       const st = ev.data.state, note = askError.get(ev.data.id);
-      if (st === 'open') { if (note === ON_ITS_WAY) askError.set(ev.data.id, `${NOT_SENT}. Try again.`); else if (note === OTHER_SENDING) askError.set(ev.data.id, 'The other answer was not sent. Try again.'); else if (!note?.startsWith(NOT_SENT)) askError.delete(ev.data.id); }
+      if (st === 'open') { if (note === ON_ITS_WAY) askError.set(ev.data.id, `${NOT_SENT}. Try again.`); else if (!note?.startsWith(NOT_SENT)) askError.delete(ev.data.id); }
       else if (st !== 'delivering') askError.delete(ev.data.id); }
     if (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project)) loadProjects();
     if (ev.type === 'created') {

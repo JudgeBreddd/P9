@@ -9148,7 +9148,7 @@ test('live store Asks: a not-sent note survives the delivering and open pushes t
   await until(store, s => !s.openAsks.length);
 });
 
-test('live store Asks: another window\'s answer that fails says so when the Ask opens again', { timeout: 20000 }, async (t) => {
+test('live store Asks: another window\'s answer that fails opens the Ask again with its note gone', { timeout: 20000 }, async (t) => {
   const ASK1 = { id: 'k3', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
   const b = bridge({ act: async (a) => {
     if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
@@ -9161,7 +9161,9 @@ test('live store Asks: another window\'s answer that fails says so when the Ask 
   await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
   b.push(ev(30, A, 'ask', ASK1));
   await b.polled(30);
-  assert.equal(store.getState().openAsks[0]?.error, 'The other answer was not sent. Try again.');
+  assert.equal(store.getState().openAsks[0]?.error, undefined, 'the reopen took the waiting note with it');
+  store.answerAsk('k3', 'Yes', 'chat');
+  await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
   b.push(ev(31, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
   await until(store, s => !s.openAsks.length);
   b.push(ev(32, A, 'ask', ASK1));
