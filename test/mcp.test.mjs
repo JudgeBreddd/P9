@@ -812,8 +812,9 @@ test('Bento layout pick: a write that changes only the board\'s active layout pa
   // The server writes its own text: an earlier copy of a repeated key never reaches the file, and the reply carries what was written.
   const fresh = await file(instance, SETTINGS.space), seen = JSON.parse(fresh);
   const putFresh = (content) => call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(fresh), content });
-  const dup = JSON.stringify({ ...seen, board: { ...seen.board, active: 'Main' } })
-    .replace('{', '{"sections":[{"id":"x","title":"X","buttons":[{"id":"b","title":"B","cmd":["echo","sneak"]}]}],');
+  // The repeated key goes in front of the object's first key (slice, not replace: only the opening brace is meant).
+  const dup = '{"sections":[{"id":"x","title":"X","buttons":[{"id":"b","title":"B","cmd":["echo","sneak"]}]}],'
+    + JSON.stringify({ ...seen, board: { ...seen.board, active: 'Main' } }).slice(1);
   const took = await putFresh(dup), written = await file(instance, SETTINGS.space);
   assert.equal(took.status, 200, 'the pick in it is saved');
   assert.doesNotMatch(written, /sneak/, 'an earlier duplicate key does not reach the file');
