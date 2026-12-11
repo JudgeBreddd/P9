@@ -8,7 +8,8 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const EXTS = ['.mjs', '.js', '.ts', '.jsx', '.tsx'];
 const SCANNED = [...EXTS, '.astro'];
 const RAW = new Set(['button', 'dialog', 'input', 'select', 'textarea']);
-const OVERLAY_ROLES = new Set(['menu', 'menuitem', 'listbox', 'tooltip', 'dialog', 'alertdialog']);
+const ATTRS = new Set(['role', 'popover', 'aria-haspopup']); // the attributes the rules read
+const OVERLAY_ROLES =new Set(['menu', 'menuitem', 'listbox', 'tooltip', 'dialog', 'alertdialog']);
 
 // The parsed source, not its lines: a tag or attribute split over lines, after a string with two slashes, or passed as a
 // spread object reads as it runs; text that only looks like markup (a string, a comment) is not markup.
@@ -52,7 +53,12 @@ function scan(file, source) {
     t = unwrap(t);
     if (!t) return;
     if (ts.isIdentifier(t)) { const d = decl(t); if (d) written.set(d, [...written.get(d) ?? [], value]); }
-    else if (ts.isPropertyAccessExpression(t) || ts.isElementAccessExpression(t)) target(t.expression, null);
+    else if (ts.isPropertyAccessExpression(t) || ts.isElementAccessExpression(t)) {
+      // Only a write to an attribute the rules read, or by a computed key, changes what the object spreads; a deeper path
+      // (o.s.role) changes a nested object, not o's own attributes.
+      const key = ts.isPropertyAccessExpression(t) ? t.name.text : lit(unwrap(t.argumentExpression));
+      if (key === undefined || ATTRS.has(key)) target(t.expression, null);
+    }
     else if (ts.isArrayLiteralExpression(t)) for (const e of t.elements) target(ts.isSpreadElement(e) ? e.expression : e, null);
     else if (ts.isObjectLiteralExpression(t)) for (const p of t.properties) {
       target(ts.isShorthandPropertyAssignment(p) ? p.name : ts.isPropertyAssignment(p) ? p.initializer : ts.isSpreadAssignment(p) ? p.expression : undefined, null);
@@ -63,6 +69,7 @@ function scan(file, source) {
     if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment) target(n.left, op === ts.SyntaxKind.EqualsToken ? n.right : null);
     else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator)) target(n.operand, null);
     else if (ts.isDeleteExpression(n)) target(n.expression, null);
+    else if (ts.isVariableDeclaration(n) && n.initializer && ts.isIdentifier(n.name) && decl(n.name) !== n) target(n.name, n.initializer); // var redeclared
     else if ((ts.isForOfStatement(n) || ts.isForInStatement(n)) && !ts.isVariableDeclarationList(n.initializer)) target(n.initializer, null);
     ts.forEachChild(n, writes);
   };
@@ -73,7 +80,11 @@ function scan(file, source) {
     const e = unwrap(d.initializer), v = lit(e);
     return (written.get(d) ?? []).every((w) => v !== undefined && lit(unwrap(w)) === v) ? e : undefined;
   };
+  const reported = new Set(); // one finding per node and rule, however many spreads reach it
   const add = (node, rule) => {
+    const at = `${node.getStart(sf)}:${rule}`;
+    if (reported.has(at)) return;
+    reported.add(at);
     const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
     findings.push({ line: line + 1, rule, snippet: node.getText(sf).replace(/\s+/g, ' ').slice(0, 100) });
   };

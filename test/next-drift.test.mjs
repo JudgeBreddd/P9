@@ -172,6 +172,9 @@ test('drift check 6: script edges: a line-1 script, a self-closing script, same-
       "let V = 'button'; for (V of ['span']); export const v = () => <V />;",
       "const o = { role: 'menu' }; o.role = 'note'; export const w = () => <div {...o} />;",
       "const p = { role: 'menu' }; p['role'] = 'note'; export const x = () => <div {...p} />;",
+      "const o2 = { role: 'menu' }; o2.id = 'x'; o2.s.role = 1; o2['onClick'] = f; export const y = () => <div {...o2} />;",
+      "const o3 = { role: 'menu' }; o3[key] = 1; export const z = () => <div {...o3} />;",
+      "var W = 'button'; var W = 'span'; export const ww = () => <W />;",
       '',
     ].join('\n'));
     await put('apps/web/src/next/Spread.tsx', [
@@ -180,6 +183,7 @@ test('drift check 6: script edges: a line-1 script, a self-closing script, same-
       "const base = { popover: 'auto' }; export const c = () => <div {...({ ...base } as const)} />;",
       "const R = 'tooltip'; export const d = () => <div role={R} />;",
       'const q = { ...q }; export const e = () => <div {...q} />;',
+      "const a2 = { role: 'menu' }; const b2 = { ...a2, ...a2 }; export const f = () => <div {...b2} />;",
       '',
     ].join('\n'));
     assert.deepEqual(await rules(), [
@@ -190,7 +194,9 @@ test('drift check 6: script edges: a line-1 script, a self-closing script, same-
       'apps/web/src/next/Spread.tsx:2 hand-rolled-overlay-role',
       'apps/web/src/next/Spread.tsx:3 hand-rolled-popover',
       'apps/web/src/next/Spread.tsx:4 hand-rolled-overlay-role',
+      'apps/web/src/next/Spread.tsx:6 hand-rolled-overlay-role',
       'apps/web/src/next/Writes.tsx:1 raw-button',
+      'apps/web/src/next/Writes.tsx:7 hand-rolled-overlay-role',
       'apps/web/src/pages/next.astro:1 raw-button',
     ].sort());
 
