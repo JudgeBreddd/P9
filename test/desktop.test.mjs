@@ -112,6 +112,16 @@ test('Phase 4: real sandboxed Electron, bridge boundary and approved shell accep
     const editor = page.locator('#devEd'); await editor.fill((await editor.inputValue()) + '\n// dev draft'); await editor.evaluate(t => t.setSelectionRange(20, 25));
     const devValue = await editor.inputValue();
     await focus('mission');
+    // Mission's sections list has its mode's screen-reader name: Bento list while Bento is on, Mission again after.
+    const sections = () => page.getAttribute('#fMission .wins', 'aria-label');
+    const bento = async on => {
+      await page.click('#setBtn'); await page.click('[data-set-page="Mission Control"]'); await page.locator('#setF-bento').click();
+      await page.waitForFunction(on => document.querySelector('#rMission').title === (on ? 'Bento list' : 'Mission Control') + ' (Ctrl 3)', on);
+      await page.click('#setClose');
+    };
+    assert.equal(await sections(), 'Mission sections');
+    await bento(true); assert.equal(await sections(), 'Bento list sections');
+    await bento(false); assert.equal(await sections(), 'Mission sections');
     // Phase 16: Mission sections live in windows; a window keeps its scroll across close, reopen and focus changes.
     const body = page.locator('#mdlBody');
     const openWin = async id => { await page.click(`#fMission [data-win="${id}"]`); await page.locator(`#mdl[open] #mdlBody #${id}`).waitFor(); };

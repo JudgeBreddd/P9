@@ -885,6 +885,15 @@ const connection = acp.connectAgent(stream, {
       await say('permission:' + (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled'));
       return { stopReason: 'end_turn' };
     }
+    // "permission fail": asks, then fails the prompt with the ask still open; the answer it gets later goes to
+    // permission-fail.log (the turn is gone, so it cannot be said).
+    if (text === 'permission fail') {
+      connection.requestPermission({ sessionId, toolCall: { toolCallId: 'call-fail', title: 'Write marker', kind: 'edit', status: 'pending' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] })
+        .then((result) => appendFileSync('permission-fail.log', (result.outcome.outcome === 'selected' ? result.outcome.optionId : 'cancelled') + '\n'));
+      await new Promise((resolve) => setTimeout(resolve, 200)); // the ask is open in P9 before the prompt fails
+      throw new Error('prompt failed with an ask open');
+    }
     // permission ends <status>: the asked tool call ends (a subagent's call refused or timed out on its own) while the
     // approval is still open; the agent then waits on the answer as it would.
     if (text.startsWith('permission ends ')) {

@@ -959,7 +959,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // false where there is no picker (the remote page in a phone's browser), so Add project offers no folder pick there.
     canPickDir: !!pickFolder,
     async pickDir() {
-      const picked = await pickFolder?.().catch(() => undefined);
+      // No window picker (a phone): its folders are the server's, so the page's server folder walk picks.
+      const picked = pickFolder ? await pickFolder().catch(() => undefined) : { remote: true };
       return picked?.remote ? remotePick ? await remotePick().catch(() => undefined) : undefined : picked;
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is

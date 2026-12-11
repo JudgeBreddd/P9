@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
+import { askText, sprintAsk } from "../phone-projects.mjs"
 
 // A project's page on /next: its name and line, where its chats start, its instructions and its chats. The daemon's
 // record (GET /projects/:id) as the old page reads it (projects-view.mjs openProject); the chats are the store's own
@@ -82,7 +83,7 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, chats, onOpenChat, onNewChat, onClose }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onAskSprint, chats, onOpenChat, onNewChat, onClose }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -90,6 +91,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   addFile: (id: string, name: string, data: string) => Promise<Read>
   removeFile: (id: string, name: string) => Promise<Read>
   onOpenSprint?: (lead: string) => void // missing where there is no old screen to open it on (a phone)
+  onAskSprint?: (text: string, leads: string[]) => void // a phone: types a sprint's Start or Close ask into a chat of the project
   chats: Row[]
   onOpenChat: (id: string) => void
   onNewChat: () => void
@@ -348,8 +350,12 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
                 return onOpenSprint ? (
                   <Button key={sp.lead} type="button" variant="ghost" data-slot="project-sprint" className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal"
                     title={sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => openSprint(sp.lead)}>{inner}</Button>
-                ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}</div>
+                ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}
+                  {onAskSprint && (ask => ask && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => onAskSprint(askText(sp, ask), p.sprints!.map((s) => s.lead))}>Ask to {ask}</Button>)(sprintAsk(sp))}
+                </div>
               })}
+              {/* Start and Close stay presses on the desktop: here an agent of the project is asked, and it asks the user in that chat. */}
+              {!onOpenSprint && onAskSprint && <p className="px-2 text-xs text-muted-foreground">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>}
             </section>
           )}
 
