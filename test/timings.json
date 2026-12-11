@@ -173,6 +173,7 @@
   "passkey-attestation.test.mjs": 1,
   "perf-daemon.test.mjs": 8,
   "pets-load.test.mjs": 14,
+  "pets-missing.test.mjs": 20,
   "phone-c18.test.mjs": 33,
   "phone-c23.test.mjs": 31,
   "phone-chats.test.mjs": 76,

@@ -1,6 +1,6 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { shownInput, pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused } from './helpers.mjs';
+import { shownInput, pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused, cacheClock, cacheFrom, CACHE_WHY } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey } from './composer.mjs';
@@ -268,11 +268,7 @@ const usageRows = () => { const now = Date.now(), lims = outer.usage.limits; ret
   ? `<section class="uagent" data-agent="${esc(l.id)}" data-stale data-not-reported><h5>${esc(l.name)}</h5><p class="sm muted">${esc(l.text)}${esc(l.spent)}</p></section>`
   : `<section class="uagent" data-agent="${esc(l.id)}"${l.stale ? ' data-stale' : ''}><h5>${esc(l.name)}<small>${esc((l.shared ? 'shared plan with ' + l.shared + ' · ' : '') + l.text.split(' · ').at(-1))}${esc(l.spent)}</small></h5>${planWindows(lims[l.id]).map(([label, w, mins]) => paceRow(label, w, mins, now)).join('')}</section>`).join(''); };
 // The cache clock: text and state, so the 15 s tick can move it without rebuilding the pane.
-const cacheOf = s => {
-  const cacheMin = !s.live ? s.cacheMin : s.agent === 'claude' && s.lastEnd ? Math.floor((Date.now() - s.lastEnd) / 60000) : null;
-  const left = cacheMin == null ? null : 60 - cacheMin;
-  return left == null ? ['—', ''] : left <= 0 ? ['cold', 'cold'] : [left + ' min', left < 20 ? 'cooling' : 'warm'];
-};
+const cacheOf = s => cacheClock(!s.live ? s.cacheMin : cacheFrom(s) ? Math.floor((Date.now() - s.lastEnd) / 60000) : null);
 function meters(s) {
   const ctx = s.context ? Math.round(s.context.used / s.context.size * 100) : null;
   const lim = s.live ? outer.usage.limits?.[s.agent] : { fiveHour: { usedPercent: s.limits.h5 * 100 }, sevenDay: { usedPercent: s.limits.d7 * 100 }, asOf: Date.now() };
@@ -282,7 +278,7 @@ function meters(s) {
   return `<div class="meters">
     <div class="meter" title="${esc(ctx == null ? 'No context size reported by this agent yet' : s.context.used.toLocaleString() + ' of ' + s.context.size.toLocaleString() + ' tokens')}"><div class="l"><span>Context</span><b>${ctx == null ? '—' : ctx + '%'}</b></div><div class="fx-meter" ${ctx >= HOT ? 'data-hot' : ''}><span style="width:${ctx || 0}%"></span></div></div>
     ${s.profile ? '' : bar('5 h', lim?.fiveHour, 300) + bar('7 d', lim?.sevenDay, 10080)}
-    <div class="cache" data-s="${cache[1]}" title="How long the agent keeps this chat saved for a cheaper next message (the 1-hour prompt cache, from its last output)">${svg.clock}${cache[0]}</div>
+    <div class="cache" data-s="${cache[1]}" title="${CACHE_WHY}">${svg.clock}${cache[0]}</div>
   </div>`;
 }
 const loadImg = (s, hash) => { if (outer.chatImgs.has(hash) || !s.live) return; outer.chatImgs.set(hash, '');
@@ -614,7 +610,7 @@ function pane(s, i, bare) {
   const stateLabel = { running: 'Running', stopped: s.readonly ? 'Read-only · history' : 'Stopped', idle: 'Not started', stopping: 'Stopping…', moving: 'Moving to the remote…', moved: 'Moved to ' + (s.movedTo || 'the remote') }[s.state];
   const body = s.stub ? `<div class="welcome"><p>${esc(s.loadError || 'Loading this chat…')}</p></div>` : s.events.length === 0 ?`<div class="welcome"><span class="dot" data-agent="${esc(s.agent)}" data-live></span><h2 class="fx-title">What are we working on?</h2><p>Working directory · ${s.live && !s.project && !started(s) ? `<button class="chat-folder" data-chat-folder title="Click to start this chat in another folder">${esc(chatFolder(s))}</button>` : esc(chatFolder(s))}${branchOf(s)}</p><div class="chips"><span data-slot="badge">${esc(s.model)}</span><span data-slot="badge">${esc(s.mode)}</span></div>${s.live ? '<p data-start-hint>Type your first message below to start.</p>' : `<button data-slot="button" data-variant="secondary" style="margin-top:8px" data-start>Start ${esc(outer.names[s.agent])} chat</button>`}</div>`
     : `<div class="col"><p class="chat-folder-readonly">${esc(chatFolder(s))}${branchOf(s)}</p>${shown(s)}${pending(s)}</div>`;
-  return `<section class="pane${i === 0 && outer.S.split ? ' focus' : ''}" data-id="${esc(s.id)}"${outer.hideSteps ? ' data-quiet' : ''}${outer.FX.pull === s.id ? ' data-pulled' : ''} aria-label="${esc(outer.names[s.agent])} chat">${(sprintDoor(), macroCard(s, bare))}<div class="ptool"><span class="dot" data-agent="${esc(s.agent)}" ${s.state === 'running' ? 'data-live' : ''}></span>${bare ? `<span class="name">${esc(outer.names[s.agent])}</span>` : crumb(s)}
+  return `<section class="pane${i === 0 && outer.S.split ? ' focus' : ''}" data-id="${esc(s.id)}" data-key="${esc(s.id)}"${outer.hideSteps ? ' data-quiet' : ''}${outer.FX.pull === s.id ? ' data-pulled' : ''} aria-label="${esc(outer.names[s.agent])} chat">${(sprintDoor(), macroCard(s, bare))}<div class="ptool"><span class="dot" data-agent="${esc(s.agent)}" ${s.state === 'running' ? 'data-live' : ''}></span>${bare ? `<span class="name">${esc(outer.names[s.agent])}</span>` : crumb(s)}
       <button ${GH} data-steps aria-pressed="${outer.hideSteps}" title="Shows or hides the agent's tool calls and thinking in this chat">${outer.hideSteps ? 'Show steps' : 'Hide steps'}</button>
       ${s.live ? `<button ${GH} data-phone title="Open this chat on your phone">Phone</button>` : ''}
       ${(n => n && !bare ? `<button ${GH} data-chat-files aria-pressed="${outer.side.current()?.slot === 'chat-files' && CF.sid === s.id}" title="Artifacts and files this chat made" aria-label="Artifacts and files (${n})">${svg.files}<span>${n}</span></button>` : '')(s.stub ? 0 : chatItems(s).length)}
@@ -1280,7 +1276,7 @@ async function loadChat() {
   // The sessions from the list, once caught up: a chat not held here comes as a stub, and each one's archive, project and
   // sprint fields come from the list. After the launch's replay, and after a jump (O251), whose skipped events made chats too.
   // A chat from the daemon's list, not loaded yet (its events read when opened). O251: the launch and jump() both make them.
-  const stubOf = (c) => ({ ...liveSession(c.id, c.provider, c.title, c.folder, c.created, c.project, c.profile), state: c.state, stub: true, sent: c.sent, used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, pinned: !!c.pinned, parent: c.parent ?? null, archived: !!c.archived, askable: !!c.askable, goal: c.goal });
+  const stubOf = (c) => ({ ...liveSession(c.id, c.provider, c.title, c.folder, c.created, c.project, c.profile), state: c.state, stub: true, sent: c.sent, used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, parent: c.parent ?? null, archived: !!c.archived, askable: !!c.askable, goal: c.goal });
   const lastTwo = () => { if (!outer.S.open.length) outer.S.open = outer.S.sessions.filter(s => !s.hidden).slice(-2).reverse().map(s => s.id); };
   const caughtUp = (listed) => {
     // Tabs keep the order the chats were made in; History sorts by last used.
@@ -1289,7 +1285,7 @@ async function loadChat() {
     outer.S.sessions = [...all.map(c => { const h = have.get(c.id); if (h && c.profile) h.profile = c.profile; return h || { ...stubOf(c), ...sprintFields({}, c) }; }), ...outer.S.sessions.filter(s => !all.some(c => c.id === s.id))];
     // N1: a chat's project and archive come from the list too (a tailed replay can leave their events out). So does its goal (A2). O126: so does a
     // name the user gave (its renamed event may be out of the tail, and the agent's title in it), through sprintFields.
-    for (const c of all) { const s = have.get(c.id); if (s) { s.project = c.project ?? null; s.archived = !!c.archived; s.askable = !!c.askable; s.pinned = !!c.pinned; if (c.said) s.said = Math.max(s.said || 0, c.said); s.parent = c.parent ?? null; if (Object.hasOwn(c, 'goal')) s.goal = c.goal; sprintFields(s, c); } }
+    for (const c of all) { const s = have.get(c.id); if (s) { s.project = c.project ?? null; s.archived = !!c.archived; s.askable = !!c.askable; s.pinned = !!c.pinned; for (const k of ['said', 'raised']) if (c[k]) s[k] = Math.max(s[k] || 0, c[k]); s.parent = c.parent ?? null; if (Object.hasOwn(c, 'goal')) s.goal = c.goal; sprintFields(s, c); } }
     outer.loadProjects?.();
     // N1: a result not seen yet (unread or failed) stays unseen over a restart; renderChats saves the list from now on.
     try { const u = JSON.parse(localStorage.getItem('p9-unseen') || '{}'); for (const x of outer.S.sessions) if (u[x.id]) x[u[x.id]] = true; } catch {}

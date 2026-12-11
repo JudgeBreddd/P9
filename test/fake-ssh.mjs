@@ -9,12 +9,17 @@ import net from 'node:net';
 
 const argv = process.argv.slice(2);
 if (argv.includes('-O')) process.exit(0); // close()'s -O cancel: no control master here, and not logged as a tunnel
+// -V: its version on stderr, as OpenSSH prints it; FAKE_SSH_VERSION plays an older one (remote.mjs asksForce), and
+// "fail" plays a -V that fails (an antivirus scan holding ssh.exe). Not logged.
+if (argv[0] === '-V' && process.env.FAKE_SSH_VERSION === 'fail') process.exit(1);
+if (argv[0] === '-V') { process.stderr.write((process.env.FAKE_SSH_VERSION || 'OpenSSH_9.6p1') + ', OpenSSL 3.0.13 30 Jan 2024\n'); process.exit(0); }
 appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify({ pid: process.pid, argv }) + '\n');
 const forwards = [];
 const opts = {};
 let tunnel = false, i = 0;
+// First value wins, as in OpenSSH (ssh_config(5)).
 for (; i < argv.length && argv[i].startsWith('-'); i++) {
-  if (argv[i] === '-o') { const [key, ...value] = argv[++i].split('='); if (key.toLowerCase() === 'identityfile') (opts.identityfile ??= []).push(value.join('=')); else opts[key.toLowerCase()] = value.join('='); }
+  if (argv[i] === '-o') { const [key, ...value] = argv[++i].split('='); if (key.toLowerCase() === 'identityfile') (opts.identityfile ??= []).push(value.join('=')); else opts[key.toLowerCase()] ??= value.join('='); }
   else if (argv[i] === '-L') { forwards.push(argv[++i]); tunnel = true; }
 }
 const [host, ...command] = argv.slice(i);

@@ -51,11 +51,11 @@ export function startBoard(outer, pane, opts = {}) {
   const mark = (v) => { if (testing()) pane.dataset.k9 = v; };
   // If K9 throws, Bento says so in place (Mission Control is P9's own and unaffected). If P9 only did not answer yet
   // (mountK9 returns null and shows its own Try again), K9 tries again on its own every 5 s for half a minute.
-  const fallBack = (e) => { console.error('Bento did not start', e); root.innerHTML = '<p class="muted sm" style="padding:24px">The widget board did not start. Mission Control has everything it shows.</p>'; };
+  const fallBack = (e) => { console.error('Bento did not start', e); root.innerHTML = '<p class="muted sm" style="padding:24px">The widget board did not start.' + (outer.focusNames?.mission ? ' ' + outer.focusNames.mission + ' has everything it shows.' : '') + '</p>'; };
   let retryT = 0; // a retry waiting to run, cleared when Bento is turned off
   const start = async (n = 0) => {
     try {
-      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets: community, openChat, startChat, openFolder, openFile, openSetup: () => (outer.focusOn('mission') ? (document.getElementById('rMission').click(), true) : 'The setup is in Mission Control, which is turned off. Turn it on in Settings, Focus modes, to set up this space.'),
+      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets: community, openChat, startChat, openFolder, openFile, openSetup: () => (outer.focusOn('mission') ? (document.getElementById('rMission').click(), true) : 'The setup is in ' + outer.focusNames.mission + ', which is turned off. Turn it on in Settings, Focus modes, to set up this space.'),
         shown: () => !document.hidden && pane.classList.contains('on'), ...opts });
       if (!root.isConnected) return void root.dispatchEvent(new Event('k9:stop')); // Bento was turned off meanwhile
       if (!k9) {

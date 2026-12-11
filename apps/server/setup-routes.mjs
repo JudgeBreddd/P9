@@ -233,13 +233,26 @@ export function setupRoutes(outer) {
   });
   // Desktop only, Settings > New chats start in (O133): each agent's Default model and Default effort; O137: and Default mode
   // ('' clears it; else one of that agent's own mode names), which a worker started under Unrestricted starts in.
+  const startsOrder = new Map(); // window id -> the n of the last save applied from it (POST below)
   outer.app.get('/start-defaults', (c) => c.json({ ...outer.chat.newChatDefaults(), rev: outer.chat.startDefaultsRev() })); // N6-2b: rev, the count of saves
   // Body { set: { <agent>: { model?, effort? } }, onlyEmpty?: true }: only the fields named change (see setNewChatDefaults).
+  // Query ?window=<id>&n=<count>, both or neither: the window's own id and its count of saves sent. A save the window gave up
+  // on (no answer in 10 s) can still arrive after the one it sent next; one numbered below the last applied from that window
+  // is not applied, and is answered with what is kept (stale: true), never an error. Per window, as only a window knows its
+  // own send order: two windows share no clock, and between them the last save to arrive wins, which rev lets each see.
   outer.app.post('/start-defaults', async (c) => {
     const body = await outer.json(c), agents = Object.keys(outer.chat.newChatDefaults()), str = (x) => typeof x === 'string' && x.length <= 200, set = body?.set;
+    const win = c.req.query('window'), n = c.req.query('n'), order = win !== undefined || n !== undefined;
     if (!body || typeof body !== 'object' || Object.keys(body).some((k) => k !== 'set' && k !== 'onlyEmpty') || (body.onlyEmpty !== undefined && body.onlyEmpty !== true)
+        || (order && (!win || win.length > 80 || !/^\d{1,15}$/.test(n ?? '')))
         || !set || typeof set !== 'object' || Array.isArray(set) || !Object.keys(set).length
         || !Object.entries(set).every(([a, f]) => agents.includes(a) && f && typeof f === 'object' && Object.keys(f).length && Object.entries(f).every(([k, x]) => (k === 'model' || k === 'effort' ? str(x) : k === 'mode' && (x === '' || outer.chat.modeNames?.(a)?.includes(x)))))) return c.json({ error: 'request-refused' }, 400);
+    if (order) {
+      if (Number(n) < (startsOrder.get(win) ?? -1)) return c.json({ ...outer.chat.newChatDefaults(), rev: outer.chat.startDefaultsRev(), stale: true });
+      startsOrder.delete(win); startsOrder.set(win, Number(n));
+      // ponytail: kept in memory, one entry per window opened; a restart drops it, and with it any request still on its way.
+      if (startsOrder.size > 200) startsOrder.delete(startsOrder.keys().next().value);
+    }
     return c.json({ ...outer.chat.setNewChatDefaults(set, body.onlyEmpty === true), rev: outer.chat.startDefaultsRev() });
   });
   // Settings > Git: who writes commit and PR text (chat.mjs gitWriter). Body { provider, model, effort, style }; provider null

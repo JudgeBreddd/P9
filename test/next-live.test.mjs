@@ -403,6 +403,32 @@ test('live store: two running chats emitting output keep their order; a send mov
   assert.deepEqual(store.getState().chats.slice(0, 3).map(c => c.id), [P, 'new-one', E], 'a new chat is on top, under the pinned one');
 });
 
+// A turn end or an ask (question, approval) moves its chat up once, as a send does; output between them never does. The
+// list's raised carries the newest one across a reload. Opening still picks the chat the user wrote in last.
+test('live store: a turn end or a question moves its chat up once, output does not, and opening picks the chat last written in', async (t) => {
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
+  const list = [{ id: D, provider: 'claude', title: 'Said last', folder: '/w', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'turn' },
+    { id: E, provider: 'codex', title: 'Ended last', folder: '/w', created: T0 - 9000, used: T0 - 1000, said: T0 - 3000, raised: T0 - 1000, state: 'turn' }];
+  const b = bridge({ list, history: [] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const ids = () => store.getState().chats.map(c => c.id);
+  await until(store, s => s.activeChatId);
+  assert.deepEqual(ids(), [E, D], 'the list\'s raised: the turn that ended after the last send is on top');
+  assert.equal(store.getState().activeChatId, D, 'opening picks the chat last written in, not the one raised');
+  b.push(chunk(9, D, 'working'), chunk(10, E, 'working'), chunk(11, D, 'still working')); await b.polled(11);
+  assert.deepEqual(ids(), [E, D], 'agent output moves no row');
+  b.push(ev(12, D, 'turn-end', { stopReason: 'end_turn' })); await b.polled(12);
+  assert.deepEqual(ids(), [D, E], 'a turn end moves its chat to the top');
+  b.push(chunk(13, D, 'more'), ev(14, E, 'question', { request: 'q1', message: 'Deploy where?', form: null })); await b.polled(14);
+  assert.deepEqual(ids(), [E, D], 'a question moves its chat to the top');
+  b.push(ev(15, D, 'approval', { request: 'r1', toolCall: { title: 'Run rm' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }), chunk(16, E, 'waiting')); await b.polled(16);
+  assert.deepEqual(ids(), [D, E], 'an approval moves its chat to the top, and output after it does not move the other back');
+  b.push(ev(17, E, 'error', { message: 'Usage limit reached', ends: true })); await b.polled(17);
+  assert.deepEqual(ids(), [E, D], 'an error that ended the turn moves its chat to the top');
+  b.push(ev(18, D, 'error', { message: 'A warning mid-turn' })); await b.polled(18);
+  assert.deepEqual(ids(), [E, D], 'an error the turn goes on after moves nothing');
+});
+
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
 // the current state (head, list, the open chat's tail) instead of every page of the gap, as the old phone page's jump does.
 // Reload chats reads it again on demand; the page shown again asks a new poll at once instead of waiting on one a sleep cut.
@@ -591,6 +617,52 @@ test('live store: a chat by a catalog agent shows its short name, not its id', a
   const replies = a.messages.filter(m => m.role === 'assistant');
   assert.ok(replies.length && replies.every(m => m.author === 'Extra'), JSON.stringify(a.messages.map(m => [m.role, m.author])));
 });
+
+test('live store: a running chat\'s row counts from its turn\'s start, kept on a steer and gone at its end; a Claude chat\'s card carries its cache clock, a Codex one\'s none', async (t) => {
+  const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = s => s.chats.find(c => c.id === A);
+  let s = await until(store, s => a(s)?.messages.length);
+  assert.equal(a(s).since, undefined, 'an idle chat has no turn start');
+  assert.equal(s.usage.cacheFrom, T0 + 8000, 'the cache clock runs from the agent\'s last output (the old screen\'s lastEnd)');
+  b.push(ev(9, A, 'user', { text: 'again' }));
+  s = await until(store, s => a(s).state === 'running');
+  assert.equal(a(s).since, T0 + 9000, 'the turn starts at its prompt');
+  b.push(ev(10, A, 'user', { text: 'a steer' }), chunk(11, A, 'ok'));
+  await b.polled(11);
+  s = store.getState();
+  assert.equal(a(s).since, T0 + 9000, 'a steer keeps the turn\'s start');
+  assert.equal(s.usage.cacheFrom, T0 + 11000, 'output re-warms the cache');
+  b.push(ev(11.5, A, 'error', { message: 'hand-off refused' }), chunk(11.7, A, 'on')); // review #978 r1
+  await b.polled(11.7);
+  assert.equal(a(store.getState()).since, T0 + 9000, 'an error that does not end the turn keeps its start');
+  b.push(ev(12, A, 'turn-end', { stopReason: 'end_turn' }));
+  s = await until(store, s => a(s).state === 'idle');
+  assert.equal(a(s).since, undefined, 'the turn\'s end clears it');
+  // A turn nobody prompted (a background task's report) starts at its first output and ends at its costed usage.
+  b.push(chunk(13, A, 'woke up'));
+  s = await until(store, s => a(s).state === 'running');
+  assert.equal(a(s).since, T0 + 13000);
+  b.push(ev(14, A, 'update', { sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount: 0.01 } }));
+  s = await until(store, s => a(s).state === 'idle');
+  assert.equal(a(s).since, undefined);
+  assert.ok(store.selectChat(B));
+  s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).messages !== undefined && s.workspace.folder);
+  assert.equal(s.usage.cacheFrom, undefined, 'a Codex chat has no cache clock');
+});
+
+// Review #978 r1: a chat already running when the window opened counts from its turn's start, as the daemon's list sends
+// it, before its events are read and after, though its prompt is past the page read.
+test('live store: a chat listed running counts from the turn start the list sends, read or not', async (t) => {
+  const list = [{ ...LIST[0], state: 'turn', turnAt: T0 + 2000 }, { id: C, provider: 'codex', title: 'Unread', folder: '/w', created: T0, used: T0 - 1, state: 'turn', turnAt: T0 + 500 }];
+  const b = bridge({ list, history: [chunk(3, A, 'still '), chunk(4, A, 'going')] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = s => s.chats.find(c => c.id === A);
+  let s = await until(store, s => a(s)?.messages.length);
+  assert.equal(s.chats.find(c => c.id === C).since, T0 + 500, 'a chat not read yet counts from the list\'s turn start');
+  assert.equal(a(s).since, T0 + 2000, 'a read chat whose prompt is past the page keeps the list\'s turn start');
+});
+
 test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
   let names = 'first', count = 3;
   const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }], seen: () => count });
@@ -805,6 +877,10 @@ test('live store: a Stop with no answer says the turn may still be running; one 
   await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
   assert.equal(chat().sendError, null);
   assert.equal(store.toggleThreadState(A), false, 'no Stop on an idle chat');
+  // Review #978 r1: the next run counts from its own start, not the turn Stop found gone.
+  b.push(chunk(20, A, 'woke up'));
+  await until(store, s => s.chats.find(c => c.id === A).state === 'running');
+  assert.equal(chat().since, T0 + 20000, 'a run after a no-turn Stop counts from its own start');
 });
 
 test('live store: a send while the agent\'s question or approval is open goes bare, so the daemon steers it in and declines the ask', async (t) => {
@@ -1568,6 +1644,61 @@ test('/next: a waiting message can be taken back into the box or dropped', { tim
   await page.getByText('and the tests', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
   assert.equal(await box.inputValue(), 'then fix the docs', 'the dropped one did not go in the box');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a running chat\'s row counts its turn up from the prompt, and a Claude chat shows the old cache clock beside Context, a Codex chat none', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, A }) => {
+      // Times from the page's own clock: the prompt 21 min ago, the agent's last output 20.5 min ago.
+      const now = Date.now(), HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: now - 21 * 60000, data: { text: 'Long job' } },
+        { cursor: 2, conversation: A, type: 'update', at: now - 20.5 * 60000, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working on it.' }, messageId: 'm1' } }];
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST: [{ ...LIST[0], state: 'turn' }, LIST[1]], A });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Working on it.').first().waitFor({ timeout: 15000 });
+    const phone = width < 800;
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+    const row = page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).first();
+    const first = (await row.getByText(/^Working/).textContent()).trim();
+    assert.match(first, /^Working 21m \d+s$/, 'the row counts from the prompt, not a fixed 12s: ' + first);
+    await page.waitForFunction(was => [...document.querySelectorAll('[data-slot="sidebar-thread-card"]')].some(r => /Working 21m \d+s/.test(r.textContent) && !r.textContent.includes(was)), first, { timeout: 4000 });
+    if (phone) {
+      if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-phone-rows ' + (await page.screenshot()).toString('base64'));
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+    }
+    const clock = page.locator('[data-slot="cache-clock"]');
+    await clock.waitFor();
+    assert.equal((await clock.textContent()).trim(), 'Cache 40 min', 'minutes left of the hour since the last output');
+    assert.equal(await clock.getAttribute('data-s'), 'warm');
+    assert.match(await clock.getAttribute('title'), /1-hour prompt cache/);
+    if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-' + (phone ? 'phone-card' : 'desktop') + ' ' + (await page.screenshot()).toString('base64'));
+    if (!phone) {
+      await page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Old chat' }).first().click();
+      await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]').filter({ hasText: 'Old chat' }).waitFor();
+      await page.locator('[data-slot="usage-pace"]').waitFor();
+      assert.equal(await clock.count(), 0, 'a Codex chat has no cache clock');
+    }
+    await page.close();
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -8311,8 +8442,8 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
 
 // A folder in a reply opens the Files panel on Workspace with every folder down to it open; a pdf or another kind goes to
 // main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
-// browser) a pdf or another kind is no link.
-test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and is text without main', { timeout: 60000 }, async (t) => {
+// browser) a pdf or another kind opens Files at its folder.
+test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and opens its folder without main', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -8322,10 +8453,10 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip` and `far.zip`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
-  const open = async (main) => {
+  const open = async (main, host = 'far-host') => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ list, history, main }) => {
+    await page.addInitScript(({ list, history, main, host }) => {
       window.__opened = []; localStorage.setItem('eh-file-scope', 'project');
       const found = { 'docs/deep/sub': { type: 'dir', rel: 'docs/deep/sub' }, 'doc.pdf': { type: 'pdf', rel: 'doc.pdf' }, 'pack.zip': { type: 'other', rel: 'pack.zip' }, 'far.zip': { type: 'other', rel: 'far.zip' } };
       const tree = { '': ['docs/', 'top.txt'], docs: ['deep/'], 'docs/deep': ['sub/'], 'docs/deep/sub': ['in.txt'] };
@@ -8338,9 +8469,11 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
           return new Promise(() => {});
         },
         mission: async (action, body) => action === 'list' && tree[body.path] ? { status: 200, body: { entries: tree[body.path].map(n => ({ name: n.replace('/', ''), dir: n.endsWith('/') })) } } : new Promise(() => {}),
-        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'far.zip' ? { opened: false, why: 'program' } : { opened: true }) }),
+        // pack.zip answers after 2 s, past the 1.5 s "copied here first" toast; server(): the remote main is on, or none.
+        ...(main && { openFound: async (chat, text) => (window.__opened.push([chat, text]), text === 'pack.zip' && await new Promise(r => setTimeout(r, 2000)), window.__answered = (window.__answered ?? 0) + 1, text === 'far.zip' ? { opened: false, why: 'program' } : { opened: true }),
+          server: async () => ({ host }) }),
       };
-    }, { list: LIST, history, main });
+    }, { list: LIST, history, main, host });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     return { page, errors, link: (p) => page.locator('[data-reply]').first().locator(`[data-path-link][data-path="${p}"]`) };
   };
@@ -8356,14 +8489,28 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   await link('doc.pdf').click(); await link('pack.zip').focus(); await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.__opened.length === 2);
   assert.deepEqual(await page.evaluate(() => window.__opened), [[A, 'doc.pdf'], [A, 'pack.zip']], 'a pdf and another kind go to main by the chat and the words');
+  // A chat on a remote: a file still coming after 1.5 s says so.
+  await page.locator('[data-slot="toast-title"]', { hasText: 'pack.zip is opening: a file on the server is copied here first.' }).first().waitFor({ timeout: 5000 });
   await link('far.zip').click();
   await page.locator('[data-slot="toast-title"]', { hasText: 'far.zip did not open: P9 never runs a program from a link.' }).first().waitFor();
   assert.deepEqual(errors, []);
-  // No main (the phone's page, a browser): the folder is still a link, a pdf and another kind are text.
+  // On this computer (main names no remote) a slow open copies nothing, so it says nothing while it opens.
+  const here = await open(true, null);
+  await here.link('pack.zip').waitFor({ timeout: 15000 });
+  await here.link('pack.zip').click();
+  await here.page.waitForFunction(() => window.__answered === 1, null, { timeout: 5000 });
+  assert.equal(await here.page.locator('[data-slot="toast-title"]', { hasText: 'is opening' }).count(), 0, 'no "copied here first" toast for a chat on this computer');
+  assert.deepEqual(here.errors, []);
+  // No main (a browser): a pdf and another kind are links too; one opens Files at its folder and says where the file opens.
   const plain = await open(false);
-  await plain.link('docs/deep/sub').waitFor({ timeout: 15000 });
-  assert.equal(await plain.page.locator('[data-reply] [data-path="doc.pdf"]').count(), 1, 'the pdf is marked');
-  assert.equal(await plain.link('doc.pdf').count() + await plain.link('pack.zip').count(), 0, '... but no link without main');
+  await plain.link('pack.zip').waitFor({ timeout: 15000 });
+  await plain.link('docs/deep/sub').waitFor({ timeout: 5000 });
+  await plain.link('doc.pdf').click();
+  const box = plain.page.locator('[data-slot="files-panel"]');
+  await box.locator('[data-file="top.txt"]').waitFor({ timeout: 10000 });
+  assert.equal(await box.locator('[data-slot="files-where"]').innerText(), 'Workspace', 'on the Workspace scope');
+  await plain.page.locator('[data-slot="toast-title"]', { hasText: 'doc.pdf opens in the P9 desktop app; its folder is open in Files.' }).first().waitFor();
+  assert.equal(await plain.page.locator('[data-slot="file-editor"]').count(), 0, 'no editor for a pdf');
   assert.deepEqual(plain.errors, []);
 });
 

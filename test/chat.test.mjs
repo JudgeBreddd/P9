@@ -370,6 +370,26 @@ test('declining the plan by message ends the turn as cancelled, not as an error'
   }
 });
 
+// A subagent's asked tool call can end with no answer while the parent keeps working: the approval is withdrawn as an MCP
+// one is (an answered cancelled event), on every agent, so the chat stops saying it needs you; another call ending withdraws nothing.
+test('an approval or question whose tool call ended unanswered is withdrawn, on Claude and Codex', async (t) => {
+  const instance = await start(t);
+  let after = 0;
+  for (const [provider, status, kind] of [['claude', 'failed', 'approval'], ['codex', 'completed', 'approval'], ['claude', 'failed', 'question']]) {
+    const id = await create(instance, provider);
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: kind === 'question' ? 'question ends' : 'permission ends ' + status });
+    const { hit: open, cursor } = await until(instance, (event) => event.type === kind && event.conversation === id, after);
+    const shut = await until(instance, (event) => event.type === 'answered' && event.conversation === id, cursor);
+    assert.deepEqual([shut.hit.data.request, shut.hit.data.answer], [open.data.request, { outcome: { outcome: 'cancelled' } }], provider);
+    const ended = shut.seen.findIndex((event) => event.data?.toolCallId === 'call-end' && event.data.status === status);
+    assert.ok(ended >= 0 && ended < shut.seen.indexOf(shut.hit), 'withdrawn after its own call ended, not the other one: ' + provider);
+    const end = await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, cursor);
+    assert.ok(end.seen.some(said(id, kind === 'question' ? 'question:cancel' : 'permission:cancelled')), 'the agent got the cancel: ' + provider + ' ' + kind);
+    assert.equal((await call(instance, `/chat/${id}/answer`, 'POST', { request: open.data.request, answer: kind === 'question' ? { action: 'accept', content: { colour: 'red' } } : { optionId: 'allow' } })).status, 404, 'nothing left to answer');
+    after = end.cursor;
+  }
+});
+
 test('approvals and questions are answered only with options and fields the agent offered', async (t) => {
   const instance = await start(t);
   const id = await create(instance);
@@ -590,7 +610,7 @@ test('agent lock: no-write mode for new and running sessions, permission request
 
 // Bypass permissions still drew a card for a Monitor call Claude Code asked about with no reason given; a reason (a hook's,
 // a safety check's) still asks.
-test('in Claude bypass an ask with no reason is answered Yes; one with a reason, Codex full access or any lower mode still asks', async (t) => {
+test('in Claude bypass a safety check with no reason is answered Yes; a rule, a reason, Codex full access or any lower mode still asks', async (t) => {
   const instance = await start(t);
   const claude = await create(instance), codex = await create(instance, 'codex');
   const reason = { jetbrains: { air: { permission: { description: 'Reason: the hook asks before a force push' } } } };
@@ -606,18 +626,29 @@ test('in Claude bypass an ask with no reason is answered Yes; one with a reason,
     return hit.hit.type === 'approval' ? 'asked' : 'auto';
   };
   const monitor = { title: 'Monitor', kind: 'other', rawInput: { description: 'CI done-states', command: 'gh pr checks 1' } };
-  assert.equal(await perm(claude, 'Bypass permissions', monitor), 'auto', 'no reason in bypass: answered Yes');
+  assert.equal(await perm(claude, 'Bypass permissions', monitor), 'asked', 'no _meta.claudeCode (the patch gone): asks');
   assert.equal(await perm(claude, 'Bypass permissions', { ...monitor, requestMeta: reason }), 'asked', 'a reason still asks');
+  // Why Claude Code asked, from the patched adapter (_meta.claudeCode). A real Monitor ask in Bypass carries
+  // decisionReasonType 'safetyCheck' and no reason text, and is answered; a user's own ask rule or a hook's ask never is.
+  const why = (claudeCode, extra) => ({ ...monitor, requestMeta: { claudeCode, ...extra } });
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' })), 'auto', "Monitor's real ask: answered Yes");
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'rule' })), 'asked', 'an ask rule still asks');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'hook' })), 'asked', "a hook's ask still asks");
+  // The installed adapter really carries the patch: without it every ask above would come with no _meta.
+  const adapter = readFileSync(new URL('./v1/acp-agent.js', import.meta.resolve('@agentclientprotocol/claude-agent-acp')), 'utf8');
+  assert.ok(adapter.includes('claudeCode: { decisionReasonType, matchedAskRule }'), 'claude-agent-acp is installed with patches/ applied');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck', matchedAskRule: { source: 'userSettings', toolName: 'Bash', ruleContent: 'rm:*' } })), 'asked', 'a matched ask rule still asks');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' }, reason)), 'asked', 'a safety check with a reason still asks');
   // Codex's Full access asks nothing of its own (approval 'never'); what still arrives is an MCP server's question with no
   // reason (codex-acp's URL elicitation), which the user must see.
   assert.equal(await perm(codex, 'Full access', { title: 'Open a sign-in page for the docs server', kind: 'other', rawInput: { url: 'https://example.test/login' } }), 'asked', "Codex full access still shows an MCP server's question");
   for (const [id, mode] of [[claude, 'Auto'], [claude, 'Accept edits'], [claude, 'Manual'], [codex, 'Auto review'], [codex, 'Workspace access']])
-    assert.equal(await perm(id, mode, monitor), 'asked', mode + ' still asks');
+    assert.equal(await perm(id, mode, why({ decisionReasonType: 'safetyCheck' })), 'asked', mode + ' still asks');
   assert.deepEqual((await json(call(instance, '/agent-lock', 'POST', { on: true }))).body.on, true);
-  assert.equal((await call(instance, `/chat/${claude}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify(monitor), mode: 'Bypass permissions' })).status, 202);
+  assert.equal((await call(instance, `/chat/${claude}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify(why({ decisionReasonType: 'safetyCheck' })), mode: 'Bypass permissions' })).status, 202);
   const locked = await until(instance, (e) => e.conversation === claude && ['approval', 'auto-allowed', 'lock-rejected'].includes(e.type), at);
   assert.equal(locked.hit.type, 'lock-rejected', 'the lock wins over bypass');
-  console.log('PASS bypass: no-reason asks answered Yes in Claude bypass only; reasons, Codex full access, 5 lower modes and the lock still ask or refuse');
+  console.log('PASS bypass: safety checks with no reason answered Yes in Claude bypass only; rules, hooks, no _meta, reasons, Codex full access, 5 lower modes and the lock still ask or refuse');
 });
 
 // The chat said Auto but Claude asked before every command; the picker never reached the agent.
@@ -869,6 +900,50 @@ test('big files: a piece past 512 MiB is refused with its reason and the stage r
   assert.deepEqual(await readdir(staging), [], 'the stage is removed');
   assert.equal((await up({ upload, name: 'big.bin', bytes: MAX + 1 })).status, 409, 'nothing left to finish');
   console.log('PASS big files: 512 MiB + 1 refused 413 with its message, stage removed, finish 409');
+});
+
+test('big files: a finish that cannot save answers 507 with its reason and removes the stage (O383 r1)', async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  const attachments = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments'), staging = path.join(attachments, '.uploading'), upload = randomUUID();
+  const up = (body) => json(call(instance, `/chat/${id}/upload`, 'POST', body));
+  assert.equal((await up({ upload, offset: 0, data: Buffer.from('whole').toString('base64') })).status, 200);
+  await writeFile(path.join(attachments, id), 'not a folder'); // the chat's folder can't be made, like a full disk: claim throws
+  const done = await up({ upload, name: 'big.bin', bytes: 5 });
+  assert.deepEqual([done.status, done.body.error, done.body.message], [507, 'file-not-saved', 'big.bin could not be saved on the computer P9 runs on; nothing was sent.']);
+  assert.deepEqual(await readdir(staging), [], 'the stage is removed, not left for a day');
+  console.log('PASS big files: finish that throws -> 507 file-not-saved with its message, stage removed');
+});
+
+test('big files: a stage over a day old is removed when P9 starts, not only at the next upload (O383 r1)', async (t) => {
+  const instance = await start(t);
+  const id = await create(instance), upload = randomUUID();
+  const staging = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments', '.uploading');
+  const up = (body) => json(call(instance, `/chat/${id}/upload`, 'POST', body));
+  assert.equal((await up({ upload, offset: 0, data: Buffer.from('half').toString('base64') })).status, 200);
+  const fresh = randomUUID();
+  assert.equal((await up({ upload: fresh, offset: 0, data: Buffer.from('new').toString('base64') })).status, 200);
+  const old = new Date(Date.now() - 2 * 86_400_000);
+  await utimes(path.join(staging, `${id}-${upload}`), old, old);
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  await restart(t, instance, 'state-2');
+  assert.deepEqual(await readdir(staging), [`${id}-${fresh}`], 'the old stage went at start; the fresh one stays');
+  console.log('PASS big files: a 2-day-old stage removed at start, a fresh one kept');
+});
+
+test('big files: a stage over a day old is removed by the hourly sweep, with no restart or upload', async (t) => {
+  const instance = await start(t, { P9_TMP_SWEEP_MS: '300' });
+  const id = await create(instance), upload = randomUUID(), fresh = randomUUID();
+  const staging = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments', '.uploading');
+  const up = (body) => json(call(instance, `/chat/${id}/upload`, 'POST', body));
+  assert.equal((await up({ upload, offset: 0, data: Buffer.from('half').toString('base64') })).status, 200);
+  assert.equal((await up({ upload: fresh, offset: 0, data: Buffer.from('new').toString('base64') })).status, 200);
+  const old = new Date(Date.now() - 2 * 86_400_000), stale = path.join(staging, `${id}-${upload}`);
+  await utimes(stale, old, old);
+  for (let i = 0; i < 50 && existsSync(stale); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await readdir(staging), [`${id}-${fresh}`], 'the old stage went at the sweep; the fresh one stays');
+  console.log('PASS big files: a 2-day-old stage removed by the timed sweep, a fresh one kept');
 });
 
 test('big files: where a hard link fails the stage is moved, or copied across file systems, never over a taken name', async (t) => {

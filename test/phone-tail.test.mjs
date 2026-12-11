@@ -34,6 +34,25 @@ test('O251: the tail read keeps a message still held from early in a long turn',
   assert.deepEqual(ledger.tail([BIG], at, 5).events.filter((event) => event.type === 'held').map((event) => event.data.id), ['h1'], 'held at the earlier cursor');
 });
 
+// An approval or question still open (the chat list's waiting rule: asked since the last turn's end, not answered) comes
+// along when the tail leaves it out; one answered, one from an ended turn, and one answered only after the read's cursor do not.
+test('the tail read carries an approval still open from before the cut, by the chat list waiting rule', () => {
+  const ledger = openLedger(':memory:'), add = (type, data) => ledger.append(BIG, type, data);
+  const steps = (n, p) => { for (let i = 0; i < n; i++) add('update', { sessionUpdate: 'tool_call', toolCallId: p + i, title: 'step' }); };
+  add('user', { text: 'one' }); add('approval', { request: 'old' }); add('turn-end', { stopReason: 'end_turn' });
+  add('user', { text: 'two' }); add('approval', { request: 'open' }); add('question', { request: 'done' }); add('answered', { request: 'done' }); add('question', { request: 'late' });
+  steps(40, 't');
+  const asks = (result) => result.events.filter((event) => event.type === 'approval' || event.type === 'question').map((event) => event.data.request);
+  const result = ledger.tail([BIG], undefined, 5);
+  assert.ok(result.more[BIG] > 0, 'the asks are older than the kept blocks');
+  assert.deepEqual(asks(result), ['open', 'late']);
+  const at = result.cursor; add('answered', { request: 'late' }); steps(40, 'u');
+  assert.deepEqual(asks(ledger.tail([BIG], undefined, 5)), ['open'], 'answered now');
+  assert.deepEqual(asks(ledger.tail([BIG], at, 5)), ['open', 'late'], 'still open at the earlier cursor');
+  add('turn-end', { stopReason: 'end_turn' }); steps(40, 'v');
+  assert.deepEqual(asks(ledger.tail([BIG], undefined, 5)), [], 'the turn ended');
+});
+
 // O249: the slash-command list from before the cut is found by its top-level kind; a later tool whose output holds the same
 // words is not taken for it.
 test('O249: the tail read carries the real slash-command list from before the cut, not a tool naming its kind', () => {

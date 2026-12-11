@@ -12,7 +12,7 @@ import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTa
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
 import { droppedFolder } from './dropped-folder.mjs';
-import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey } from './remote.mjs';
+import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword } from './remote.mjs';
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
@@ -238,6 +238,7 @@ export async function createDesktop({ state, open } = {}) {
   // daemon. Both daemons keep running; switching reloads the window onto the other. The choice is kept in p9-server.json.
   const localState = state;
   const sshCommand = (!app.isPackaged && process.env.P9_SSH) || 'ssh'; // P9_SSH: the tests' stand-in, source checkouts only
+  if (app.isPackaged) delete process.env.P9_SSH_NO_MASTER; // the same for remote.mjs noMaster's test switch
   // last: the host used before, so Local can show a one-click way back.
   const saved = await savedSoon.then(text => JSON.parse(text), () => ({})), named = h => typeof h === 'string' && HOST.test(h) ? h : null;
   // Aborted on quit: ends a forward connectServer is still waiting on (a quit mid-connect left its ssh running).
@@ -354,7 +355,7 @@ export async function createDesktop({ state, open } = {}) {
     } catch (error) {
       if (attempt !== serverTry) return; // an attempt replaced (O95: ended by its abort) says nothing over the new one
       serverError = error.message; knownHosts = error.knownHosts ?? null;
-      // Row 78: a changed host key, or a remote that needs a key from this Windows computer, stops here until the person's
+      // Row 78: a changed host key, or a key needed (a Windows ssh too old to ask, remote.mjs asksForce), stops here until the person's
       // Try again: no password window, no timed retry.
       if (serverError === 'ssh-host-key-changed' || serverError === 'ssh-key-needed' || serverError === 'ssh-missing') return;
       // Row 78: key-only ssh refused. One login with the password window, then connect over it. Never retried on a timer:
@@ -397,7 +398,7 @@ export async function createDesktop({ state, open } = {}) {
   if (serverHost) { state = serverFolder(serverHost); connect(++serverTry); }
   // Here, after local (made once serverHost exists): wake() reads serverHost.
   if (process.platform === 'win32' && localState) health(localState).catch(local.wake);
-  app.on('will-quit', () => { serverTry++; leaving.abort(); server?.close().catch(() => {}); });
+  app.on('will-quit', () => { serverTry++; leaving.abort(); server?.close().catch(() => {}); forgetPassword(); }); // a held ssh password goes with the window
   // A profile with no pets folder yet gets the bundled Skipper through Add's checks; one the user removes stays removed.
   if (!(await petsSoon)) await addPet(petsFolder, fileURLToPath(new URL('pets/skipper', import.meta.url))).catch(() => null);
   // Copy buttons write plain text (threat model row 19) and turn-finished notices show (row 21); everything else, clipboard read included, stays refused.
@@ -812,7 +813,8 @@ export async function createDesktop({ state, open } = {}) {
     return { data: (await readFile(pick.filePaths[0])).toString('base64'), mime };
   });
   // Chat: the same pattern. The renderer may name its own operation ID so a retry after a lost reply is not run twice.
-  const chatRoutes = makeChatRoutes(AGENT_IDS);
+  const chatRoutes = makeChatRoutes(AGENT_IDS), startsId = randomUUID();
+  let startsN = 0;
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
@@ -821,6 +823,11 @@ export async function createDesktop({ state, open } = {}) {
     const { op, ...rest } = payload;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
+    // A Default save given up on (no answer in time) frees the page's queue, but may still reach the daemon after the next
+    // one: each carries this process's id and send count, and the daemon applies none older than the last it applied
+    // from here. Here, not in the page, so a reload or a switch between screens keeps the count. The one-time move of
+    // defaults kept in the browser (onlyEmpty) goes unnumbered: answered stale, the page would still drop them.
+    if (action === 'newChatDefaults' && route[0] === 'POST' && !rest.onlyEmpty) route[1] += '?window=' + startsId + '&n=' + ++startsN;
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
@@ -1571,9 +1578,10 @@ export async function createDesktop({ state, open } = {}) {
   const cleared = rm(opened, { recursive: true, force: true }).catch(() => {});
   const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file (each one) is refused rather than copied; raise when someone links one
   // One copy per chat and words: a click while it comes waits for the same copy, and a later click reuses it while the
-  // server's file has the same size, mtime and inode (one empty piece asks), so clicks never pile up copies or pulls.
+  // server's file has the same size, mtime, ctime and inode (one empty piece asks; ctime as no writer can set it, cp -p
+  // and rsync -t put mtime back) and the copy here its own mtime (an app's save moves it; an opener's metadata touch moves only ctime), so clicks never pile up copies or pulls.
   const copies = new Map();
-  const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
+  const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
   function fromServer(chat, text) {
     const key = chat + '\0' + text, was = copies.get(key);
     if (was?.busy) return was.busy;
@@ -1590,14 +1598,16 @@ export async function createDesktop({ state, open } = {}) {
         const r = await daemonRequest(state, 'POST', `/chat/${chat}/found-piece`, { text, offset }, undefined, 120_000).catch(() => null), b = r?.body;
         if (r?.status === 403 && b?.error === 'program') return { why: 'program' };
         if (r?.status !== 200) return { why: r ? 'gone' : 'daemon-unavailable' };
-        const bytes = typeof b.data === 'string' ? Buffer.from(b.data, 'base64') : null, now = { size: b.size, mtimeMs: b.mtimeMs, ino: b.ino };
+        const bytes = typeof b.data === 'string' ? Buffer.from(b.data, 'base64') : null, now = { size: b.size, mtimeMs: b.mtimeMs, ctimeMs: b.ctimeMs, ino: b.ino };
         if (!at) {
           // The server's name and kind are its word only: copyName works the kind out here again (a .js called a
           // document is refused, never copied) and makes the name one Windows can hold.
           const name = copyName(b.name, b.type);
           if (!bytes || !Number.isSafeInteger(b.size) || b.size < 0 || b.size > OPEN_MAX || !name) return { why: 'gone' };
           if (had) {
-            if (same(had, now) && (await stat(had.real).catch(() => null))?.size === had.size) return had;
+            // The copy here changed (its app saved it, even at the same size): not the server's file any more.
+            const here = await stat(had.real).catch(() => null);
+            if (same(had, now) && here?.size === had.size && here.mtimeMs === had.here) return had;
             return await copyOver(chat, text, null);
           }
           at = { ...now, type: b.type };
@@ -1609,7 +1619,7 @@ export async function createDesktop({ state, open } = {}) {
         if (!bytes || !same(now, at) || (!bytes.length && offset < at.size)) return { why: 'gone' };
         await appendFile(out, bytes); offset += bytes.length;
       } while (offset < at.size);
-      const done = { real: out, ...at }; out = null;
+      const done = { real: out, ...at, here: (await stat(out)).mtimeMs }; out = null;
       return done;
     } finally { if (out) await rm(path.dirname(out), { recursive: true, force: true }).catch(() => {}); }
   }

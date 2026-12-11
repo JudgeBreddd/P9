@@ -130,7 +130,7 @@ test('panel: project by id not folder, Stop on a running row, unseen stays on th
   console.log('PASS panel: project by id (folder-only chat under Chats), row Stop stopped a running chat, unseen chat kept on the strip until opened, collapse and a failed chat kept over a restart, search opened a closed project, Move + Undo agreed with the daemon, Ctrl K opened a project chat');
 });
 
-// O304: the chat the owner wrote in last is first. The agent's work, a stop or a reopen moves nothing.
+// O304: the chat the owner wrote in last is first. A turn's end or an ask moves a chat up too; a stop or a reopen moves nothing.
 test('O304 the chat the owner wrote in last is first; activity, a stop and a restart do not move a row; Stop follows the row', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const make = async (name) => {
@@ -201,18 +201,18 @@ test('O304 in a project too, the chat the owner wrote in last is first', { timeo
   await call(instance, `/chat/${a}/prompt`, 'POST', { text: 'hello' }); await ended(instance, a, 2);
   await call(instance, `/chat/${b}/prompt`, 'POST', { text: 'slow' });
   await until(async () => (await rows()).join() === [b, a].join(), 'the project chat written in last is first');
-  // A message an agent sends (here the lead, to One) is not the owner's: One stays under Two, in a window that saw it live.
+  // A message an agent sends (here the lead, to One) runs a turn in One; that turn's end moves One to the top, in a window that saw it live.
   await call(instance, '/delegation', 'POST', { start: 'agent', max: 20, workers: [] });
   const lead = await agent(t, { ...instance, credentials: { ...instance.credentials, socketPath: path.join(instance.state, 'daemon.sock') } }, { project });
   await until(async () => (await rows()).join() === [lead.conversation, b, a].join(), 'the lead, written in last, is first');
   const sent = await lead.tool('send_chat', { chat: a, text: 'hello' });
   await until(async () => (await call(instance, '/chat/events?after=0&only=' + a)).events.some((e) => e.type === 'user' && e.data.from === lead.conversation), 'the lead\'s message is in One: ' + JSON.stringify(sent));
   await ended(instance, a, 3); await page.waitForTimeout(500);
-  assert.deepEqual(await rows(), [lead.conversation, b, a], 'a message an agent sent moves nothing');
+  assert.deepEqual(await rows(), [a, lead.conversation, b], 'the turn an agent\'s message started moves its chat up when it ends');
   for (const id of [a, b]) await call(instance, `/chat/${id}/stop`, 'POST', {});
   await until(async () => (await conv(instance, a)).state === 'stopped' && (await conv(instance, b)).state === 'stopped', 'both stopped');
   await page.waitForTimeout(800); // the events reach the window (local socket)
-  assert.deepEqual(await rows(), [lead.conversation, b, a], 'and a stop moves nothing');
+  assert.deepEqual(await rows(), [a, lead.conversation, b], 'and a stop moves nothing');
   assert.deepEqual(errors, []);
 });
 

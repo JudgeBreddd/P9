@@ -178,6 +178,8 @@ export async function mutationInventory(directory, files) {
       if ((relative.startsWith('docs/brand/') || relative === 'apps/web/public/p9-icon.png' || relative === 'apps/web/public/p9-mark.png' || relative === 'apps/desktop/pets/skipper/spritesheet.png') && ['.png', '.jpg', '.ico'].includes(extension)) continue;
       // The stands-alone check's baseline, plain rows of counts (data).
       if (relative === 'scripts/stands-alone-baseline.txt') continue;
+      // pnpm patches to a dependency (pnpm-workspace.yaml patchedDependencies): a diff read at install, reviewed in its PR.
+      if (relative.startsWith('patches/') && extension === '.patch') continue;
       throw new Error('unsupported-source-extension: ' + relative);
     }
     if (relative.startsWith('test/')) continue;

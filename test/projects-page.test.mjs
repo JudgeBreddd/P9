@@ -1957,3 +1957,38 @@ test('projects: a late answer to an earlier edit keeps the Instructions saved si
   assert.match(await page.locator('#projPage').innerText(), /One\.\s+Two\.\s+Three\./);
   assert.deepEqual(errors, []);
 });
+
+test('projects: Done pressed while the typing save is still out waits for it, closes the box and warns nothing', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const p = (await call(instance, '/projects', 'POST', { name: 'Done early', work: { kind: 'p9' } })).project;
+  const { app, page, errors } = await launch(t, instance);
+  // Main sends the first Instructions save to the daemon and holds its answer until the test lets it go. A project write
+  // the page sends meanwhile gets what the daemon gives a write that lands inside one still running: 409 locating.
+  await app.evaluate(({ ipcMain }) => {
+    const handler = ipcMain._invokeHandlers.get('p9:chat');
+    ipcMain._invokeHandlers.set('p9:chat', async (event, action, body, ...rest) => {
+      if (action === 'updateProject' && globalThis.instrHeld) { globalThis.refused = (globalThis.refused ?? 0) + 1; return { status: 409, body: { error: 'locating' } }; }
+      const answer = await handler(event, action, body, ...rest);
+      if (action === 'updateProject' && body && 'instructions' in body && !globalThis.instrDone) {
+        globalThis.instrDone = true; globalThis.instrHeld = true;
+        await new Promise((go) => { globalThis.releaseInstr = () => { globalThis.instrHeld = false; go(); }; });
+      }
+      return answer;
+    });
+  });
+  await page.locator(`#navList [data-proj="${p.id}"]`).click();
+  await page.locator('#projPage [data-pj=edit]').click({ timeout: 10000 });
+  await page.locator('#pjInstr').fill('One.\nTwo.\nThree.\nFour');
+  await until(() => app.evaluate(() => !!globalThis.instrHeld), 'the typing save went out and its answer is held');
+  await page.locator('#pjInstr').press('End'); await page.keyboard.type('.');
+  await page.locator('#projPage [data-pj=edit]').click();
+  // A second save sent at once reaches main in this time and is refused; the page waits for the first answer instead.
+  await page.waitForTimeout(500);
+  await app.evaluate(() => globalThis.releaseInstr());
+  await page.locator('#projPage .instr-all', { hasText: 'Show 1 more line' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('#pjInstr').count(), 0, 'the box closed');
+  await until(async () => (await call(instance, '/projects/' + p.id)).project.instructions === 'One.\nTwo.\nThree.\nFour.', 'the last text saved');
+  assert.equal(await app.evaluate(() => globalThis.refused ?? 0), 0, 'no save was sent while the first was out');
+  assert.equal(await page.locator('.toast', { hasText: /being changed|locating/i }).count(), 0, 'no warning');
+  assert.deepEqual(errors, []);
+});

@@ -470,6 +470,36 @@ It remains deliberately coupled to the editor host and dies when that host is st
 Phase 9 does not claim persistence for that terminal. Moving it into tmux would require
 replacing or intercepting the REH terminal backend and is outside this phase.
 
+## Server mode ssh passwords
+
+Server mode reaches a P9 on another machine through the person's own `ssh`, keys or their agent first (`BatchMode`).
+A remote that refuses every key gets P9's password window, and ssh gets the password through `SSH_ASKPASS`: ssh runs
+a small helper (this app run as Node), the helper asks P9 over a socket with a random name (Linux and macOS: a Unix
+socket, mode 0600, in an owner-only folder; Windows: a named pipe) and writes the answer on its stdout, a pipe to ssh.
+The password is never on a command line, in the environment, in a file or in a log; the helper's files hold only the
+socket's name and the app's path, and are removed when that ssh ends.
+
+- **Linux and macOS.** The one login leaves an ssh control master (`ControlPersist`, 10 minutes idle) in the
+  owner-only folder, and every later call rides it. P9 keeps no copy of the password.
+- **Windows** (its OpenSSH has no control master). P9 holds the password the login used **in its own memory**, for
+  that host, for the window's session: each later ssh call to that host gets a fresh helper and socket, which live as
+  long as that ssh call (for the tunnel, the whole connection) and answer once. ssh asks at most once per call there,
+  and only for password login (`PreferredAuthentications=password`; keys were already tried, and the helper never sees
+  ssh's prompt, so a key's passphrase question would otherwise get the server password): the helper is a `.cmd`, and
+  cmd reads a command line as commands, so a server's keyboard-interactive text never reaches it, and ssh's prompt is
+  not passed to it at all. The held password is forgotten when ssh itself fails a connect to that host (a wrong or
+  changed password, a changed host key, an unreachable host, a drop that does not come back at once) and when P9
+  quits; the next connect asks again. A login that finds no P9 there keeps it, so P9 can start or install one.
+  This needs OpenSSH 8.4 or later (`SSH_ASKPASS_REQUIRE=force`), checked once with `ssh -V`; with an older ssh
+  (Windows 10's own is 7.7) P9 connects with keys only and shows how to add one. After a password login P9 offers
+  its own key (row 79), on Windows too: a yes makes an ed25519 key with `ssh-keygen` in P9's profile folder and adds
+  its public line to the remote's `authorized_keys`.
+- **What this does not stop.** A process running as the same user can read P9's memory, or connect to the socket while
+  a call is waiting on it (the name is random and lives only for that call), and so get the password: the same user
+  is trusted here, as with the control master on Linux. Another Windows user gets read access to a named pipe by
+  default, which is not enough to ask (the helper must write first). A host whose only login is keyboard-interactive
+  (a one-time code) cannot be reached by password from Windows; it needs a key.
+
 ## Phase 8 Dev Focus
 
 The editor is monaco-vscode-api 33.0.9 in its own WebContentsView, its own session
@@ -1665,10 +1695,10 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   folder (cleared at the next start; each file 1 GiB at most, the folder has no total), and opens the copy with the checks
   above. Desktop main does not take the server's word for the kind: it works it out again from the name and refuses a
   mismatch, so a program the server calls a document is never copied; a character Windows cannot hold in a name becomes
-  `_`. The server finds the file again for every piece, opens it without following a link in the last part of the path
+  `_`, and a Windows device name (`con.pdf`) gets a `_` in front. The server finds the file again for every piece, opens it without following a link in the last part of the path
   (on a Windows server, not even that), and refuses a program's name or an execute bit there, since the copy has no execute bit.
-  A file whose size, mtime or inode changes during the copy is not opened. A second click reuses the copy while those three
-  still match.
+  A file whose size, mtime, ctime or inode changes during the copy is not opened (ctime too, since a rewrite can put its
+  mtime back). A second click reuses the copy while those four still match and the copy here has its own size and mtime.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
@@ -1706,8 +1736,10 @@ piece in memory. The upload id is a UUID and the chat must exist (404) before an
 (413 `file-too-large`, the stage removed); a full disk removes it too (507 `file-not-saved`). The last call names the file
 and its size: the size must match the stage (409 otherwise), the name passes the same rule as above, and the stage is
 hard-linked into the chat's folder under that name or a tagged one (copied where links do not work: another file system,
-or one without them), never over a taken name or through a link, then removed.
-A stage left by a send never finished is removed a day after its last piece, at the next upload's start. The old phone page
+or one without them), never over a taken name or through a link. The stage is removed whether that works or not: a failed
+last call answers 409 `file-name-taken` (the name and 8 tagged ones taken) or 507 `file-not-saved` (a full disk, no chat folder).
+A stage left by a send never finished is removed a day after its last piece, at the next upload's start, at P9's start or within the hour after (an hourly sweep). Only inside the
+attachments folder itself: one swapped for a link is never swept. A refused piece or last call says why in the chat. The old phone page
 keeps attached files in its own store and still refuses a file over 6 MiB, saying the desktop app sends up to 512 MiB.
 
 ## Files sent to the server
