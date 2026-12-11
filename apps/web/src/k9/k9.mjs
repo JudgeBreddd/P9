@@ -687,10 +687,10 @@ export async function mountK9(outer, opts = {}) {
         + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
     } else {
       tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Build with an agent', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
-      // A community tile whose widget no longer comes with P9 and was never installed: its spot stays in the layout, and
-      // this says so with the way back (+ Add lists it from GitHub; adding it fills the kept spot).
+      // A community tile whose widget is neither built in nor installed (dropped from the list, placed by an agent, or from
+      // a newer P9): its spot stays in the layout, and this says so with the way back (+ Add lists it from GitHub; adding it fills the kept spot).
       const lost = Object.keys(cur.items).filter((k) => k.startsWith('folder:ekiben:') && !byKey.has(k) && !Object.hasOwn(pins, k.slice(14)));
-      if (lost.length) tools += `<span class="k9-note" data-k9-lost>${esc(lost.map((k) => k.slice(14)).join(', '))} no longer ${lost.length === 1 ? 'comes' : 'come'} with P9. `
+      if (lost.length) tools += `<span class="k9-note" data-k9-lost>${esc(lost.map((k) => k.slice(14)).join(', '))} ${lost.length === 1 ? 'is' : 'are'} not installed. `
         + (readOnly ? 'Install it from Community on the desktop to bring the tile back.</span>' : `Install from Community to bring the tile back.</span>${btn('lost', 'plus', 'Install from Community')}`);
     }
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top

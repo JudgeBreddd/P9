@@ -935,7 +935,7 @@ test('Bento community widget that comes with P9: Remove on a copy that does not 
 });
 
 // A board using a widget's built-in copy, after that widget leaves the built-in list (never installed): the tile's spot
-// stays, the bar says the widget no longer comes with P9, and its button opens + Add, where it installs from GitHub.
+// stays, the bar says the widget is not installed, and its button opens + Add, where it installs from GitHub.
 test('Bento: a tile whose widget left the built-in list keeps its spot and offers Install from Community', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
@@ -957,7 +957,7 @@ test('Bento: a tile whose widget left the built-in list keeps its spot and offer
   }, { overview: overview(null), board });
   const lost = page.locator('.k9-bar [data-k9-lost]');
   await lost.waitFor({ timeout: 10000 });
-  assert.match(await lost.innerText(), /moon no longer comes with P9\. Install from Community/);
+  assert.match(await lost.innerText(), /moon is not installed\. Install from Community/);
   await page.locator('.k9-bar [data-k9="lost"]').click();
   await page.locator('#k9-add-title').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('.k9-bar [data-k9="done"]').count(), 1, 'it opened Edit layout with + Add');

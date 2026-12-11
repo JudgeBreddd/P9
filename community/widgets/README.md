@@ -18,7 +18,7 @@ changes. Putting a widget on the built-in list is a separate choice by P9's owne
 request that adds a widget leaves that file alone.
 
 Taking a widget off the list loses no board's tile. A board that installed it from Community keeps that copy. A board that
-used the built-in copy keeps the tile's spot, and Bento's bar says the widget no longer comes with P9, with an **Install
+used the built-in copy keeps the tile's spot, and Bento's bar says the widget is not installed, with an **Install
 from Community** button that opens **Add**; adding it from there brings the tile back.
 
 ## A widget is a folder with two files
