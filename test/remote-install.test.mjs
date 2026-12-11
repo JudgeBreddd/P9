@@ -349,6 +349,9 @@ test('one install: p9_runs_other under pipefail with no drop-ins still sees the 
   const runsOther = (root) => spawnSync('bash', ['-euo', 'pipefail', '-c', '. "$0"; p9_runs_other "$1"', tools, root], { env: { ...process.env, HOME: home } }).status === 0;
   assert.equal(runsOther(path.join(home, 'clone')), true, 'another clone is not the copy the service runs');
   assert.equal(runsOther(source), false);
+  // A unit with no ExecStart runs no P9, so it is no other copy.
+  await writeFile(path.join(units, 'p9-foundation.service'), '[Service]\nType=simple\n');
+  assert.equal(runsOther(path.join(home, 'clone')), false, 'a unit with no ExecStart is not another copy');
 });
 
 // A drop-in that resets ExecStart (remote.conf adds the phone flags) pinned node-v26.10.0 after install.sh moved

@@ -41,6 +41,7 @@ p9_service_start() {
 # differs). No unit, or a unit whose main.mjs is gone: false (no P9 owns the service).
 p9_runs_other() {
   p9_l=$(p9_service_start) || return 1
+  [ -n "$p9_l" ] || return 1
   case $p9_l in *'/apps/server/main.mjs"'*) p9_m=${p9_l%%'/apps/server/main.mjs"'*}; [ -f "${p9_m##*\"}/apps/server/main.mjs" ] || return 1 ;; esac
   case $p9_l in *"\"$1/apps/server/main.mjs\""*) return 1 ;; esac
   p9_r=$(cd -- "$1" 2>/dev/null && pwd -P) || return 0
