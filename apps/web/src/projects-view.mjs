@@ -22,10 +22,18 @@ export function installProjects(o, api) {
   // A reply carrying the project (a read, a rename's answer) that was asked before an Instructions save was confirmed holds
   // the instructions as they were then: the shown ones are kept, so a late reply never puts older text back.
   let instrGen = 0;
-  const call = async (action, body, opts) => {
+  const send = async (action, body, opts) => {
     const g = instrGen, r = await o.liveChat.call(action, body, opts), p = r?.body?.project;
     if (p && g !== instrGen && cur?.id === p.id && !(body && 'instructions' in body)) p.instructions = cur.instructions;
     return r;
+  };
+  // The daemon refuses a project write while another runs (409 locating), so this page's own updates go one after another:
+  // Done pressed while the typing save is still out waits for it instead of being refused and keeping the box open.
+  let writing = Promise.resolve();
+  const call = (action, body, opts) => {
+    if (action !== 'updateProject') return send(action, body, opts);
+    const go = () => send(action, body, opts);
+    return (writing = writing.then(go, go));
   };
   const find = id => o.S.sessions.find(s => s.id === id);
   // cur: the shown project as GET /projects/<id> gives it (instructions, files, agentFiles, sharedWith).
