@@ -1,7 +1,8 @@
 // P9 manages its own memory before its soft limit. On Linux the service and every chat's scope share p9.slice and
 // its MemoryHigh cap (install-service.mjs); at the cap the kernel throttles every P9 process while it reclaims, and the
-// daemon stops answering. Every check reads the slice's files and judges by the working set, anon + swap: the file
-// cache counted in memory.current is dropped by the kernel on demand, so a big chat database's cache alone never acts.
+// daemon stops answering. Every check reads the slice's files and judges by the working set, anon: the file cache counted
+// in memory.current is dropped by the kernel on demand, so a big chat database's cache alone never acts, and swap is not
+// counted by memory.high or memory.max, so chats already swapped out never act either (the log still carries swap).
 // Past NEAR of the cap it stops the least recently used quiet chat family (idle-stop.mjs, oldest: 1; a stopped chat resumes
 // on its next message), says so to every screen through the chat event feed (state(), server.mjs puts it on /chat/events:
 // the app, /next and the phone all read it) and writes a P9_MEMORY line to the service log with the pressure, what ran and
@@ -25,7 +26,7 @@ export async function readSlice(dir) {
   const count = (text) => (/^\d+$/.test(text?.trim() ?? '') ? Number(text.trim()) : null);
   const field = (key) => Number(new RegExp(`^${key} (\\d+)$`, 'm').exec(stat)?.[1] ?? 0);
   const anon = field('anon'), swap = count(swapped) ?? 0;
-  return { working: anon + swap, anon, swap, file: field('file'), current: count(current), cap: count(high) ?? count(max),
+  return { working: anon, anon, swap, file: field('file'), current: count(current), cap: count(high) ?? count(max),
     pressure: Number(/^some avg10=([\d.]+)/m.exec(pressure ?? '')?.[1] ?? NaN) };
 }
 
@@ -56,7 +57,8 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
         const use = `${GB(r.working)} of its ${GB(r.cap)} memory cap`;
         const did = stopped.length ? ` It stopped ${stopped.length === 1 ? 'an idle chat' : stopped.length + ' idle chats'} to free memory (${stopped.map((c) => c.title || 'untitled').join(', ')}); a message resumes it.`
           : ' Stop chats you are not using, or restart P9 (p9 doctor).';
-        shown = { at, kind: 'memory', level: level === 'at' ? 'bad' : 'warn', txt: (level === 'at' ? `P9 is at its memory limit and slows down: it uses ${use}.` : `P9 is near its memory limit: it uses ${use}.`) + did };
+        // A screen toasts a notice whose at is new: only a change of level is new, a later stop at the same level updates the text.
+        shown = { at: level !== was || !shown ? at : shown.at, kind: 'memory', level: level === 'at' ? 'bad' : 'warn', txt: (level === 'at' ? `P9 is at its memory limit and slows down: it uses ${use}.` : `P9 is near its memory limit: it uses ${use}.`) + did };
       }
     } finally { busy = false; }
   };

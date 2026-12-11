@@ -21,11 +21,11 @@ const fill = (dir, { anon, file = 0, swap = 0, high = String(4 * GiB), pressure 
   w('memory.pressure', `some avg10=${pressure} avg60=1.00 avg300=0.50 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
 };
 
-test('memory guard: the working set is anon + swap against memory.high; the page cache alone never acts; no slice does nothing', async (t) => {
+test('memory guard: the working set is anon against memory.high; the page cache and swap alone never act; no slice does nothing', async (t) => {
   const dir = slice(t);
-  fill(dir, { anon: 1 * GiB, swap: 0.5 * GiB, file: 3 * GiB });
+  fill(dir, { anon: 1 * GiB, swap: 2 * GiB, file: 3 * GiB });
   const r = await readSlice(dir);
-  assert.deepEqual([r.working, r.cap, r.file, r.pressure], [1.5 * GiB, 4 * GiB, 3 * GiB, 12.5]);
+  assert.deepEqual([r.working, r.swap, r.cap, r.file, r.pressure], [1 * GiB, 2 * GiB, 4 * GiB, 3 * GiB, 12.5]);
   assert.ok(r.current > 0.95 * r.cap, 'memory.current counts the cache');
   // memory.current is past the cap but the working set is not: nothing stops, nothing is said.
   let acted = 0; const lines = [];
@@ -85,12 +85,12 @@ test('memory guard: a daemon past 80% of its slice stops the least recently used
   const age = (id, hours) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, id); };
   const state = async (id) => { const s = (await rows(instance)).find((c) => c.id === id).state; return ['idle', 'running', 'turn'].includes(s) ? 'live' : s; };
 
-  const older = await make(), newer = await make();
-  for (const id of [older, newer]) await said(id, 'hello');
+  const older = await make(), newer = await make(), fresh = await make();
+  for (const id of [older, newer, fresh]) await said(id, 'hello');
   age(older, 2); age(newer, 1);
   // The page cache alone: a second of checks stops nothing and says nothing.
   await pause(1000);
-  assert.deepEqual([await state(older), await state(newer)], ['live', 'live'], 'the page cache stopped a chat');
+  assert.deepEqual([await state(older), await state(newer), await state(fresh)], ['live', 'live', 'live'], 'the page cache stopped a chat');
   assert.equal((await call(instance, '/chat/events?after=0&wait=0')).body.memory, undefined);
   assert.equal(memoryLines().length, 0, 'logged while fine');
 
@@ -114,9 +114,20 @@ test('memory guard: a daemon past 80% of its slice stops the least recently used
   assert.equal(memory.state.level, 'warn');
   assert.ok(memory.history.length >= 1 && memory.history.every((h) => 'working' in h && 'pressure' in h && 'loopDelayMs' in h), JSON.stringify(memory.history));
 
+  // Still near: the next quiet chat stops on a later check, but one used minutes ago never does, and the notice keeps its
+  // time, so no screen toasts it again.
+  const at = feed.body.memory.at;
+  for (let i = 0; i < 50 && (await state(newer)) !== 'stopped'; i += 1) await pause(100);
+  assert.equal(await state(newer), 'stopped');
+  await pause(1000);
+  assert.equal(await state(fresh), 'live', 'memory pressure stopped a chat used just now');
+  const again = (await call(instance, '/chat/events?after=0&wait=0')).body.memory;
+  assert.equal(again?.at, at, JSON.stringify(again));
+  assert.match(again.txt, /It stopped an idle chat/);
+
   // Back under: the notice leaves the feed.
   fill(dir, { anon: 0.5 * GiB });
   for (let i = 0; i < 50 && (await call(instance, '/chat/events?after=0&wait=0')).body.memory; i += 1) await pause(100);
   assert.equal((await call(instance, '/chat/events?after=0&wait=0')).body.memory, undefined);
-  console.log('PASS memory guard: the older of two idle chats stopped first past 80%, logged with pressure, live chats and loop delay; the feed said it; /health answered');
+  console.log('PASS memory guard: the older of two idle chats stopped first past 80%, a chat used just now never, logged with pressure, live chats and loop delay; the feed said it; /health answered');
 });

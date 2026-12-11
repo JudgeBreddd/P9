@@ -21,15 +21,16 @@ export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Se
 // The ids it began stopping.
 // only: just the families of that chat or those chats (archives or an archived chat's turn end), not a whole pass.
 // oldest (memory-guard.mjs): P9 is near its memory cap, so every quiet family counts as unused whatever the setting
-// (Never too), and at most that many stop, least recently used first. Every other rule above still holds. list: the
-// chat list the caller already read.
+// (Never too) once nobody has used it for RECENT, and at most that many stop, least recently used first. Every other
+// rule above still holds. list: the chat list the caller already read.
+export const RECENT = 10 * 60_000; // a chat used this recently is one the user is reading: memory pressure never stops it
 export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
   const minutes = oldest ? 0 : chat.stopAfter();
   const ids = chat.idleLive();
   if (!ids.length) return [];
   // Never: only an archived chat can stop, so with none running there is no list to read.
   if (!minutes && !oldest) { let any = true; try { const one = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND archived = 1'); any = ids.some((id) => chat.kept?.(id) || one.get(id)); } catch { /* no table: read the list */ } if (!any) return []; }
-  const before = oldest ? Infinity : minutes ? now - minutes * 60_000 : -Infinity, all = list ?? chat.list(), idle = new Set(ids);
+  const before = oldest ? now - RECENT : minutes ? now - minutes * 60_000 : -Infinity, all = list ?? chat.list(), idle = new Set(ids);
   // A chat an update kept runs the old version's agent: it counts as unused, so it stops at its first idle point and its
   // next prompt resumes it on this version.
   const old = (c) => c.archived || chat.kept?.(c.id) || c.used <= before;
@@ -52,7 +53,8 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
     if (!c || done.includes(id) || (picked && !picked.has(root(c)))) continue;
     const family = families.get(root(c)), running = family.filter((m) => chat.isLive(m.id));
     if (held.has(root(c)) || family.some((m) => !old(m) || ['turn', 'stopping', 'moving'].includes(m.state)) || !running.every(quiet)) continue;
-    try { for (const m of running) if (chat.stopIdle(m.id)) done.push(m.id); left -= 1; } catch { /* this family waits for the next check; the others still stop */ }
+    // Only a family that stopped something uses up one of oldest's places, so one that cannot stop never blocks the rest.
+    try { const was = done.length; for (const m of running) if (chat.stopIdle(m.id)) done.push(m.id); if (done.length > was) left -= 1; } catch { /* this family waits for the next check; the others still stop */ }
   }
   return done;
 }
