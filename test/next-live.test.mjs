@@ -3345,9 +3345,10 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   // The pages call the bridge themselves too (Settings): every p9().chat("x") in a /next page is one the desktop lets through.
   const dir = new URL('../apps/web/src/next/', import.meta.url);
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
-  // call("x") and act("x", …): a page's own liveCall over the bridge (sprint-scripts.tsx).
-  const fromPages = [...new Set([...pages.matchAll(/\b(?:p9\(\)\??\.chat\??\.?|call|act)\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
-  assert.ok(fromPages.includes('notices') && fromPages.includes('delegation') && fromPages.includes('saveScript'), 'the pages\' actions were found: ' + fromPages);
+  // call("x") and act("x", …): a page's own liveCall over the bridge (sprint-scripts.tsx); p9().chat("x") and
+  // (window as any).p9.chat("x"): the bridge itself.
+  const fromPages = [...new Set([...pages.matchAll(/\b(?:p9(?:\(\))?\??\.chat\??\.?|call|act)\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
+  assert.ok(['notices', 'delegation', 'saveScript', 'notes'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
   assert.deepEqual(fromPages.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next pages');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
@@ -5051,6 +5052,31 @@ test('/next Continue on phone: the QR and link for this chat, or how to turn rem
   await page.keyboard.press('Escape');
   await dlg.waitFor({ state: 'detached' });
   assert.deepEqual(errors, ['console: Failed to load resource: net::ERR_FAILED'], 'only the load the test failed');
+});
+
+// The same dialog in the real desktop app on a daemon with remote logins on: the desktop lets /next read the remote
+// address, so the link is this daemon's own, not "Remote logins are off".
+test('/next Continue on phone in the desktop app shows the daemon\'s remote address', { timeout: 120000 }, async t => {
+  const { _electron } = await import('@playwright/test');
+  const { remoteDaemon } = await import('./helpers.mjs');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const instance = await remoteDaemon(t, { setup: async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }) });
+  const created = await instance.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.conversation;
+  assert.equal((await instance.desk(`/chat/${id}/prompt`, 'POST', { text: 'hello phone' })).status, 202);
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-next-phone-'));
+  const env = { ...process.env, P9_NEXT: '1', P9_OPEN_URL: 'true' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close().catch(() => {}), new Promise(r => setTimeout(r, 15000))]); proc.kill('SIGKILL'); await rm(dir, { recursive: true, force: true }); });
+  const page = await app.firstWindow();
+  await page.getByText('echo:hello phone', { exact: true }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="phone-button"]').click();
+  const dlg = page.locator('[data-slot="phone-link"]');
+  await dlg.locator('[data-phone-link]').waitFor({ timeout: 10000 }).catch(async e => { throw new Error(`${e.message}\ndialog: ${await dlg.innerText().catch(x => x.message)}`); });
+  assert.equal(await dlg.locator('[data-phone-link]').inputValue(), `${instance.origin}/phone#chat=${id}`);
 });
 
 test('/next status bar: chats live, the running count, the daemon or remote line in the old words, and Disconnect', { timeout: 60000 }, async (t) => {

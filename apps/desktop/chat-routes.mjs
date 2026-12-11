@@ -6,6 +6,7 @@ import { projectRoutes } from './project-routes.mjs';
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 // The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
 // macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
+// missionFiles: settings.json's paths and, on the desktop only, the remote address Continue on phone links to.
 // New chat's saved defaults are read with no fields and saved one field at a time with set; onlyEmpty stays the old screen's.
 // One action per line: add a new one beside related actions, not at the end, so two PRs that each add one do not conflict.
 export const NEXT_ACTIONS = [
@@ -31,6 +32,7 @@ export const NEXT_ACTIONS = [
   'shot',
   'agents',
   'setup',
+  'missionFiles',
   'installAgents',
   'create',
   'deleteChat',
