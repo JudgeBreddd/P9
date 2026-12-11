@@ -92,7 +92,7 @@ async function gone({ pid, unit }, ms = 10_000, why = '') {
   assert.ok(await until(() => !active(unit), 5000), `the chat's scope is still active ${why}`);
 }
 
-check('an update keeps the agent: same process, goal kept, its sleeper kept, a new turn works; Stop then ends it all', async (t) => {
+check('an update keeps the agent: same process, goal kept, its sleeper kept; at its first idle point it stops, the next turn starts a new agent; Stop then ends it all', async (t) => {
   const first = await start(t);
   const c = await busy(first);
   grant(c.unit, 120_000);
@@ -101,13 +101,17 @@ check('an update keeps the agent: same process, goal kept, its sleeper kept, a n
   assert.ok(alive(c.pid) && active(c.unit), 'kept through the daemon going down');
   const second = await again(t, first, 'state-2');
   // The same agent process answers: the goal is only in its memory (a resumed new process would say "none").
-  assert.equal((await say(second, c.id, '/goal', 'goal:')).said, 'goal: ship the holder');
-  const pid2 = Number((await say(second, c.id, 'detach', 'detach:')).said.slice(7));
-  assert.equal(scopeOf(pid2), c.unit, 'the new turn ran in the same scope');
+  const goal = await say(second, c.id, '/goal', 'goal:');
+  assert.equal(goal.said, 'goal: ship the holder');
+  // A kept agent runs the old version: it stops at its first idle point (idle-stop.mjs), with everything it started.
+  await gone(c, 10_000, "at the kept chat's first idle point");
   revoke(c.unit);
+  // Its next prompt starts this version's agent in a new scope. after: the first P9's 'detach:' reply is still in the log.
+  const pid2 = Number((await say(second, c.id, 'detach', 'detach:', goal.cursor)).said.slice(7));
+  const unit2 = scopeOf(pid2);
+  assert.ok(unit2 && unit2 !== c.unit && active(unit2), 'the new turn runs in a new scope');
   assert.equal((await json(call(second, `/chat/${c.id}/stop`, 'POST'))).body.result, 'stopped');
-  await gone(c, 5000, 'after Stop');
-  assert.ok(await until(() => !alive(pid2)));
+  await gone({ pid: pid2, unit: unit2 }, 5000, 'after Stop');
 });
 
 check('an update in the middle of an approval: the new P9 asks it again and the turn finishes with the answer', async (t) => {
