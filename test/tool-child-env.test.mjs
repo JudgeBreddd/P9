@@ -25,12 +25,13 @@ async function standIn(file, out) {
   await writeFile(file, '#!' + process.execPath + '\nrequire("fs").writeFileSync(' + JSON.stringify(out) + ', JSON.stringify({ ...process.env, STANDIN_ARGS: process.argv.slice(2).join(" ") })); process.exit(1);\n');
   await chmod(file, 0o755);
 }
-const seen = async (out) => {
+// The JSON in `out` once it exists and `done` holds (a file read mid-write counts as not there yet).
+const seen = async (out, done = () => true, what = 'the stand-in never ran') => {
   for (let end = Date.now() + 30000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
-    const text = await readFile(out, 'utf8').catch(() => null);
-    if (text) return JSON.parse(text);
+    const value = await readFile(out, 'utf8').then(JSON.parse).catch(() => null);
+    if (value && done(value)) return value;
   }
-  assert.fail('the stand-in never ran');
+  assert.fail(what);
 };
 const check = (env, what) => {
   assert.equal(env.npm_config__authToken, undefined, what + ': the daemon\'s npm token stayed behind');
@@ -68,6 +69,9 @@ test('the update\'s pnpm install gets childEnv() plus the install names: no npm 
   check(env, 'update');
   for (const [name, value] of Object.entries(ELECTRON)) assert.equal(env[name], value, 'update: the install keeps ' + name);
   assert.equal(env.CI, '1', 'update: CI=1 as before');
+  // The stand-in wrote `out` before it exited: after that the update still writes its log, removes its tree beside the
+  // source and rewrites last-try.json, all inside `dir`. Clean-up waits for that last write, or its rm races them (ENOTEMPTY).
+  await seen(path.join(dir, 'own', 'update', 'last-try.json'), (last) => last.phase === 'failed', 'the update never settled');
   console.log('PASS tool child env: the update\'s pnpm install got no npm_config__authToken, GIT_DIR, P9_GITHUB_TOKEN or P9_MCP_TOKEN; HTTPS_PROXY, CI=1 and ' + Object.keys(ELECTRON).join(', ') + ' reached it');
 });
 
