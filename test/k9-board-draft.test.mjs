@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, _electron } from '@playwright/test';
@@ -935,6 +935,68 @@ test('Bento community widget that comes with P9: Remove on a copy that does not 
   await until(page, () => !window.board?.pins?.tide);
   assert.deepEqual(await page.evaluate((k) => window.board.layouts[0].items[k], KEY), { x: 6, y: 0, w: 3, h: 2 }, 'its spot is kept');
   assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /uses the copy that comes with P9 again/);
+});
+
+// A community widget that does not come with P9, added from the catalog in the real app: the daemon reads a loopback
+// stand-in for GitHub (P9_GITHUB_API), so nothing leaves the machine. Added, it says it is installed at that commit and
+// has Remove; the space file holds the copy, and a reload draws the same.
+test('Bento in P9: a community widget that does not come with P9, added from the catalog, shows installed and stays after a reload', { timeout: 120000 }, async (t) => {
+  const SLUG = 'tide-fixture', KEY = 'folder:ekiben:' + SLUG, commit = 'a'.repeat(40), tree = 'b'.repeat(40);
+  assert.equal(await readdir(path.join(root, 'community/widgets', SLUG)).catch(() => null), null, 'the fixture is not one that comes with P9');
+  const gh = createServer((req, res) => {
+    const send = (body) => { res.writeHead(200); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
+    if (req.url.endsWith('/git/ref/heads/main')) return send({ object: { sha: commit } });
+    if (req.url.endsWith('/contents/community/widgets?ref=' + commit)) return send([{ name: SLUG, type: 'dir', sha: tree }]);
+    if (req.url.endsWith(`/${commit}/community/widgets/${SLUG}/widget.json`)) return send(JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } }));
+    if (req.url.endsWith(`/${commit}/community/widgets/${SLUG}/card.html`)) return send('<p>tide</p>');
+    res.writeHead(404); res.end('{}');
+  });
+  await new Promise((resolve) => gh.listen(0, '127.0.0.1', resolve));
+  t.after(() => gh.close());
+  const spaceFile = (dir) => path.join(dir, 'p9/mission-space.json');
+  const instance = await daemon(t, undefined, false, async ({ directory, workspace }) => {
+    await mkdir(path.join(workspace, 'p9'));
+    await writeFile(spaceFile(workspace), JSON.stringify({ sections: [{ title: 'Ops', text: 'A note.' }] }));
+    await writeFile(path.join(directory, 'settings.json'), JSON.stringify({ space: 'p9/mission-space.json' }));
+    return { args: ['--settings', path.join(directory, 'settings.json')], env: { P9_GITHUB_API: 'http://127.0.0.1:' + gh.address().port } };
+  });
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ekiben-')), 'profile');
+  await mkdir(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
+  const win = await app.firstWindow();
+  await win.locator('#rChat').waitFor();
+  await win.keyboard.press('Escape');
+  await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
+  await win.locator('#setF-bento').evaluate((e) => { e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); });
+  await win.click('#setClose');
+  const item = win.locator(`.k9-add-item[data-key="${KEY}"]`);
+  const openAdd = async () => {
+    await win.locator('#rBento').click();
+    await win.locator('.k9-bar [data-k9="edit"]').click({ timeout: 20000 });
+    await win.locator('.k9-bar [data-k9="add"]').click();
+    await item.waitFor({ timeout: 15000 });
+  };
+  await openAdd();
+  assert.equal(await item.locator('.k9-add-from').count(), 0, 'listed, not installed yet: it does not say installed');
+  await item.getByRole('button', { name: 'Add Tide' }).click();
+  const save = win.locator('.k9-board-note').getByRole('button', { name: 'Save to space file' });
+  await save.click({ timeout: 10000 }); // File protection is on by default: the user saves by hand
+  const pinned = item.locator('.k9-add-from').filter({ hasText: 'Installed from Community at aaaaaaa.' });
+  await pinned.waitFor({ timeout: 10000 });
+  assert.equal(await item.getByRole('button', { name: 'Remove Tide' }).count(), 1, 'installed: Remove');
+  let kept = null;
+  for (let n = 0; n < 50 && !kept; n++) { kept = JSON.parse(await readFile(spaceFile(instance.workspace), 'utf8')).board?.pins?.[SLUG] ?? null; if (!kept) await new Promise((r) => setTimeout(r, 200)); }
+  assert.deepEqual([kept?.commit, kept?.tree, kept?.html], [commit, tree, '<p>tide</p>'], 'the space file keeps the copy at that commit');
+
+  await win.reload();
+  await win.locator('#rChat').waitFor();
+  await win.keyboard.press('Escape');
+  await openAdd();
+  await pinned.waitFor({ timeout: 10000 });
+  assert.equal(await win.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY), true, 'on the board after a reload');
 });
 
 // Look checks, styled as P9 draws the board: the agent picker is a dropdown that fits its text, and an empty Waiting on

@@ -737,7 +737,8 @@ export async function mountK9(outer, opts = {}) {
       const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
       // One that comes with P9 uses its own copy; Install from Community takes main's copy into the space instead (as Update does).
       const install = n >= 0 && !i.pin && c?.inst && !moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Install ${name} from Community">${icon('out')}Install from Community</button>` : '';
-      const from = groupOf(i) !== 'ekiben' ? '' : i.pin ? `Installed from Community at ${esc(String(i.pin.commit ?? '').slice(0, 7))}.` : n >= 0 ? 'Comes with P9.' : '';
+      // A catalog entry not added yet (n < 0) carries the pin it would get, so only one on the board's list says installed.
+      const from = groupOf(i) !== 'ekiben' || n < 0 ? '' : i.pin ? `Installed from Community at ${esc(String(i.pin.commit ?? '').slice(0, 7))}.` : 'Comes with P9.';
       const remove = i.pin && Object.hasOwn(pins, i.pin.slug) && byKey.get(i.key) === i ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
       const gone = i.pin && cat?.items && !cat.items.some((x) => x.slug === i.pin.slug) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
       const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
