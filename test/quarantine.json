@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "file": "test/projects-page.test.mjs",
+    "name": "projects: New project (three places, adopt offer, shared folder), the page, MC-18",
+    "row": "O408",
+    "since": "2026-12-10"
+  }
+]

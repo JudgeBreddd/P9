@@ -81,14 +81,14 @@ export function install(outer, api) {
         }).join('');
       if (!d.agents) next = '<span class="muted sm">Sign in to one to go on, or Skip.</span>' + btn('next', 'Next', 'default').replace('<button', '<button disabled');
     } else if (key === 'mission') {
-      title = 'Mission Control'; next = outer.settings.focus.mission ? btn('mission-open', 'Open Mission Control', 'default') : '';
+      title = outer.missionName(); next = outer.settings.focus.mission ? btn('mission-open', 'Open ' + title, 'default') : '';
       // Fresh-install findings 1 and 2: Mission starts empty and is built there; the daemon writes its own empty settings file
       // (a finished step, unless the workspace already has a registry or a waiting folder: then this step opens with them filled in), from its onboarding card (with an agent or a
       // template). Files from an older setup sit under "I already have Mission files", every path optional. A folder with
       // things in it keeps them (needs-done p9-wizard-respects-existing-workspace): Use these files writes only settings.json,
       // plus any path typed here that is not there yet, listed first.
       const choosing = wizChoosing(s), paths = wizPaths(), open = W.have ?? Boolean(s.found?.registry || s.found?.waiting || (s.conflict && (s.agentsFile !== null || s.registryFile !== null)));
-      body = '<p data-mission-empty>Last, build Mission Control: your control room for scripts, live numbers, logs, notes and links. It starts empty. Open Mission Control takes you to its own wizard, where an agent builds it with you or you start from a template.</p>'
+      body = '<p data-mission-empty>Last, build ' + title + ': your control room for scripts, live numbers, logs, notes and links. It starts empty. Open ' + title + ' takes you to its own wizard, where an agent builds it with you or you start from a template.</p>'
         + (s.settings && !(s.agentsFile === null && s.registryFile === null) ? `<p class="muted sm">Mission already uses your settings file, <span class="mono" id="welFile">${esc(s.settingsFile || '')}</span>.</p>` : '')
         + (choosing ? `<details class="wiz-have" data-have${open ? ' open' : ''}><summary>I already have Mission files</summary>`
           + `<div class="set-row"><span class="muted sm">Point P9 at the files you already have. Every path is optional: leave out any you do not use.</span>${btn('docs', 'How these files work')}</div>`

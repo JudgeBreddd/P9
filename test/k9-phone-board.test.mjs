@@ -33,9 +33,14 @@ const setBento = async (page, on) => {
   await page.click('[data-nav="chat"]'); await page.click('#setBtn');
   await page.locator('#setBento').waitFor({ timeout: 15000 });
   if ((await page.locator('#setBento').isChecked()) !== on) await page.locator('#setBento').click();
+  // Bento on renames Mission's Settings heading too, right away
+  await page.locator('#phoneSettings h2', { hasText: on ? 'Bento files' : 'Mission Control files' }).waitFor({ timeout: 10000 });
   await page.keyboard.press('Escape');
   await page.click('[data-nav="mission"]');
 };
+
+// Mission's tab and top bar, as the phone shows them
+const names = (page) => page.evaluate(() => [document.querySelector('[data-nav="mission"]').textContent.trim(), document.querySelector('[data-bar="mission"] h1').textContent]);
 
 test('Bento on the phone: Mission shows the widget board read-only when Bento is on, the phone list when off', { timeout: 150000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
@@ -48,6 +53,7 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   await page.click('[data-nav="mission"]');
   await page.waitForSelector('#mission .tile[data-open="queue"]', { timeout: 15000 });
   assert.equal(await page.locator('#missionBoard, .k9-root').count(), 0, 'Bento off: no board on the page');
+  assert.deepEqual(await names(page), ['Mission', 'Mission'], 'Bento off: the tab and top bar say Mission');
 
   // On, with P9 not answering at first: the board says so and offers Try again, which draws it once P9 answers.
   let down = true;
@@ -60,6 +66,7 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   await page.waitForFunction(() => /12/.test(document.querySelector('#missionBoard')?.innerText ?? ''), null, { timeout: 20000 });
   await page.locator('#missionBoard').getByText('Allow it on the desktop.').waitFor({ timeout: 20000 });
   assert.equal(await page.locator('#mission').isHidden(), true, 'the phone list steps aside for the board');
+  assert.deepEqual(await names(page), ['Bento', 'Bento'], 'Bento on: the tab and top bar say Bento');
   const text = await page.locator('#missionBoard').innerText();
   assert.match(text, /1 waiting/, 'Waiting on you is on the board');
   assert.match(text, /Say hello/, 'the space\'s section and its button are on the board');
@@ -125,5 +132,18 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   await setBento(page, false);
   await page.waitForSelector('#mission .tile[data-open="queue"]', { timeout: 15000 });
   assert.equal(await page.locator('#missionBoard, .k9-root').count(), 0, 'Bento off: the board is gone');
+  assert.deepEqual(await names(page), ['Mission', 'Mission'], 'Bento off again: Mission is back in the tab and top bar');
+  // Switching Bento renames the files heading in place, so a file row's refusal that arrives after the switch is kept.
+  await page.click('[data-nav="chat"]'); await page.click('#setBtn');
+  const row = page.locator('#phoneSettings [data-mission="waiting"]');
+  await page.route('**/setup/settings', async (r) => { await new Promise((done) => setTimeout(done, 500)); await r.continue(); });
+  await row.fill('../b'); await row.blur(); await page.locator('#setBento').click();
+  await page.locator('#missionFilesHead', { hasText: 'Bento files' }).waitFor({ timeout: 10000 });
+  await page.locator('#phoneSettings [data-mission-err]', { hasText: 'Not saved' }).waitFor({ timeout: 10000 });
+  assert.equal(await row.inputValue(), '../b', 'the typed path stays');
+  await page.unroute('**/setup/settings');
+  // First load with Bento already on: the tab and top bar say Bento before anything is switched.
+  await page.reload(); await page.locator('[data-nav="mission"]').waitFor();
+  assert.deepEqual(await names(page), ['Bento', 'Bento'], 'first load with Bento on: the tab and top bar say Bento');
   console.log('PASS Bento on the phone: board read-only when on, phone list when off, no writes');
 });

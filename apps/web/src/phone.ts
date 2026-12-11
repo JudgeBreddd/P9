@@ -13,7 +13,7 @@ import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgent
 import { missionKeys, missionShown, missionValue } from './mission-files.mjs';
 import { tileHtml, linkHtml, tileAnswer, quickNotePath, quickNoteHtml, quickNoteWords } from './data-tiles.mjs';
 import { checklistHtml, checklistAction, checklistAnswer } from './checklist.mjs';
-import { onboardCard, spacePicker, templateWords, previewCard, freeName } from './onboarding.mjs';
+import { onboardCard, spacePicker, templateWords, previewCard, freeName, missionName } from './onboarding.mjs';
 import { FILE_PROTECTION_RISK, partOrder, WIDGETS } from '../../../packages/protocol/index.mjs';
 import { DUWOP } from './theme-picker';
 import { onLookChange } from './lib/theme';
@@ -2380,6 +2380,12 @@ const forgetMission = () => { try { localStorage.removeItem('p9-mission'); local
 // Bento on the phone: Mission shows the desktop's widget board (k9-board.mjs), read-only, when Settings turns it on on this
 // phone (off by default). Off, nothing of the board loads or runs. It sits beside #mission, so Mission's own handlers never see it.
 const bentoOn = () => { try { return localStorage.getItem('p9-bento') === '1'; } catch { return false; } };
+// With Bento on, Mission is shown as Bento (missionName): its tab, its top bar and its Settings heading, renamed in place.
+const nameMission = () => {
+  one('[data-nav="mission"]').lastChild!.textContent = one('[data-bar="mission"] h1').textContent = missionName(bentoOn(), false, true);
+  const files = document.getElementById('missionFilesHead'); if (files) files.textContent = missionName(bentoOn()) + ' files';
+};
+nameMission();
 // The board's reads, on the routes the desktop maps them to; every other action (a save, a run, an answer) is refused here.
 const BOARD_READS: Record<string, (p: Record<string, string>) => string> = {
   overview: () => '/mission', data: (p) => '/mission/data?' + new URLSearchParams({ id: p.id }), card: (p) => '/mission/card?' + new URLSearchParams({ id: p.id }),
@@ -3213,7 +3219,7 @@ function drawSettings(note = '') {
     + toggle('setFree', modesKnown() ? SECURITY.unrestricted : [SECURITY.unrestricted[0], modesNote()], unrestricted(lock, protect, START), freeLocked(lock, protect))
     + `<p class="muted" id="secNote" role="status">${escape(note)}</p>`
     + '<h2 class="eyebrow">Bento</h2>' + toggle('setBento', ['Bento board', 'Mission shows the widget board, read-only. Kept on this phone.'], bentoOn())
-    + (settings ? '<h2 class="eyebrow">Mission Control files</h2>' + missionKeys().map(([k, name]) => `<label class="mission-file"><strong>${escape(name)}</strong>`
+    + (settings ? `<h2 class="eyebrow" id="missionFilesHead">${missionName(bentoOn())} files</h2>` + missionKeys().map(([k, name]) => `<label class="mission-file"><strong>${escape(name)}</strong>`
       + (k === 'notes_roots' ? `<textarea class="mono" data-mission="${k}" rows="2" maxlength="8000" spellcheck="false">${escape(missionShown(k, settings[k]))}</textarea>`
         : `<input class="mono" data-mission="${k}" value="${escape(missionShown(k, settings[k]))}" maxlength="400" autocomplete="off" spellcheck="false">`) + '</label>').join('')
       + '<p class="muted">Each row saves when you leave it. The old file is kept as settings.json.bak.</p>' : '')
@@ -3230,7 +3236,7 @@ function drawSettings(note = '') {
   input('setFree').onchange = (event) => void setFree((event.target as HTMLInputElement).checked);
   input('setBento').onchange = (event) => {
     try { if ((event.target as HTMLInputElement).checked) localStorage.setItem('p9-bento', '1'); else localStorage.removeItem('p9-bento'); } catch {}
-    boardOff(); if (document.body.dataset.view === 'mission') void loadMission();
+    boardOff(); nameMission(); if (document.body.dataset.view === 'mission') void loadMission();
   };
   box.querySelectorAll<HTMLInputElement>('[data-mission]').forEach((field) => { field.onchange = () => void saveMission(field); });
 }
