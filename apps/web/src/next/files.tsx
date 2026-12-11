@@ -3,10 +3,12 @@
 // choice) or as an image. FileTree and FileEditor read only through a Files object, so the phone's Files view (PhoneFiles,
 // over this origin's /files routes) uses them too. Loaded on first open.
 import * as React from "react"
-import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, FolderIcon, FolderOpenIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, FilePlusIcon, FileTextIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, MoreHorizontalIcon, PencilIcon, Trash2Icon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { explorerName, explorerWords } from "../../../desktop/dev-folder.mjs"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Textarea } from "@/components/ui/textarea"
@@ -25,7 +27,15 @@ export type Files = {
   save: (name: string, hash: string, content: string) => Promise<{ hash: string; content?: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
   // Which folder the names are in, when it can change under the same names (the phone's outside folder): drafts are kept per place.
   place?: string
+  // New file or folder, rename and delete of one file, through the daemon's guarded routes (error: the refusal in words); move gives a file a new name in its folder.
+  // Absent where the place cannot change files.
+  edit?: {
+    make: (path: string, folder: boolean) => Promise<Done>
+    move: (path: string, to: string) => Promise<Done>
+    remove: (path: string, hash: string) => Promise<Done>
+  }
 }
+type Done = { ok: true } | Failed
 type Answer = { status: number; body?: Record<string, unknown> & { error?: string } }
 type Mission = (action: string, body: Record<string, unknown>) => Promise<Answer>
 
@@ -34,6 +44,8 @@ const PROJECT = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/
 const why = (r: Answer) => r.body?.error || String(r.status)
 // A save's hash, and the text the daemon wrote when it wrote another than the one sent.
 const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
+// A guarded route's answer: a refusal by its error, or a delete's by its kind (changed, gone, too-big).
+const done = (r: Answer): Done => r.status < 300 ? { ok: true } : { error: explorerWords(r.body?.error || (typeof r.body?.kind === "string" ? r.body.kind : String(r.status))) }
 
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words.
@@ -50,6 +62,11 @@ export function desktopFiles(mission: Mission, host?: string): Files {
     save: async (path, hash, content) => {
       const r = await ask("save", { path, hash, content })
       return r.status === 200 ? saved(r) : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
+    },
+    edit: {
+      make: async (path, folder) => done(await ask("fileMake", { path, folder })),
+      move: async (path, to) => done(await ask("fileRename", { path, to })),
+      remove: async (path, hash) => done(await ask("fileRemove", { path, hash })),
     },
   }
 }
@@ -77,6 +94,86 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
   const drawn = !!at && !!dirs[at.split("/").slice(0, -1).join("/")]
   React.useEffect(() => { if (drawn) box.current?.querySelector(`[data-dir="${CSS.escape(at)}"]`)?.scrollIntoView({ block: "nearest" }) }, [drawn]) // eslint-disable-line react-hooks/exhaustive-deps
   const q = query.trim().toLowerCase()
+  // New file or folder, rename and delete: only where files can change them, never on a project's own files.
+  const edit = !PROJECT.test(root) ? files.edit : undefined
+  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string } | null>(null)
+  const [typed, setTyped] = React.useState(""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
+  const going = React.useRef(false) // one request per click, a double click included
+  const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? a.path.split("/").pop()! : "") }
+  const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")
+  const relist = (dir: string) => { asked.current.delete(dir); want(dir) }
+  const keyOf = (p: string) => (files.place ?? "") + "\0" + p
+  const run = async (send: () => Promise<Done>, failed: string, after: () => void) => {
+    if (going.current) return
+    going.current = true; setBusy(true)
+    try {
+      const r = await send()
+      if ("error" in r) setNote(failed + r.error + ".")
+      else { after(); setAsking(null) }
+    } finally { going.current = false; setBusy(false) }
+  }
+  const submitName = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!edit || !asking || asking.kind === "remove") return
+    const bad = explorerName(typed)
+    if (bad) return setNote(bad)
+    if (asking.kind === "make") {
+      const { dir, folder } = asking, p = dir ? dir + "/" + typed : typed
+      return void run(() => edit.make(p, folder), "Not made: ", () => { relist(dir); if (dir !== root) setOpen((s) => new Set(s).add(dir)) })
+    }
+    const from = asking.path, dir = parentOf(from), to = dir ? dir + "/" + typed : typed
+    if (to === from) return setAsking(null)
+    void run(() => edit.move(from, to), "Not renamed: ", () => {
+      const d = docs.get(keyOf(from))
+      if (d) { docs.delete(keyOf(from)); docs.set(keyOf(to), d) }
+      relist(dir)
+    })
+  }
+  // The hash of the bytes as they are now: delete refuses a file changed since (the route's check). A picture is read
+  // as one; any other file as text.
+  const hashNow = async (p: string): Promise<{ hash: string } | Failed> => {
+    if (FILE_IMAGE.test(p)) {
+      const r = await files.image(p)
+      if ("src" in r) {
+        const bytes = Uint8Array.from(atob(r.src.slice(r.src.indexOf(",") + 1)), (c) => c.charCodeAt(0))
+        return { hash: [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("") }
+      }
+    }
+    const r = await files.read(p)
+    if ("hash" in r) return { hash: r.hash }
+    return { error: r.error === "request-refused" ? "P9 deletes only text files and pictures here; use the terminal" : explorerWords(r.error) }
+  }
+  const remove = () => {
+    if (!edit || asking?.kind !== "remove") return
+    const p = asking.path
+    void run(async () => { const h = await hashNow(p); return "error" in h ? h : edit.remove(p, h.hash) }, "Not deleted: ", () => { docs.delete(keyOf(p)); relist(parentOf(p)) })
+  }
+  const removing = asking?.kind === "remove" ? asking.path : null, draft = removing ? docs.get(keyOf(removing)) : undefined
+  const more = (p: string, dir: boolean) => edit && (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button variant="ghost" size="icon-xs" aria-label={"More for " + p.split("/").pop()} data-slot="file-more"
+            className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/file:opacity-100 data-[popup-open]:opacity-100 [@media(hover:none)]:opacity-100" />
+        }
+      >
+        <MoreHorizontalIcon className="size-3.5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent data-slot="file-menu" align="end" className="w-44">
+        {dir ? (
+          <>
+            <DropdownMenuItem onClick={() => ask({ kind: "make", dir: p, folder: false })}><FilePlusIcon />New file…</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => ask({ kind: "make", dir: p, folder: true })}><FolderPlusIcon />New folder…</DropdownMenuItem>
+          </>
+        ) : (
+          <>
+            <DropdownMenuItem onClick={() => ask({ kind: "rename", path: p })}><PencilIcon />Rename…</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onClick={() => ask({ kind: "remove", path: p })}><Trash2Icon />Delete…</DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
   const level = (dir: string, depth: number): React.ReactNode => {
     const got = dirs[dir]
     if (!got || got === "loading") return <Note depth={depth}>Loading…</Note>
@@ -85,24 +182,67 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     return got.entries.filter((e) => e.dir || !q || e.name.toLowerCase().includes(q)).map((e) => {
       const p = dir ? dir + "/" + e.name : e.name
       if (!e.dir) return (
-        <PanelRow key={p} data-file={p} chosen={p === current} aria-current={p === current || undefined} onClick={() => onOpen(p)} style={indent(depth, true)} className="gap-2 py-1 text-xs">
-          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" /><span className="truncate">{e.name}</span>
-        </PanelRow>
+        <div key={p} className="group/file relative">
+          <PanelRow data-file={p} chosen={p === current} aria-current={p === current || undefined} onClick={() => onOpen(p)} style={indent(depth, true)} className={"gap-2 py-1 text-xs" + (edit ? " pr-7" : "")}>
+            <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" /><span className="truncate">{e.name}</span>
+          </PanelRow>
+          {more(p, false)}
+        </div>
       )
       const on = open.has(p)
       return (
         <div key={p} className="flex flex-col">
-          <PanelRow data-dir={p} aria-expanded={on} style={indent(depth)} className="gap-1.5 py-1 text-xs"
-            onClick={() => { if (!on) want(p); setOpen((s) => { const n = new Set(s); on ? n.delete(p) : n.add(p); return n }) }}>
-            {on ? <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-            <FolderIcon className="size-3.5 shrink-0 text-ring/80" /><span className="truncate">{e.name}</span>
-          </PanelRow>
+          <div className="group/file relative">
+            <PanelRow data-dir={p} aria-expanded={on} style={indent(depth)} className={"gap-1.5 py-1 text-xs" + (edit ? " pr-7" : "")}
+              onClick={() => { if (!on) want(p); setOpen((s) => { const n = new Set(s); on ? n.delete(p) : n.add(p); return n }) }}>
+              {on ? <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+              <FolderIcon className="size-3.5 shrink-0 text-ring/80" /><span className="truncate">{e.name}</span>
+            </PanelRow>
+            {more(p, true)}
+          </div>
           {on && level(p, depth + 1)}
         </div>
       )
     })
   }
-  return <div ref={box} data-slot="file-tree" className="flex flex-col">{level(root, 0)}</div>
+  return (
+    <div ref={box} data-slot="file-tree" className="flex flex-col">
+      {edit && (
+        <div data-slot="file-tools" className="flex gap-1 px-1 pb-1">
+          <Button variant="ghost" size="xs" onClick={() => ask({ kind: "make", dir: root, folder: false })}><FilePlusIcon />New file</Button>
+          <Button variant="ghost" size="xs" onClick={() => ask({ kind: "make", dir: root, folder: true })}><FolderPlusIcon />New folder</Button>
+        </div>
+      )}
+      {level(root, 0)}
+      <Dialog open={asking?.kind === "make" || asking?.kind === "rename"} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
+        <DialogContent data-slot="file-name-ask" className="max-sm:z-[60] sm:max-w-md">
+          <DialogTitle>{asking?.kind === "rename" ? "Rename " + asking.path.split("/").pop() : asking?.kind === "make" && asking.folder ? "New folder" : "New file"}</DialogTitle>
+          <form className="flex flex-col gap-3" onSubmit={submitName}>
+            <Input aria-label="Name" autoFocus value={typed} onChange={(e) => { setTyped(e.target.value); setNote("") }} />
+            <DialogDescription data-slot="file-ask-note" role="status">
+              {note || (asking?.kind === "make" ? "In " + (asking.dir || "the top folder") + "." : asking?.kind === "rename" ? "In " + (parentOf(asking.path) || "the top folder") + "." : "")}
+            </DialogDescription>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
+              <Button type="submit" disabled={busy}>{asking?.kind === "rename" ? "Rename" : "Create"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!removing} onOpenChange={(o) => { if (!o && !busy) setAsking(null) }}>
+        <DialogContent data-slot="file-delete-ask" showCloseButton={false} className="max-sm:z-[60] sm:max-w-md">
+          <DialogTitle>Delete “{removing?.split("/").pop()}”?</DialogTitle>
+          <DialogDescription role="status">
+            {note || <>Deletes {removing}. P9 keeps a copy in its recovery folder.{draft && draft.text !== draft.saved ? " Its unsaved changes go too." : ""}</>}
+          </DialogDescription>
+          <DialogFooter>
+            <Button variant="outline" autoFocus disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
+            <Button variant="destructive" disabled={busy} onClick={remove}>Delete</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
 }
 
 // A file's text while it is open or has a draft: kept across closing the editor, as the old screen's docs. Keyed by
@@ -353,6 +493,13 @@ const LOST = /^dev-root-(unset|changed)$/
 export function phoneFiles(place: string | null, onLost: () => void, net?: Net): Files {
   const q = (p: string) => "path=" + encodeURIComponent(p) + (place ? "&root=" + encodeURIComponent(place) : "")
   const get = async (route: string, p: string) => { const r = await phoneRequest("GET", route + "?" + q(p), undefined, net); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
+  const change = async (method: string, route: string, body: Record<string, unknown>) => {
+    const r = await phoneRequest(method, route, { ...body, ...(place && { root: place }) }, net)
+    if (place && LOST.test(r.body?.error ?? "")) onLost()
+    // Refused in front of the route (the session or its CSRF token ended): the route itself answers a locked name with a 400.
+    if (r.status === 401 || (r.status === 403 && r.body?.error === "request-refused")) return { error: "this phone's sign-in ended; reload the page to sign in again" }
+    return done(r)
+  }
   return {
     place: place ?? "",
     list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
@@ -368,6 +515,11 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
       if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed when P9 restarted; open it again with Change folder, then save" }
       return r.status === 200 ? saved(r) : { error: saveWords(r) }
+    },
+    edit: {
+      make: (path, folder) => change("POST", "/files", folder ? { path, folder } : { path, content: "" }),
+      move: (path, to) => change("PATCH", "/files", { path, to }),
+      remove: (path, hash) => change("POST", "/files/remove", { path, hash }),
     },
   }
 }

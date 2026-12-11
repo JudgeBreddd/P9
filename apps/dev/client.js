@@ -3,7 +3,7 @@
 // guarded save (packages/files). Writes extensions, terminals or language servers make on the host are "runs as you, not guarded".
 import { initialize, getService, IFileService, IThemeService, IExtensionService, ITextFileService, IFileDialogService, IStorageService, IWorkbenchLayoutService } from '@codingame/monaco-vscode-api';
 import getWorkbench from '@codingame/monaco-vscode-workbench-service-override';
-import { folderError } from '../desktop/dev-folder.mjs';
+import { explorerWords, folderError } from '../desktop/dev-folder.mjs';
 import { MAX_BYTES } from '../../packages/protocol/index.mjs';
 import getModel from '@codingame/monaco-vscode-model-service-override';
 import getAuthentication from '@codingame/monaco-vscode-authentication-service-override';
@@ -147,10 +147,7 @@ guarded.writeFile = async function (uri, bytes, options) {
 // Delete asks first (Trash is off above, so VS Code always confirms a permanent delete) and the daemon keeps a copy in the
 // recovery folder. ponytail: a rename or delete acts on one file; a folder is refused (use the terminal), as packages/files
 // has no guarded folder walk for it.
-const why = { 'request-refused': 'a locked name, a link, or a folder outside this one', 'unsafe-file': 'it is a link or has another name (a hard link)',
-  gone: 'it is no longer there', changed: 'it changed on disk since the editor read it', 'private-folder': "it is in P9's own folders",
-  'file-exists': 'that name is taken', 'registry-read-only': 'File protection keeps it read-only', 'too-big': 'it is over 2 MB; use the terminal' };
-const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + (why[code] ?? code));
+const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + explorerWords(code));
 for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (uri, ...rest) {
   const paths = op === 'rename' ? [uri, rest[0]] : [uri], host = paths.map(passThrough);
   if (host.every(Boolean)) {

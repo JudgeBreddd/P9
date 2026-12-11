@@ -3,6 +3,9 @@ import { esc, info } from './helpers.mjs';
 // MT1: Settings → Maintenance, for when P9 misbehaves. Each button also has a Ctrl K entry (controller.mjs cmds); `when`
 // says whether this window offers it (the desktop's window.p9; Rebuild only in a source checkout); focus: its Ctrl K row only while that focus is on
 // (U8: Mission is off in Settings, or a slim Temporary remote has none).
+// With Bento on, a row's words name Mission as Bento (as missionName does), in Settings and in Ctrl K alike. No import here:
+// /next's Settings and the phone load this module too.
+export const named = (text, bento) => bento ? text.replace(/\bMission( Control)?\b/g, 'Bento') : text;
 export const MAINTENANCE = [
   { id: 'mtReload', label: 'Reload window', tip: 'Loads this window again. Chats keep running; text you have not sent is lost.', when: () => true },
   { id: 'mtMission', label: 'Refresh Mission', focus: 'mission', tip: "Reads your Mission Control files again now, instead of at the next check (for every Mission Control card and button).", when: () => !!window.p9?.mission },
@@ -41,7 +44,7 @@ const nightlyRow = u => u.state === 'off' ? '' : `<label class="set-row"><input 
 
 // updates: the last answer from window.p9.updates(), or null when this build has no updater (then the off row, if this
 // window can open the releases page).
-export const maintenanceGroup = updates => `<fieldset class="set-group"><legend>Maintenance ${info('Fixes for when P9 misbehaves. Each is also in Ctrl K.', 'maintenance')}</legend>`
+export const maintenanceGroup = (updates, bento) => `<fieldset class="set-group"><legend>Maintenance ${info('Fixes for when P9 misbehaves. Each is also in Ctrl K.', 'maintenance')}</legend>`
   + (updates || window.p9?.openUpdates ? updatesRow(updates || { state: 'off' }) : '')
-  + MAINTENANCE.filter(m => m.when()).map(m => `<div class="set-row"><button data-slot="button" data-variant="outline" id="${m.id}">${m.label}</button><span class="spacer"></span>${info(m.tip, 'maintenance')}</div>`).join('')
+  + MAINTENANCE.filter(m => m.when()).map(m => `<div class="set-row"><button data-slot="button" data-variant="outline" id="${m.id}">${named(m.label, bento)}</button><span class="spacer"></span>${info(named(m.tip, bento), 'maintenance')}</div>`).join('')
   + '</fieldset>';

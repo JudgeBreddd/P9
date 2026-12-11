@@ -414,6 +414,48 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // A text other than the one sent comes back, so the editor shows what the file holds.
     return c.json(result.kind === 'saved' && content !== input.content ? { ...result, content } : result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
   });
+  // New files and folders, rename and delete (threat model row 4, amended for the phone's Files view): Dev Focus's editor and
+  // the /next Files panel on the desktop and a paired phone, behind the phone's session and CSRF token. A root names the
+  // desktop's Dev Focus folder (devTarget) or the phone's own outside folder (phoneTarget), as for a save.
+  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(body && typeof body === 'object' && Object.hasOwn(body, 'root') ? body.root : undefined) : devTarget(body));
+  // Create-only through packages/files, so it never replaces a file.
+  api.post('/files', async (c) => {
+    if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
+    const body = await c.req.json(), target = await fileTarget(c, body), input = withoutRoot(body);
+    stillAuthorized(); // a phone signed out during the folder check writes nothing
+    // { path, folder: true }: New Folder, createDirectory's no-link walk; never replaces a name.
+    const folder = Object.keys(input ?? {}).sort().join() === 'folder,path' && input.folder === true;
+    if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
+    if (target.error) return reply(c, target);
+    if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
+    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot }), 201); }
+    catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
+  });
+  // Rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through packages/files'
+  // guarded walk: locked names refused, no link followed, the real folder inside the root. A rename never replaces a name;
+  // a delete needs the bytes the page read (hash) and keeps a copy in the recovery folder first.
+  const explorer = async (c, keys) => {
+    const body = await json(c), target = await fileTarget(c, body), input = withoutRoot(body);
+    stillAuthorized(); // a phone signed out during the folder check writes nothing
+    if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== keys || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
+    if (target.error) return target;
+    if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
+    return { root: target.root, input, options: { privateRoot: target.privateRoot } };
+  };
+  api.patch('/files', async (c) => {
+    const asked = await explorer(c, 'path,to');
+    if (asked.error) return reply(c, asked);
+    try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); return c.json({ kind: 'moved' }); }
+    catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
+  });
+  api.post('/files/remove', async (c) => {
+    const asked = await explorer(c, 'hash,path');
+    if (asked.error) return reply(c, asked);
+    const tag = 'dev-delete-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
+    // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (never pruned) stays small.
+    const result = await removeFile(asked.root, asked.input.path, asked.input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES });
+    return c.json(result, { removed: 200, gone: 404, 'too-big': 413 }[result.kind] ?? 409);
+  });
   // M2: the settings file is read again on every Mission request and swapped in when its text changed, so an edit shows
   // in the next refresh with no restart. A file that no longer parses keeps the last good settings (the overview says so).
   // ponytail: one small file read per Mission request; a watcher if that ever shows up in a profile.
@@ -897,42 +939,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/update/:id/commit', async (c) => reply(c, await update.commit(c.req.param('id'), await json(c))));
   app.post('/update/fetch', async (c) => reply(c, await update.fetch(await json(c))));
   app.get('/update/status', async (c) => reply(c, await update.status()));
-  // New files from Dev Focus (threat model row 4): create-only through packages/files, so it never replaces a file.
-  app.post('/files', async (c) => {
-    if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
-    const body = await c.req.json(), target = await devTarget(body), input = withoutRoot(body);
-    // { path, folder: true }: the file explorer's New Folder, createDirectory's no-link walk; never replaces a name.
-    const folder = Object.keys(input ?? {}).sort().join() === 'folder,path' && input.folder === true;
-    if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
-    if (target.error) return reply(c, target);
-    if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot }), 201); }
-    catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
-  });
-  // The file explorer's rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through
-  // packages/files' guarded walk: locked names refused, no link followed, the real folder inside the root. A rename never
-  // replaces a name; a delete needs the bytes the editor read (hash) and keeps a copy in the recovery folder first.
-  const explorer = async (c, keys) => {
-    const body = await json(c), target = await devTarget(body), input = withoutRoot(body);
-    if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== keys || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
-    if (target.error) return target;
-    if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
-    return { root: target.root, input, options: { privateRoot: target.privateRoot } };
-  };
-  app.patch('/files', async (c) => {
-    const asked = await explorer(c, 'path,to');
-    if (asked.error) return reply(c, asked);
-    try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); return c.json({ kind: 'moved' }); }
-    catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
-  });
-  app.post('/files/remove', async (c) => {
-    const asked = await explorer(c, 'hash,path');
-    if (asked.error) return reply(c, asked);
-    const tag = 'dev-delete-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
-    // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (never pruned) stays small.
-    const result = await removeFile(asked.root, asked.input.path, asked.input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES });
-    return c.json(result, { removed: 200, gone: 404, 'too-big': 413 }[result.kind] ?? 409);
-  });
   // Dev Focus's Open Folder outside the workspace (threat model row 41): main sends it after the native picker and confirm;
   // null goes back to the workspace. A refused folder leaves the root unset.
   // check: true only answers where the path really is (Server mode's Open Folder asks the user after this), and sets nothing:

@@ -529,13 +529,13 @@ folder is refused, never written into the new one. Saves go through the same gua
 check, no `..` or links out, File protection's locked names). The separate Chat Focus read-only exception for an
 In P9 project's files does not open a Dev Focus folder (row MC-18).
 
-New File and Save As reach the daemon's desktop-only POST /files, which calls the same create-only writer as
+New File and Save As reach the daemon's POST /files (also the `/next` Files panel's, below), which calls the same create-only writer as
 Mission's New idea: it makes a new name and refuses locked names while File protection is on. Once made, the file
 saves like any opened file. A name that already exists is replaced the way a file explorer does it: VS Code asks
 Replace or Cancel (Cancel picks another name), then the editor reads the file and sends a guarded save on those bytes,
 so a change on disk in between is a conflict, not a lost edit. An extension writing an existing name gets the same
 replace without a prompt.
-The file explorer's New Folder, rename (or move) and delete reach the daemon's desktop-only `POST /files`
+The file explorer's New Folder, rename (or move) and delete reach the daemon's `POST /files`
 (`folder: true`), `PATCH /files` and `POST /files/remove`, which use packages/files' guarded walk: while File protection is on,
 locked names are refused (a `.git` or `.env` name anywhere on either path) and the registry and space files cannot be
 renamed, be renamed onto, or be deleted; no link is followed (a link at the name is refused,
@@ -545,6 +545,13 @@ refused. A delete asks first (the editor has no trash, so it always confirms), s
 (a file changed in between is refused), and the daemon keeps a copy under the recovery folder's `replaced/` before it
 removes the name. A file over 2 MB (the editor's own file limit) is refused for delete, by the editor and the
 daemon, before it is read: nothing prunes `replaced/`, so each copy stays that small. Renaming or deleting a whole folder from the editor is still refused; use the terminal.
+The `/next` Files panel's New file, New folder, Rename and Delete use the same three routes and nothing else: on the
+desktop through main, which lets each one through only in its own shape (a path, a new name, a 64-character hash); on
+a paired phone's Files view behind the phone's session and CSRF check. These routes used to be desktop-only. A phone's
+request acts in the workspace, or in the phone's own outside folder when one is open, never in Dev Focus's folder. A
+new file is made empty and create-only. The panel checks a typed name before sending it (one name, no `/`, `\`, `.` or
+`..`), and the route checks it again. Delete asks first and sends the hash of the bytes it reads at that moment. A
+project's own files offer none of these actions.
 
 The editor host is VSCodium's server (REH, commit 824c4c46), started per user by the
 desktop in a systemd user scope, bound to 127.0.0.1 only (any other address is refused

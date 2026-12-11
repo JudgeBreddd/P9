@@ -97,8 +97,26 @@ test('Phase 11: phone editor, offline cursor replay, operation retry and usage s
   assert.deepEqual((await server.remote('/agent-lock', { method: 'POST', session: reader, body: { on: false }, headers: { 'x-p9-op': crypto.randomUUID() } })).body.on, false);
   assert.deepEqual((await server.remote('/file-protection', { session: reader })).body.on, true);
   assert.equal((await server.remote('/file-protection', { method: 'POST', session: reader, body: { on: true, x: 1 }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 400);
-  // Threat model row 4: creating files from the editor is desktop-only.
-  assert.equal((await server.remote('/files', { method: 'POST', session: reader, body: { path: 'phone-made.txt', content: 'x' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 404);
+  // Threat model row 4, amended for the phone's Files view: a phone creates files through the same guarded create-only route,
+  // behind its session and CSRF token, and never over a name that exists.
+  assert.equal((await server.remote('/files', { method: 'POST', session: reader, body: { path: 'phone-made.txt', content: 'x' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 201);
+  assert.equal(await readFile(path.join(server.workspace, 'phone-made.txt'), 'utf8'), 'x');
+  assert.equal((await server.remote('/files', { method: 'POST', session: reader, body: { path: 'phone-made.txt', content: 'y' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 409);
+  // Its rename and delete never reach Dev Focus's folder (the phone's own outside folder is open, so the desktop's is
+  // another one), and neither goes without the CSRF token.
+  const deskDir = path.join(server.directory, 'desk-root'), phoneDir = path.join(server.directory, 'phone-root');
+  await mkdir(deskDir); await mkdir(phoneDir);
+  await writeFile(path.join(deskDir, 'keep.txt'), 'keep\n');
+  const devRoot = (await server.desk('/dev/root', 'POST', { path: deskDir })).body.root;
+  assert.equal(typeof devRoot, 'string', 'the desktop opened its Dev Focus folder');
+  assert.equal((await server.remote('/files/root', { method: 'POST', session: reader, body: { path: phoneDir }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 200);
+  const toDesk = [['PATCH', '/files', { path: 'keep.txt', to: 'moved.txt', root: devRoot }], ['POST', '/files/remove', { path: 'keep.txt', hash: 'a'.repeat(64), root: devRoot }]];
+  for (const [method, route, body] of toDesk)
+    assert.deepEqual(await server.remote(route, { method, session: reader, body, headers: { 'x-p9-op': crypto.randomUUID() } }).then((r) => [r.status, r.body?.error]), [409, 'dev-root-changed'], method + ' ' + route + ' into Dev Focus\'s folder');
+  assert.equal((await server.remote('/files', { method: 'PATCH', session: reader, body: toDesk[0][2], headers: { 'x-p9-op': crypto.randomUUID(), 'x-p9-csrf': '' } })).status, 403, 'no CSRF token, no rename');
+  assert.equal(await readFile(path.join(deskDir, 'keep.txt'), 'utf8'), 'keep\n');
+  await server.remote('/files/root', { method: 'POST', session: reader, body: { path: null }, headers: { 'x-p9-op': crypto.randomUUID() } });
+  await server.desk('/dev/root', 'POST', { path: null });
   // Conversations are labelled title · start time · state; New chat creates one and selects it.
   assert.match(await page.locator('#conversation option').first().innerText(), /^(claude|codex) · .+ · idle$/);
   await page.click('#newChat'); await page.click('#sheet [data-new="codex"]');
