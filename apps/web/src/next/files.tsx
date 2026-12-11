@@ -264,13 +264,16 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
 // file by its project, a file outside the workspace (Unrestricted mode) by its real path; the daemon checks each read and save
 // again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. line: a `file:line`
 // path's line, where the editor opens. dir: a workspace folder, for the Files panel. A pdf or any other kind goes to main, as
-// on the old screen (NextApp links those only where window.p9.openFound is). null: nothing for NextApp to open.
+// on the old screen; without main (the phone, a browser) a workspace one gives its folder. null: nothing for NextApp to open.
 type Found = { type: string; rel?: string; real?: string; project?: boolean; line?: number }
 export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<{ name: string; line?: number } | { dir: string } | null> {
   const { askAgain, missWords, openFound } = await import("../chat-paths.mjs")
   const f = await askAgain(chat, text) as Found | "gone" | null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
   if (f.type === "dir") return { dir: f.rel! }
+  // No main (the phone, a browser): nothing here can show it, so its folder opens in Files and a toast says where it opens.
+  if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound)
+    return say({ kind: "chat", txt: text + " opens in the P9 desktop app; its folder is open in Files.", level: "ok" }, true), { dir: f.rel!.split("/").slice(0, -1).join("/") }
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (phone && (f.rel === undefined || f.project))
     return say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true), null

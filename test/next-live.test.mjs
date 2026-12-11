@@ -8311,8 +8311,8 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
 
 // A folder in a reply opens the Files panel on Workspace with every folder down to it open; a pdf or another kind goes to
 // main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
-// browser) a pdf or another kind is no link.
-test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and is text without main', { timeout: 60000 }, async (t) => {
+// browser) a pdf or another kind opens Files at its folder.
+test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and opens its folder without main', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -8370,11 +8370,15 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   await here.page.waitForFunction(() => window.__answered === 1, null, { timeout: 5000 });
   assert.equal(await here.page.locator('[data-slot="toast-title"]', { hasText: 'is opening' }).count(), 0, 'no "copied here first" toast for a chat on this computer');
   assert.deepEqual(here.errors, []);
-  // No main (the phone's page, a browser): the folder is still a link, a pdf and another kind are text.
+  // No main (a browser): a pdf and another kind are links too; one opens Files at its folder and says where the file opens.
   const plain = await open(false);
-  await plain.link('docs/deep/sub').waitFor({ timeout: 15000 });
-  assert.equal(await plain.page.locator('[data-reply] [data-path="doc.pdf"]').count(), 1, 'the pdf is marked');
-  assert.equal(await plain.link('doc.pdf').count() + await plain.link('pack.zip').count(), 0, '... but no link without main');
+  await plain.link('pack.zip').waitFor({ timeout: 15000 });
+  await plain.link('doc.pdf').click();
+  const box = plain.page.locator('[data-slot="files-panel"]');
+  await box.locator('[data-file="top.txt"]').waitFor({ timeout: 10000 });
+  assert.equal(await box.locator('[data-slot="files-where"]').innerText(), 'Workspace', 'on the Workspace scope');
+  await plain.page.locator('[data-slot="toast-title"]', { hasText: 'doc.pdf opens in the P9 desktop app; its folder is open in Files.' }).first().waitFor();
+  assert.equal(await plain.page.locator('[data-slot="file-editor"]').count(), 0, 'no editor for a pdf');
   assert.deepEqual(plain.errors, []);
 });
 
