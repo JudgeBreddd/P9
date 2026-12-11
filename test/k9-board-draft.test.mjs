@@ -796,7 +796,7 @@ test('Bento empty space in P9: Set up this space opens Mission Control\'s setup,
   await win.waitForFunction(() => document.querySelector('[data-focus-btn="mission"]')?.hidden, null, { timeout: 10000 });
   await win.locator('#rBento').click();
   await setUp.click({ timeout: 10000 });
-  const said = 'The setup is in Mission Control, which is turned off. Turn it on in Settings, Focus modes, to set up this space.';
+  const said = 'The setup is in Bento list, which is turned off. Turn it on in Settings, Focus modes, to set up this space.';
   await win.locator('.k9-empty-note').filter({ hasText: said }).waitFor({ timeout: 5000 });
   assert.equal(await setUp.count(), 0, 'the words take the button\'s place');
   assert.equal(await win.evaluate(() => document.activeElement?.textContent), said, 'keyboard focus moves to the words, not the page');

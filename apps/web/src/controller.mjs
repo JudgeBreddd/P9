@@ -13,7 +13,7 @@ import { PATH_KEYS, missionKeys, missionShown, missionValue, editItems } from '.
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, sentMode, defaultMode, startMode } from './security.mjs';
 import { tileHtml, tileLevel, linkHtml, tileAnswer, quickNotePath, quickNoteHtml, quickNoteWords } from './data-tiles.mjs';
 import { checklistHtml, checklistAction, checklistAnswer } from './checklist.mjs';
-import { onboardCard, templateWords, previewCard, freeName } from './onboarding.mjs';
+import { onboardCard, templateWords, previewCard, freeName, missionName } from './onboarding.mjs';
 import { createSky } from './landing-sky.mjs';
 import { pinned, applyCard } from './pinned.mjs';
 import { createSide, SIDE_GAP, SIDE_MIN } from './side.mjs';
@@ -67,7 +67,7 @@ const $ = s => document.querySelector(s);
     get danChat() { return danChat; }, get dataNote() { return dataNote; }, get defaultMode() { return defaultMode; }, get dirty() { return dirty; },
     get edSave() { return edSave; }, set edSave(v) { edSave = v; }, get editorHtml() { return editorHtml; },
     get fileProtect() { return fileProtect; }, set fileProtect(v) { fileProtect = v; setEdits++; }, get files() { return files; }, get focus() { return focus; },
-    get focusNames() { return focusNames; }, get focusOn() { return focusOn; }, get fx() { return fx; },
+    get focusNames() { return focusNames; }, missionName: isMode => missionName(focusOn('bento'), isMode), get focusOn() { return focusOn; }, get fx() { return fx; },
     get fxFiles() { return fxFiles; }, set fxFiles(v) { fxFiles = v; }, get fxSky() { return fxSky; },
     get guide() { return guide; }, set guide(v) { guide = v; }, get hideSteps() { return hideSteps; }, set hideSteps(v) { hideSteps = v; },
     
@@ -294,7 +294,9 @@ if (sampleView) { // the test door: an agent reply arrives whole and its turn en
   window.__artifact = { reply: (text, id) => { const s = at(id); s.events.push({ t: 'agent', text }); renderChats(); turnEnd(s); }, render: () => renderChats(), state: () => ART.state, events: id => at(id).events };
 }
 // Bento = the widget board (k9-mount.mjs), off until turned on in Settings; it reads Mission's data and shares its pets.
-const focusNames = { chat: 'Chat Focus', dev: 'Dev Focus', mission: 'Mission Control', bento: 'Bento' };
+// With Bento on, Mission is shown as Bento, which is to replace it: its page and files say Bento (outer.missionName), its own
+// focus mode Bento list (Bento's board sits beside it). Only the words change; the mission key, ids and files keep their names.
+const focusNames = { chat: 'Chat Focus', dev: 'Dev Focus', get mission() { return outer.missionName(true); }, bento: 'Bento' };
 /* icons */
 const ic = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
 Object.assign(svg, {
@@ -330,7 +332,7 @@ function cardList() {
   if (fresh.length) cards.push({ key: 'reviews:' + fresh.map(r => r.file).join(), quiet: true, n: fresh.length, title: fresh.length === 1 ? '1 item needs you' : fresh.length + ' items need you', sub: (live.waiting || 'waiting') + '/' + (fresh[0].proj ? ' · ' + fresh[0].proj : ''), open: fresh.length === 1 ? { kind: 'review', i: S.reviews.indexOf(fresh[0]) } : { kind: 'reviews' } });
   if (old) cards.push({ key: 'waiting', quiet: true, n: old, title: (old === 1 ? '1 item' : old + ' items') + ' in ' + (live.waiting || 'waiting') + '/' /* the user's own folder name (settings.waiting) */, sub: 'waiting', open: { kind: 'reviews' } });
   for (const s of S.sessions.filter(x => x.done)) cards.push({ key: 'done:' + s.id, id: s.id, quiet: true, agent: s.agent, title: names[s.agent] + ' finished', sub: s.title, open: { kind: 'chat', id: s.id } });
-  if (S.setup) { const d = setupDone(S.setup), rows = Object.keys(d).filter(k => k !== 'pick' && k !== 'mission' && (k !== 'terminal' || S.setup.tmux !== null)), left = rows.filter(k => !d[k]); cards.push({ key: 'welcome', quiet: true, n: left.length, title: `Set up · ${rows.length - left.length} of ${rows.length} done`, sub: [...left.map(k => STEP_NAMES[k]), ...(d.mission ? [] : ['Mission Control'])].join(' · ') }); }
+  if (S.setup) { const d = setupDone(S.setup), rows = Object.keys(d).filter(k => k !== 'pick' && k !== 'mission' && (k !== 'terminal' || S.setup.tmux !== null)), left = rows.filter(k => !d[k]); cards.push({ key: 'welcome', quiet: true, n: left.length, title: `Set up · ${rows.length - left.length} of ${rows.length} done`, sub: [...left.map(k => STEP_NAMES[k]), ...(d.mission ? [] : [outer.missionName()])].join(' · ') }); }
   return cards;
 }
 /* ---------- agent-working indicator and pets (phase 18; the pet requests) ---------- */
@@ -600,7 +602,7 @@ function renderMission() {
   // a template click shows its preview.
   if ((live.empty || live.adding) && !sampleView) {
     const t = live.preview && guide?.templates?.find(x => x.name === live.preview), agents = Object.entries(names).map(([id, name]) => ({ id, name }));
-    setHTML($('#fMission'), t ? previewCard(t, esc, agents) : onboardCard({ templates: guide?.templates, protect: live.fileProtection, agents }, esc)
+    setHTML($('#fMission'), t ? previewCard(t, esc, agents) : onboardCard({ templates: guide?.templates, protect: live.fileProtection, agents, bento: focusOn('bento') }, esc)
       + (live.adding ? `<p class="onboard-back"><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-add-cancel>Back to ${esc(live.spaceName || 'Main')}</button></p>` : ''));
     bindOnboard($('#fMission'));
     if (!guide) loadGuide();
@@ -907,9 +909,11 @@ function walkthrough(i = 0, from = S.focus) {
     () => toast({ kind: 'walkthrough', txt: 'Walkthrough did not load. Open it again to retry', level: 'warn' }, true));
   const step = WALKTHROUGH[i];
   if (!step) return setFocus(from);
+  // The steps name Mission's focus mode as it is called now (Bento list while Bento is on).
+  const say = t => esc(t.replaceAll('Mission Control', focusNames.mission)), title = say(step.title);
   if (step.focus && step.focus !== S.focus) setFocus(step.focus);
   const pet = [settings.pet.chat?.system, (settings.pet[S.focus] ?? settings.pet.mission)?.system].find(n => n && IND.looks.get(n)), last = i + 1 === WALKTHROUGH.length;
-  document.body.insertAdjacentHTML('beforeend', `<div id="walk" class="walk" role="dialog" aria-label="${esc(step.title)}">${pet ? petCanvas(pet, '3', 128, false) : ''}<div><div class="eyebrow">${i + 1} of ${WALKTHROUGH.length}</div><h3>${esc(step.title)}</h3><p>${esc(step.text)}</p><div class="walk-foot"><button data-slot="button" data-variant="ghost" data-size="sm" data-walk="${WALKTHROUGH.length}">Skip</button><span class="spacer"></span>${i ? `<button data-slot="button" data-variant="outline" data-size="sm" data-walk="${i - 1}">Back</button>` : ''}<button data-slot="button" data-variant="default" data-size="sm" data-walk="${i + 1}">${last ? 'Done' : 'Next'}</button></div></div></div>`);
+  document.body.insertAdjacentHTML('beforeend', `<div id="walk" class="walk" role="dialog" aria-label="${title}">${pet ? petCanvas(pet, '3', 128, false) : ''}<div><div class="eyebrow">${i + 1} of ${WALKTHROUGH.length}</div><h3>${title}</h3><p>${say(step.text)}</p><div class="walk-foot"><button data-slot="button" data-variant="ghost" data-size="sm" data-walk="${WALKTHROUGH.length}">Skip</button><span class="spacer"></span>${i ? `<button data-slot="button" data-variant="outline" data-size="sm" data-walk="${i - 1}">Back</button>` : ''}<button data-slot="button" data-variant="default" data-size="sm" data-walk="${i + 1}">${last ? 'Done' : 'Next'}</button></div></div></div>`);
   const el = $('#walk'), at = step.at && $(step.at), w = el.offsetWidth, h = el.offsetHeight;
   at?.classList.add('walk-at'); // before measuring: an empty row (no running chats yet) takes a minimum size from it
   const r = at?.getBoundingClientRect(), clamp = (v, max) => Math.min(Math.max(12, v), max - 12);
@@ -929,7 +933,7 @@ const maintain = {
   mtReload: () => location.reload(), // the window loads again; chats live in the daemon
   mtMission: async () => {
     await loadMission().catch(() => {});
-    toast(live.on && !live.note ? { kind: 'mission', txt: 'Mission Control refreshed.', level: 'ok' } : { kind: 'mission', txt: live.note || 'Mission Control did not answer.', level: 'warn' }, true);
+    toast(live.on && !live.note ? { kind: 'mission', txt: outer.missionName() + ' refreshed.', level: 'ok' } : { kind: 'mission', txt: live.note || outer.missionName() + ' did not answer.', level: 'warn' }, true);
   },
   mtRestart: () => restartP9($('#mtRestart')),
   mtRepair: () => restartP9($('#mtRepair'), true),
@@ -945,8 +949,10 @@ const maintain = {
 const focusKey = (e, code) => e.code === code && (e.ctrlKey || e.altKey) && !e.shiftKey, zoomKey = (e, code) => e.code === code && e.ctrlKey && !e.altKey;
 const zooms = () => !!window.p9?.setSettings;
 const cmds = commands();
+// Mission's entry is read by index like the rest; its label is a getter, as its name changes with Bento (missionName), and
+// also lets it be found by its old name.
 cmds.add(['Command palette', () => $('#palette').open ? $('#palette').close() : openPal(), { hint: 'Ctrl K', key: e => (e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k', palette: false }],
-  ['Notification Center', e => e && mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }), { hint: 'Ctrl Shift N', key: e => e.ctrlKey && e.shiftKey && e.code === 'KeyN' }], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat'), { hint: 'Ctrl 1', key: e => focusKey(e, 'Digit1'), when: () => focusOn('chat') }], ['Dev Focus', () => setFocus('dev'), { hint: 'Ctrl 2', key: e => focusKey(e, 'Digit2'), when: () => focusOn('dev') }], ['Mission Control', () => setFocus('mission'), { hint: 'Ctrl 3', key: e => focusKey(e, 'Digit3'), when: () => focusOn('mission') }], ['Bento', () => setFocus('bento'), { hint: 'Ctrl 4', key: e => focusKey(e, 'Digit4'), when: () => focusOn('bento') }], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm, { hint: 'Ctrl `', key: e => e.code === 'Backquote' && e.ctrlKey }], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')],
+  ['Notification Center', e => e && mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }), { hint: 'Ctrl Shift N', key: e => e.ctrlKey && e.shiftKey && e.code === 'KeyN' }], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat'), { hint: 'Ctrl 1', key: e => focusKey(e, 'Digit1'), when: () => focusOn('chat') }], ['Dev Focus', () => setFocus('dev'), { hint: 'Ctrl 2', key: e => focusKey(e, 'Digit2'), when: () => focusOn('dev') }], { get 0() { return focusNames.mission; }, 1: () => setFocus('mission'), 2: { hint: 'Ctrl 3', key: e => focusKey(e, 'Digit3'), when: () => focusOn('mission'), also: 'mission control' } }, ['Bento', () => setFocus('bento'), { hint: 'Ctrl 4', key: e => focusKey(e, 'Digit4'), when: () => focusOn('bento') }], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm, { hint: 'Ctrl `', key: e => e.code === 'Backquote' && e.ctrlKey }], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')],
   ['Zoom in', () => zoomBy(0.1), { hint: 'Ctrl =', key: e => zoomKey(e, 'Equal'), when: zooms }], ['Zoom out', () => zoomBy(-0.1), { hint: 'Ctrl -', key: e => zoomKey(e, 'Minus'), when: zooms }], ['Reset zoom', () => zoomTo(1), { hint: 'Ctrl 0', key: e => zoomKey(e, 'Digit0'), when: zooms }],
   ...panel.commands, ...MAINTENANCE.filter(m => m.when()).map(m => [m.label, maintain[m.id], m.focus && { when: () => focusOn(m.focus) }]));
 let palSel = 0;

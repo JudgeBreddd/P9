@@ -232,6 +232,60 @@ test('Settings → Mission Control files: rows save to settings.json and survive
   console.log('PASS Settings → Mission Control files: rows save and survive a restart, refused values stay with the reason');
 });
 
+// With Bento on, Mission is shown as Bento: its Settings page and files box, the space menu, the empty-space card and the
+// palette say Bento, and
+// its own focus mode says Bento list (Bento's board sits beside it). Off, every one says Mission Control again.
+test('Bento on: Mission\'s Settings page, files box, rail, palette, top bar, space menu and empty-space card say Bento, from first load too; off, Mission Control again', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
+  const instance = await missionDaemon(t, true);
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-bento-names-')), 'profile');
+  const { page } = await launchOn(t, instance, profile);
+  const labels = () => page.evaluate(() => ({
+    nav: document.querySelector('[data-set-page="Mission Control"]').textContent, page: document.querySelector('.set-page[data-page="Mission Control"]').getAttribute('aria-label'),
+    mode: document.querySelector('#setF-mission').nextElementSibling.firstChild.textContent,
+    files: document.querySelector('#setMission legend').firstChild.textContent.trim(),
+    rail: document.querySelector('#rMission').title, seg: document.querySelector('#rMission span').textContent,
+    space: document.querySelector('#spaceBtn').title.split('.')[0], top: document.querySelector('#focusTitle').textContent,
+    card: document.querySelector('#onboardTitle')?.textContent,
+  }));
+  const named = (name, mode, seg) => ({ nav: name, page: name, mode, files: name + ' files', rail: mode + ' (Ctrl 3)', seg, space: 'The space ' + name + ' shows', top: mode, card: 'Build your ' + name });
+  const settings = async () => { await page.click('#setBtn'); await page.click('[data-set-page="Mission Control"]'); await page.locator('#setMission').waitFor({ timeout: 10000 }); };
+  const bento = async (on) => {
+    if (await page.locator('#setF-bento').isChecked() !== on) await page.locator('#setF-bento').click();
+    await page.locator('[data-set-page="Mission Control"]', { hasText: on ? /^Bento$/ : /^Mission Control$/ }).waitFor({ timeout: 10000 });
+  };
+  await page.click('#rMission');
+  await settings();
+  assert.deepEqual(await labels(), named('Mission Control', 'Mission Control', 'Mission'), 'Bento off: Mission Control');
+  await bento(true);
+  assert.deepEqual(await labels(), named('Bento', 'Bento list', 'Bento list'), 'Bento on: Bento, and Bento list for the mode');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT bento-names-settings ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  await page.click('#setClose');
+  // The palette lists Mission's mode as Bento list, on its Ctrl 3 key, and it opens Mission.
+  await page.keyboard.press('Control+k'); await page.locator('#palIn').fill('bento');
+  assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))), ['Bento listCtrl 3', 'BentoCtrl 4']);
+  // Its old name still finds it.
+  await page.locator('#palIn').fill('mission');
+  assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))).then((all) => all.filter((x) => x.endsWith('Ctrl 3'))), ['Bento listCtrl 3']);
+  await page.locator('#palIn').fill('mission control');
+  assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))).then((all) => all.filter((x) => x.endsWith('Ctrl 3'))), ['Bento listCtrl 3'], 'the full old name finds it too');
+  await page.locator('#palList li', { hasText: 'Bento list' }).click();
+  assert.equal(await page.locator('.shell').getAttribute('data-focus'), 'mission');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT bento-names-mission ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  await settings(); await bento(false);
+  assert.deepEqual(await labels(), named('Mission Control', 'Mission Control', 'Mission'), 'Bento off again: Mission Control');
+  await page.click('#setClose');
+  await page.keyboard.press('Control+k'); await page.locator('#palIn').fill('mission');
+  assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))).then((all) => all.filter((x) => x.endsWith('Ctrl 3'))), ['Mission ControlCtrl 3']);
+  await page.keyboard.press('Escape');
+  // First load with Bento already on: the rail says Bento list before anything is switched, and so does the rest.
+  await settings(); await bento(true); await page.click('#setClose');
+  await page.reload(); await page.locator('#rChat').waitFor();
+  assert.deepEqual(await page.evaluate(() => [document.querySelector('#rMission').title, document.querySelector('#rMission span').textContent]), ['Bento list (Ctrl 3)', 'Bento list'], 'first load: the rail');
+  await page.click('#rMission'); await settings();
+  assert.deepEqual(await labels(), named('Bento', 'Bento list', 'Bento list'), 'first load with Bento on: Bento');
+  console.log('PASS Bento on: Mission\'s labels say Bento; off, Mission Control again');
+});
+
 const MISSION_FILES = { primary: 'AGENTS.md', registry: 'mission/registry.json', waiting: 'needs-you' };
 const missionDaemon = (t, signedIn, args = []) => daemon(t, undefined, false, async ({ directory, workspace }) => {
   const file = path.join(directory, '.config', 'p9', 'settings.json');

@@ -82,12 +82,12 @@ async function loadMission() {
   const r = await overview();
   if (!r) return; // a newer answer was already drawn
   if (r.status !== 200) {
-    const why = r.body?.error || r.status;
+    const why = r.body?.error || r.status, name = outer.missionName();
     if (outer.sampleView) outer.live.note = 'Sample data: the P9 daemon did not answer (' + why + ')';
-    else if (why === 'settings-missing' || why === 'settings-invalid') outer.live.note = 'Mission Control is not set up yet (' + why + '): see Set up P9.';
+    else if (why === 'settings-missing' || why === 'settings-invalid') outer.live.note = name + ' is not set up yet (' + why + '): see Set up P9.';
     // A file the settings name is missing: which one, so the fix is one path in settings.json (finding 5). Retried, as the
     // settings and the files load live.
-    else if (why === 'file-not-found') outer.live.note = 'Mission Control cannot find its ' + r.body.setting + ' file, ' + r.body.file + '. Fix that path in P9\'s settings file or create the file; trying again every 5 seconds.';
+    else if (why === 'file-not-found') outer.live.note = name + ' cannot find its ' + r.body.setting + ' file, ' + r.body.file + '. Fix that path in P9\'s settings file or create the file; trying again every 5 seconds.';
     else outer.live.note = 'P9\'s background service is not answering (' + why + '). Trying again every 5 seconds.';
     outer.live.noteRestart = !outer.sampleView && why !== 'settings-missing' && why !== 'settings-invalid';
     if (outer.live.noteRestart && !outer.lifetime.signal.aborted) outer.setTimeout(loadMission, 5000);
@@ -352,9 +352,9 @@ function secInline(g) {
 // D9: an empty Mission (no buttons, apps, pages or waiting items yet) says what it is and how to set it up.
 const missionEmpty = () => window.p9?.mission && !outer.sampleView && !Object.keys(outer.M.scripts).length && !outer.M.apps.length && !outer.M.pages.length && !outer.S.reviews.length
   && (outer.live.on || /not set up/.test(outer.live.note));
-const missionIntro = () => '<div class="sm" data-mission-intro role="note"><h4>What is Mission Control?</h4>'
+const missionIntro = (name = outer.missionName()) => '<div class="sm" data-mission-intro role="note"><h4>What is ' + name + '?</h4>'
   + '<p>Your control room: one place for the buttons that run your scripts, shortcuts to your apps and pages, and a list of what is waiting on you.</p>'
-  + '<p class="muted">It reads three things from your workspace: a main project file, a file of buttons, apps and pages, and a folder with one .md file for each item waiting on you. Settings → Mission Control files points P9 at the ones you already have.</p>'
+  + '<p class="muted">It reads three things from your workspace: a main project file, a file of buttons, apps and pages, and a folder with one .md file for each item waiting on you. Settings → ' + name + ' files points P9 at the ones you already have.</p>'
   + '<div class="set-row">' + (window.p9?.openDocs ? '<button data-slot="button" data-variant="outline" data-mission-docs>How to add buttons</button>' : '') + '</div></div>';
 async function loadGuide() {
   const r = await window.p9.mission('guide', {});
@@ -368,7 +368,7 @@ function renderSpaceBtn() {
   b.hidden = !outer.live.on;
   b.dataset.spaceCurrent = outer.live.spaceName || '';
   b.innerHTML = esc(outer.live.spaceName || 'Main') + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-  b.title = 'The space Mission Control shows. Click to switch spaces or add one.';
+  b.title = 'The space ' + outer.missionName() + ' shows. Click to switch spaces or add one.';
   outer.spacePop ??= outer.popover(b, pop, () => { pop.style.left = Math.max(8, Math.min(b.offsetLeft, innerWidth - pop.offsetWidth - 8)) + 'px'; outer.spaceForm = null; renderSpaceMenu(); refreshMission(); });
   if (!pop.hidden && !outer.spaceForm) renderSpaceMenu(true);
 }
