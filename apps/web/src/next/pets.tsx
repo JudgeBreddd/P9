@@ -148,7 +148,7 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
       {p9().installPets && (
         <form className="flex gap-2 py-2" onSubmit={(e) => { e.preventDefault(); void install(new FormData(e.currentTarget).get("cmd")) }}>
           <Input name="cmd" aria-label="Pet install command" placeholder="npx petdex@latest install boba" autoComplete="off" spellCheck={false} className="flex-1" />
-          <Button size="sm" disabled={installing}>{installing ? "Installing…" : "Install"}</Button>
+          <Button type="submit" size="sm" disabled={installing}>{installing ? "Installing…" : "Install"}</Button>
         </form>
       )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2 py-2">

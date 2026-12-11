@@ -7286,12 +7286,14 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
     const look = codex => ({ on: false, size: 64, claude: null, codex, system: 'skipper', top: null, pane: null });
     let saved = { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: { chat: look('boba'), dev: look(null), mission: look(null) }, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true };
     window.calls = [];
+    const pets = [{ name: 'skipper', displayName: 'Skipper' }, { name: 'boba', displayName: 'Boba' }];
     // An 8 x 9 sheet of 192 x 208 frames, one colour per pet.
     const sheet = async colour => { const c = new OffscreenCanvas(8 * 192, 9 * 208), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, c.width, c.height); return URL.createObjectURL(await c.convertToBlob()); };
     window.p9 = {
       getSettings: async () => saved,
       setSettings: async s => { window.calls.push(['save', s]); saved = s; return s; },
-      listPets: async () => ({ pets: [{ name: 'skipper', displayName: 'Skipper' }, { name: 'boba', displayName: 'Boba' }], importable: 0 }),
+      listPets: async () => ({ pets: [...pets], importable: 0 }),
+      installPets: async cmd => { window.calls.push(['install', cmd]); pets.push({ name: 'pixel', displayName: 'Pixel' }); return { added: [{ name: 'pixel' }], refused: [] }; },
       loadPet: async name => { window.calls.push(['loadPet', name]); return { sprite: await sheet(name === 'boba' ? 'tan' : 'teal'), displayName: name }; },
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
@@ -7318,6 +7320,11 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
   const show = group.getByRole('checkbox', { name: 'Show pets in Chat Focus' });
   assert.equal(await show.getAttribute('aria-checked'), 'false');
   assert.deepEqual(await Promise.all(['System pet', 'Codex pet'].map(n => group.getByRole('button', { name: n, exact: true }).getAttribute('data-value'))), ['skipper', 'boba']);
+  // The Install button installs the pasted command, and the new pet joins the library.
+  await group.getByRole('textbox', { name: 'Pet install command' }).fill('npx petdex@latest install pixel');
+  await group.getByRole('button', { name: 'Install', exact: true }).click();
+  await group.getByRole('figure', { name: 'Pixel' }).waitFor({ timeout: 5000 });
+  assert.deepEqual((await page.evaluate(() => window.calls)).filter(c => c[0] === 'install'), [['install', 'npx petdex@latest install pixel']]);
   await show.scrollIntoViewIfNeeded();
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT pets-settings ' + (await page.screenshot()).toString('base64')); }
   await show.click();
