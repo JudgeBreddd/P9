@@ -118,7 +118,10 @@ type Opt = { value: string; name: string }
 type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
 // One save out at a time, in the order picked: the daemon could apply two sent at once in the other order (controller.mjs
 // saveStarts). Module scope, so closing and reopening Settings keeps one queue; it never stays rejected.
-let startsQueue: Promise<unknown> = Promise.resolve()
+// order: a save given up on (no answer in 10 s) may still reach the daemon after the next one; the daemon applies none
+// numbered below the last it applied from this window.
+let startsQueue: Promise<unknown> = Promise.resolve(), startsN = 0
+const startsWin = crypto.randomUUID()
 function StartsIn() {
   const [starts, setStarts] = React.useState<Starts | null>(null)
   const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a) || ""])))
@@ -134,8 +137,8 @@ function StartsIn() {
   React.useEffect(() => { startsQueue = startsQueue.then(() => p9().chat("newChatDefaults", {})).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }).catch(() => {}) }, [])
   const save = (a: string, kind: string, v: string) => {
     setNote("")
-    const run = startsQueue.then(async () => {
-      const r = await p9().chat("newChatDefaults", { set: { [a]: { [kind]: v } } }).catch(() => null)
+    const n = ++startsN, run = startsQueue.then(async () => {
+      const r = await p9().chat("newChatDefaults", { set: { [a]: { [kind]: v } }, order: { window: startsWin, n } }).catch(() => null)
       if (r?.status === 200 && r.body) take(r.body); else setNote(CHATS.notSaved)
     })
     startsQueue = run.catch(() => {})

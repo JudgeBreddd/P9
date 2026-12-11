@@ -44,7 +44,7 @@ export function phoneChat(net = {}) {
   return async (action, payload = {}) => {
     if (!NEXT_ACTIONS.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return refused;
     const { op, ...rest } = payload;
-    if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set')) return refused;
+    if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set' && k !== 'order')) return refused;
     const route = (op === undefined || uuid(op)) && routes[action](rest);
     if (!route) return refused;
     if (DESKTOP_READS[action]) return DESKTOP_READS[action];

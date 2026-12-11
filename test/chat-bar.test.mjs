@@ -664,6 +664,36 @@ test('Default saves: two held and released in reverse order, the later pick wins
   assert.deepEqual(errors, []);
 });
 
+// A save the window gave up on (main answers 503 unsure after 10 s, failedReply) frees the queue, so the next pick goes out,
+// but the given-up request can still reach the daemon after it. Here main answers the High save as a timeout would, at once,
+// and sends it to the daemon only after the Low save was applied: the daemon must keep Low, and the window must show Low.
+test('Default saves: a save that timed out and reaches the daemon after the next one does not undo it', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
+  const { app, instance, page } = await setup(t, 'save-late');
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Chat Focus"]');
+  await page.locator('[data-default-effort="claude"] option[value="low"]').waitFor({ state: 'attached', timeout: 15000 });
+  await app.evaluate(({ ipcMain }) => {
+    const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); globalThis.late = null;
+    ipcMain.handle('p9:chat', async (e, ...args) => {
+      if (args[0] === 'newChatDefaults' && args[1]?.set?.claude?.effort === 'high' && !globalThis.late) {
+        globalThis.late = () => h(e, ...args).then((r) => { globalThis.lateReply = r; });
+        return { status: 503, body: { error: 'daemon-unavailable', unsure: true } };
+      }
+      return h(e, ...args);
+    });
+  });
+  await page.selectOption('[data-default-effort="claude"]', 'high');
+  await until(async () => app.evaluate(() => !!globalThis.late), 'the High save given up on');
+  await page.selectOption('[data-default-effort="claude"]', 'low');
+  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'low', 'Low applied');
+  await app.evaluate(() => globalThis.late());
+  await until(async () => app.evaluate(() => !!globalThis.lateReply), 'the late High save answered');
+  const late = await app.evaluate(() => globalThis.lateReply);
+  assert.equal((await call(instance, '/start-defaults')).claude.effort, 'low', 'the later pick wins: ' + JSON.stringify(late));
+  assert.deepEqual([late.status, late.body.stale, late.body.claude.effort], [200, true, 'low'], 'not applied, answered with what is kept, not an error');
+  await until(async () => await page.locator('[data-default-effort="claude"]').inputValue() === 'low', 'the Settings select shows the daemon\'s Low');
+  console.log('PASS late Default save: the daemon keeps the later pick');
+});
+
 // A throw inside one queued Default save (here renderChats, made to throw through document.hasFocus, its first call)
 // must lose only that save. Before, the queue stayed rejected and every later pick was skipped until a reload.
 test('Default saves: a save that throws does not block the next pick', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {

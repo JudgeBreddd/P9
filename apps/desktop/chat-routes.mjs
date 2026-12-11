@@ -141,8 +141,10 @@ export const chatRoutes = (AGENT_IDS) => {
     stopAll: body => !Object.keys(body).length && ['POST', '/stop-all', body],
     // Settings > Delegation: {} reads it, anything else saves it (the daemon checks the shape).
     delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
-    // Settings > New chats start in: {} reads them, anything else saves them (the daemon checks the shape).
-    newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
+    // Settings > New chats start in: {} reads them, anything else saves them (the daemon checks the shape). A save's order
+    // ({ window, n }) goes in the query, which a daemon older than the window ignores instead of refusing the save.
+    newChatDefaults: ({ order, ...body }) => !Object.keys(body).length ? order === undefined && ['GET', '/start-defaults']
+      : ['POST', '/start-defaults' + (order === undefined ? '' : '?window=' + encodeURIComponent(order?.window) + '&n=' + encodeURIComponent(order?.n)), body],
     // Settings > Git: {} reads who writes commit and PR text, anything else saves it (the daemon checks the shape).
     gitWriter: body => !Object.keys(body).length ? ['GET', '/git-writer'] : ['POST', '/git-writer', body],
     // Settings > Notices: {} reads them, anything else saves them (the daemon checks the shape).

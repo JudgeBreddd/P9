@@ -3082,7 +3082,7 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   const fromPages = [...new Set([...pages.matchAll(/\bp9\(\)\??\.chat\??\.?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
   assert.ok(fromPages.includes('notices') && fromPages.includes('delegation'), 'the pages\' actions were found: ' + fromPages);
   assert.deepEqual(fromPages.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next pages');
-  assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
+  assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set' && k !== 'order'\)/, 'from /next the New chats defaults are read and saved one field at a time (set, with its order), never moved (onlyEmpty)');
 });
 
 // A handler that checks only fromApp (the old screen's address) refuses /next, so every desktop call a /next page makes
@@ -7477,10 +7477,13 @@ test('/next: Settings → Chat Focus sets each agent\'s New chats start in mode,
   await choose('Default model for Twelfth', 'Deep (default)');
   await w.getByRole('alert').filter({ hasText: 'Not saved: P9 did not take it. Try again in a moment.' }).waitFor();
   await settled('Default model for Twelfth', 'quick');
-  assert.deepEqual(await page.evaluate(() => window.calls), [
+  const calls = await page.evaluate(() => window.calls);
+  assert.deepEqual(calls.map(({ order, ...b }) => b), [
     { set: { twelfth: { model: 'quick' } } }, { set: { twelfth: { effort: 'high' } } }, { set: { twelfth: { mode: 'Ask' } } },
     { set: { twelfth: { mode: 'Free' } } }, { set: { twelfth: { model: 'deep' } } },
   ]);
+  // Each save carries this window's id and its send count, counting up, so the daemon can refuse one that arrives late.
+  assert.ok(calls.every(c => c.order?.window === calls[0].order.window && Number.isSafeInteger(c.order.n)) && calls.every((c, i) => !i || c.order.n > calls[i - 1].order.n), JSON.stringify(calls.map(c => c.order)));
   assert.deepEqual(errors, []);
 });
 
