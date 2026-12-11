@@ -271,6 +271,8 @@ test('Bento on: Mission\'s Settings page, files box, rail, palette, top bar, spa
   assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))).then((all) => all.filter((x) => x.endsWith('Ctrl 3'))), ['Bento listCtrl 3']);
   await page.locator('#palIn').fill('mission control');
   assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))).then((all) => all.filter((x) => x.endsWith('Ctrl 3'))), ['Bento listCtrl 3'], 'the full old name finds it too');
+  await page.locator('#palIn').fill('refresh mission');
+  assert.ok((await page.locator('#palList li').allTextContents()).map((x) => x.replace('↵', '')).includes('Refresh Bento'), 'Ctrl K: the refresh row\'s old name finds it');
   await page.locator('#palList li', { hasText: 'Bento list' }).click();
   assert.equal(await page.locator('.shell').getAttribute('data-focus'), 'mission');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT bento-names-mission ' + (await page.screenshot({ type: 'png' })).toString('base64'));

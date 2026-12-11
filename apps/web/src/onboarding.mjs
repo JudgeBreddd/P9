@@ -3,8 +3,6 @@ import { PROTECT_AFTER } from '../../../packages/protocol/index.mjs';
 // Bento; its own focus mode says Bento list, as Bento's board sits beside it (isMode). short: the one word the rail and the
 // phone's tab have room for. Only the words change: the mission key, ids and files keep their names.
 export const missionName = (bento, isMode = false, short = false) => bento ? (isMode ? 'Bento list' : 'Bento') : short ? 'Mission' : 'Mission Control';
-// With Bento on, words that name Mission name Bento instead: Maintenance's rows, in Settings and in Ctrl K alike.
-export const named = (text, bento) => bento ? text.replace(/Mission( Control)?/g, missionName(true)) : text;
 // The onboarding card on an empty Mission (M4, threat model row 72) and the space picker (row 71), drawn the same on the desktop
 // and the phone. esc is the caller's escaper. Every word is P9's own; template names, titles, space names and the agents' names
 // (CAT-1h: agents, [{ id, name }], one build button each; the phone gives none) come from the daemon.
