@@ -246,8 +246,11 @@ test('Bento on: Mission\'s Settings page, files box, rail, palette, top bar, spa
     rail: document.querySelector('#rMission').title, seg: document.querySelector('#rMission span').textContent,
     space: document.querySelector('#spaceBtn').title.split('.')[0], top: document.querySelector('#focusTitle').textContent,
     card: document.querySelector('#onboardTitle')?.textContent,
+    pane: document.querySelector('#fMission').getAttribute('aria-label'),
+    refresh: document.querySelector('#mtMission').textContent, refreshTip: document.querySelector('#mtMission').parentElement.querySelector('.info').title.split(',')[0],
   }));
-  const named = (name, mode, seg) => ({ nav: name, page: name, mode, files: name + ' files', rail: mode + ' (Ctrl 3)', seg, space: 'The space ' + name + ' shows', top: mode, card: 'Build your ' + name });
+  const named = (name, mode, seg) => ({ nav: name, page: name, mode, files: name + ' files', rail: mode + ' (Ctrl 3)', seg, space: 'The space ' + name + ' shows', top: mode, card: 'Build your ' + name,
+    pane: mode, refresh: 'Refresh ' + name.split(' ')[0], refreshTip: 'Reads your ' + name + ' files again now' });
   const settings = async () => { await page.click('#setBtn'); await page.click('[data-set-page="Mission Control"]'); await page.locator('#setMission').waitFor({ timeout: 10000 }); };
   const bento = async (on) => {
     if (await page.locator('#setF-bento').isChecked() !== on) await page.locator('#setF-bento').click();
@@ -262,8 +265,10 @@ test('Bento on: Mission\'s Settings page, files box, rail, palette, top bar, spa
   await page.click('#setClose');
   // The palette lists Mission's mode as Bento list, on its Ctrl 3 key, and it opens Mission.
   await page.keyboard.press('Control+k'); await page.locator('#palIn').fill('bento');
-  assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))), ['Bento listCtrl 3', 'BentoCtrl 4']);
+  assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))), ['Bento listCtrl 3', 'BentoCtrl 4', 'Refresh Bento'], 'Ctrl K: the mode, Bento, and Maintenance\'s refresh row named the same way');
   // Its old name still finds it.
+  await page.locator('#palIn').fill('refresh mission');
+  assert.ok((await page.locator('#palList li').allTextContents()).map((x) => x.replace('↵', '')).includes('Refresh Bento'), 'Ctrl K: the refresh row\'s old name finds it');
   await page.locator('#palIn').fill('mission');
   assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))).then((all) => all.filter((x) => x.endsWith('Ctrl 3'))), ['Bento listCtrl 3']);
   await page.locator('#palIn').fill('mission control');
@@ -276,6 +281,8 @@ test('Bento on: Mission\'s Settings page, files box, rail, palette, top bar, spa
   await page.click('#setClose');
   await page.keyboard.press('Control+k'); await page.locator('#palIn').fill('mission');
   assert.deepEqual(await page.locator('#palList li').evaluateAll((all) => all.map((li) => li.textContent.replace('↵', ''))).then((all) => all.filter((x) => x.endsWith('Ctrl 3'))), ['Mission ControlCtrl 3']);
+  await page.locator('#palIn').fill('refresh');
+  assert.ok((await page.locator('#palList li').allTextContents()).map((x) => x.replace('↵', '')).includes('Refresh Mission'), 'Ctrl K: Refresh Mission again');
   await page.keyboard.press('Escape');
   // First load with Bento already on: the rail says Bento list before anything is switched, and so does the rest.
   await settings(); await bento(true); await page.click('#setClose');
