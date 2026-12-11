@@ -104,16 +104,23 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
 
   // A narrow screen: the block fits, its long option wraps inside it, every button is a full button's height.
   await page.setViewportSize({ width: 390, height: 844 });
+  // The narrow layout lands after the resize (a media-query change, then a redraw that rebuilds the chat column). A read
+  // straight after the resize can see the desktop columns, or measure a block the redraw just threw away (every button
+  // 0 high). Measure once the narrow layout's own threads button is drawn.
+  await page.getByRole('button', { name: 'Open threads sidebar' }).waitFor({ timeout: 5000 });
   // The page redraws its columns for the narrow layout, so the block is found again in each read (no held handle).
   await block.evaluate(e => e.scrollIntoView({ block: 'center' }));
   const fit = await block.evaluate(e => {
     const r = e.getBoundingClientRect(), bs = [...e.querySelectorAll('button')].map(b => b.getBoundingClientRect());
-    return { right: r.right, width: window.innerWidth, scroll: e.scrollWidth - e.clientWidth, out: bs.filter(b => b.right > r.right + 1 || b.left < r.left - 1).length, low: bs.filter(b => b.height < 28).length };
+    // What a short read saw, so a red names its cause: each button's height and min-height, the block's width, and whether
+    // the desktop columns were still drawn, and whether the block was still on the page.
+    const seen = { heights: bs.map(b => Math.round(b.height)), minHeight: [...e.querySelectorAll('button')].map(b => getComputedStyle(b).minHeight), blockWidth: Math.round(r.width), desktop: !!document.getElementById('next-sidebar'), connected: e.isConnected };
+    return { right: r.right, width: window.innerWidth, scroll: e.scrollWidth - e.clientWidth, out: bs.filter(b => b.right > r.right + 1 || b.left < r.left - 1).length, low: bs.filter(b => b.height < 28).length, seen };
   });
   assert.ok(fit.right <= fit.width, `the block is on screen (${fit.right} of ${fit.width})`);
   assert.equal(fit.scroll, 0, 'nothing in it scrolls sideways');
   assert.equal(fit.out, 0, 'every button inside the block');
-  assert.equal(fit.low, 0, 'every button tall enough to tap');
+  assert.equal(fit.low, 0, `every button tall enough to tap: ${JSON.stringify(fit.seen)}`);
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // Answering from the block: the POST goes once, from the chat, and the block shrinks to one line; the counts follow.
