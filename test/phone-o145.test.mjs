@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { remoteDaemon } from './helpers.mjs';
-import { phone } from './phone-c16-helpers.mjs';
+import { phone, CHAT, openChat } from './phone-c16-helpers.mjs';
 
 // O145: the phone keeps a block's signature while the block is unchanged, so a long chat does not stringify every block on
 // every poll. A block that changes after it was drawn (a request answered, an ask closed, a tool ended by the turn's end)
@@ -56,13 +56,14 @@ test('O145 step 2: blocks changed by a later poll are drawn again, same as a fre
   ledger.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(A, 'claude', 'Chat O145', 'idle', Date.now());
   ledger.close();
   const tool = (id) => ['update', { sessionUpdate: 'tool_call', toolCallId: id, title: 'Step ' + id, kind: 'execute', status: 'in_progress' }];
-  append(server, [['user', { text: 'go' }], tool('t1'), tool('t2'), tool('t3'), ['update', { sessionUpdate: 'agent_message_chunk', content: { text: 'Hello' } }], ['error', { message: 'mark 1' }]]);
+  append(server, [['user', { text: 'go' }], tool('t1'), tool('t2'), tool('t3'), ['update', { sessionUpdate: 'agent_message_chunk', content: { text: 'Hello' } }], ['steer-lost', { text: 'mark 1' }]]);
   const { page } = await phone(t, server);
   await page.waitForSelector('h1:text("Chats")');
   await page.goto(server.origin + '/phone/#chat=' + A);
   await page.waitForSelector('#events :text("mark 1")', { timeout: 15000 });
   // Each poll ends with a new mark: it is drawn whether or not the blocks before it are, so the wait never decides the result.
-  let poll = async (n, events) => { append(server, [...events, ['error', { message: 'mark ' + n }]]); await page.waitForSelector(`#events :text("mark ${n}")`, { timeout: 30000 }); };
+  // The mark is a steer-lost note, not an error: an error ends the turn's open asks, as the server's ENDS says.
+  let poll = async (n, events) => { append(server, [...events, ['steer-lost', { text: 'mark ' + n }]]); await page.waitForSelector(`#events :text("mark ${n}")`, { timeout: 30000 }); };
   // Poll 2: the reply streams on after a note, one tool of the group finishes, an approval waits.
   await poll(2, [['update', { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed' }],
     ['approval', { request: 'r2', toolCall: { title: 'Write it' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }]]);
@@ -91,4 +92,56 @@ test('O145 step 2: blocks changed by a later poll are drawn again, same as a fre
   assert.equal(live.spin, 0, 'a tool still spins after its turn ended');
   assert.equal(live.html, fresh.html, 'the chat drawn poll by poll differs from a fresh read');
   console.log('PASS O145 step 2: streamed reply, group tool, unanswered request drawn again; poll by poll = fresh ' + JSON.stringify({ mid, blocks: (live.html.match(/<article/g) ?? []).length }));
+});
+
+// An open approval or question is drawn after the transcript, so it stays in reach while the chat keeps working (a
+// subagent's ask with the parent still going); an answered one stays where it was asked.
+test('O404: open asks are drawn after the later blocks, an answered ask stays at its place', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  const ledger = db(server);
+  ledger.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(CHAT, 'claude', 'Asks chat', 'idle', Date.now());
+  const put = ledger.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
+  const add = (type, data) => put.run(CHAT, type, JSON.stringify(data), Date.now());
+  const options = [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }];
+  add('user', { text: 'go' });
+  add('approval', { request: 'done', toolCall: { title: 'Answered approval' }, options });
+  add('answered', { request: 'done', answer: { outcome: { outcome: 'selected', optionId: 'yes' } } });
+  add('approval', { request: 'open', toolCall: { title: 'Open approval' }, options });
+  add('question', { request: 'q', message: 'Open question', form: null });
+  add('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Still working after the ask' } });
+  add('update', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'A later tool', status: 'in_progress' });
+  ledger.close();
+  const { page } = await phone(t, server);
+  await openChat(page, server);
+  await page.waitForSelector('#events article[data-kind="tool"]', { timeout: 15000 });
+  const order = await page.$$eval('#events > article', (nodes) => nodes.map((node) => node.dataset.kind + (node.classList.contains('open') ? ':open' : '')));
+  assert.deepEqual(order, ['user', 'approval', 'answered', 'agent', 'tool', 'approval:open', 'ask:open'], 'order: ' + order.join(' '));
+  console.log('PASS O404: open asks last, the answered one at its place');
+});
+
+// A turn that fails (an error event, no turn-end) ends its open ask, as the server's ENDS counts it: the card is not
+// pinned at the bottom with live buttons after the chat says nothing waits.
+test('O404: an ask whose turn failed is not drawn open or last', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  const ledger = db(server);
+  ledger.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(CHAT, 'claude', 'Asks chat', 'idle', Date.now());
+  const put = ledger.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
+  const add = (type, data) => put.run(CHAT, type, JSON.stringify(data), Date.now());
+  add('user', { text: 'go' });
+  add('approval', { request: 'open', toolCall: { title: 'Open approval' }, options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }] });
+  add('update', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'A later tool', status: 'in_progress' });
+  add('error', { message: 'The turn failed' });
+  ledger.close();
+  const { page } = await phone(t, server);
+  await openChat(page, server);
+  await page.waitForSelector('#events article[data-kind="error"]', { timeout: 15000 });
+  const order = await page.$$eval('#events > article', (nodes) => nodes.map((node) => node.dataset.kind + (node.classList.contains('open') ? ':open' : '')));
+  assert.deepEqual(order, ['user', 'approval', 'tool', 'error'], 'order: ' + order.join(' '));
+  // Its ask no longer holds the chat: a message sent now goes to the daemon, not into the phone's queue for good.
+  const sent = page.waitForRequest((request) => request.method() === 'POST' && /\/chat\/[^/]+\/prompt$/.test(new URL(request.url()).pathname), { timeout: 15000 });
+  await page.route('**/chat/*/prompt', (route) => route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ accepted: true }) }));
+  await page.fill('#prompt', 'after the failed turn');
+  await page.click('#send', { force: true });
+  assert.match((await sent).postData() ?? '', /after the failed turn/, 'the message was queued on the phone, not sent');
+  console.log('PASS O404: a failed turn ends its ask, and the chat sends again');
 });

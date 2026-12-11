@@ -3,7 +3,7 @@
 // the old card's (macro-card.mjs, git-card.mjs, mission-view.mjs) through the same bridge actions; the rows are the fake
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
 import { mergeRun } from '../chat-events.mjs';
-import { folderTakes, paceOf, windowState, ageOf } from '../helpers.mjs';
+import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL } from '../macro-words.mjs';
 import { artifactsIn, KIND_NAMES } from '../artifact.mjs';
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
@@ -172,7 +172,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
           .map(r => ({ id: r.macro, title: r.name || 'Removed macro', shortcut: '', running: true, ...runRow(r) }))],
         // The git actions' input (next/git-actions.tsx): the status as the daemon gave it, and the action out.
         git: { st: st ?? null, run: gitRun.get(s.id) ?? null, pr: prShown(s.id) },
-        usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / s.context.size * 100) }), windows: windows(s.agent) },
+        // cacheFrom: the cache clock's start (helpers.mjs cacheFrom, shared with the old screen); absent = no clock.
+        usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / s.context.size * 100) }), ...(cacheFrom(s) !== undefined && { cacheFrom: cacheFrom(s) }), windows: windows(s.agent) },
         artifacts: artifactsOf(s),
         workspace: {
           folder: s.cwd || s.folder || '',
