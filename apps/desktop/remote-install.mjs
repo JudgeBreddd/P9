@@ -79,12 +79,12 @@ export function script(version, keep = false, admin = false, { stdin = version =
     // on the copy the service runs. The connect after this updates it the normal way (server-update.mjs). The source this app
     // sent is read and dropped, so its sender ends. Done only once the service stays up for 3 s: one that does not (a node or
     // folder its unit or a drop-in names is gone) says service-broken (exit 10), never done. A service whose main.mjs is gone
-    // owns nothing any more, so the install below goes on as on a machine with no P9 (owner-gone).
+    // owns nothing (p9_runs_other is false), so the install below goes on as on a machine with no P9.
     // XDG_RUNTIME_DIR as remote.mjs's startServer sets it: a non-tty ssh session can come without it.
-    'if p9_runs_other "$d"; then m=$(p9_service_main); if [ -z "$m" ] || [ -f "$m" ]; then echo "P9_INSTALL in-place"; ' + (stdin ? 'cat > /dev/null; ' : ''),
+    'if p9_runs_other "$d"; then echo "P9_INSTALL in-place"; ' + (stdin ? 'cat > /dev/null; ' : ''),
     '  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; systemctl --user start p9-foundation.service || true',
     '  for i in 1 2 3; do sleep 1; systemctl --user is-active --quiet p9-foundation.service || { echo "P9_INSTALL service-broken"; exit 10; }; done',
-    '  echo "P9_INSTALL done"; exit 0; fi; echo "P9_INSTALL owner-gone"; fi',
+    '  echo "P9_INSTALL done"; exit 0; fi',
     'if [ -e "$d" ] || [ -L "$d" ]; then [ -f "$d/.p9-remote-install" ] || { echo "P9_INSTALL already-there"; exit 3; }',
     '  o=$(head -n 1 "$d/.p9-remote-install"); if [ -n "$o" ] && [ -n "$v" ] && [ "$f" != 1 ] && p9_newer "$o" "$v"; then echo "P9_INSTALL newer-there $o"; exit 8; fi',
     'else', ...toolsStep(admin, false).map((l) => '  ' + l), 'fi',

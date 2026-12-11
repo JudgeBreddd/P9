@@ -332,6 +332,23 @@ test('one install: Server mode on a machine whose service runs P9 from another f
   const gone = await installRemote({ host: 'test-host', ssh: s.ssh, archive: s.archive(), version: '0.1.9', keep: true });
   assert.equal(gone.phase, 'done', JSON.stringify(gone));
   assert.equal(await readFile(path.join(s.home, 'args.txt'), 'utf8'), 'ARGS --headless\n');
+  // install.sh's launcher rule agrees: with Keep P9 running off nothing rewrites the unit, and ~/p9 still writes the launcher.
+  assert.equal(await runsOther(path.join(s.home, 'p9')), false, 'a gone copy owns nothing');
+});
+
+// install.sh runs with pipefail, and cat fails on a drop-in folder that is not there: a service with no drop-ins that runs
+// another copy must still count as another copy, or a second clone's install points ~/.local/bin/p9 at itself.
+test('one install: p9_runs_other under pipefail with no drop-ins still sees the copy the service runs', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-runs-other-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const units = path.join(home, '.config', 'systemd', 'user'), source = path.join(home, 'source');
+  await mkdir(units, { recursive: true }); await mkdir(path.join(source, 'apps', 'server'), { recursive: true });
+  await writeFile(path.join(source, 'apps', 'server', 'main.mjs'), '');
+  await writeFile(path.join(units, 'p9-foundation.service'), '[Service]\nExecStart="/n/node" "' + source + '/apps/server/main.mjs"\n');
+  const tools = new URL('../apps/desktop/tools.sh', import.meta.url).pathname;
+  const runsOther = (root) => spawnSync('bash', ['-euo', 'pipefail', '-c', '. "$0"; p9_runs_other "$1"', tools, root], { env: { ...process.env, HOME: home } }).status === 0;
+  assert.equal(runsOther(path.join(home, 'clone')), true, 'another clone is not the copy the service runs');
+  assert.equal(runsOther(source), false);
 });
 
 // A drop-in that resets ExecStart (remote.conf adds the phone flags) pinned node-v26.10.0 after install.sh moved
