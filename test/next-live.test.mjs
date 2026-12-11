@@ -9737,6 +9737,77 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   assert.deepEqual(errors, []);
 });
 
+test('/next: the Usage page shows each agent\'s sign-in in its plan card, and Sign in starts the agent\'s own sign-in', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    const H = 3600000, now = Date.now();
+    // Claude is signed in; Codex is not, so its plan says so; AGY reports no limits and is not signed in either.
+    const body = { state: 'ok', telemetryTab: true, totals: { inputTokens: 1, outputTokens: 1, costUsd: 0 },
+      limits: { signedOut: ['codex'], claude: { fiveHour: { usedPercent: 40, resetsAt: now + 2 * H }, sevenDay: { usedPercent: 20, resetsAt: now + 100 * H }, asOf: now }, codex: null } };
+    window.asked = []; window.login = {};
+    window.p9 = {
+      usage: async () => ({ status: 200, body }),
+      getSettings: async () => ({}),
+      getStatus: async () => ({ mode: '', status: 'ok' }),
+      mission: async () => new Promise(() => {}),
+      agentLogin: async (action, agent, code) => {
+        if (action === 'state') return { status: 200, body: window.login };
+        window.asked.push([action, agent, code].filter(x => x !== undefined).join(' '));
+        if (action === 'start') window.login[agent] = { running: true, url: true, code: 'ABCD-12345', exit: null };
+        if (action === 'stop') window.login[agent] = { running: false, exit: 1 };
+        return { status: 200, body: {} };
+      },
+      chat: async (action, b) => {
+        if (action === 'setup') return { status: 200, body: { workspace: '/w', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: true, agyCli: false, tmux: null, found: {} } };
+        if (action === 'agents') return { status: 200, body: { agents: [
+          { id: 'claude', name: 'Claude', short: 'Claude', account: 'A Claude account.', signIn: 'browser' },
+          { id: 'codex', name: 'Codex', short: 'Codex', account: 'A ChatGPT account.', signIn: 'device-code' },
+          { id: 'agy', name: 'Antigravity', short: 'AGY', account: 'Sign in once in a terminal.', signIn: 'external' }] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && b.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  const usage = page.locator('[data-page="usage"]');
+  const card = agent => `[data-slot="usage-sign-in"][data-agent="${agent}"]`;
+  // Each sign-in sits in its own plan card, under the limits it affects.
+  const claude = usage.locator('article[data-agent="claude"]').locator(card('claude'));
+  await claude.waitFor({ timeout: 15000 });
+  assert.match(await claude.innerText(), /✓ Signed in/);
+  await claude.getByRole('button', { name: 'Sign in again to Claude' }).waitFor();
+  const codex = usage.locator('article[data-agent="codex"]').locator(card('codex'));
+  assert.match(await usage.locator('article[data-agent="codex"]').innerText(), /Codex not logged in[\s\S]*Not signed in/);
+  // An agent with no plan card gets a card of its own; one that signs in only in its own program has no button.
+  const agy = usage.locator('[data-slot="sign-in-card"]').locator(card('agy'));
+  assert.match(await agy.innerText(), /AGY[\s\S]*Sign in once in a terminal\.[\s\S]*Not signed in/);
+  assert.equal(await agy.getByRole('button').count(), 0);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT usage-sign-in ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+
+  // Sign in starts Codex's own sign-in through main: its page, its one-time code and Cancel.
+  await codex.getByRole('button', { name: 'Sign in to Codex' }).click();
+  await codex.locator('[data-slot="wiz-device-code"]').filter({ hasText: 'ABCD-12345' }).waitFor();
+  await codex.getByRole('button', { name: 'Open the sign-in page' }).click();
+  await page.waitForFunction(() => window.asked.includes('open codex'));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT usage-sign-in-code ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  await codex.getByRole('button', { name: 'Cancel the Codex sign-in' }).click();
+  await codex.getByRole('button', { name: 'Retry the Codex sign-in' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.asked), ['start codex', 'open codex', 'stop codex']);
+  assert.deepEqual(errors, []);
+});
+
 // The Asks list read is tried again after a failure; an own answer that was not sent keeps its
 // note when the reopen push lands first; a 404 that is not ask-not-found does not mark the Ask withdrawn; outcome-unknown waits.
 test('live store Asks: a failed list read is tried again, and a failed answer keeps its note through the reopen push', { timeout: 20000 }, async (t) => {

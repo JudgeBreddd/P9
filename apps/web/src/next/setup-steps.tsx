@@ -11,6 +11,7 @@ import { Box, cleanName, save, settings } from "./settings"
 import { PING_NOTE } from "../helpers.mjs"
 import { loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
 import { Remote } from "./settings-remote"
+import { AgentSignIn, Row, Yes, type Login, type SignInAgent } from "./agent-sign-in"
 
 const p9 = () => (window as any).p9
 // The terminal step only where P9 uses tmux (null: not on this system).
@@ -18,26 +19,10 @@ const stepsOf = (s: Setup) => ["welcome", "workspace", "pick", "agents", ...(s?.
 const ADMIN_NAMES: Record<string, string> = { tmux: "tmux", ssh: "SSH client" }
 const PW_ERR = ["wrong-password", "password-empty"] // fixed by Install again, not Retry
 type Note = { error?: string; detail?: string; info?: string }
-type Agent = { id: string; short: string; pick: string; account: string; signIn: string }
-type Login = { running?: boolean; url?: boolean; code?: string | null; unsupported?: boolean; exit?: number | null }
+type Agent = SignInAgent & { pick: string }
 const refused = { status: 503, body: { error: "daemon-unavailable" } }
 // GET /agents, once it answers (an older remote's has no short: its name then).
 const readAgents = () => p9().chat("agents", {}).then((r: any) => r?.status === 200 ? r.body.agents.map((a: any) => ({ short: a.name, ...a })) as Agent[] : null, () => null)
-
-function Row({ name, note, children }: { name: string; note?: React.ReactNode; children?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-3 py-2">
-      <span className="flex min-w-0 flex-1 basis-48 flex-col">
-        <span className="text-sm font-medium">{name}</span>
-        {note && <span className="text-xs text-muted-foreground">{note}</span>}
-      </span>
-      {children}
-    </div>
-  )
-}
-const Yes = ({ ok, good, bad }: { ok: boolean; good: string; bad: string }) => (
-  <span className={"text-sm " + (ok ? "text-success" : "text-status-interrupted")}>{ok ? "✓ " + good : bad}</span>
-)
 
 export function SetupWizard({ open, close }: { open: boolean; close: () => void }) {
   const [s, setS] = React.useState<Setup>(setupStore.get())
@@ -208,30 +193,14 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     const shown = picked || (all.some(({ id }) => s![id + "Cli"] || s![id]) ? on : all.map(({ id }) => id))
     body = <>
       <p className="text-xs text-muted-foreground">Chats need at least one agent signed in. Sign in starts the agent's own sign-in.</p>
-      {all.filter(({ id }) => shown.includes(id)).map(({ id: a, short: n, account, signIn: kind }) => {
-        const l = login[a] || {}, yes = !!s![a], ended = !yes && !l.running && l.exit !== null && l.exit !== undefined
-        const device = kind === "device-code", external = kind === "external", info = notes[a]
+      {all.filter(({ id }) => shown.includes(id)).map((agent) => {
+        const a = agent.id, info = notes[a]
         return (
-          <div key={a} data-slot="wiz-agent" data-agent={a} className="flex flex-col gap-1">
-            <Row name={n} note={account}>
-              {l.running ? <span className="text-xs text-muted-foreground">{device ? (l.code ? "" : "Getting a code…") : "Waiting for the browser…"}</span>
-                : <Yes ok={yes} good="Signed in" bad="Not signed in" />}
-              {!external && (l.running ? <>
-                {l.url && <Button size="sm" variant={device ? "default" : "outline"} disabled={busy} onClick={() => signIn("open", a)}>{device ? "Open the sign-in page" : "Browser didn't open?"}</Button>}
-                <Button size="sm" variant="outline" aria-label={"Cancel the " + n + " sign-in"} disabled={busy} onClick={() => signIn("stop", a)}>Cancel</Button>
-              </> : <Button size="sm" variant={yes ? "outline" : "default"} aria-label={(ended ? "Retry the " + n + " sign-in" : (yes ? "Sign in again to " : "Sign in to ") + n)} disabled={busy} onClick={() => signIn("start", a)}>{ended ? "Retry" : yes ? "Sign in again" : "Sign in"}</Button>)}
-            </Row>
-            {l.running && device && l.code && <div className="flex items-center gap-3" data-slot="wiz-device-code"><span className="flex-1 text-xs text-muted-foreground">Your one-time code, for 15 minutes</span><code className="select-all font-mono text-lg font-semibold tracking-widest">{l.code}</code></div>}
-            {l.running && !device && <div className="flex items-center gap-2">
-              <Input aria-label="Sign-in code" placeholder="Paste the code from the browser" maxLength={512} autoComplete="off" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} />
-              <Button size="sm" variant="outline" disabled={busy || !code.trim()} onClick={() => signIn("code", a)}>Send</Button>
-            </div>}
-            {l.running && info?.info && <p className="text-xs text-muted-foreground">{info.info}</p>}
-            {l.unsupported && !l.running ? <p className="text-sm text-status-interrupted">This Codex has no sign-in with a code (P9 was built with Codex 0.172.0, which has one). Sign in with Codex's own command in a terminal, then come back here.</p>
-              : ended && <p className="text-sm text-status-interrupted">{n} sign-in ended without signing in. Retry starts it again; finish in the browser before closing it.</p>}
-            {external && !s![a + "Cli"] && notInstalled(n)}
+          <AgentSignIn key={a} slot="wiz-agent" agent={agent} signedIn={!!s![a]} login={login[a]} busy={busy} code={code} setCode={setCode}
+            onSignIn={(what) => signIn(what, a)} info={info?.info}>
+            {agent.signIn === "external" && !s![a + "Cli"] && notInstalled(agent.short)}
             {info?.error && fail(info.error, info.detail)}
-          </div>
+          </AgentSignIn>
         )
       })}
     </>

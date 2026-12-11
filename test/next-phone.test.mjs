@@ -429,6 +429,46 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.deepEqual(errors, []);
 });
 
+// A phone's Usage page signs in through the daemon's /phone/sign-in routes (no main on a phone): the daemon hands over the
+// checked vendor page as a link and the one-time code; each agent's sign-in sits in its plan card.
+test('a phone\'s /next Usage page shows each agent\'s sign-in and starts Codex\'s through the phone routes', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-sign-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  const errors = [], posts = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/phone/sign-in')) posts.push(new URL(r.url()).pathname + ' ' + r.postData()); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  const usage = page.locator('[data-page="usage"]');
+  const codex = usage.locator('article[data-agent="codex"] [data-slot="usage-sign-in"][data-agent="codex"]');
+  await codex.getByText('Not signed in').waitFor({ timeout: 30000 });
+  // AGY signs in only in its own program: it says how, with no button.
+  const agy = usage.locator('[data-slot="usage-sign-in"][data-agent="agy"]');
+  await agy.getByText('Not signed in').waitFor();
+  assert.equal(await agy.getByRole('button').count(), 0);
+  await usage.locator('[data-slot="usage-sign-in"][data-agent="claude"]').getByRole('button', { name: 'Sign in to Claude' }).waitFor();
+  await shot(page, 'phone-next-usage-sign-in');
+  await codex.getByRole('button', { name: 'Sign in to Codex' }).click();
+  await codex.locator('[data-slot="wiz-device-code"]').filter({ hasText: 'ABCD-12345' }).waitFor({ timeout: 30000 });
+  const link = codex.getByRole('link', { name: 'Open the sign-in page' });
+  await link.waitFor();
+  assert.deepEqual(await link.evaluate((a) => [a.href, a.target, a.rel]), ['https://auth.openai.com/codex/device', '_blank', 'noopener noreferrer']);
+  await shot(page, 'phone-next-usage-sign-in-code');
+  await codex.getByRole('button', { name: 'Cancel the Codex sign-in' }).click();
+  await codex.getByRole('button', { name: /^(Sign in to|Retry the) Codex/ }).waitFor({ timeout: 30000 });
+  assert.deepEqual(posts, ['/phone/sign-in {"agent":"codex"}', '/phone/sign-in/stop {"agent":"codex"}']);
+  assert.deepEqual(errors, []);
+});
+
 // The phone's Files view changes files through the daemon's own guarded routes (POST /files, PATCH /files, POST /files/remove),
 // behind its session and CSRF token: New file, New folder, rename, a rename onto a taken name and a locked name refused in
 // words, delete asked first, and New file in the phone's outside folder.
