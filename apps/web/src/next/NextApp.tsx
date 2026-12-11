@@ -109,7 +109,8 @@ const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
-import { Box, SettingsWindow, type Runners, type SettingsAt } from "./settings"
+import { Box, SettingsWindow, settings, type Runners, type SettingsAt } from "./settings"
+const ChatPet = React.lazy(() => import("./pets"))
 import type { Sprint } from "./sprint-setup"
 import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -384,6 +385,8 @@ type ChatThread = {
   id: string
   title: string
   agent: string
+  agentId?: string // live: its runner's id, for its own pet
+  lastEvent?: string | null // live: its newest event's kind (a pet thinks on "thought", looks failed on "error")
   model: string
   projectId: string | null
   projectName: string
@@ -1901,6 +1904,9 @@ export default function NextApp() {
 
   // A phone has no editor view: its Dev stays the placeholder with the way back to the old screen (Terminal is there).
   const dev = snap.focus === "dev" && !isPhone
+  // Pets: off until turned on in Settings; a window without pets (a phone) never loads the chunk.
+  const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
+  const petFocus = (saved?.pet as Record<string, { on?: boolean }> | undefined)?.[dev ? "dev" : "chat"]
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       {dev && (
@@ -1916,6 +1922,9 @@ export default function NextApp() {
         hidden={dev && !devChat}
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
+        {petFocus?.on && activeChat && !isPhone && !!(window as { p9?: { loadPet?: unknown } }).p9?.loadPet && (
+          <React.Suspense fallback={null}><ChatPet chat={activeChat} f={petFocus as React.ComponentProps<typeof ChatPet>["f"]} main={chatMainRef} /></React.Suspense>
+        )}
         {/* Breadcrumb row: clean title + Resume only when stopped */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 md:px-8">
           <div

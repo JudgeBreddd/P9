@@ -18,7 +18,7 @@ const look = (on, roles = {}) => ({ on, size: 48, claude: null, codex: null, sys
 const exactly = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === keys;
 const oldPetsOk = (file) => exactly(file.pet, 'chat,dev,mission') && ['chat', 'dev', 'mission'].every((f) => exactly(file.pet[f], 'claude,codex,on,pane,size,system,top'));
 const PETS = { chat: look(true), dev: look(false), mission: look(false) };
-const SKIPPER = { system: 'skipper' }, DEFAULT_PETS = { chat: look(true, SKIPPER), dev: look(false, SKIPPER), mission: look(false, SKIPPER) };
+const SKIPPER = { system: 'skipper' }, DEFAULT_PETS = { chat: look(false, SKIPPER), dev: look(false, SKIPPER), mission: look(false, SKIPPER) };
 const DOCS_URL = 'https://github.com/' + REPO + '#readme'; // main.mjs loads only inside Electron
 const RELEASES_URL = 'https://github.com/' + REPO + '/releases/latest';
 const PETDEX_URL = 'https://petdex.dev';

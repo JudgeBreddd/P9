@@ -1,6 +1,6 @@
 // Settings on /next: the old screen's six pages (settings-view.mjs settingsPages) and General's plain rows. The saved
 // settings come from main (p9:settings); a save sends the whole object back, so the fields this window does not draw
-// (the focus modes, pets, the send limits, the New Chat switch) are kept as they are.
+// (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
 import { ChevronDownIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -21,6 +21,7 @@ const ChatFocusPage = React.lazy(() => import("./settings-chat"))
 const GitPage = React.lazy(() => import("./settings-git"))
 const RemotePage = React.lazy(() => import("./settings-remote"))
 const Profiles = React.lazy(() => import("./settings-profiles"))
+const Pets = React.lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
 export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
 // Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
 export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
@@ -44,9 +45,10 @@ export const settings = {
 // (a zoom step, the name saved on blur and then a zoom click) would otherwise send the first one's old value and undo it.
 // The newest ask, once answered, clears it.
 let want: Saved | null = null, asks = 0
-export const save = (patch: Partial<Saved>) => {
-  const mine = ++asks
-  want = { ...(want ?? saved!), ...patch }
+// A function patch reads that same last change (Pets changes one focus inside the pet object).
+export const save = (patch: Partial<Saved> | ((now: Saved) => Partial<Saved>)) => {
+  const mine = ++asks, now = want ?? saved!
+  want = { ...now, ...(typeof patch === "function" ? patch(now) : patch) }
   return p9().setSettings(want).then(set, () => say({ kind: "not saved", txt: "P9 did not save that setting; try again in a moment.", level: "warn" }, true))
     .finally(() => { if (mine === asks) want = null })
 }
@@ -139,6 +141,8 @@ function General({ back, follow, runners, close }: { back: React.ReactNode; foll
       )}
       <Delegation runners={runners} />
       <Sprints />
+      {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
+      {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
       <Security follow={follow} />
       <Privacy />
       <Maintenance />

@@ -13,7 +13,7 @@ import { REPO } from '../apps/server/anymouse.mjs';
 import { AZURE, FIXTURE, OTHERS } from './azure-fixture.mjs';
 const look = (on, roles = {}) => ({ on, size: 48, claude: null, codex: null, system: null, top: null, pane: null, ...roles });
 const PETS = { chat: look(true), dev: look(false), mission: look(false) };
-const SKIPPER = { system: 'skipper' }, DEFAULT_PETS = { chat: look(true, SKIPPER), dev: look(false, SKIPPER), mission: look(false, SKIPPER) };
+const SKIPPER = { system: 'skipper' }, DEFAULT_PETS = { chat: look(false, SKIPPER), dev: look(false, SKIPPER), mission: look(false, SKIPPER) };
 const DOCS_URL = 'https://github.com/' + REPO + '#readme'; // main.mjs loads only inside Electron
 const RELEASES_URL = 'https://github.com/' + REPO + '/releases/latest';
 const PETDEX_URL = 'https://petdex.dev';

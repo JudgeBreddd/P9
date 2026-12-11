@@ -65,14 +65,15 @@ export { FILE_PROTECTION_RISK }; // the warning's words, in protocol so the phon
 // The Settings page's UI settings (threat model row 15): one fixed shape, checked here, kept in the profile folder.
 // pet: each focus mode's own pet settings: shown or not, size in pixels, a petdex pet per agent (system when the agent has
 // none), and where the user dragged the top pets (top) and the in-chat pets (pane), as fractions of the window and the chat.
-// Skipper is the System pet a new profile starts with (the pet that ships as the system default).
+// Skipper is the System pet a new profile starts with, but every focus starts with pets off: a fresh install shows no pet
+// and loads no sheet until pets are turned on in Settings.
 const petLook = on => Object.freeze({ on, size: 48, claude: null, codex: null, system: 'skipper', top: null, pane: null });
 // name: what cards waiting on the user call them ("needs <name>"; '' leaves the name out).
 // xfer: Send files' limits (apps/desktop/xfer.mjs), each a whole number from 1 to its ceiling.
 const XFER_DEFAULTS = Object.freeze(Object.fromEntries(Object.entries(XFER_LIMITS).map(([key, limit]) => [key, limit.default])));
 const checkXfer = x => exactly(x, 'fileMiB,files,sendGiB') && Object.entries(XFER_LIMITS).every(([key, limit]) => Number.isInteger(x[key]) && x[key] >= 1 && x[key] <= limit.max);
 export const DEFAULT_SETTINGS = Object.freeze({ zoom: 1, closeOnSend: false, focus: Object.freeze({ chat: true, dev: true, mission: true }),
-  pet: Object.freeze({ chat: petLook(true), dev: petLook(false), mission: petLook(false) }), name: '', xfer: XFER_DEFAULTS });
+  pet: Object.freeze({ chat: petLook(false), dev: petLook(false), mission: petLook(false) }), name: '', xfer: XFER_DEFAULTS });
 const NAME = /^[^\p{Cc}\p{Cf}]{0,40}$/u;
 const exactly = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === keys;
 const petName = name => name === null || (typeof name === 'string' && PET_NAME.test(name));
@@ -1508,8 +1509,7 @@ export async function createDesktop({ state, open } = {}) {
     return { rebuilt: true };
   });
   ipcMain.handle('p9:pet-remove', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length !== 1 || typeof args[0] !== 'string' || !PET_NAME.test(args[0])) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || typeof args[0] !== 'string' || !PET_NAME.test(args[0])) throw new Error('ipc-sender-refused');
     const folder = path.join(petsFolder, args[0]), info = await lstat(folder).catch(() => null);
     if (!info?.isDirectory()) throw new Error('pet-refused'); // lstat: a link is never a directory here
     await rm(folder, { recursive: true });
@@ -1655,8 +1655,7 @@ export async function createDesktop({ state, open } = {}) {
     return { opened: true, type: f.type };
   });
   ipcMain.handle('p9:open-petdex', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-        || args.length) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [PETDEX_URL], { shell: false, stdio: 'ignore' }).on('error', () => {});
     else await shell.openExternal(PETDEX_URL);
     return { opened: true };

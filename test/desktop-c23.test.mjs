@@ -114,7 +114,10 @@ test('D14: the terminal is never under a panel: floating above a full side panel
 });
 
 test('D2: a dragged pet keeps its place beside the message box when a side panel moves the box', { timeout: 90000 }, async (t) => {
-  const { page, shot } = await launch(t);
+  // Pets start off: this profile turns Chat's on, with the bundled Skipper as the System pet.
+  const look = (on) => ({ on, size: 48, claude: null, codex: null, system: 'skipper', top: null, pane: null });
+  const { page, shot } = await launch(t, { 'p9-settings.json': JSON.stringify({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true },
+    pet: { chat: look(true), dev: look(false), mission: look(false) }, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 } }) });
   const pane = page.locator('#chats .pane').first(), pet = pane.locator('canvas.pet'), box = pane.locator('.composer');
   await pet.waitFor({ timeout: 10000 });
   const from = async () => { const p = await pet.boundingBox(), b = await box.boundingBox(); return [p.x + p.width / 2 - b.x, p.y + p.height / 2 - b.y, b.x]; };

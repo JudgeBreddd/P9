@@ -993,7 +993,8 @@ const setLoad = () => {
   // The reads go out together (window-4, O16): one after another, each daemon call is a round trip over a remote's tunnel.
   const status = (p, key) => p.then(r => r?.status === 200 ? r.body[key] : null, () => null), edits = ++setEdits;
   return Promise.all([
-    window.p9?.listPets ? window.p9.listPets().catch(none) : pets,
+    // With the list, the pet code the Pets group draws with (pets.mjs, not on the startup path).
+    window.p9?.listPets ? Promise.all([window.p9.listPets(), import('./pets.mjs').then(m => IND.mod = m)]).then(v => v[0], none) : pets,
     window.p9?.chat ? status(liveChat.call('lock', {}, { quiet: true }), 'on') : agentLock, // quiet: it goes out on every load (Settings shows the unknown)
     window.p9?.fileProtection ? status(window.p9.fileProtection(), 'on') : fileProtect,
     window.p9?.terminal ? status(window.p9.terminal('greeting', {}), 'show') : termGreeting,
