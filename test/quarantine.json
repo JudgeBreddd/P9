@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "file": "test/tool-child-env.test.mjs",
+    "name": "the update's pnpm install gets childEnv() plus the install names: no npm token, no GIT_DIR, the proxy and Electron's download settings kept",
+    "row": "O412",
+    "since": "2026-12-10"
+  }
+]

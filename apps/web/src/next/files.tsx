@@ -89,10 +89,12 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     void files.list(dir).then((r) => setDirs((d) => ({ ...d, [dir]: r })))
   }
   React.useEffect(() => { [root, ...down].forEach(want) }, [root]) // eslint-disable-line react-hooks/exhaustive-deps
-  React.useEffect(() => { if (!reread) return; asked.current.clear(); for (const d of [root, ...open]) want(d) }, [reread]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The linked folder scrolled into the tree's view once its row is drawn.
+  // Only a reread asked after this tree was drawn: a tree drawn again (a scope switch) has just read its folders.
+  const readAt = React.useRef(reread)
+  React.useEffect(() => { if (!reread || reread === readAt.current) return; readAt.current = reread; asked.current.clear(); for (const d of [root, ...open]) want(d) }, [reread]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The linked folder scrolled into the tree's view once its row is drawn: every folder above it read.
   const box = React.useRef<HTMLDivElement>(null), at = down[down.length - 1]
-  const drawn = !!at && !!dirs[at.split("/").slice(0, -1).join("/")]
+  const drawn = !!at && [root, ...down.slice(0, -1)].every((d) => !!dirs[d])
   React.useEffect(() => { if (drawn) box.current?.querySelector(`[data-dir="${CSS.escape(at)}"]`)?.scrollIntoView({ block: "nearest" }) }, [drawn]) // eslint-disable-line react-hooks/exhaustive-deps
   const q = query.trim().toLowerCase()
   // New file or folder, rename and delete: only where files can change them, never on a project's own files.
@@ -546,7 +548,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt }: 
 
 // The phone's Files: this origin's /files routes, behind the phone's cookie and CSRF token (phoneRequest; the daemon checks
 // every one, as for the old phone page). place: the outside folder the daemon checked (POST /files/root), else the workspace.
-// onLost: the daemon no longer has the outside folder (it restarted), so the view goes back to the workspace.
+// onLost: the daemon no longer has the outside folder (it restarted, or this phone was locked), so the view goes back to the workspace.
 type Net = Parameters<typeof phoneRequest>[3]
 const LOST = /^dev-root-(unset|changed)$/
 
@@ -573,7 +575,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
       if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
-      if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed when P9 restarted; open it again with Change folder, then save" }
+      if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
       return r.status === 200 ? saved(r) : { error: saveWords(r) }
     },
     edit: {

@@ -304,9 +304,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // P15: the phone's own outside folder (threat model row 41, changed 2026-10-28: the owner wants the phone to edit files
   // outside the workspace "just like the desktop app"). The phone sets it (POST /files/root), with Dev Focus's checks; it is
   // kept in memory only and apart from Dev Focus's, so neither moves the other's saves. A read or save names it by the
-  // path the daemon returned; another path is dev-root-changed, as on the desktop.
-  let phoneRoot = null;
-  const phoneTarget = (root) => (root === undefined ? { root: workspace } : !phoneRoot ? { status: 409, error: 'dev-root-unset' } : root === phoneRoot ? devCheck(phoneRoot) : { status: 409, error: 'dev-root-changed' });
+  // path the daemon returned; another path is dev-root-changed, as on the desktop. One folder per signed-in device, so a
+  // phone never acts in another phone's folder; a lock, revoke or reset of the device drops its folder with its sessions.
+  const phoneRoots = new Map();
+  auth?.onClose((device) => phoneRoots.delete(device));
+  const phoneTarget = (c, root) => {
+    const own = phoneRoots.get(c.get('device'));
+    return root === undefined ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' } : root === own ? devCheck(own) : { status: 409, error: 'dev-root-changed' };
+  };
   // A file a chat's reply links outside the workspace is read and saved by its absolute path,
   // the desktop's only, and only in Unrestricted mode, asked again at each read and save. Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
@@ -331,7 +336,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (got instanceof Error) return got.code === 'ENOENT' ? { status: 404, error: 'not-found' } : { status: 400, error: got.message };
       return got ?? { status: 404, error: 'unknown-project' };
     }
-    return c.get('device') ? phoneTarget(c.req.query('root')) : { root: workspace };
+    return c.get('device') ? phoneTarget(c, c.req.query('root')) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
     try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot })); }
@@ -368,24 +373,25 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return c.json({ path: at, workspace: await realpath(workspace), parent: parent === at ? null : parent,
       dirs: entries.filter((e) => e.isDirectory() && !isGuarded(path.join(at, e.name))).map((e) => e.name).sort().map((name) => ({ name, path: path.join(at, name) })) });
   });
-  api.get('/files/root', (c) => (c.get('device') ? c.json({ root: phoneRoot }) : c.json({ error: 'not-found' }, 404)));
+  api.get('/files/root', (c) => (c.get('device') ? c.json({ root: phoneRoots.get(c.get('device')) ?? null }) : c.json({ error: 'not-found' }, 404)));
   api.post('/files/root', async (c) => {
     if (!c.get('device')) return c.json({ error: 'not-found' }, 404); // the desktop's is POST /dev/root, from main
     const input = await json(c);
     if (!input || typeof input !== 'object' || Object.keys(input).join() !== 'path' || (input.path !== null && (typeof input.path !== 'string' || !path.isAbsolute(input.path)))) return c.json({ error: 'request-refused' }, 400);
-    phoneRoot = null;
+    phoneRoots.delete(c.get('device'));
     if (input.path === null) return c.json({ root: null });
     const target = await devCheck(input.path);
     if (target.error) return reply(c, target);
-    phoneRoot = target.root;
-    return c.json({ root: phoneRoot });
+    stillAuthorized(); // a device revoked during the check gets no folder back
+    phoneRoots.set(c.get('device'), target.root);
+    return c.json({ root: target.root });
   });
   const withoutRoot = (body) => (body && typeof body === 'object' && Object.hasOwn(body, 'root') ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'root')) : body);
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
     const body = await c.req.json(), dev = Boolean(body) && typeof body === 'object' && Object.hasOwn(body, 'root');
     const outside = !dev && outsidePath(c, body?.path);
-    const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(dev ? body.root : undefined) : devTarget(body));
+    const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
     if (target.error) return reply(c, target);
     const input = parseSave(outside ? { ...body, path: target.file } : withoutRoot(body));
     await reloadSettings();
@@ -417,7 +423,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // New files and folders, rename and delete (threat model row 4, amended for the phone's Files view): Dev Focus's editor and
   // the /next Files panel on the desktop and a paired phone, behind the phone's session and CSRF token. A root names the
   // desktop's Dev Focus folder (devTarget) or the phone's own outside folder (phoneTarget), as for a save.
-  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(body && typeof body === 'object' && Object.hasOwn(body, 'root') ? body.root : undefined) : devTarget(body));
+  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(c, body && typeof body === 'object' && Object.hasOwn(body, 'root') ? body.root : undefined) : devTarget(body));
   // Create-only through packages/files, so it never replaces a file.
   api.post('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);

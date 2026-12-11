@@ -61,6 +61,17 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   event.run(id(9), 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'r2', title: 'Read' }), secondRun);
   say(id(9), 'Run two');
   db.prepare("UPDATE conversations SET state = 'turn' WHERE id = ?").run(id(9));
+  // An error with ends closes the turn: the agent's output after it counts from that output, not from the prompt before it.
+  const afterEnds = Date.now() + 102e3;
+  event.run(id(10), 'user', JSON.stringify({ text: 'Prompt that failed' }), Date.now() + 100e3);
+  event.run(id(10), 'error', JSON.stringify({ message: 'The prompt failed', ends: true }), Date.now() + 101e3);
+  event.run(id(10), 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'r10', title: 'Read' }), afterEnds);
+  db.prepare("UPDATE conversations SET state = 'turn' WHERE id = ?").run(id(10));
+  // An Ask raises its chat once, when asked; its answer or withdrawal does not.
+  const asked = Date.now() + 200e3;
+  event.run(id(11), 'ask', JSON.stringify({ id: 'a11', chat: id(11), question: 'Which one?', state: 'open' }), asked);
+  event.run(id(12), 'ask', JSON.stringify({ id: 'a12', chat: id(12), question: 'Which one?', state: 'answered', answer: 'This' }), Date.now() + 300e3);
+  event.run(id(12), 'ask', JSON.stringify({ id: 'b12', chat: id(12), question: 'And this?', state: 'withdrawn', withdrawnBy: 'agent' }), Date.now() + 301e3);
   add(id(4), 'approval', { request: 'r4', toolCall: { title: 'Write' }, options: [] }); // open: waiting
   add(id(5), 'approval', { request: 'r5', toolCall: { title: 'Write' }, options: [] });
   add(id(5), 'answered', { request: 'r5', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } }); // answered
@@ -91,5 +102,8 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   assert.equal(rows.get(id(3)).turnAt, db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id(3)).at);
   assert.equal(rows.get(id(9)).turnAt, secondRun);
   assert.equal(rows.get(id(2)).turnAt, null);
+  assert.equal(rows.get(id(10)).turnAt, afterEnds);
+  assert.equal(rows.get(id(11)).raised, asked);
+  assert.equal(rows.get(id(12)).raised, db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'turn-end' ORDER BY cursor DESC LIMIT 1").get(id(12)).at);
 
 });
