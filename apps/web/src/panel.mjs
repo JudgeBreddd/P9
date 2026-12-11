@@ -141,7 +141,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
     if (P.q.length >= 2 && o.S.sessions.some(s => when(s) > searched)) research();
     const shut = stripped();
     // A focus switch sets the width at once: animated, the chats beside it resize every frame and the macro card folds late.
-    // The snap is cleared in this same call after one style read, so a second render in the same task cannot undo it.
+    // Cleared after a style read: a second render can't undo it.
     const snap = P.focus !== (P.focus = o.S.focus);
     if (snap) nav.setAttribute('data-snap', '');
     nav.toggleAttribute('data-collapsed', shut);
