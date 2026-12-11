@@ -55,3 +55,12 @@ export const unnamedText = c => c.unnamed ? `The copy's main line has ${c.unname
 export const copyAsk = source => `Not applied: this sprint's change is only in P9's copy, not in ${source}. These are the files that were edited during the sprint. Do you want to save them to your linked project folder?`;
 export const closeSaid = r => r.status === 200 ? '' : 'Not closed: ' + (r.body?.detail || r.body?.error || r.status || 'no answer');
 export const applySaid = r => r.status === 200 ? '' : 'Not saved: ' + (r.body?.refused || r.body?.detail || r.body?.error || r.status || 'no answer');
+// Sprint Setup's Roles rows, both screens: why roles.json does not read, and what each role is.
+export const rolesWhy = sp => { const t = sp.files.find(f => f.name === 'roles.json')?.text;
+  if (t == null) return 'it is missing'; if (!t.trim()) return 'it is empty'; try { const d = JSON.parse(t); return Array.isArray(d?.roles) ? 'a row has no "key"' : 'it has no "roles" list'; } catch (e) { return e.message; } };
+const ROLE = { lead: 'Lead: runs the sprint, merges what passed review', review: 'Reviewer: reviews each piece, gets no worker folder' };
+export const roleAbout = key => ROLE[key] ?? `Worker: its own folder on branch sprint/…/${key}`;
+export const isWorker = key => key !== 'lead' && key !== 'review';
+// The user's standing-merge switch (SECURITY.md § Standing merge): only Sprint Setup on the desktop sets it, no agent tool does.
+export const MERGE_LABEL = 'Standing merge: the lead may merge';
+export const MERGE_TITLE = 'On: the lead may merge a PR that passed review, once the sprint\'s before-merge scripts allow it. Off: the lead is told merge is yours and asks you. A new sprint starts with it off; a sprint made before this switch existed keeps merge on. It binds a lead that reports before it merges (sprint_event), as the sprint rules tell it to; it cannot stop git itself.';

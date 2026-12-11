@@ -3,7 +3,7 @@
 // It draws one answer: the body of GET /sprints/<id>/status, which is what the sprint_status tool gives an agent
 // (apps/server/sprint-hooks.mjs, view). Nothing here counts on its own: every number on the page is in that answer.
 import { svg, runnerPicks, modes, LOOSE, copy } from './helpers.mjs';
-import { usedText, ctxPct, ctxText, stands, REVIEW, itemTag, tally, facts, phaseText, byPhase, closedLine, CLOSE_ASK, CLOSE_TITLE, CHANGE, unnamedText, copyAsk, closeSaid, applySaid } from './sprint-view-rules.mjs';
+import { usedText, ctxPct, ctxText, stands, REVIEW, itemTag, tally, facts, phaseText, byPhase, closedLine, CLOSE_ASK, CLOSE_TITLE, CHANGE, unnamedText, copyAsk, closeSaid, applySaid, MERGE_LABEL, MERGE_TITLE, roleAbout, isWorker, rolesWhy } from './sprint-view-rules.mjs';
 export { usedText, span } from './sprint-view-rules.mjs';
 const R = 16, C = +(2 * Math.PI * R).toFixed(2);
 const ring = (done, total, label, kind = '') => `<span class="sv-ring ${kind}" role="img" aria-label="${label}"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="t" cx="20" cy="20" r="${R}"/>${done && total ? `<circle class="a" cx="20" cy="20" r="${R}" stroke-dasharray="${+(C * Math.min(1, done / total)).toFixed(2)} ${C}"/>` : ''}</svg><b>${done}/${total}</b></span>`;
@@ -193,12 +193,9 @@ export const applyPress = async b => { const r = await Promise.resolve().then(()
   return applySaid(r); };
 
 // H2 (SECURITY.md § Standing merge): the owner's switch, on Sprint Setup; only this page sets it, no agent tool does.
-export const mergeHtml = (sp, esc) => sp.closed ? '' : `<label class="set-pick" data-sp-merge title="On: the lead may merge a PR that passed review, once the sprint's before-merge scripts allow it. Off: the lead is told merge is yours and asks you. A new sprint starts with it off; a sprint made before this switch existed keeps merge on. It binds a lead that reports before it merges (sprint_event), as the sprint rules tell it to; it cannot stop git itself."><input type="checkbox" data-pj="spmerge" data-lead="${esc(sp.lead)}"${sp.merge ? ' checked' : ''}> Standing merge: the lead may merge</label>`;
+export const mergeHtml = (sp, esc) => sp.closed ? '' : `<label class="set-pick" data-sp-merge title="${MERGE_TITLE}"><input type="checkbox" data-pj="spmerge" data-lead="${esc(sp.lead)}"${sp.merge ? ' checked' : ''}> ${MERGE_LABEL}</label>`;
 // H1-H3: Sprint Setup's Roles rows, for projects-view.mjs (moved here so they are not parsed at startup:
 // test/shell-bundle.test.mjs). roles: the parsed roles.json list, null when it does not read.
-const rolesWhy = sp => { const t = sp.files.find(f => f.name === 'roles.json')?.text;
-  if (t == null) return 'it is missing'; if (!t.trim()) return 'it is empty'; try { const d = JSON.parse(t); return Array.isArray(d?.roles) ? 'a row has no "key"' : 'it has no "roles" list'; } catch (e) { return e.message; } };
-const ROLE = { lead: 'Lead: runs the sprint, merges what passed review', review: 'Reviewer: reviews each piece, gets no worker folder' };
 // H2 (the setup window): each Setup file an agent wrote, or one changed outside P9's Setup tools, until the owner has seen
 // that text: "Written by <writer> · not seen" and a Seen press. Its click is handled here, so the page's startup code
 // is unchanged. A file changed since the page showed it is refused (409) and its mark comes back with the new text.
@@ -224,12 +221,12 @@ function rolesBody(sp, roles, o, esc) {
   // (FIX1). Any other sprint folder (a chat's notes, made without one) shows no roles.
   if (!sp.prep && !sp.files.some(f => f.name === 'roles.json')) return '';
   if (!roles) return `<p class="hint" data-sp-roles-bad role="status">roles.json does not read: <span class="mono" data-sp-roles-why>${esc(rolesWhy(sp))}</span>. Fix it in its file below; the rows show again when it reads.</p>`;
-  const row = r => { const worker = r.key !== 'lead' && r.key !== 'review', p = runnerPicks(o, { agent: String(r.provider ?? ''), model: String(r.model ?? ''), effort: String(r.effort ?? '') },
+  const row = r => { const worker = isWorker(r.key), p = runnerPicks(o, { agent: String(r.provider ?? ''), model: String(r.model ?? ''), effort: String(r.effort ?? '') },
     { first: ['', 'Not set'], attr: k => `data-spr="${k}" data-role="${esc(r.key)}" data-lead="${esc(sp.lead)}"`, aria: k => `${r.key} ${k}` });
     // H3: its permissions (the mode Start opens it in; Not set: P9's usual one) and what it owns, for the lead to send work by.
     const mode = String(r.mode ?? ''), ms = modes[p.a] ?? [], mo = [['', 'Not set'], ...ms.map(m => [m, m]), ...(mode && !ms.includes(mode) ? [[mode, mode]] : [])];
     const pick = r.provider ? `<label class="set-pick">Mode<select data-slot="input" data-spr="mode" data-role="${esc(r.key)}" data-lead="${esc(sp.lead)}" aria-label="${esc(r.key)} mode"${LOOSE[mode] ? ` title="${esc(LOOSE[mode])}"` : ''}>${mo.map(([v, n]) => `<option value="${esc(v)}"${v === mode ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : '';
-    return `<div class="set-row sp-role" data-role-row="${esc(r.key)}"><span><strong class="mono">${esc(r.key)}</strong><span class="muted sm">${ROLE[r.key] ?? `Worker: its own folder on branch sprint/…/${esc(r.key)}`}${p.empty ? `. Start one ${esc(o.names[p.a] ?? p.a)} chat first: its models and efforts are listed here after that.` : ''}</span></span>${p.html}`
+    return `<div class="set-row sp-role" data-role-row="${esc(r.key)}"><span><strong class="mono">${esc(r.key)}</strong><span class="muted sm">${esc(roleAbout(r.key))}${p.empty ? `. Start one ${esc(o.names[p.a] ?? p.a)} chat first: its models and efforts are listed here after that.` : ''}</span></span>${p.html}`
       + (worker ? `<button class="rm" data-pj="sprole-rm" data-lead="${esc(sp.lead)}" data-role="${esc(r.key)}" title="Remove the role ${esc(r.key)}" aria-label="Remove the role ${esc(r.key)}">${svg.x}</button>` : '')
       + `<span class="sp-role2"><label class="set-pick sp-owns">Owns<input data-slot="input" data-sp-owns data-role="${esc(r.key)}" data-lead="${esc(sp.lead)}" maxlength="500" spellcheck="false" autocomplete="off" placeholder="for example: the window, Settings" aria-label="${esc(r.key)} owns" value="${esc(String(r.owns ?? ''))}"></label>${pick}</span></div>`; };
   return `<div class="sp-roles" data-sp-roles><h3>Roles</h3>${roles.map(row).join('')}`
