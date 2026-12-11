@@ -27,6 +27,8 @@ type Json = Record<string, unknown>;
 type Usage = { state: 'recorded' | 'stale' | 'unavailable'; updatedAt: number | null; samples: number; discarded: number; tokens?: string; totals: { inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number }; contexts: { conversation: string; provider: string; used: number; size: number }[]; limits?: Record<string, Limits | null> & { signedOut?: string[] }; profiles?: { id: string; name: string; inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number; turns: number }[]; telemetryTab?: boolean };
 type Window = { usedPercent: number; resetsAt: number | null; windowMins?: number };
 type Limits = { fiveHour: Window | null; sevenDay: Window | null; models?: (Window & { name: string })[]; asOf: number };
+// The events that end a turn's open asks: the server's ENDS (chat.mjs). Fold and asking read this list; the drawn cards' settle branches match it.
+const ASK_ENDS = ['turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'];
 const one = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
 const when = (ms: unknown) => new Date(Number(ms)).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -550,7 +552,9 @@ function foldBlocks(now: Folded, events: Json[]) {
     else if (kind === 'question') add('ask', data.message, { id: data.request, form: ((data.form as Json | null)?.fields as Json[] | undefined) ?? null });
     else if (kind === 'resumed' && Array.isArray(data.restoreNotice) && data.restoreNotice.length) add('note', 'Could not restore ' + data.restoreNotice.join(', '));
     else if (kind === 'turn-end') { settle(); if (data.stopReason !== 'end_turn') add('note', 'Turn ended · ' + data.stopReason); }
-    else if (kind === 'error') add('error', data.message);
+    // A failed turn (an error, no turn-end) or a closed session ends its open asks too, as the server's ENDS counts them.
+    else if (kind === 'error') { settle(); add('error', data.message); }
+    else if (kind === 'closed') settle();
     else if (kind === 'auto-allowed') add('note', 'P9 answered Yes · ' + (data.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files") + ' · ' + ((data.toolCall as Json | undefined)?.title || 'a tool call'));
     else if (kind === 'steer-lost') add('note', 'This message may not have reached the agent · ' + data.text);
     // #540 review 16, as the window: a held message handed back that does not go into the box (another chat's or P9's, or
@@ -604,7 +608,7 @@ function itemsOf(blocks: Block[]) {
   // O712: a closed report shows its chat row; window-3: so does one whose worker was archived (same blocks, same SHUT), so the pinned one is in the key
   const key = sentLanded + ':' + codeColoursVersion() + ':' + pathsVersion + ':' + SHUT.get().size + ':' + blocks.findLastIndex((block) => block.pinned) + ':' + blocks.map((block) => whoSent(block.who) ?? '').join(''); // F4 item 9: a poll that changed no block signs none again
   if (itemsKept?.blocks === blocks && itemsKept.key === key) return itemsKept.out;
-  const out: Entry[] = [], sigs = new Map<string, { run: Block[]; extra: string; sig: string }>();
+  const out: Entry[] = [], open: Entry[] = [], sigs = new Map<string, { run: Block[]; extra: string; sig: string }>();
   const sign = (key: string, run: Block[], extra: string, make: () => string) => {
     const was = sigsKept.get(key);
     extra += run.map((block) => block.pinned ? 1 : 0).join('');
@@ -619,9 +623,12 @@ function itemsOf(blocks: Block[]) {
       i = j;
     } else {
       const block = blocks[i], extra = (block.sent ?? []).map((hash) => sentCache.get(hash) ? 1 : 0).join('') + shotsIn([block]) + codeColoursVersion() + (block.kind === 'agent' ? ':' + pathsVersion : '') + (whoSent(block.who) ?? '');
-      out.push({ key: 'b' + block.at, sig: sign('b' + block.at, [block], extra, () => JSON.stringify(block) + extra), html: () => blockHtml(block) });
+      // An approval or question still open is drawn after the transcript, so it stays in reach while the chat works on (a
+      // subagent's ask leaves the parent going); once answered or its turn ends it goes back to where it was asked.
+      (block.request || (block.kind === 'ask' && !block.closed) ? open : out).push({ key: 'b' + block.at, sig: sign('b' + block.at, [block], extra, () => JSON.stringify(block) + extra), html: () => blockHtml(block) });
     }
   }
+  out.push(...open);
   sigsKept = sigs;
   itemsKept = { blocks, key, out };
   return out;
@@ -682,7 +689,7 @@ function fold(chat: Fold, event: Json) {
     }
     else if (kind === 'approval' || kind === 'question') chat.open.add(String(data.request));
     else if (kind === 'answered') chat.open.delete(String(data.request));
-    else if (['turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'].includes(kind)) { chat.working = chat.prompted = false; chat.open.clear(); }
+    else if (ASK_ENDS.includes(kind)) { chat.working = chat.prompted = false; chat.open.clear(); }
   }
 }
 const clock = (ms: unknown) => { const date = new Date(Number(ms)); return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : date.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
@@ -1349,7 +1356,7 @@ const asking = perChat((events) => {
     const kind = String(event.type), request = String((event.data as Json | undefined)?.request);
     if (kind === 'approval' || kind === 'question') open.add(request);
     else if (kind === 'answered') open.delete(request);
-    else if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(kind)) open.clear();
+    else if (ASK_ENDS.includes(kind)) open.clear();
   }
   return open.size > 0;
 });
