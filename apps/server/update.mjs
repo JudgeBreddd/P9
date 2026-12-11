@@ -134,12 +134,15 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       }
       // The turn wait: a restart now would cut a turn off. Hold new starts, then look again: a prompt admitted before the
       // hold is already 'turn' (chat.mjs sets it in the same tick as its lifecycle start), so this second look sees it.
+      // With holders (holders.mjs) a turn the pass keeps survives the restart, so only the others are waited for (an
+      // ask_chat answer, a chat with no scope of its own).
+      const keeps = chat.holders?.enabled === true;
       job.phase = 'waiting-turns';
       for (const end = Date.now() + turnLimit; ;) {
-        job.turns = chat.turning();
+        job.turns = chat.turning(keeps);
         if (!job.turns) {
           lifecycle.hold('updating');
-          job.turns = chat.turning();
+          job.turns = chat.turning(keeps);
           if (!job.turns) break;
           lifecycle.release('updating');
         }
@@ -148,11 +151,14 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       }
       job.phase = 'restarting';
       await rm(path.join(folder, 'result.json'), { force: true });
+      // The one-time pass: until the swap ends (it removes the pass) the agents outlive this daemon. Written last, so no
+      // failure above leaves one behind.
+      if (keeps) chat.holders.grant();
       // Outside this service: the restart stops this process, so the swap must not be its child.
       const started = await run('systemd-run', ['--user', '--unit', 'p9-update-' + job.id.slice(0, 8), '--collect', '--quiet', '--',
         process.execPath, SWAP, '--root', root, '--next', next, '--version', job.version, '--from', version, '--id', job.id,
-        '--state', state, '--result', path.join(folder, 'result.json'), '--service', unit, '--wait', String(START_WAIT_MS)], parent, 30_000);
-      if (!started.ok) return fail('restart-not-started');
+        '--state', state, '--result', path.join(folder, 'result.json'), '--service', unit, '--wait', String(START_WAIT_MS), ...(keeps ? ['--pass', chat.holders.pass] : [])], parent, 30_000);
+      if (!started.ok) { if (keeps) chat.holders.revoke(); return fail('restart-not-started'); }
       // A swap that fails before any restart (swap-failed) leaves this process running and held: hand the starts back and
       // say why. A restart ends this process, and this watch with it. ponytail: 30 minutes, past the swap's longest path
       // (two restarts of up to 120 s, two waits for active of up to 120 s, two 5 min health waits).

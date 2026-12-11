@@ -143,6 +143,22 @@ test('archives in one turn share one idle-stop pass, and that pass stops only th
   assert.deepEqual(stopped.sort(), ['a', 'b', 'd']);
 });
 
+test('a chat an update kept stops at its first idle point, before the set minutes and at Never, so its next prompt runs on the new version', async () => {
+  const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
+  const now = Date.now();
+  const chats = [{ id: 'kept' }, { id: 'fresh' }].map((c) => ({ ...c, provider: 'claude', used: now, state: 'idle', archived: false }));
+  for (const minutes of [61, 0]) {
+    const stopped = [];
+    const chat = {
+      stopAfter: () => minutes, idleLive: () => chats.map((c) => c.id), list: () => chats, kept: (id) => id === 'kept',
+      isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; },
+    };
+    const db = { prepare: () => ({ get: () => undefined, all: () => [] }) };
+    assert.deepEqual(idleStop({ chat, db, now }), ['kept'], 'minutes ' + minutes + ': only the kept chat, used just now');
+    assert.deepEqual(stopped, ['kept']);
+  }
+});
+
 test('an archived worker stops once quiet while its lead is in use, and its lead keeps running', async () => {
   const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
   const now = Date.now();

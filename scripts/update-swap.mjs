@@ -3,13 +3,16 @@
 // Swaps <root> for the built <next>, restarts the service and waits for /health to name the new version; if it does not
 // within START_MS, the new tree goes aside as <root>.failed-<version>-<time>, the old one comes back and restarts
 // (rollback/restart-tracker.sh's pattern). The old checkout stays as <root>.previous either way. Writes --result.
+// --pass: the update's one-time pass (apps/server/holders.mjs), which kept the agents running across the restart. It is
+// removed at the end whatever the result: a later restart stops them. With no P9 left running (neither version came up)
+// the agents are stopped here too, so none runs on with nothing watching it.
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { request } from 'node:http';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-const { values: a } = parseArgs({ options: Object.fromEntries(['root', 'next', 'version', 'from', 'id', 'state', 'result', 'service', 'wait']
+const { values: a } = parseArgs({ options: Object.fromEntries(['root', 'next', 'version', 'from', 'id', 'state', 'result', 'service', 'wait', 'pass']
   .map((key) => [key, { type: 'string' }])) });
 const START_MS = Number(a.wait ?? 60_000), stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const previous = a.root + '.previous', older = a.root + '.previous-' + stamp, failed = a.root + '.failed-' + a.version + '-' + stamp;
@@ -17,6 +20,12 @@ const steps = [];
 // result.steps leave the server (the laptop shows them): file names only, never where they are (a URL stays whole).
 const say = (line) => { steps.push(new Date().toISOString() + ' ' + line.replace(/(^|[\s'"(=])(\/[^\s'",:)]+)/g, (_, before, p) => before + path.basename(p))); };
 const done = (result) => {
+  if (a.pass) {
+    try { rmSync(a.pass, { force: true }); } catch {}
+    if (['rollback-failed', 'rollback-start-failed'].includes(result.reason)) {
+      try { execFileSync('systemctl', ['--user', 'stop', `p9-chat-${path.basename(path.dirname(a.pass))}-*.scope`], { stdio: 'ignore', timeout: 30_000 }); say('stopped the agents: no P9 is running'); } catch {}
+    }
+  }
   writeFileSync(a.result + '.tmp', JSON.stringify({ id: a.id, version: a.version, from: a.from, at: Date.now(), ...result, steps }), { mode: 0o600 });
   renameSync(a.result + '.tmp', a.result);
   process.exit(0);

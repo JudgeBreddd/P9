@@ -4,7 +4,7 @@
 // directly against a tiny daemon that a stand-in systemctl restarts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -57,7 +57,7 @@ async function archive(version, extra) {
 }
 
 // A daemon whose update root is a stand-in checkout of its own version, with stand-in pnpm and systemd-run.
-async function server(t, { remote = false, args = [], systemdRun = '' } = {}) {
+async function server(t, { remote = false, args = [], systemdRun = '', env = {}, scopes = false } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-upd-'));
   const source = path.join(directory, 'share', 'source'), bin = path.join(directory, 'bin');
   await tree(source, VERSION);
@@ -66,14 +66,16 @@ async function server(t, { remote = false, args = [], systemdRun = '' } = {}) {
   // pnpm: notes each call and marks the tree built; a tree with a fail-build file fails.
   await sh(path.join(bin, 'pnpm'), `echo "$PWD $*" >> '${log.pnpm}'\n[ -e fail-build ] && { echo 'build broke' >&2; exit 1; }\necho built > built-$1\n`);
   // systemd-run: notes its argv (the swap command) and starts nothing, or what systemdRun says.
-  await sh(path.join(bin, 'systemd-run'), `printf '%s\\n' "$*" >> '${log.run}'\n` + systemdRun);
+  // scopes: a chat's scope call runs its command here, unlogged, with no scope (holders on with no user manager).
+  await sh(path.join(bin, 'systemd-run'), (scopes ? 'case " $* " in *" --scope "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@";; esac\n' : '')
+    + `printf '%s\\n' "$*" >> '${log.run}'\n` + systemdRun);
   // Settings as mission.test.mjs's teammate has them, so the phone's Mission tab answers.
   const setup = async ({ directory: home, workspace }) => {
     for (const folder of ['_waiting', 'hub', 'projects']) await mkdir(path.join(workspace, folder));
     await writeFile(path.join(workspace, 'hub/registry.json'), JSON.stringify({ scripts: [], apps: [], pages: [] }));
     await writeFile(path.join(workspace, 'projects/AGENTS.md'), '# Projects\n');
     await writeFile(path.join(home, 'settings.json'), JSON.stringify({ waiting: '_waiting', registry: 'hub/registry.json', primary: 'projects/AGENTS.md' }));
-    return { path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test' },
+    return { path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test', ...env },
       args: ['--acp-override', fake, '--update-root', source, '--settings', path.join(home, 'settings.json'), ...args] };
   };
   const instance = remote ? await remoteDaemon(t, { setup }) : await daemon(t, undefined, false, setup);
@@ -170,6 +172,35 @@ test('update: a newer version builds beside the checkout, waits for the turn, th
   // Held: a message now would start a turn the restart cuts off.
   const refused = await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
   assert.deepEqual([refused.status, refused.error], [503, 'updating']);
+});
+
+// Agents survive a server update (holders.mjs): with holders on, a running turn outlives the restart, so the update does
+// not wait for it; it writes the pass with a deadline just before the swap and tells the swap where it is. The holders
+// themselves, on a real user manager: test/systemd/survive-update.mjs.
+test('update with holders on: no wait for the running turn, the pass is written just before the swap and handed to it', { skip, timeout: 60000 }, async (t) => {
+  const runtime = await mkdtemp(path.join(os.tmpdir(), 'p9-run-'));
+  await mkdir(path.join(runtime, 'systemd'));
+  await writeFile(path.join(runtime, 'systemd', 'private'), ''); // what hasUserManager looks for
+  const instance = await server(t, { env: { XDG_RUNTIME_DIR: runtime }, scopes: true });
+  // The stubbed swap never removes the pass: removed before the daemon stops (t.after hooks run in order, after server()'s), so
+  // its close stops the chat and leaves no holder; then the folder.
+  let pass = null;
+  instance.beforeStop(async () => { if (pass) await rm(pass, { force: true }); });
+  t.after(() => rm(runtime, { recursive: true, force: true }));
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  assert.equal((await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'slow' })).status, 202);
+  await until(async () => (await call(instance, '/chat')).conversations.find((c) => c.id === id).state === 'turn', 'the slow turn started');
+  const pushed = await push(instance, await archive(NEXT), NEXT);
+  assert.equal(pushed.status, 202, JSON.stringify(pushed));
+  await until(async () => (await job(instance))?.phase === 'restarting', 'the swap started with the turn still running');
+  assert.equal((await call(instance, '/chat')).conversations.find((c) => c.id === id).state, 'turn', 'the turn was not stopped');
+  const [holders] = await readdir(path.join(runtime, 'p9-holders'));
+  pass = path.join(runtime, 'p9-holders', holders, 'pass.json');
+  const { deadline } = JSON.parse(await readFile(pass, 'utf8'));
+  assert.ok(deadline > Date.now() + 15 * 60_000 && deadline <= Date.now() + 20 * 60_000, 'a 20-minute pass');
+  assert.match(await swapCall(instance), new RegExp(' --pass ' + pass.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '( |$)'));
+  const refused = await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
+  assert.deepEqual([refused.status, refused.error], [503, 'updating'], 'new starts are still held');
 });
 
 test('update: a failed build removes the new tree, the old checkout runs on, and starts are not held', { skip, timeout: 60000 }, async (t) => {
@@ -461,7 +492,7 @@ rmSync(state + '/daemon.sock', { force: true });
 writeFileSync(state + '/desktop.json', JSON.stringify({ cookie: 'c', csrf: 'x', socketPath: state + '/daemon.sock' }));
 createServer((req, res) => res.end(req.headers.cookie === 'p9=c' ? JSON.stringify({ version }) : '{}')).listen(state + '/daemon.sock');
 `;
-async function swapStage(t, { broken = false, slow = false, activeAfter = 0, wait = 5000 } = {}) {
+async function swapStage(t, { broken = false, slow = false, activeAfter = 0, wait = 5000, pass = null } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-swap-'));
   const source = path.join(directory, 'source'), next = path.join(directory, 'source.new-x'), state = path.join(directory, 'state'), bin = path.join(directory, 'bin');
   await tree(source, VERSION, { 'tiny.mjs': TINY });
@@ -477,9 +508,9 @@ async function swapStage(t, { broken = false, slow = false, activeAfter = 0, wai
   execFileSync(path.join(bin, 'systemctl'), ['--user', 'start', 'test'], { env: process.env });
   const result = path.join(directory, 'result.json');
   const run = () => new Promise((resolve) => spawn(process.execPath, [path.join(root, 'scripts/update-swap.mjs'), '--root', source, '--next', next, '--version', NEXT,
-    '--from', VERSION, '--id', 'job', '--state', state, '--result', result, '--service', 'p9-test', '--wait', String(wait)],
+    '--from', VERSION, '--id', 'job', '--state', state, '--result', result, '--service', 'p9-test', '--wait', String(wait), ...(pass ? ['--pass', pass] : [])],
   { env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH }, stdio: 'ignore' }).on('exit', resolve));
-  return { directory, source, next, result, log, run };
+  return { directory, source, next, result, log, run, pass };
 }
 const versionOf = async (folder) => JSON.parse(await readFile(path.join(folder, 'package.json'), 'utf8')).version;
 
@@ -493,6 +524,23 @@ test('update swap: the new tree starts healthy, and the old checkout is kept as 
   assert.deepEqual([await versionOf(stage.source), await versionOf(stage.source + '.previous')], [NEXT, VERSION]);
   assert.deepEqual((await readdir(stage.directory)).filter((n) => n.startsWith('source')).sort(), ['source', 'source.previous']);
   assert.deepEqual(await lines(stage.log), ['--user start test', '--user restart p9-test']);
+});
+
+// Agents survive a server update (holders.mjs): the swap removes the update's pass when it ends, whatever the end, so a
+// later crash or plain restart stops the agents. Only when neither tree answers does it stop this P9's chat scopes itself.
+test('update swap: the pass is removed at every end; the chat scopes are stopped only when no P9 came back', { skip, timeout: 60000 }, async (t) => {
+  // The pass sits in a folder named after the P9 instance whose chats it keeps (holders.mjs).
+  const passAt = async () => { const dir = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-pass-')), 'abcd1234'); await mkdir(dir); await writeFile(path.join(dir, 'pass.json'), '{"deadline":9e15}'); return path.join(dir, 'pass.json'); };
+  const stop = '--user stop p9-chat-abcd1234-*.scope';
+  for (const [name, options, broke, reason] of [['healthy', {}, false, undefined], ['rolled back', { broken: true }, false, 'start-failed'], ['neither answers', { broken: true }, true, 'rollback-start-failed']]) {
+    const stage = await swapStage(t, { ...options, pass: await passAt() });
+    if (broke) await writeFile(path.join(stage.source, 'broken'), ''); // the old tree does not start again either
+    await stage.run();
+    const result = JSON.parse(await readFile(stage.result, 'utf8'));
+    assert.equal(result.reason, reason, name + ': ' + JSON.stringify(result));
+    assert.ok(!existsSync(stage.pass), name + ': the pass is gone');
+    assert.equal((await lines(stage.log)).includes(stop), broke, name + ': chat scopes stopped only when no P9 runs');
+  }
 });
 
 test('update swap: a new tree that does not start goes aside and the old checkout comes back and answers', { skip, timeout: 60000 }, async (t) => {

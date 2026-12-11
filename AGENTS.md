@@ -163,6 +163,10 @@ The one place for these rules. Workflow and script comments say only what their 
   3. The same on a Windows job: Windows has no quarantine, so the red keeps `tests` red. Open the row and fix the test,
      in the PR or first on `main`; the PR waits for it.
   4. No test failed (a download, install or runner error): rerun the failed jobs once, then stop and report it.
+- **Never quarantined: the process-kill safety tests.** `test/systemd/survive-update.mjs` and the systemd tests it names
+  (`test/systemd/README.md`) prove an agent and what it started stop whenever P9 goes down, except during an update. CI
+  cannot run them; they run by hand before any change to the files the README lists merges. A red gets one rerun; red
+  again, it is fixed on the spot, never quarantined or skipped.
 - **Flake count.** Maintainers count, per week, the share of main push runs whose first attempt was red, and each
   test's `P9_FLAKE` and failed lines. A test with three `P9_FLAKE` lines in 7 days gets a row.
 - **Main red.** Red on code the last merge changed: revert that merge first, then fix on a branch. Red on a Linux test
