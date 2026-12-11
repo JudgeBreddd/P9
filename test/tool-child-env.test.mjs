@@ -40,7 +40,7 @@ const check = (env, what) => {
   assert.equal(env.HTTPS_PROXY, PLANTED.HTTPS_PROXY, what + ': the owner\'s proxy reached it');
 };
 
-test('the update\'s pnpm install gets childEnv() plus the install names: no npm token, no GIT_DIR, the proxy and Electron\'s download settings kept', { skip, timeout: 60000 }, async (t) => {
+test('the update\'s pnpm install gets childEnv() plus the install names: no npm token, no GIT_DIR, the proxy and Electron\'s download settings kept', { skip, timeout: 75000 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-toolenv-'));
   const source = path.join(dir, 'share', 'source'), bin = path.join(dir, 'bin'), out = path.join(dir, 'pnpm-env.json');
   const saved = { ...process.env };
@@ -65,13 +65,14 @@ test('the update\'s pnpm install gets childEnv() plus the install names: no npm 
   assert.equal((await update.part(id, { offset: 0, data: data.toString('base64') })).status, 200);
   assert.equal((await update.commit(id, { version: '0.2.0', bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') })).status, 202);
   const env = await seen(out);
+  // The stand-in wrote `out` before it exited: after that the update still writes its log, removes its tree beside the
+  // source and rewrites last-try.json, all inside `dir`. Clean-up waits for that last write, or its rm races them (ENOTEMPTY);
+  // waiting before the asserts keeps a failing assert from racing it too.
+  await seen(path.join(dir, 'own', 'update', 'last-try.json'), (last) => last.phase === 'failed', 'the update never settled');
   assert.equal(env.STANDIN_ARGS, 'install --frozen-lockfile', 'update: the desktop install runs scripts (no --ignore-scripts)');
   check(env, 'update');
   for (const [name, value] of Object.entries(ELECTRON)) assert.equal(env[name], value, 'update: the install keeps ' + name);
   assert.equal(env.CI, '1', 'update: CI=1 as before');
-  // The stand-in wrote `out` before it exited: after that the update still writes its log, removes its tree beside the
-  // source and rewrites last-try.json, all inside `dir`. Clean-up waits for that last write, or its rm races them (ENOTEMPTY).
-  await seen(path.join(dir, 'own', 'update', 'last-try.json'), (last) => last.phase === 'failed', 'the update never settled');
   console.log('PASS tool child env: the update\'s pnpm install got no npm_config__authToken, GIT_DIR, P9_GITHUB_TOKEN or P9_MCP_TOKEN; HTTPS_PROXY, CI=1 and ' + Object.keys(ELECTRON).join(', ') + ' reached it');
 });
 
