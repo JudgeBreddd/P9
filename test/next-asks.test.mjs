@@ -104,6 +104,9 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
 
   // A narrow screen: the block fits, its long option wraps inside it, every button is a full button's height.
   await page.setViewportSize({ width: 390, height: 844 });
+  // The narrow layout lands after the resize (a media-query change, then a redraw); on a busy machine a read straight
+  // after the resize still sees the desktop columns. Measure once the desktop sidebar is gone.
+  await page.waitForFunction(() => !document.getElementById('next-sidebar'), null, { timeout: 5000 });
   // The page redraws its columns for the narrow layout, so the block is found again in each read (no held handle).
   await block.evaluate(e => e.scrollIntoView({ block: 'center' }));
   const fit = await block.evaluate(e => {
