@@ -37,6 +37,7 @@
 /apps/web/src/components/ui/server-picker.tsx text eol=lf
 /apps/web/src/components/ui/sidebar-nav.tsx text eol=lf
 /apps/web/src/components/ui/usage-pace.tsx text eol=lf
+/apps/web/src/components/ui/use-now.ts text eol=lf
 /apps/web/src/components/ui/collapsible.tsx text eol=lf
 /apps/web/src/components/ui/command.tsx text eol=lf
 /apps/web/src/components/ui/dialog.tsx text eol=lf

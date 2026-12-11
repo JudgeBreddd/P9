@@ -15,6 +15,7 @@ import {
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { formatDuration, useElapsed } from "@/components/ui/use-now"
 import {
   Collapsible,
   CollapsibleContent,
@@ -33,6 +34,8 @@ export type SidebarThread = {
   projectName?: string
   updated?: string
   elapsed?: string
+  /** When its turn began (ms since the epoch): the row counts up from it; elapsed is a fixed figure instead. */
+  since?: number
   state?: "running" | "idle" | "stopped" | "needs-review"
   archived?: boolean
   pinned?: boolean
@@ -55,6 +58,13 @@ function AgentIcon({ agent }: { agent?: string }) {
     return <ZapIcon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
   }
   return <BotIcon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+}
+
+// "Working" and for how long, on the shared 1 s clock; the time is left out until it is known.
+function WorkingFor({ since, fixed }: { since?: number; fixed?: string }) {
+  const s = useElapsed(since)
+  const time = since === undefined ? fixed : s >= 1 ? formatDuration(s) : ""
+  return <span>Working{time ? " " + time : ""}</span>
 }
 
 function ThreadCard({
@@ -106,7 +116,7 @@ function ThreadCard({
         {running ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-ring tabular-nums">
             <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
-            <span>Working {thread.elapsed ?? "12s"}</span>
+            <WorkingFor since={thread.since} fixed={thread.elapsed} />
           </span>
         ) : thread.state === "needs-review" ? (
           <span data-slot="thread-needs" className="shrink-0 text-[11px] font-medium text-ring">Needs you</span>

@@ -2,10 +2,10 @@ import * as React from "react"
 import {
   ArchiveIcon,
   CheckIcon,
+  ClockIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChartNoAxesColumnIcon,
-  ClockIcon,
   FileTextIcon,
   FolderIcon,
   MessageCircleQuestionIcon,
@@ -86,7 +86,8 @@ import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat } from "./phone-chat.mjs"
 import { ProjectPage } from "./project-page"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY } from "../helpers.mjs"
+import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
@@ -361,6 +362,19 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
   )
 }
 
+// The old screen's cache clock (helpers.mjs cacheClock): minutes left of a Claude chat's 1-hour prompt cache since its
+// last output, on the shared 1 s clock. from: that output's time; null, a chat with no output yet.
+const CACHE_TONE: Record<string, string> = { warm: "text-success", cooling: "text-status-interrupted", cold: "text-destructive", "": "text-muted-foreground" }
+function CacheClock({ from }: { from: number | null }) {
+  const now = useNow(from !== null)
+  const [text, state] = cacheClock(from === null ? null : Math.floor((now - from) / 60000))
+  return (
+    <span data-slot="cache-clock" data-s={state} title={CACHE_WHY} className={cn("inline-flex items-center gap-1 font-medium tabular-nums normal-case", CACHE_TONE[state])}>
+      <ClockIcon className="size-3" aria-hidden="true" />Cache {text}
+    </span>
+  )
+}
+
 type ChatThread = {
   id: string
   title: string
@@ -371,6 +385,7 @@ type ChatThread = {
   branch: string
   updated: string
   elapsed?: string
+  since?: number // live: when its turn began, so its row counts up
   state: "running" | "idle" | "stopped" | "needs-review"
   unseen?: "done" | "failed" | null // live: a turn ended off screen (done) or it errored, not yet seen
   pinned: boolean
@@ -1748,6 +1763,7 @@ export default function NextApp() {
                     className="border-t border-border pt-3"
                     contextPercent={on("context") ? snap.usage.contextPercent : undefined}
                     windows={on("usage") ? snap.usage.windows : []}
+                    cache={(f => f !== undefined && <CacheClock from={f} />)((snap.usage as { cacheFrom?: number | null }).cacheFrom)}
                   />
                 )}
               </WorkspacePanel>

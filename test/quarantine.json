@@ -4,11 +4,5 @@
     "name": "projects: New project (three places, adopt offer, shared folder), the page, MC-18",
     "row": "O408",
     "since": "2026-12-10"
-  },
-  {
-    "file": "test/next-asks.test.mjs",
-    "name": "/next Asks: the block under its message, Asks N and the chat badge, an answer sent and shrunk, live from the push, and a narrow screen",
-    "row": "O407",
-    "since": "2026-12-10"
   }
 ]
