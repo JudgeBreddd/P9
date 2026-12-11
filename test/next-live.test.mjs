@@ -2314,6 +2314,87 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   assert.deepEqual(errors, []);
 });
 
+test('/next: the project page lists the folder sprints; a review shows the change, No writes nothing, Yes applies exactly what was shown; an applied one its lists', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const at = Date.UTC(2026, 11, 3, 12);
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/notes' }, found: true, agentFiles: [], instructions: 'one', files: [],
+    sprints: [{ lead: 'c-wait', title: 'Notes pass', prep: false, started: { at }, closed: { at } }] };
+  await page.addInitScript(({ project, LIST, HISTORY }) => {
+    window.calls = [];
+    let applied = false;
+    const record = { 'c-done': { lines: ['2 of 3 files written; 1 left.'], written: ['src/a.ts', 'src/b.ts'], rolledBack: [], left: [{ path: 'big.bin', reason: 'over the size limit' }] } };
+    window.p9 = { nextChat: async () => new Promise(() => {}),
+      mission: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'sprintCopies') return { status: 200, body: { copies: [{ id: 'c-wait', source: '/work/notes', applied }, { id: 'c-done', source: '/work/app', applied: true }] } };
+        if (action === 'sprintClose') return body.id === 'c-wait' && !applied ? { status: 404, body: { error: 'not-applied' } } : { status: 200, body: record[body.id] ?? { lines: ['All 2 files written.'], written: ['src/x.ts', 'src/y.ts'], rolledBack: [], left: [] } };
+        if (action === 'sprintPreview') return { status: 200, body: { changes: [{ path: 'src/x.ts', status: 'M' }, { path: 'src/y.ts', status: 'A' }], left: [{ path: '.env', reason: 'not copied: a secret' }], shown: 'digest-1' } };
+        if (action === 'sprintApply') { applied = true; return { status: 200, body: {} }; }
+        return new Promise(() => {});
+      },
+      chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+        if (action === 'project') return { status: 200, body: { project } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      } };
+  }, { project, LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-page"]'), list = pj.locator('[data-slot="folder-sprints"]'), row = list.locator('[data-slot="folder-sprint"]');
+  const review = page.locator('[data-slot="folder-sprint-review"]');
+  const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, b]) => b), a);
+  const text = async (loc) => (await loc.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
+  // The list beside the sprint rows: every copy on this computer, named by its folder, in the old screen's words.
+  await row.first().waitFor();
+  assert.match(await list.getByRole('heading').textContent(), /Folder sprints\s*2/);
+  assert.deepEqual(await text(row), ['notes Review change', 'app Applied']);
+  if (!process.env.GITHUB_ACTIONS) { await list.scrollIntoViewIfNeeded(); console.log('P9_SHOT folder-sprints ' + (await page.screenshot()).toString('base64')); }
+  // Not applied: the change to show and what was not copied; No closes and writes nothing.
+  await row.first().click();
+  await review.locator('[data-slot="copy-ask"]').waitFor();
+  assert.equal(await review.getByRole('heading', { name: 'Folder sprint' }).count(), 1);
+  assert.deepEqual(await text(review.locator('[data-slot="copy-changes"] code')), ['M src/x.ts', 'A src/y.ts']);
+  assert.match(await review.textContent(), /Not copied from your folder\.env: not copied: a secret/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT folder-sprint-review ' + (await page.screenshot()).toString('base64'));
+  await review.getByRole('button', { name: 'No' }).click();
+  await review.waitFor({ state: 'detached' });
+  assert.deepEqual(await sent('sprintApply'), [], 'No writes nothing');
+  // Yes applies exactly the change shown (its digest), then the review shows what was written and the list says Applied.
+  await row.first().click();
+  await review.getByRole('button', { name: 'Yes' }).click();
+  await review.getByText('All 2 files written.').waitFor();
+  assert.deepEqual(await sent('sprintApply'), [{ id: 'c-wait', shown: 'digest-1' }]);
+  assert.equal(await review.getByRole('button', { name: 'Yes' }).count(), 0, 'no second yes');
+  await page.keyboard.press('Escape');
+  await review.waitFor({ state: 'detached' });
+  await list.locator('[data-slot="folder-sprint"][data-applied="true"]').nth(1).waitFor();
+  assert.deepEqual(await text(row), ['notes Applied', 'app Applied']);
+  // Applied: the server's sentence and the three lists, None. where a list is empty, a reason for each path left.
+  await row.nth(1).click();
+  await review.getByText('2 of 3 files written; 1 left.').waitFor();
+  assert.deepEqual(await text(review.locator('h3')), ['Written', 'Rolled back', 'Left or failed']);
+  assert.deepEqual(await text(review.locator('code')), ['src/a.ts', 'src/b.ts', 'big.bin']);
+  assert.match(await review.textContent(), /Rolled backNone\.Left or failedbig\.bin: over the size limit/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT folder-sprint-applied ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
 test('/next: Sprint Setup opens here for a sprint not started: a role set, the merge switch, Start; then Pause and Resume on its page', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -3605,7 +3686,7 @@ test('every Mission action /next asks the bridge for is one the desktop lets /ne
   let src = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) src += await readFile(new URL(f, dir), 'utf8');
   const asked = [...new Set([...src.matchAll(/\bmission\??\.?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
   const allowed = JSON.parse(/const NEXT_MISSION = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
-  assert.ok(asked.includes('overview') && asked.includes('answer'), 'the waiting folder\'s actions were found: ' + asked);
+  assert.ok(['overview', 'answer', 'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply'].every(a => asked.includes(a)), 'the waiting folder\'s and Folder sprints\' actions were found: ' + asked);
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
 });
 
