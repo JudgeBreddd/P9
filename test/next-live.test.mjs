@@ -9162,4 +9162,9 @@ test('live store Asks: another window\'s answer that fails says so when the Ask 
   b.push(ev(30, A, 'ask', ASK1));
   await b.polled(30);
   assert.equal(store.getState().openAsks[0]?.error, 'The other answer was not sent. Try again.');
+  b.push(ev(31, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
+  await until(store, s => !s.openAsks.length);
+  b.push(ev(32, A, 'ask', ASK1));
+  await b.polled(32);
+  assert.equal(store.getState().openAsks[0]?.error, undefined, 'the answered push took the note with it');
 });

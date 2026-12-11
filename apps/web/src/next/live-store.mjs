@@ -615,7 +615,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const q = await call('asks', {});
       if (mine !== era || stopped) return;
       if (q?.status === 200 && Array.isArray(q.body?.asks)) {
-        for (const id of asks.keys()) if (!askTouched.has(id)) asks.delete(id);
+        for (const id of asks.keys()) if (!askTouched.has(id)) { asks.delete(id); askError.delete(id); }
         for (const a of q.body.asks) if (!askTouched.has(a.id)) asks.set(a.id, a);
         return emit();
       }
