@@ -13,9 +13,10 @@ import {
 } from "@/components/ui/dropdown-menu"
 
 /**
- * Where a message is written: a pane of glass holding, on one line that
- * wraps, whatever is offered before the text (`leading`: an attach button),
- * whatever is attached (`tags`), the text itself, and the mark that sends it.
+ * Where a message is written: a pane of glass holding the text across its
+ * whole width, and under it one line of controls: whatever is offered on the
+ * left (`leading`), whatever is attached (`tags`), and on the right the
+ * `trailing` controls and the mark that sends it.
  *
  * The send mark has no block behind it in any state: the button is its mark,
  * and the mark's brightness says what it will do. Ready to send it is as
@@ -112,51 +113,46 @@ function Composer({
       {...props}
     >
       {above && <div className="flex flex-wrap gap-1.5 px-1 pt-0.5 pb-2">{above}</div>}
-      {/* items-end keeps both controls pinned to the last line once the
-          textarea grows. On one line every child is 32px tall, so that reads
-          as centred. Wraps when the tags and the input can no longer share a
-          line, which drops the input onto its own row instead of crushing it. */}
-      <div className="flex flex-wrap items-end gap-1">
+      {/* The text has the box's whole width on its own line; every control sits on the line under it, so a control
+          that comes and goes (one that only shows while a turn runs) never changes the box's height. */}
+      <textarea
+        {...textareaProps}
+        ref={textarea}
+        rows={1}
+        value={value}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={(event) => onValueChange(event.target.value)}
+        onKeyDown={(event) => {
+          // Enter that picks a candidate in an input method belongs to the
+          // input method, not to sending. Safari reports that key after
+          // composition has ended, with keyCode 229 as the only sign.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (
+            event.key === "Backspace" &&
+            event.currentTarget.selectionStart === 0 &&
+            event.currentTarget.selectionEnd === 0 &&
+            onBackspaceAtStart?.()
+          ) {
+            event.preventDefault()
+            return
+          }
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault()
+            submit()
+          }
+        }}
+        className={cn(
+          // The placeholder keeps to one line: wrapped, it makes an empty box two lines tall.
+          "scrollbar-thin block max-h-50 w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-6 text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
+        )}
+      />
+      {/* Under the text: what goes before it on the left (`leading`, `tags`); the model pick and the send mark on the
+          right. A line too narrow for both wraps the right end under the left, never off the box. */}
+      <div className="flex flex-wrap items-center gap-1">
         {leading}
         {tags}
-        {/* The text and the mark that sends it stay together: when the tags
-            leave them no room on the line, both go to the next one, and the
-            mark is never left on a line of its own. On a narrow screen the controls after the text (a model pick and
-            that mark) go under it, at the right, so the text keeps a usable width. */}
-        <div className={cn("flex min-w-48 flex-1 flex-wrap items-end gap-1", Boolean(tags) && "ml-1.5", !leading && !tags && "pl-1.5")}>
-          <textarea
-            {...textareaProps}
-            ref={textarea}
-            rows={1}
-            value={value}
-            placeholder={placeholder}
-            disabled={disabled}
-            onChange={(event) => onValueChange(event.target.value)}
-            onKeyDown={(event) => {
-              // Enter that picks a candidate in an input method belongs to the
-              // input method, not to sending. Safari reports that key after
-              // composition has ended, with keyCode 229 as the only sign.
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return
-              if (
-                event.key === "Backspace" &&
-                event.currentTarget.selectionStart === 0 &&
-                event.currentTarget.selectionEnd === 0 &&
-                onBackspaceAtStart?.()
-              ) {
-                event.preventDefault()
-                return
-              }
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault()
-                submit()
-              }
-            }}
-            className={cn(
-              // The placeholder keeps to one line: wrapped, it makes an empty box two lines tall.
-              "scrollbar-thin max-h-50 min-w-36 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
-            )}
-          />
-          <div className="ml-auto flex items-end gap-1">
+        <div className="ml-auto flex items-center gap-1">
           {trailing}
           <Button
             size="icon"
@@ -174,7 +170,6 @@ function Composer({
           >
             <Icon className={cn("size-4", stops && "size-2.5 fill-current")} />
           </Button>
-          </div>
         </div>
       </div>
     </div>

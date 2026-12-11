@@ -1800,6 +1800,97 @@ test('/next: a running chat offers Steer, Queue and Interrupt for what is typed,
   assert.deepEqual(errors, []);
 });
 
+// Steer, Queue and Interrupt live in the box's own row, so a turn starting moves nothing above the box (the goal bar,
+// the pinned cards); each has a key: Alt Enter steers, Enter queues, Ctrl Enter interrupts. The text has the box's
+// whole width, and the paperclip sits by the send mark.
+test('/next: a turn starting moves nothing above the composer; Steer, Queue and Interrupt sit inside it, each with its key', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const HISTORY = [ev(1, A, 'user', { text: 'Ship the release' }), chunk(2, A, 'Built and tested; the notes are next.'),
+    ev(3, A, 'update', { sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Build it' }, { status: 'pending', content: 'Write the notes' }] }),
+    ev(4, A, 'card', { id: 'status', kind: 'note', text: 'Build **green**, notes pending.' }), ev(5, A, 'turn-end', { stopReason: 'end_turn' })];
+  const shot = async (page, name) => { const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+  const open = async (width, height) => {
+    const page = await browser.newPage({ viewport: { width, height } });
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, HISTORY, A, T0 }) => {
+      window.prompts = []; const later = [];
+      // The turn starts when the test calls window.startTurn: the daemon's user event, as a prompt from elsewhere starts one.
+      window.startTurn = () => later.push({ cursor: 20, conversation: A, type: 'user', at: T0 + 20000, data: { text: 'Keep going' } });
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 5 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 5 } };
+        if (action === 'events') { await new Promise(r => setTimeout(r, 100)); const events = later.splice(0); return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } }; }
+        if (action === 'prompt') { window.prompts.push([body.text, body.when ?? null]); return { status: 202, body: {} }; }
+        return new Promise(() => {});
+      } };
+    }, { LIST: [{ ...LIST[0], goal: { objective: 'Ship the release' } }, ...LIST.slice(1)], HISTORY, A, T0 });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Built and tested; the notes are next.', { exact: true }).first().waitFor({ timeout: 15000 });
+    await page.locator('[data-slot="goal-bar"]').waitFor();
+    return page;
+  };
+  const tops = page => page.evaluate(() => ['goal-bar', 'pinned-cards', 'pinned-fold', 'composer'].map(s => document.querySelector(`[data-slot="chat-dock"] [data-slot="${s}"]`)?.getBoundingClientRect().top ?? null));
+
+  // Desktop: something typed while idle, then a turn starts.
+  const page = await open(1440, 900), box = page.getByRole('textbox', { name: 'Message composer' });
+  const group = page.getByRole('group', { name: 'Send while the agent works' });
+  await box.fill('Also update the changelog');
+  const before = await tops(page);
+  await shot(page, 'composer-idle');
+  await page.evaluate(() => window.startTurn());
+  await group.waitFor();
+  const after = await tops(page);
+  await shot(page, 'composer-running');
+  assert.ok(before[0] != null && before[1] != null, 'the goal bar and the pinned cards show: ' + JSON.stringify(before));
+  assert.deepEqual(after, before, 'nothing above the box moved when the turn started (goal bar, pinned cards, the box itself)');
+  const inBox = await group.evaluate(el => !!el.closest('[data-slot="composer"]'));
+  assert.ok(inBox, 'Steer, Queue and Interrupt are inside the composer');
+  assert.deepEqual(await group.getByRole('button').evaluateAll(b => b.map(x => x.textContent)), ['SteerAlt Enter', 'QueueEnter', 'InterruptCtrl Enter'], 'each shows its key');
+  // The text runs the box's width; the paperclip is the send mark's neighbour.
+  const geo = await page.evaluate(() => {
+    const c = document.querySelector('[data-slot="chat-dock"] [data-slot="composer"]'), ta = c.querySelector('textarea');
+    const clip = c.querySelector('[aria-label="Attach file"]'), send = clip?.nextElementSibling;
+    return { wide: ta.getBoundingClientRect().width / c.getBoundingClientRect().width, nextToSend: ['Send', 'Stop'].includes(send?.getAttribute('aria-label')) };
+  });
+  assert.ok(geo.wide > 0.9, 'the text has the box\'s width: ' + geo.wide);
+  assert.ok(geo.nextToSend, 'the paperclip sits right before the send mark');
+  // Each key sends as its button does, and leaves the box empty.
+  for (const [i, [key, when]] of [['Alt+Enter', 'steer'], ['Enter', 'queue'], ['Control+Enter', 'now']].entries()) {
+    await box.fill('by ' + key);
+    await group.waitFor();
+    await box.press(key);
+    await page.waitForFunction(n => window.prompts.length === n, i + 1);
+    assert.deepEqual((await page.evaluate(() => window.prompts))[i], ['by ' + key, when], key);
+    assert.equal(await box.inputValue(), '', key + ' empties the box');
+  }
+
+  // A phone: the same chat while a turn runs; the row fits in the box, nothing past its edge.
+  const phone = await open(390, 844), pbox = phone.getByRole('textbox', { name: 'Message composer' });
+  await phone.evaluate(() => window.startTurn());
+  await pbox.fill('Also update the changelog');
+  await phone.getByRole('group', { name: 'Send while the agent works' }).waitFor();
+  await shot(phone, 'composer-phone-running');
+  const fit = await phone.evaluate(() => {
+    const c = document.querySelector('[data-slot="chat-dock"] [data-slot="composer"]').getBoundingClientRect();
+    const out = [...document.querySelectorAll('[data-slot="chat-dock"] [data-slot="composer"] button')].map(b => [b.getAttribute('aria-label') || b.textContent, b.getBoundingClientRect()]).filter(([, r]) => r.left < c.left - 0.5 || r.right > c.right + 0.5).map(([n]) => n);
+    return { out, right: c.right, inView: c.right <= innerWidth, h: c.height };
+  });
+  assert.deepEqual(fit.out, [], 'every control is inside the box: ' + JSON.stringify(fit));
+  assert.ok(fit.inView, 'the box fits the screen: ' + JSON.stringify(fit));
+  assert.deepEqual(await phone.locator('[data-slot="mid-turn"] [data-slot="kbd"]').evaluateAll(k => k.filter(x => x.offsetParent).length), 0, 'no key hints on a phone');
+  assert.deepEqual(errors, []);
+});
+
 // A project's page: opened from the chat's breadcrumb, it reads the project and lists its chats.
 test('/next: the breadcrumb opens the project page, with its folder, instructions and chats, and a chat row opens that chat', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
