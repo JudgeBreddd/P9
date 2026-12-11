@@ -287,7 +287,8 @@ function placeSprints() {
     // so the chat's first lines are never left under the card.
     const room = parseFloat(ROOM.get(p)), grew = room - was, v = outer.view[p.parentElement?.id + ':' + p.dataset.id];
     if (grew && st > 0) {
-      if (st < room) h.scrollTop = 0;
+      if (st < room) h.scrollTo({ top: 0, behavior: 'instant' }); // .hist scrolls smoothly; a paint mid-glide would stop it short
+      else if (!CSS.supports('overflow-anchor', 'auto')) h.scrollTo({ top: st + grew, behavior: 'instant' }); // no scroll anchoring (WebKit)
       // The paint's record moves with the text: a hand scroll up since the last paint still reads as reading up.
       if (v) v.at = (v.at ?? v.top) + grew;
     }
