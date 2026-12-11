@@ -74,6 +74,18 @@ export function script(version, keep = false, admin = false, { stdin = version =
   return [
     'set -eu', 'd="$HOME/p9" s="$HOME/.local/share/p9" v=' + quote(version ?? '') + ' f=' + (force ? 1 : 0) + ' p9_pw=', TOOLS, NEWER,
     admin ? 'IFS= read -r p9_pw || true' : '',
+    // A service that runs a P9 from another folder (the self-updated ~/.local/share/p9/source, a packaged app's) is the
+    // install there. It is started if it is not running and never stopped; no second copy goes into ~/p9, so ~/.local/bin/p9 stays
+    // on the copy the service runs. The connect after this updates it the normal way (server-update.mjs). The source this app
+    // sent is read and dropped, so its sender ends. Done only once the service stays up for 3 s: one that does not (a node or
+    // folder its unit or a drop-in names is gone) says service-broken (exit 10) after a line naming the journal, never done.
+    // The window shows that line, so the label needs no text of its own (the shell budget ratchets). A service whose main.mjs is gone
+    // owns nothing (p9_runs_other is false), so the install below goes on as on a machine with no P9.
+    // XDG_RUNTIME_DIR as remote.mjs's startServer sets it: a non-tty ssh session can come without it.
+    'if p9_runs_other "$d"; then echo "P9_INSTALL in-place"; ' + (stdin ? 'cat > /dev/null; ' : ''),
+    '  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; systemctl --user start p9-foundation.service || true',
+    '  for i in 1 2 3; do sleep 1; systemctl --user is-active --quiet p9-foundation.service || { echo "The P9 already installed here does not stay running. See: journalctl --user -u p9-foundation"; echo "P9_INSTALL service-broken"; exit 10; }; done',
+    '  echo "P9_INSTALL done"; exit 0; fi',
     'if [ -e "$d" ] || [ -L "$d" ]; then [ -f "$d/.p9-remote-install" ] || { echo "P9_INSTALL already-there"; exit 3; }',
     '  o=$(head -n 1 "$d/.p9-remote-install"); if [ -n "$o" ] && [ -n "$v" ] && [ "$f" != 1 ] && p9_newer "$o" "$v"; then echo "P9_INSTALL newer-there $o"; exit 8; fi',
     'else', ...toolsStep(admin, false).map((l) => '  ' + l), 'fi',
@@ -110,7 +122,8 @@ export function slimScript(version, admin = false, force = false) {
   return [
     'set -eu', 's="$HOME/.local/share/p9"; d="$s/remote" v=' + quote(version) + ' f=' + (force ? 1 : 0) + ' p9_pw=', TOOLS, NEWER,
     admin ? 'IFS= read -r p9_pw || true' : '',
-    'if [ -f "$HOME/p9/.p9-remote-install" ] || { [ -f "$s/run/start" ] && ! grep -qx slim=1 "$s/run/start"; }; then echo "P9_INSTALL full-there"; exit 9; fi',
+    // So is a P9 service unit (an install from a clone or a packaged app writes one, and no run/start without --headless).
+    'if [ -f "$HOME/p9/.p9-remote-install" ] || [ -f "$HOME/.config/systemd/user/p9-foundation.service" ] || { [ -f "$s/run/start" ] && ! grep -qx slim=1 "$s/run/start"; }; then echo "P9_INSTALL full-there"; exit 9; fi',
     'o=$(cat "$d/.p9-version" 2>/dev/null || true); if [ -n "$o" ] && [ "$f" != 1 ] && p9_newer "$o" "$v"; then echo "P9_INSTALL newer-there $o"; exit 8; fi',
     ...toolsStep(admin, true),
     'mkdir -p -- "$s"; t=$(mktemp -d "$s/.remote-XXXXXX"); trap \'rm -rf "$t"\' EXIT; mkdir "$t/new"',
@@ -221,6 +234,7 @@ export function installRemote({ host, ssh = 'ssh', version = null, archive = nul
       else if (code === 5 && said) finish({ phase: 'admin', need, command: said });
       else if (code === 6 && tail.includes('P9_ADMIN wrong-password')) finish({ phase: 'admin', error: 'wrong-password' });
       else if (code === 7 && tail.includes('P9_ADMIN not-allowed')) finish({ phase: 'failed', error: 'not-allowed', tail: shown });
+      else if (code === 10 && tail.includes('P9_INSTALL service-broken')) finish({ phase: 'failed', error: 'service-broken', tail: shown });
       else finish({ phase: 'failed', error: code === 255 ? 'server-unreachable' : 'install-failed', tail: shown });
     });
   }));

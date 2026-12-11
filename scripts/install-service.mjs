@@ -1,11 +1,11 @@
-import { mkdir, writeFile, stat } from 'node:fs/promises';
-import { rmSync } from 'node:fs';
+import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
+import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { daemonRequest } from './teh.mjs';
+import { daemonRequest, followDropins, unitMain } from './teh.mjs';
 import { childEnv } from '../apps/server/child-env.mjs';
 
 // O6: --unit p9-dev installs a dev daemon beside the daily p9-foundation, with its own state, ledger and tmux socket
@@ -50,6 +50,8 @@ Description=P9: daemon, chats, terminals and editor host
 MemoryHigh=${limit('P9_MEMORY_HIGH', '25%')}
 MemoryMax=${limit('P9_MEMORY_MAX', '33%')}
 `, { mode: 0o600 });
+// The main.mjs the old unit ran: a drop-in naming it follows this install (followDropins below).
+const before = unitMain(await readFile(path.join(directory, unit + '.service'), 'utf8').catch(() => ''));
 // Rewritten each install too: a reinstall over a machine whose old unit is still there (a moved-aside ~/p9) used to stop on
 // EEXIST before the editor step and kept the old unit's paths (fixed in 0.1.7).
 await writeFile(path.join(directory, unit + '.service'), `[Unit]
@@ -70,6 +72,10 @@ KillMode=process
 [Install]
 WantedBy=default.target
 `, { mode: 0o600 });
+// A drop-in that runs this P9, the one the old unit ran, or one that is gone (one that resets ExecStart) follows this
+// install's node and source, its own flags kept. A failed install puts the old text back.
+const moved = await followDropins(directory, unit, `${launcher}${quote(process.execPath)} ${quote(main)}`, [main, before]);
+for (const { name } of moved) console.log(`P9: the drop-in ${unit}.service.d/${name} now runs ${main} with ${process.execPath}.`);
 async function answers() {
   // Up to 15 s for the first start (sqlite, tmux); a daemon that crashes keeps restarting and never answers.
   for (let tries = 0; tries < 30; tries += 1) {
@@ -87,6 +93,7 @@ catch (error) {
   // Leave nothing behind, so fixing the cause and running this again works.
   try { execFileSync('systemctl', ['--user', 'disable', '--now', unit + '.service'], { stdio: 'ignore' }); } catch {}
   rmSync(path.join(directory, unit + '.service'), { force: true });
+  for (const { name, text } of moved) writeFileSync(path.join(directory, unit + '.service.d', name), text, { mode: 0o600 });
   try { execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' }); } catch {}
   throw error;
 }

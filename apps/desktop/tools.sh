@@ -26,6 +26,28 @@ p9_tools() {
   done
 }
 
+# p9_service_start: the ExecStart P9's user service runs, the last one of its unit and then its drop-ins, in name order.
+# Fails with no unit. ponytail: plain "ExecStart=" lines as install-service.mjs writes them, in the user unit folder only;
+# teh.mjs useInstalledDaemon reads the full syntax. A path with % $ " or \ in it (the unit escapes them) is not matched.
+# || : because cat fails on a drop-in glob that matches nothing, and install.sh runs with pipefail.
+p9_service_start() {
+  p9_u="$HOME/.config/systemd/user/p9-foundation.service"
+  [ -f "$p9_u" ] || return 1
+  cat -- "$p9_u" "$p9_u.d"/*.conf 2>/dev/null | grep '^ExecStart=.' | tail -n 1 || :
+}
+
+# p9_runs_other ROOT: P9's user service runs a P9 other than the one in ROOT: its ExecStart names neither ROOT's
+# apps/server/main.mjs nor that of ROOT's real path (install-service.mjs writes Node's real path; a home behind a symlink
+# differs). No unit, or a unit whose main.mjs is gone: false (no P9 owns the service).
+p9_runs_other() {
+  p9_l=$(p9_service_start) || return 1
+  [ -n "$p9_l" ] || return 1
+  case $p9_l in *'/apps/server/main.mjs"'*) p9_m=${p9_l%%'/apps/server/main.mjs"'*}; [ -f "${p9_m##*\"}/apps/server/main.mjs" ] || return 1 ;; esac
+  case $p9_l in *"\"$1/apps/server/main.mjs\""*) return 1 ;; esac
+  p9_r=$(cd -- "$1" 2>/dev/null && pwd -P) || return 0
+  case $p9_l in *"\"$p9_r/apps/server/main.mjs\""*) return 1 ;; esac
+}
+
 # p9_install_command " pkg pkg": the package manager's command, with no sudo in it (p9_admin runs it as admin). Empty when
 # this machine has none P9 knows.
 p9_install_command() {

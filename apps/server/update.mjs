@@ -7,7 +7,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -43,6 +43,19 @@ export function newer(a, b) {
     return m && n ? Number(p[i]) > Number(q[i]) : m !== n ? n : p[i] > q[i];
   }
   return false;
+}
+
+// ~/.local/bin/p9 as install.sh writes it (its write_command) runs the copy the service runs. One that names another
+// copy's scripts/p9.mjs (a second install into ~/p9 that nothing updates) is pointed at root, with node, the node this daemon
+// runs on. Another program's p9, the AppImage's (it follows daemon/current itself) or none is left alone. home: the test home
+// under the tests (test/helpers.mjs sets P9_TEST_HOME), so a test never writes a real one. -> the line for the update log, or null.
+export async function repointCommand(root, node = process.execPath, home = process.env.P9_TEST_HOME || os.homedir()) {
+  const file = path.join(home, '.local', 'bin', 'p9'), now = await readFile(file, 'utf8').catch(() => null);
+  const q = (text) => "'" + text.replaceAll("'", "'\\''") + "'", own = q(path.join(root, 'scripts', 'p9.mjs'));
+  if (!now?.split('\n')[1]?.startsWith("# Written by P9's install.sh") || now.includes(' ' + own + ' ')) return null;
+  await writeFile(file + '.new', '#!/bin/sh\n' + now.split('\n')[1] + '\nexec ' + q(node) + ' ' + own + ' "$@"\n', { mode: 0o755 });
+  await rename(file + '.new', file);
+  return 'The p9 command ran another copy of P9; it now runs the one this service runs.';
 }
 
 // root: the checkout this daemon runs from. version: its package.json version (what /health says). archive: where a
@@ -131,6 +144,11 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
           .map((m) => ({ id: m.id.slice(0, 100), why: String(m.why ?? '').slice(0, 1000), command: String(m.command ?? '').slice(0, 8000) }));
         // O301: kept beside the swap's result, so the end of the update still says what is missing after the restart ends this job.
         await writeFile(path.join(folder, 'missing.json'), JSON.stringify({ id: job.id, missing: job.missing }));
+      }
+      // A machine left with ~/.local/bin/p9 on another copy (a second install into ~/p9) heals here.
+      if (unit === 'p9-foundation') {
+        const said = await repointCommand(root).catch((error) => 'the p9 command was not checked: ' + error.message);
+        if (said) await log(said + '\n');
       }
       // The turn wait: a restart now would cut a turn off. Hold new starts, then look again: a prompt admitted before the
       // hold is already 'turn' (chat.mjs sets it in the same tick as its lifecycle start), so this second look sees it.
