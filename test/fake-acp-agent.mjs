@@ -1007,8 +1007,19 @@ const connection = acp.connectAgent(stream, {
     }
     // MC-15 (shell-edits.test.mjs): files changed with no edit call (as a shell would), next to ones the agent's own
     // edit calls name: tool.md through a finished Edit (left out of Shell edits), failed.md through a failed one (still counted).
+    // All inside one command call (shell-run), as a real agent's shell runs: a turn claims only what changed during its calls.
+    // 'shell between': own.txt by the command; other.txt after the command ended (as another session would), past SLACK_MS.
+    if (text === 'shell between') {
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'shell-run', title: 'Run a command', kind: 'execute', status: 'in_progress' } });
+      writeFileSync(path.join(folder, 'own.txt'), 'by the command\n');
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'shell-run', status: 'completed' } });
+      await new Promise((r) => setTimeout(r, 1500));
+      writeFileSync(path.join(folder, 'other.txt'), 'by another session\n');
+      await say('shell done');
+    }
     if (text === 'shell writes' || text === 'shell many' || text === 'shell big' || text === 'shell tc' || text === 'shell outside' || text === 'shell deep' || text === 'shell odd') {
       const at = (f) => path.join(folder, f);
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'shell-run', title: 'Run a command', kind: 'execute', status: 'in_progress' } });
       if (text === 'shell tc') { writeFileSync(at('a.tc'), 'changed tc\n'); writeFileSync(at('note.txt'), 'note\n'); }
       else if (text === 'shell outside') { writeFileSync(at('in.txt'), 'inside\n'); writeFileSync(path.join(folder, '..', 'sib.txt'), 'SECRET-SIB\n'); writeFileSync(path.join(folder, '..', '..', 'outside.txt'), 'SECRET-OUT\n'); }
       else if (text === 'shell deep') {
@@ -1033,6 +1044,7 @@ const connection = acp.connectAgent(stream, {
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'shell-edit-failed', title: 'Edit failed.md', kind: 'edit', status: 'failed', rawInput: { file_path: 'failed.md' } } });
         writeFileSync(at('failed.md'), 'by the shell after all\n');
       }
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'shell-run', status: 'completed' } });
       await say('shell done');
     }
     // MC-13, MC-14: one file created then edited, one edited twice, one created, deleted and written again.

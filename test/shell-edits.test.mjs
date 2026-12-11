@@ -101,6 +101,15 @@ test('MC-15 a turn\'s shell edits come as one Shell edits call: changed, new, de
   assert.equal(shells(await ended(id, 2)).length, 1, 'a turn with no change adds no Shell edits');
 });
 
+test('MC-15 Shell edits lists what the turn\'s own command wrote, not another session\'s write after it', { timeout: 90000 }, async (t) => {
+  const { call, ended, chat, shells } = await start(t);
+  const id = await chat('proj');
+  await call('/chat/' + id + '/prompt', 'POST', { text: 'shell between' });
+  const found = shells(await ended(id, 1));
+  assert.equal(found.length, 1, 'one Shell edits call');
+  assert.deepEqual(found[0].data.content.map((c) => path.basename(c.path)), ['own.txt'], 'other.txt changed outside every call of the turn');
+});
+
 test('MC-15 Shell edits caps the files and the hunks; a folder outside git adds nothing and the turn ends as before', { timeout: 90000 }, async (t) => {
   const { call, ended, chat, shells } = await start(t);
   const id = await chat('proj');
