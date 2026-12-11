@@ -104,7 +104,7 @@ const ALLOW = {
   'apps/web/src/side.mjs': 3,
   'apps/web/src/sprint-copy-view.mjs': 1,
   'apps/web/src/sprint-scripts-view.mjs': 4,
-  'apps/web/src/sprint-view.mjs': 15,
+  'apps/web/src/sprint-view.mjs': 11,
   'apps/web/src/terminal.mjs': 2,
   'packages/files/index.mjs': 2,
   'packages/files/win32.mjs': 13,

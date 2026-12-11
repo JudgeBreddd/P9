@@ -3,36 +3,22 @@
 // It draws one answer: the body of GET /sprints/<id>/status, which is what the sprint_status tool gives an agent
 // (apps/server/sprint-hooks.mjs, view). Nothing here counts on its own: every number on the page is in that answer.
 import { svg, runnerPicks, modes, LOOSE, copy } from './helpers.mjs';
+import { usedText, ctxPct, ctxText, stands, REVIEW, itemTag, tally, facts, phaseText, byPhase, closedLine, CLOSE_ASK, CLOSE_TITLE, CHANGE, unnamedText, copyAsk, closeSaid, applySaid } from './sprint-view-rules.mjs';
+export { usedText, span } from './sprint-view-rules.mjs';
 const R = 16, C = +(2 * Math.PI * R).toFixed(2);
 const ring = (done, total, label, kind = '') => `<span class="sv-ring ${kind}" role="img" aria-label="${label}"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="t" cx="20" cy="20" r="${R}"/>${done && total ? `<circle class="a" cx="20" cy="20" r="${R}" stroke-dasharray="${+(C * Math.min(1, done / total)).toFixed(2)} ${C}"/>` : ''}</svg><b>${done}/${total}</b></span>`;
-// 3 725 000 ms reads "1 h 2 min".
-// O162 (usage): the status answer's spent, the sum of the sprint's chats; compact counts, the cost only when one was reported.
-// Also each worker row's own spent (spec I3, tokens used); a field not reported counts as 0.
-const k = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-export const usedText = u => u === null ? 'Nothing reported yet' : `${k.format(u.inputTokens || 0)} in · ${k.format(u.outputTokens || 0)} out · ${k.format(u.cachedTokens || 0)} cached${u.costUsd > 0 ? ` · $${u.costUsd.toFixed(2)}` : ''}`;
-// I3 tokens: a chat's context is its newest usage_update's used of size (chat.mjs gauge), so its limit is the size; null until reported.
-const ctxPct = c => c?.size > 0 ? Math.round(c.used / c.size * 100) : null;
-const ctxText = c => ctxPct(c) === null ? 'Nothing reported yet' : `${k.format(c.used)} of ${k.format(c.size)} tokens · ${ctxPct(c)}%`;
-export const span = ms => { const m = Math.floor(ms / 60000), h = Math.floor(m / 60); return h ? `${h} h ${m % 60} min` : m ? `${m} min` : 'under a minute'; };
-const WORD = { working: 'Working', idle: 'Idle', stopped: 'Stopped', failed: 'Failed' };
-// What a worker's row says: a review's answer first, then a question to you, then what the chat is doing.
-const stands = w => w.verdict?.result === 'fix' ? ['fix', 'Fix asked'] : w.waiting ? ['asked', 'Waiting for you'] : w.ready && !w.verdict ? ['ready', 'Ready for review'] : [w.state, WORD[w.state] ?? w.state];
-const REVIEW = { passed: 'Passed', fix: 'Fix asked', ready: 'In review' };
 
-// I1: "N of N steps in phase X, N of N phases", from the plan's "## Phase" headings. A plan with none has no line.
+// I1: the phase line (sprint-view-rules.mjs phaseText). A plan with none has no line.
 function phaseLine(s, esc) {
-  const ps = s.phases ?? [], now = ps[s.phase_now];
-  if (!ps.length) return '';
-  // A record saved before done meant merged (FIX1) carries passed counts, not merged ones: read either, never rewrite the record.
-  const m = p => p.merged ?? p.passed ?? 0, done = ps.filter(p => m(p) >= p.total).length;
-  const t = `${now ? `${m(now)} of ${now.total} steps in ${esc(now.title)}, ` : s.done.merged === undefined ? 'Every phase passed review: ' : 'Every phase merged: '}${done} of ${ps.length} phases`;
+  const t = phaseText(s, esc);
+  if (!t) return '';
   return byPhase(s) ? `<button type="button" class="sv-phase" data-sv-phase data-sv-plan="${esc(s.sprint.id)}" aria-expanded="${planOpen.has(s.sprint.id)}" title="Show every item in its phase, then each phase in full">${t}</button>` : `<span class="sv-phase" data-sv-phase>${t}</span>`;
 }
 // I1 plan view: the phase line opens every item nested in its phase with its tick, then each phase's section in full (its
 // checks and evidence, as sprint.md has them). A record saved before items carried a phase has none: the flat list only.
 // Open stays open across the 5 s redraws: this module keeps which sprints are open and its own click listener, so the
 // startup JS (projects-view.mjs) carries none of it.
-const planOpen = new Set(), byPhase = s => s.phases?.length > 0 && s.items.some(i => 'phase' in i && !(s.owner && i.role === 'owner')); // as statusHtml's plan
+const planOpen = new Set();
 globalThis.document?.addEventListener('click', e => {
   const b = e.target.closest?.('[data-sv-plan]'), v = b?.closest('.sv'), pv = v?.querySelector('[data-sv-planview]'); if (!pv) return;
   const id = b.dataset.svPlan, on = !planOpen.delete(id) && !!planOpen.add(id);
@@ -154,38 +140,26 @@ export const closedAbout = 'This sprint is closed. Its record is first: what it 
 // b: the pressed button. One with data-item is the Close on one of the owner's own lines (O164 part (3)): it closes only
 // that line, with no confirm (nothing stops) and no out(); P9 records the click, no merge or review is involved.
 export async function closePress(b, confirmIt, call, out, got) { // got(answer): Close's answer, which says what it cleaned up
-  const lead = b.dataset.lead, item = b.dataset.item, said = r => r.status === 200 ? '' : 'Not closed: ' + (r.body?.detail || r.body?.error || r.status || 'no answer');
+  const lead = b.dataset.lead, item = b.dataset.item, said = closeSaid;
   if (item) return said(await call('ownerDone', { sprint: lead, item }, { quiet: true }).catch(() => ({})));
-  if (!await confirmIt({ title: 'Close this sprint?', body: 'Every chat of this sprint is stopped, its record is kept and its scripts are turned off. Worker folders with nothing unsaved whose work is merged are removed; the rest and the sprint\'s files stay. A closed sprint is not started again.', ok: 'Close sprint', danger: true })) return null;
+  if (!await confirmIt({ title: 'Close this sprint?', body: CLOSE_ASK, ok: 'Close sprint', danger: true })) return null;
   out();
   const r = await call('closeSprint', { sprint: lead }, { quiet: true }).catch(() => ({})); got?.(r);
   return said(r);
 }
 export function statusHtml(s, esc, opts = {}, o = null) {
-  // O164 part (3) FIX1: owner lines leave the worker counts and the Plan list only where the record has its owner
-  // projection (s.owner); a record saved before it keeps every row as it stood.
-  const d = s.done, legacy = d.merged === undefined, dn = d.merged ?? d.passed ?? 0, plan = s.owner ? s.items.filter(i => i.role !== 'owner') : s.items,
-    open = legacy ? plan.filter(i => i.review?.state !== 'passed') : plan.filter(i => i.review?.merged !== true),
-    n = (k, one, many) => `${k} ${k === 1 ? one : many}`, doneWord = legacy ? 'passed review' : 'merged';
+  // tally, facts: sprint-view-rules.mjs, shared with /next's Sprint page.
+  const { dn, total, doneWord, plan, head, line } = tally(s);
   // closed: the answer is the sprint's record, as it stood at Close. opts.closing: a Close press is out; opts.said: why the last one was refused.
-  const end = s.closed, when = end ? new Date(end.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-  const facts = [
-    ['time', end ? 'Ran' : 'Running', s.running_ms === null ? 'Not started' : span(s.running_ms)],
-    ['ticked', 'Ticked in the plan', `${d.ticked} of ${d.total}`],
-    ['chats', 'Chats', String(s.workers.length)],
-    ['scripts', 'Scripts', s.scripts.waiting ? `${s.scripts.running} running, ${s.scripts.waiting} waiting for you` : String(s.scripts.running)], // running already counts the additional ones
-    // O162: a record closed before PRs an hour was counted has no such number, so no row.
-    ...('prs_per_hour' in s ? [['rate', 'PRs an hour', s.prs_per_hour === null ? 'Not started' : String(s.prs_per_hour)]] : []),
-    // O162: a record closed before the usage total was counted has none, so no row.
-    ...('spent' in s ? [['spent', 'Used', usedText(s.spent)]] : [])];
-  const row = (i, a = 'data-sv-item') => `<li data-key="${esc(i.id)}" ${a}="${esc(i.id)}" data-review="${esc(i.review?.state ?? '')}"><span class="box" aria-hidden="true">${i.ticked ? '☑' : '☐'}</span><span class="sv-text">${esc(i.text)}</span><span class="muted">${esc(i.role ?? 'no role')}</span><span class="tag">${i.review ? esc((REVIEW[i.review.state] ?? i.review.state) + (i.review.fixes ? ` · ${n(i.review.fixes, 'fix', 'fixes')}` : '')) : i.ticked ? 'Ticked, not reviewed' : 'Open'}</span></li>`;
+  const end = s.closed;
+  const row = (i, a = 'data-sv-item') => `<li data-key="${esc(i.id)}" ${a}="${esc(i.id)}" data-review="${esc(i.review?.state ?? '')}"><span class="box" aria-hidden="true">${i.ticked ? '☑' : '☐'}</span><span class="sv-text">${esc(i.text)}</span><span class="muted">${esc(i.role ?? 'no role')}</span><span class="tag">${esc(itemTag(i))}</span></li>`;
   return `<section class="sec sv" data-sv="${end ? 'closed' : 'open'}" aria-label="${end ? 'Closed sprint' : 'Sprint View'}: ${esc(s.sprint.title ?? '')}">
-    <div class="sv-top">${ring(dn, d.total, `${dn} of ${d.total} items ${doneWord}`, 'big')}
-      <div class="sv-say"><b data-sv-done>${d.total ? `${dn} of ${n(d.total, 'item', 'items')} ${doneWord}` : 'The plan has no items yet'}</b>
-        <span class="muted">${d.total ? (legacy ? `This record was saved before done meant merged: these counts are its reviews, not merge evidence.${open.length ? ` ${n(open.length, 'item', 'items')} never passed review.` : ''}` : (open.length ? `${n(open.length, 'item', 'items')} to go. An item counts when its work reaches the main line, not when its box is ticked or its review passes.` : 'Every item\'s work is in the main line.')) : 'An item is a line "- [ ] id: what; role key" in sprint.md.'}${d.unproven ? ` ${n(d.unproven, 'item', 'items')} cannot be proven merged: P9 holds no clone or copy of this repo.` : ''}</span>${phaseLine(s, esc)}</div>
-      <dl class="sv-facts">${facts.map(([k, t, v]) => `<div><dt>${t}</dt><dd data-sv-fact="${k}">${esc(v)}</dd></div>`).join('')}</dl></div>
-    ${end ? `<p class="hint" data-sv-closed>Closed ${esc(when)} by ${end.by === 'owner' ? 'you' : 'a chat\'s agent, on your yes'}. This is its record: everything here is as it stood at Close and no longer changes. Its chats are stopped; its files stay, and so do the worker folders Close kept (work not saved or not yet in the main line).</p>`
-      : `<div class="sv-ctl"><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-pj="spclose" data-lead="${esc(s.sprint.id)}"${opts.closing ? ' disabled' : ''} title="Stops every chat of this sprint, keeps its record, turns its scripts off and removes its finished worker folders (merged, nothing unsaved). An agent does the same with close_sprint, after asking you.">${opts.closing ? 'Closing…' : 'Close sprint'}</button>${opts.said ? `<span class="hint" data-sv-said role="status">${esc(opts.said)}</span>` : ''}</div>`}
+    <div class="sv-top">${ring(dn, total, `${dn} of ${total} items ${doneWord}`, 'big')}
+      <div class="sv-say"><b data-sv-done>${head}</b>
+        <span class="muted">${line}</span>${phaseLine(s, esc)}</div>
+      <dl class="sv-facts">${facts(s).map(([k, t, v]) => `<div><dt>${t}</dt><dd data-sv-fact="${k}">${esc(v)}</dd></div>`).join('')}</dl></div>
+    ${end ? `<p class="hint" data-sv-closed>${closedLine(end)}</p>`
+      : `<div class="sv-ctl"><button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-pj="spclose" data-lead="${esc(s.sprint.id)}"${opts.closing ? ' disabled' : ''} title="${CLOSE_TITLE}">${opts.closing ? 'Closing…' : 'Close sprint'}</button>${opts.said ? `<span class="hint" data-sv-said role="status">${esc(opts.said)}</span>` : ''}</div>`}
     ${end ? copyHtml(s, esc, opts) : ''}
     <h3>Chats</h3>
     <ul class="sv-rows">${s.workers.map(w => { const [st, word] = stands(w), q = w.work;
@@ -202,22 +176,21 @@ export function statusHtml(s, esc, opts = {}, o = null) {
 // O233: a closed sprint from a folder with no remote shows its change on its page, with the same preview and yes as the
 // Folder sprints review (sprint-copy-view.mjs): until applied it says the change is not in the owner's folder. A closed page
 // has no Close press, so opts.closing and opts.said serve its Save press.
-const CHANGE = { A: 'added', M: 'changed', D: 'removed' };
 function copyHtml(s, esc, opts) {
   const c = s.copy, li = items => items.length ? `<ul>${items.map(i => `<li>${i}</li>`).join('')}</ul>` : '<p class="sm muted">None.</p>';
   if (!c) return '';
   // O233 (the count, Lead's A): an item counts only by P9's own evidence; commits on the copy's main line that no review names are said, not counted.
-  const un = c.unnamed ? `<p class="sm" data-sv-unnamed>The copy's main line has ${c.unnamed} ${c.unnamed === 1 ? 'commit' : 'commits'} since the sprint started that no review names: P9 cannot tie ${c.unnamed === 1 ? 'it' : 'them'} to an item, so the count above leaves ${c.unnamed === 1 ? 'it' : 'them'} out.</p>` : '';
+  const un = c.unnamed ? `<p class="sm" data-sv-unnamed>${unnamedText(c)}</p>` : '';
   if (c.applied) return `<div data-sv-copy="applied"><h3>Your folder</h3>${un}${(c.lines ?? []).map(l => `<p class="sm" role="status">${esc(l)}</p>`).join('')}${c.pending ? ''
     : `<h3>Written</h3>${li(c.written.map(p => `<code>${esc(p)}</code>`))}${c.rolledBack.length ? `<h3>Rolled back</h3>${li(c.rolledBack.map(p => `<code>${esc(p)}</code>`))}` : ''}${c.left.length ? `<h3>Left or failed</h3>${li(c.left.map(l => `<code>${esc(l.path)}</code>: ${esc(l.reason)}`))}` : ''}`}</div>`;
   if (c.refused) return `<div data-sv-copy="refused"><h3>Your folder</h3>${un}<p class="sm" role="status">This sprint's change is not in your folder, and P9 cannot show it: ${esc(c.refused)}.</p></div>`;
-  return `<div data-sv-copy="waiting"><h3>Your folder</h3>${un}<p data-sv-copy-say>Not applied: this sprint's change is only in P9's copy, not in ${esc(c.source)}. These are the files that were edited during the sprint. Do you want to save them to your linked project folder?</p>`
+  return `<div data-sv-copy="waiting"><h3>Your folder</h3>${un}<p data-sv-copy-say>${copyAsk(esc(c.source))}</p>`
     + li(c.changes.map(x => `${CHANGE[x.status] ?? esc(x.status)} <code>${esc(x.path)}</code>`)) + ((c.left ?? []).length ? `<h3>Not copied from your folder</h3>${li(c.left.map(l => `<code>${esc(l.path)}</code>: ${esc(l.reason)}`))}` : '')
     + (c.changes.length ? `<p class="sm muted">A file changed since this was shown is refused.</p><div class="sv-ctl"><button type="button" data-slot="button" data-size="sm" data-pj="spapply" data-lead="${esc(s.sprint.id)}" data-shown="${esc(c.shown)}"${opts.closing ? ' disabled' : ''}>${opts.closing ? 'Saving…' : 'Yes, save to my folder'}</button>${opts.said ? `<span class="hint" data-sv-apply-said role="status">${esc(opts.said)}</span>` : ''}</div>` : '') + '</div>';
 }
 // The yes: the change shown (its digest), applied only by the owner's press. Answers '' when applied, else why not.
 export const applyPress = async b => { const r = await Promise.resolve().then(() => window.p9.mission('sprintApply', { id: b.dataset.lead, shown: b.dataset.shown })).catch(e => ({ body: { error: e?.message } }));
-  return r.status === 200 ? '' : 'Not saved: ' + (r.body?.refused || r.body?.detail || r.body?.error || r.status || 'no answer'); };
+  return applySaid(r); };
 
 // H2 (SECURITY.md § Standing merge): the owner's switch, on Sprint Setup; only this page sets it, no agent tool does.
 export const mergeHtml = (sp, esc) => sp.closed ? '' : `<label class="set-pick" data-sp-merge title="On: the lead may merge a PR that passed review, once the sprint's before-merge scripts allow it. Off: the lead is told merge is yours and asks you. A new sprint starts with it off; a sprint made before this switch existed keeps merge on. It binds a lead that reports before it merges (sprint_event), as the sprint rules tell it to; it cannot stop git itself."><input type="checkbox" data-pj="spmerge" data-lead="${esc(sp.lead)}"${sp.merge ? ' checked' : ''}> Standing merge: the lead may merge</label>`;
