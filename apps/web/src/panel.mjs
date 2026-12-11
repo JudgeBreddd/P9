@@ -140,10 +140,15 @@ export function installPanel(o, { focus, stopChat, busy }) {
   function renderPanel() {
     if (P.q.length >= 2 && o.S.sessions.some(s => when(s) > searched)) research();
     const shut = stripped();
+    // A focus switch sets the width at once: animated, the chats beside it resize every frame and the macro card folds late.
+    // Cleared after a style read: a second render can't undo it.
+    const snap = P.focus !== (P.focus = o.S.focus);
+    if (snap) nav.setAttribute('data-snap', '');
     nav.toggleAttribute('data-collapsed', shut);
     nav.toggleAttribute('data-overlay', P.narrow && P.overlay && o.S.focus === 'chat');
     body.toggleAttribute('data-narrow', P.narrow);
     nav.style.setProperty('--pw', P.w + 'px');
+    if (snap) { void nav.offsetWidth; nav.removeAttribute('data-snap'); }
     const col = $('#collapse');
     col.hidden = o.S.focus !== 'chat'; // in Dev and Mission the strip stays: there is nothing to expand there
     col.title = P.narrow ? (shut ? 'Open the panel over the chat (Ctrl B)' : 'Close the panel (Ctrl B)') : (shut ? 'Expand the panel (Ctrl B)' : 'Collapse the panel (Ctrl B)');
