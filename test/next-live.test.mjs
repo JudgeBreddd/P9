@@ -2345,8 +2345,8 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, the m
       if (action === 'newChatDefaults') return { status: 200, body: {} };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'sprintFile') { const f = sp.files.find(x => x.name === body.name); if (f.hash !== body.hash) return { status: 409, body: { error: 'sprint-file-changed' } };
-        f.text = body.text; f.hash = 'h' + window.calls.length; return { status: 200, body: { files: JSON.parse(JSON.stringify(sp.files)) } }; }
+      if (action === 'sprintFile') { if (window.hold) await window.hold; const f = sp.files.find(x => x.name === body.name); if (f.hash !== body.hash) return { status: 409, body: { error: 'sprint-file-changed' } };
+        f.text = body.text; f.hash = 'h' + window.calls.length; window.saved = (window.saved || 0) + 1; return { status: 200, body: { files: JSON.parse(JSON.stringify(sp.files)) } }; }
       if (action === 'standingMerge') { sp.merge = body.on; return { status: 200, body: {} }; }
       if (action === 'startSprint') { sp.prep = false; sp.started = { at: Date.now(), scripts: JSON.parse(sp.files[2].text).scripts }; return { status: 200, body: { chats: [{ key: 'lead', existing: true }, { key: 'review' }, { key: 'builder' }] } }; }
       if (action === 'sprintStatus') return { status: 200, body: { ...run, standing_merge: !!sp.merge } };
@@ -2390,6 +2390,19 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, the m
   await su.getByRole('button', { name: 'Add worker' }).click();
   await su.locator('[data-slot="sprint-role"][data-role="docs"]').waitFor();
   assert.deepEqual((await rolesSent()).at(-1).roles.map(r => r.key), ['lead', 'review', 'builder', 'docs']);
+  // One role's Owns saves while another's is being typed: the second box keeps its text and its focus.
+  await page.evaluate(() => { window.hold = new Promise(r => { window.release = r }) });
+  const saves = await page.evaluate(() => window.saved);
+  await su.getByRole('textbox', { name: 'builder owns' }).fill('the window, Settings');
+  await su.getByRole('textbox', { name: 'docs owns' }).click();
+  await page.keyboard.type('the do');
+  await page.evaluate(() => { window.hold = null; window.release() });
+  await page.waitForFunction((n) => window.saved === n + 1, saves);
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.keyboard.type('cs');
+  assert.equal(await su.getByRole('textbox', { name: 'docs owns' }).inputValue(), 'the docs', 'the box being typed in is not redrawn');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'docs owns');
+  assert.equal((await rolesSent()).at(-1).roles.find(r => r.key === 'builder').owns, 'the window, Settings');
   // The owner's merge switch, then Start: the press carries the hooks.json it showed, and the Sprint page takes its place.
   await su.locator('[data-slot="sprint-merge"]').getByRole('checkbox').click();
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'standingMerge'));

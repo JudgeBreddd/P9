@@ -150,8 +150,8 @@ export default function SprintSetup({ project, name, lead, read, runners, onBack
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <label className="flex min-w-0 flex-1 items-center gap-2">Owns
-            {/* Saved on leaving the box or Enter, as the old screen; emptied removes it. Drawn again when the file changes. */}
-            <Input key={sp?.files.find((f) => f.name === "roles.json")?.hash} aria-label={`${r.key} owns`} defaultValue={String(r.owns ?? "")} maxLength={500} spellCheck={false} autoComplete="off" placeholder="for example: the window, Settings"
+            {/* Saved on leaving the box or Enter, as the old screen; emptied removes it. Drawn again only when this role's stored value changes, so a save elsewhere leaves a box being typed in alone. */}
+            <Input key={String(r.owns ?? "")} aria-label={`${r.key} owns`} defaultValue={String(r.owns ?? "")} maxLength={500} spellCheck={false} autoComplete="off" placeholder="for example: the window, Settings"
               onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }}
               onBlur={(e) => { const v = e.target.value.trim(); setRole(r.key, (x) => { if ((x.owns ?? "") === v) return false; if (v) x.owns = v; else delete x.owns }) }} />
           </label>
