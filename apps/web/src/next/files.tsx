@@ -22,7 +22,7 @@ export type Files = {
   read: (name: string) => Promise<{ content: string; hash: string } | Failed>
   image: (name: string) => Promise<{ src: string } | Failed>
   // error: the reason in words; conflict: the file changed on disk (diskHash undefined: it is gone).
-  save: (name: string, hash: string, content: string) => Promise<{ hash: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
+  save: (name: string, hash: string, content: string) => Promise<{ hash: string; content?: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
   // Which folder the names are in, when it can change under the same names (the phone's outside folder): drafts are kept per place.
   place?: string
 }
@@ -32,6 +32,8 @@ type Mission = (action: string, body: Record<string, unknown>) => Promise<Answer
 // A project's own files are named ':project-files/<id>/<path>' and read by its id; they open read-only.
 const PROJECT = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/
 const why = (r: Answer) => r.body?.error || String(r.status)
+// A save's hash, and the text the daemon wrote when it wrote another than the one sent.
+const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
 
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words.
@@ -47,7 +49,7 @@ export function desktopFiles(mission: Mission, host?: string): Files {
     },
     save: async (path, hash, content) => {
       const r = await ask("save", { path, hash, content })
-      return r.status === 200 ? { hash: r.body?.hash as string } : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
+      return r.status === 200 ? saved(r) : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
     },
   }
 }
@@ -172,7 +174,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
     saving.add(key); redraw()
     const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
     saving.delete(key)
-    if ("hash" in r) { d.saved = text; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
+    if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
     else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + " changed on disk since you opened it. Your text is still here.", level: "warn" }, true) }
     else say({ kind: "not saved", txt: "Could not save " + name + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
     redraw()
@@ -365,7 +367,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
       if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed when P9 restarted; open it again with Change folder, then save" }
-      return r.status === 200 ? { hash: r.body?.hash as string } : { error: saveWords(r) }
+      return r.status === 200 ? saved(r) : { error: saveWords(r) }
     },
   }
 }

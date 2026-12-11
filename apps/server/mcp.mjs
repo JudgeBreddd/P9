@@ -290,7 +290,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     let was; // the file as read, when File protection lets only an active-layout pick through
     if (refused) { try { was = JSON.parse(stripBom(disk?.content ?? '')); } catch { return refused; } }
     if (!disk) return which === 'space' ? missingSpace(file) : { error: 'file-missing', file };
-    if (hash !== undefined && hash !== disk.hash) return refused ?? { error: 'hash-conflict', file, diskHash: disk.hash };
+    if (hash !== undefined && hash !== disk.hash) return { error: 'hash-conflict', file, diskHash: disk.hash };
     if (which === 'space' && !disk.content.trim()) return { file, ...spaceWords('The space file ' + file, 'empty') };
     let data;
     try { data = JSON.parse(stripBom(disk.content)); } catch (error) { return { file, ...(which === 'space' ? spaceWords('The space file ' + file, error) : unparsable(error)) }; }

@@ -8117,7 +8117,8 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await ed.waitFor();
   await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
   assert.equal(await panel.locator('[data-file="proj/README.md"]').getAttribute('aria-current'), 'true', 'the open file is marked in the tree');
-  await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
+  // The first save's answer carries the text the daemon wrote (another than the one sent): the editor shows it, saved.
+  await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2', content: '# Hi\nmine, as written\n' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
     { status: 409, body: { diskContent: 'disk again', diskHash: 'h4' } }, { status: 200, body: { hash: 'h5' } }, { status: 500, body: { error: 'EACCES' } }));
   await text.fill('# Hi\nmine\n');
   await foot.getByText('draft', { exact: true }).waitFor();
@@ -8125,6 +8126,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await text.press('Control+s');
   await toast('Saved proj/README.md');
   await foot.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await text.inputValue(), '# Hi\nmine, as written\n', 'the editor shows the text the file holds');
   // Changed on disk: the bar says so; Load disk version takes the disk's text and hash.
   await text.fill('second');
   await text.press('Control+s');

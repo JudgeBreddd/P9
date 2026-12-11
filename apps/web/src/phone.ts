@@ -3164,7 +3164,11 @@ async function saveFile(hash: string) {
   if (!state.file || state.file.readOnly) return;
   const { path, root } = state.file, content = text();
   const result = await mutate(root ? '/mission/notes/save' : '/files', root ? { root, path, hash, content } : { path, hash, content, ...(state.file.place && { root: state.file.place }) });
-  if (result.status === 200) { state.file = { ...state.file, hash: String(result.body.hash), content, disk: undefined }; one('#fileState').textContent = 'Saved'; one<HTMLElement>('#conflict').hidden = true; syncSave(); }
+  if (result.status === 200) {
+    // the daemon's text when it wrote another than the one sent, into the editor unless it was typed in meanwhile
+    const got = typeof result.body.content === 'string' ? result.body.content : content;
+    if (got !== content && text() === content) await putText(got);
+    state.file = { ...state.file, hash: String(result.body.hash), content: got, disk: undefined }; one('#fileState').textContent = 'Saved'; one<HTMLElement>('#conflict').hidden = true; syncSave(); }
   else if (result.status === 409) {
     // the disk version, when the file is still there, so the draft can be kept or the disk loaded (as on the desktop)
     state.file.disk = typeof result.body.diskHash === 'string' ? { content: String(result.body.diskContent), hash: result.body.diskHash } : undefined;

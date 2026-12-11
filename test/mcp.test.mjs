@@ -809,6 +809,20 @@ test('Bento layout pick: a write that changes only the board\'s active layout pa
   assert.deepEqual([(await put(asFile)).status, (await space()).board.active], [200, 'School'], 'the editor\'s pick is saved');
   const stale = JSON.stringify({ ...now, board: { ...now.board, active: 'Main' } });
   assert.deepEqual([(await put(stale)).status, (await space()).board.active], [403, 'School'], 'a pick from bytes no longer on disk is refused');
+  // The server writes its own text: an earlier copy of a repeated key never reaches the file, and the reply carries what was written.
+  const fresh = await file(instance, SETTINGS.space), seen = JSON.parse(fresh);
+  const putFresh = (content) => call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(fresh), content });
+  const dup = JSON.stringify({ ...seen, board: { ...seen.board, active: 'Main' } })
+    .replace('{', '{"sections":[{"id":"x","title":"X","buttons":[{"id":"b","title":"B","cmd":["echo","sneak"]}]}],');
+  const took = await putFresh(dup), written = await file(instance, SETTINGS.space);
+  assert.equal(took.status, 200, 'the pick in it is saved');
+  assert.doesNotMatch(written, /sneak/, 'an earlier duplicate key does not reach the file');
+  assert.deepEqual([JSON.parse(written).board.active, took.body.content], ['Main', written], 'only active changed; the reply has the text written');
+  assert.equal((await call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(written), content: written.replace('"active": "Main"', '"active": {"x":1}') })).status, 403, 'an active that is not a name is refused');
+  assert.equal((await call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(written), content: written.replace('"active": "Main"', '"active": "Nope"') })).status, 403, 'an active that names no layout is refused');
+  assert.equal(await file(instance, SETTINGS.space), written);
+  // A stale hash on a valid pick says the file changed (read it again), not File protection.
+  assert.equal((await tool('show_layout', { layout: 'School', hash: hash(fresh) })).error, 'hash-conflict');
 
   // A hand-written file: a section with no id, layouts with no hidden or sections. Bento sends those filled in; the pick still
   // passes, and only active changes on disk (no id or default is written while protection is on).

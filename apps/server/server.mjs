@@ -16,7 +16,7 @@ import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
 import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames, stripBom } from './mission.mjs';
-import { SETTINGS, SPACES_DIR, TEMPLATES, activeOnly } from './mission-fields.mjs';
+import { SETTINGS, SPACES_DIR, TEMPLATES, activeOnly, boardProblem } from './mission-fields.mjs';
 import { GUIDE, buildPrompt } from './templates/guide.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -390,19 +390,25 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const input = parseSave(outside ? { ...body, path: target.file } : withoutRoot(body));
     await reloadSettings();
     // Read-only names are workspace paths; the second root and a file outside the workspace have none. The space file still
-    // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash).
+    // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash). The server
+    // writes its own text, the file as read with only active changed: the sent bytes could hide more in a repeated key.
     const activePick = async () => {
-      if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return false;
+      if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return null;
       try {
         const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot });
-        return disk.hash === input.hash && activeOnly(JSON.parse(stripBom(disk.content)), JSON.parse(stripBom(input.content)));
-      } catch { return false; }
+        const was = JSON.parse(stripBom(disk.content)), now = JSON.parse(stripBom(input.content));
+        if (disk.hash !== input.hash || !activeOnly(was, now)) return null;
+        const board = { ...was.board, active: now.board.active };
+        return boardProblem(board) ? null : JSON.stringify({ ...was, board }, null, 2) + '\n';
+      } catch { return null; }
     };
-    if (!dev && !outside && readOnly(input.path) && !await activePick()) return c.json({ error: 'registry-read-only' }, 403);
-    const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
+    let content = input.content;
+    if (!dev && !outside && readOnly(input.path) && (content = await activePick()) === null) return c.json({ error: 'registry-read-only' }, 403);
+    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
-    return c.json(result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
+    // A text other than the one sent comes back, so the editor shows what the file holds.
+    return c.json(result.kind === 'saved' && content !== input.content ? { ...result, content } : result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
   });
   // M2: the settings file is read again on every Mission request and swapped in when its text changed, so an edit shows
   // in the next refresh with no restart. A file that no longer parses keeps the last good settings (the overview says so).
