@@ -2,10 +2,10 @@ import * as React from "react"
 import {
   ArchiveIcon,
   CheckIcon,
+  ClockIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChartNoAxesColumnIcon,
-  ClockIcon,
   FileTextIcon,
   FolderIcon,
   MessageCircleQuestionIcon,
@@ -86,7 +86,8 @@ import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat } from "./phone-chat.mjs"
 import { ProjectPage } from "./project-page"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY } from "../helpers.mjs"
+import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
@@ -361,6 +362,19 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
   )
 }
 
+// The old screen's cache clock (helpers.mjs cacheClock): minutes left of a Claude chat's 1-hour prompt cache since its
+// last output, on the shared 1 s clock. from: that output's time; null, a chat with no output yet.
+const CACHE_TONE: Record<string, string> = { warm: "text-success", cooling: "text-status-interrupted", cold: "text-destructive", "": "text-muted-foreground" }
+function CacheClock({ from }: { from: number | null }) {
+  const now = useNow(from !== null)
+  const [text, state] = cacheClock(from === null ? null : Math.floor((now - from) / 60000))
+  return (
+    <span data-slot="cache-clock" data-s={state} title={CACHE_WHY} className={cn("inline-flex items-center gap-1 font-medium tabular-nums normal-case", CACHE_TONE[state])}>
+      <ClockIcon className="size-3" aria-hidden="true" />Cache {text}
+    </span>
+  )
+}
+
 type ChatThread = {
   id: string
   title: string
@@ -371,6 +385,7 @@ type ChatThread = {
   branch: string
   updated: string
   elapsed?: string
+  since?: number // live: when its turn began, so its row counts up
   state: "running" | "idle" | "stopped" | "needs-review"
   unseen?: "done" | "failed" | null // live: a turn ended off screen (done) or it errored, not yet seen
   pinned: boolean
@@ -663,7 +678,8 @@ export default function NextApp() {
   const [newProject, setNewProject] = React.useState(false)
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
-  // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: those stay text.
+  // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
+  // kind opens Files at its folder instead.
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
   // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
@@ -674,7 +690,8 @@ export default function NextApp() {
     const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
     Object.assign(pathAsk, { ask: paths, redraw: () => { pathsSeen++; redrawReplies() },
       usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
-        : (["text", "image", "svg"].includes(f.type ?? "") || main && ["pdf", "other"].includes(f.type ?? "")) && (typeof f.rel === "string" || typeof f.real === "string") })
+        : ["pdf", "other"].includes(f.type ?? "") ? main ? typeof f.rel === "string" || typeof f.real === "string" : typeof f.rel === "string" && !f.project
+        : ["text", "image", "svg"].includes(f.type ?? "") && (typeof f.rel === "string" || typeof f.real === "string") })
     const go = (e: MouseEvent | KeyboardEvent) => {
       const a = (e.target as Element).closest?.<HTMLElement>("[data-path-link]")
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
@@ -1746,6 +1763,7 @@ export default function NextApp() {
                     className="border-t border-border pt-3"
                     contextPercent={on("context") ? snap.usage.contextPercent : undefined}
                     windows={on("usage") ? snap.usage.windows : []}
+                    cache={(f => f !== undefined && <CacheClock from={f} />)((snap.usage as { cacheFrom?: number | null }).cacheFrom)}
                   />
                 )}
               </WorkspacePanel>

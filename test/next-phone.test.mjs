@@ -429,7 +429,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
 
 // A path in a reply on a phone's /next: the daemon finds it over the phone's own route, a workspace file opens in the Files
 // editor on a tap, a folder in the Files tab, and a file outside the workspace (found in Unrestricted mode) says where it
-// opens instead; a pdf stays text.
+// opens instead; a pdf opens the Files tab at its folder.
 test('a phone\'s /next opens a workspace path in a reply in the Files editor, and says where one outside the workspace opens', { timeout: 120000 }, async (t) => {
   let outside;
   const server = await remoteDaemon(t, { setup: async (paths) => {
@@ -478,9 +478,15 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
   assert.equal(await editor.count(), 0, 'nothing opened');
   await shot(page, 'phone-next-reply-path-outside');
-  // A pdf has no app to go to on a phone: text, as on the old phone page. A folder opens the Files tab, open down to it.
-  assert.equal(await page.locator('[data-reply] [data-path="notes/doc.pdf"]').count(), 1, 'the pdf is marked');
-  assert.equal(await link('notes/doc.pdf').count(), 0, '... but no link on a phone');
+  // A pdf has no app to go to on a phone: its link opens the Files tab at its folder and says where the file itself opens.
+  await link('notes/doc.pdf').click();
+  await page.locator('[data-page="files"] [data-file="notes/doc.pdf"]').waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('[data-page="files"] [data-dir="notes"]').getAttribute('aria-expanded'), 'true');
+  await page.locator('[data-slot="toast-title"]', { hasText: 'notes/doc.pdf opens in the P9 desktop app; its folder is open in Files.' }).first().waitFor();
+  assert.equal(await editor.count(), 0, 'no editor for a pdf');
+  await shot(page, 'phone-next-reply-pdf');
+  // A folder opens the Files tab, open down to it.
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Chat', exact: true }).click();
   await link('notes/sub').click();
   await page.locator('[data-page="files"] [data-file="notes/sub/in.txt"]').waitFor({ timeout: 10000 });
   assert.equal(await page.locator('[data-page="files"] [data-dir="notes/sub"]').getAttribute('aria-expanded'), 'true');

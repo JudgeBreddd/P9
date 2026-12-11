@@ -13,7 +13,7 @@ import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgent
 import { missionKeys, missionShown, missionValue } from './mission-files.mjs';
 import { tileHtml, linkHtml, tileAnswer, quickNotePath, quickNoteHtml, quickNoteWords } from './data-tiles.mjs';
 import { checklistHtml, checklistAction, checklistAnswer } from './checklist.mjs';
-import { onboardCard, spacePicker, templateWords, previewCard, freeName } from './onboarding.mjs';
+import { onboardCard, spacePicker, templateWords, previewCard, freeName, missionName } from './onboarding.mjs';
 import { FILE_PROTECTION_RISK, partOrder, WIDGETS } from '../../../packages/protocol/index.mjs';
 import { DUWOP } from './theme-picker';
 import { onLookChange } from './lib/theme';
@@ -27,6 +27,8 @@ type Json = Record<string, unknown>;
 type Usage = { state: 'recorded' | 'stale' | 'unavailable'; updatedAt: number | null; samples: number; discarded: number; tokens?: string; totals: { inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number }; contexts: { conversation: string; provider: string; used: number; size: number }[]; limits?: Record<string, Limits | null> & { signedOut?: string[] }; profiles?: { id: string; name: string; inputTokens: number; outputTokens: number; cachedTokens: number; costUsd: number; turns: number }[]; telemetryTab?: boolean };
 type Window = { usedPercent: number; resetsAt: number | null; windowMins?: number };
 type Limits = { fiveHour: Window | null; sevenDay: Window | null; models?: (Window & { name: string })[]; asOf: number };
+// The events that end a turn's open asks: the server's ENDS (chat.mjs). Fold and asking read this list; the drawn cards' settle branches match it.
+const ASK_ENDS = ['turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'];
 const one = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
 const when = (ms: unknown) => new Date(Number(ms)).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -252,6 +254,7 @@ async function readChat() {
   } catch (error) {
     const out = (error as { status?: number })?.status === 401; // signed out: the login page takes over, nothing is tried again
     one('#events').innerHTML = one('#chatList').innerHTML = `<div class="empty">Chat is unavailable (${escape((error as Error)?.message || 'no answer')}).${out ? '' : ' Trying again…'}</div>`;
+    listSig = ''; // the list drawn after this error replaces it even when its chats did not change
     if (out) return;
     retryWait = Math.min(retryWait * 2 || 2000, 30000);
     retryChat = window.setTimeout(function again() { if (awake()) void loadChat(); else retryChat = window.setTimeout(again, 2000); }, retryWait);
@@ -551,7 +554,9 @@ function foldBlocks(now: Folded, events: Json[]) {
     else if (kind === 'question') add('ask', data.message, { id: data.request, form: ((data.form as Json | null)?.fields as Json[] | undefined) ?? null });
     else if (kind === 'resumed' && Array.isArray(data.restoreNotice) && data.restoreNotice.length) add('note', 'Could not restore ' + data.restoreNotice.join(', '));
     else if (kind === 'turn-end') { settle(); if (data.stopReason !== 'end_turn') add('note', stopSaid(data, ' · ')); }
-    else if (kind === 'error') add('error', data.message);
+    // A failed turn (an error, no turn-end) or a closed session ends its open asks too, as the server's ENDS counts them.
+    else if (kind === 'error') { settle(); add('error', data.message); }
+    else if (kind === 'closed') settle();
     else if (kind === 'auto-allowed') add('note', 'P9 answered Yes · ' + (data.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files") + ' · ' + ((data.toolCall as Json | undefined)?.title || 'a tool call'));
     else if (kind === 'steer-lost') add('note', 'This message may not have reached the agent · ' + data.text);
     // #540 review 16, as the window: a held message handed back that does not go into the box (another chat's or P9's, or
@@ -605,7 +610,7 @@ function itemsOf(blocks: Block[]) {
   // O712: a closed report shows its chat row; window-3: so does one whose worker was archived (same blocks, same SHUT), so the pinned one is in the key
   const key = sentLanded + ':' + codeColoursVersion() + ':' + pathsVersion + ':' + SHUT.get().size + ':' + blocks.findLastIndex((block) => block.pinned) + ':' + blocks.map((block) => whoSent(block.who) ?? '').join(''); // F4 item 9: a poll that changed no block signs none again
   if (itemsKept?.blocks === blocks && itemsKept.key === key) return itemsKept.out;
-  const out: Entry[] = [], sigs = new Map<string, { run: Block[]; extra: string; sig: string }>();
+  const out: Entry[] = [], open: Entry[] = [], sigs = new Map<string, { run: Block[]; extra: string; sig: string }>();
   const sign = (key: string, run: Block[], extra: string, make: () => string) => {
     const was = sigsKept.get(key);
     extra += run.map((block) => block.pinned ? 1 : 0).join('');
@@ -620,9 +625,12 @@ function itemsOf(blocks: Block[]) {
       i = j;
     } else {
       const block = blocks[i], extra = (block.sent ?? []).map((hash) => sentCache.get(hash) ? 1 : 0).join('') + shotsIn([block]) + codeColoursVersion() + (block.kind === 'agent' ? ':' + pathsVersion : '') + (whoSent(block.who) ?? '');
-      out.push({ key: 'b' + block.at, sig: sign('b' + block.at, [block], extra, () => JSON.stringify(block) + extra), html: () => blockHtml(block) });
+      // An approval or question still open is drawn after the transcript, so it stays in reach while the chat works on (a
+      // subagent's ask leaves the parent going); once answered or its turn ends it goes back to where it was asked.
+      (block.request || (block.kind === 'ask' && !block.closed) ? open : out).push({ key: 'b' + block.at, sig: sign('b' + block.at, [block], extra, () => JSON.stringify(block) + extra), html: () => blockHtml(block) });
     }
   }
+  out.push(...open);
   sigsKept = sigs;
   itemsKept = { blocks, key, out };
   return out;
@@ -683,7 +691,7 @@ function fold(chat: Fold, event: Json) {
     }
     else if (kind === 'approval' || kind === 'question') chat.open.add(String(data.request));
     else if (kind === 'answered') chat.open.delete(String(data.request));
-    else if (['turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'].includes(kind)) { chat.working = chat.prompted = false; chat.open.clear(); }
+    else if (ASK_ENDS.includes(kind)) { chat.working = chat.prompted = false; chat.open.clear(); }
   }
 }
 const clock = (ms: unknown) => { const date = new Date(Number(ms)); return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : date.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
@@ -718,14 +726,14 @@ function renderList() {
     if (!(id in read) && mark) { read[id] = mark; seeded = true; } // first seen on this phone: nothing to call new
     const unread = run === 'idle' && !info.mine && id in read && read[id] !== mark;
     const second = run === 'working' ? 'Working…' : run === 'needs' ? 'Needs you' : escape(plain(info.last) || (info.last.trim() ? 'Code' : '')); // a reply that opens with a code fence
-    return `<button type="button" class="row" data-chat="${escape(id)}" data-run="${run}"${stopped ? ' data-stopped' : ''}${unread ? ' data-unread' : ''}><i class="dot ${escape(item.provider)}"></i><span class="t"><b>${escape(item.title || item.provider)}</b><small>${stopped ? '<span class="tag">Stopped</span>' : ''}${second}</small></span>${unread ? '<i class="new" role="img" aria-label="Not read yet"></i>' : ''}<time>${escape(clock(item.used ?? item.created))}</time></button>`;
+    return `<button type="button" class="row" data-key="${escape(id)}" data-chat="${escape(id)}" data-run="${run}"${stopped ? ' data-stopped' : ''}${unread ? ' data-unread' : ''}><i class="dot ${escape(item.provider)}"></i><span class="t"><b>${escape(item.title || item.provider)}</b><small>${stopped ? '<span class="tag">Stopped</span>' : ''}${second}</small></span>${unread ? '<i class="new" role="img" aria-label="Not read yet"></i>' : ''}<time>${escape(clock(item.used ?? item.created))}</time></button>`;
   };
   const section = (label: string, items: Json[], project?: string) => project ? `<h2 class="sec"><button type="button" class="sec-go" data-project="${escape(project)}">${label}</button></h2>${items.map(row).join('')}`
     : items.length ? `<h2 class="sec">${label}</h2>${items.map(row).join('')}` : '';
   const html = phoneSections(state.conversations, (item: Json) => isOpen(item) || !!item.sent, section) // N1 point 12: by project (phone-projects.mjs)
     || '<div class="empty">No chats yet. Tap + to start one.</div>';
   if (seeded) keepRead();
-  if (html !== listSig) { listSig = html; one('#chatList').innerHTML = html; }
+  if (html !== listSig) { listSig = html; morph(one('#chatList'), html); } // keyed rows: a row keeps its node and focus
 }
 // O107, O108: the bar is patched by position instead of rewritten, so the back, model and Stop buttons stay the same nodes and
 // a keyboard user's focus stays on them. ponytail: the desktop's controller.mjs sync without its form handling (the bar has no
@@ -1103,7 +1111,7 @@ function drawMacros(o: MacroSheet) {
   if (!o.list) return;
   const off = o.refused || o.stale ? ' disabled' : '', last = (id: unknown) => o.runs.find((r) => r.macro === id), busy = (id: unknown) => o.stale || String(id) in o.pending;
   morph(one('#sheetBody'), (o.said ? `<p class="macro-said" role="status">${escape(o.said)}</p>` : '') + (o.list.length ? o.list.map((m) => { const r = last(m.id), live = r && LIVE_RUN.includes(String(r.state));
-    return `<div class="sprint-row macro-row"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small>${macroIns(o, m)}</span>`
+    return `<div class="sprint-row macro-row" data-key="m:${escape(m.id)}"><span class="t"><b>${escape(m.name)}</b><code class="macro-cmd">${escape(m.command)}</code><small>${escape(runWords(r))}${m.trusted === false ? ' · <em class="macro-mark warn">Changed outside P9</em>' : ''}</small>${macroIns(o, m)}</span>`
       + (live ? `<button type="button" class="quiet" aria-label="Stop ${escape(m.name)}" data-macro-stop="${escape(m.id)}" data-run="${escape(r!.id)}"${r!.state === 'running' && !busy(m.id) ? '' : ' disabled'}>Stop</button>` : `<button type="button" class="quiet" aria-label="Run ${escape(m.name)}" data-macro-run="${escape(m.id)}" data-rev="${escape(m.rev)}"${busy(m.id) ? ' disabled' : off}>Run</button>`) + '</div>'; }).join('')
     : '<p class="empty">No command macros in this project.</p>')
     // A macro deleted on the desktop while it runs keeps a row here, so its run can still be stopped.
@@ -1350,7 +1358,7 @@ const asking = perChat((events) => {
     const kind = String(event.type), request = String((event.data as Json | undefined)?.request);
     if (kind === 'approval' || kind === 'question') open.add(request);
     else if (kind === 'answered') open.delete(request);
-    else if (['turn-end', 'interrupted', 'exited', 'stopped'].includes(kind)) open.clear();
+    else if (ASK_ENDS.includes(kind)) open.clear();
   }
   return open.size > 0;
 });
@@ -2386,6 +2394,12 @@ const forgetMission = () => { try { localStorage.removeItem('p9-mission'); local
 // Bento on the phone: Mission shows the desktop's widget board (k9-board.mjs), read-only, when Settings turns it on on this
 // phone (off by default). Off, nothing of the board loads or runs. It sits beside #mission, so Mission's own handlers never see it.
 const bentoOn = () => { try { return localStorage.getItem('p9-bento') === '1'; } catch { return false; } };
+// With Bento on, Mission is shown as Bento (missionName): its tab, its top bar and its Settings heading, renamed in place.
+const nameMission = () => {
+  one('[data-nav="mission"]').lastChild!.textContent = one('[data-bar="mission"] h1').textContent = missionName(bentoOn(), false, true);
+  const files = document.getElementById('missionFilesHead'); if (files) files.textContent = missionName(bentoOn()) + ' files';
+};
+nameMission();
 // The board's reads, on the routes the desktop maps them to; every other action (a save, a run, an answer) is refused here.
 const BOARD_READS: Record<string, (p: Record<string, string>) => string> = {
   overview: () => '/mission', data: (p) => '/mission/data?' + new URLSearchParams({ id: p.id }), card: (p) => '/mission/card?' + new URLSearchParams({ id: p.id }),
@@ -3219,7 +3233,7 @@ function drawSettings(note = '') {
     + toggle('setFree', modesKnown() ? SECURITY.unrestricted : [SECURITY.unrestricted[0], modesNote()], unrestricted(lock, protect, START), freeLocked(lock, protect))
     + `<p class="muted" id="secNote" role="status">${escape(note)}</p>`
     + '<h2 class="eyebrow">Bento</h2>' + toggle('setBento', ['Bento board', 'Mission shows the widget board, read-only. Kept on this phone.'], bentoOn())
-    + (settings ? '<h2 class="eyebrow">Mission Control files</h2>' + missionKeys().map(([k, name]) => `<label class="mission-file"><strong>${escape(name)}</strong>`
+    + (settings ? `<h2 class="eyebrow" id="missionFilesHead">${missionName(bentoOn())} files</h2>` + missionKeys().map(([k, name]) => `<label class="mission-file"><strong>${escape(name)}</strong>`
       + (k === 'notes_roots' ? `<textarea class="mono" data-mission="${k}" rows="2" maxlength="8000" spellcheck="false">${escape(missionShown(k, settings[k]))}</textarea>`
         : `<input class="mono" data-mission="${k}" value="${escape(missionShown(k, settings[k]))}" maxlength="400" autocomplete="off" spellcheck="false">`) + '</label>').join('')
       + '<p class="muted">Each row saves when you leave it. The old file is kept as settings.json.bak.</p>' : '')
@@ -3236,7 +3250,7 @@ function drawSettings(note = '') {
   input('setFree').onchange = (event) => void setFree((event.target as HTMLInputElement).checked);
   input('setBento').onchange = (event) => {
     try { if ((event.target as HTMLInputElement).checked) localStorage.setItem('p9-bento', '1'); else localStorage.removeItem('p9-bento'); } catch {}
-    boardOff(); if (document.body.dataset.view === 'mission') void loadMission();
+    boardOff(); nameMission(); if (document.body.dataset.view === 'mission') void loadMission();
   };
   box.querySelectorAll<HTMLInputElement>('[data-mission]').forEach((field) => { field.onchange = () => void saveMission(field); });
 }

@@ -29,9 +29,9 @@ import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfil
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
-import { NOT_USE, PROGRAM, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
+import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { readPiece } from './pieces.mjs';
-import { counted, eachImage, placed } from './ledger.mjs';
+import { counted, eachImage, openAsk, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
@@ -517,11 +517,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return base.join('') + tag;
   };
   // put(target) makes the file at target and throws EEXIST when the name is taken (never overwrites, never follows a link).
+  // Out of names, the error says so (taken): filesOf's own EEXIST (the chat's folder is a file) is not a taken name.
   const claim = (id, name, put) => {
     const dir = filesOf(id), ext = path.extname(name);
     for (let n = 0, file = name; ; n += 1, file = tagged(name, ext)) {
       if (!fileName(file)) throw new Error('file-name');
-      try { put(path.join(dir, file)); return file; } catch (error) { if (error.code === 'EEXIST' && n < 8) continue; throw error; }
+      try { put(path.join(dir, file)); return file; } catch (error) { if (error.code === 'EEXIST') { if (n < 8) continue; error.taken = true; } throw error; }
     }
   };
   const save = (id, files) => files.map(({ name, data }) => {
@@ -536,7 +537,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   });
   // SECURITY.md § Files you send in a chat: a file over the message's 6 MiB comes in pieces (pieces.mjs), staged in
   // <attachments>/.uploading/<chat>-<upload> (never the agent's folder), then linked (or copied, linkOrCopy) into the chat's folder by claim. The
-  // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start.
+  // daemon holds one piece at a time. A stage left by a send never finished is swept a day later, at the next upload's start, P9's start or the hourly sweep.
   const uploading = new Set();
   const upload = async (id, body) => {
     if (!(ID.test(id) && row(id))) return refused(404, 'unknown-conversation');
@@ -544,19 +545,30 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const stages = filesOf('.uploading'), stage = path.join(stages, id + '-' + body.upload);
     if (body.data !== undefined) {
       if (!validPiece(body.offset, body.data)) return refused(400, 'request-refused');
-      if (body.offset === 0) for (const name of readdirSync(stages)) { const at = path.join(stages, name); if (Date.now() - (lstatSync(at, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 86_400_000) rmSync(at, { force: true }); }
+      if (body.offset === 0) sweepStages();
       try {
         const r = await appendPiece(stage, body.offset, body.data, MAX_BIG, uploading, 'file-too-large');
         if (r.status === 413) { rmSync(stage, { force: true }); return { ...r, message: 'A file is over 512 MiB; nothing was sent.' }; }
         return r;
-      } catch { rmSync(stage, { force: true }); return refused(507, 'file-not-saved'); }
+      } catch { rmSync(stage, { force: true }); return { ...refused(507, 'file-not-saved'), message: 'A file could not be saved on the computer P9 runs on; nothing was sent.' }; }
     }
     if (!fileName(body.name) || !Number.isSafeInteger(body.bytes)) return refused(400, 'request-refused');
     const size = lstatSync(stage, { throwIfNoEntry: false })?.size;
     if (size !== body.bytes || uploading.has(stage)) return { ...refused(409, 'offset'), size: size ?? 0 };
-    const file = claim(id, body.name, (target) => linkOrCopy(stage, target));
-    rmSync(stage, { force: true });
-    return { status: 200, file, size };
+    // A finish that fails (every tagged name taken, a full disk mid-copy, no chat folder) is a refusal with its
+    // reason, and the stage goes either way: the client uploads again under a new id, so a kept stage only holds disk.
+    try { return { status: 200, file: claim(id, body.name, (target) => linkOrCopy(stage, target)), size }; } catch (error) {
+      return error.taken ? { ...refused(409, 'file-name-taken'), message: `${body.name} and 8 names like it are taken in this chat's folder; rename it and send again.` }
+        : { ...refused(507, 'file-not-saved'), message: `${body.name} could not be saved on the computer P9 runs on; nothing was sent.` };
+    } finally { rmSync(stage, { force: true }); }
+  };
+  // A stage over a day old (a send never finished) goes at the next upload's start, at P9's start and at the hourly
+  // sweep, so a stage left before a quiet spell does not stay until the next big file. Only inside a real attachments
+  // folder (rootOk, as filesOf checks): one swapped for a link is never swept.
+  const sweepStages = () => {
+    const stages = attachDir && path.join(attachDir, '.uploading');
+    if (!stages || !rootOk() || !lstatSync(stages, { throwIfNoEntry: false })?.isDirectory()) return;
+    for (const name of readdirSync(stages)) { const at = path.join(stages, name); if (Date.now() - (lstatSync(at, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 86_400_000) rmSync(at, { force: true }); }
   };
   // What an event shows of a message's images and files: photos by hash (keep), files by name and size.
   const shown = (images) => {
@@ -1076,7 +1088,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: a tool call that never completes keeps the run open; a run that pauses longer than the quiet time ends twice.
   const UNPROMPTED_QUIET_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_QUIET_MS) > 0 ? Number(process.env.P9_UNPROMPTED_QUIET_MS) : 60000;
   const unpromptedOn = (id) => { const session = live.get(id); return !!session && !session.turn && !!(session.quiet || session.ghost); };
-  const unpromptedEnd = (session, id) => {
+  // ended: the run ended (its quiet time, its end mark, or Codex's ghost timer), and this is the one place its turn-end is
+  // written: every timer that could end it again is cleared. Not while a Stop's cancel is still being sent (the Stop writes the
+  // cancelled end once it is; what the agent sends after that is kept from opening a run by unprompted()),
+  // an ask is open (the ask moved the chat already), or a compaction holds the run (a compaction's end runs the hooks only).
+  const unpromptedEnd = (session, id, ended = false) => {
+    if (ended) { clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null; }
+    if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.unstop && !session.compacting && !session.pending.size) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
   };
   // O194 FIX1: a marked run whose end mark never comes (the adapter crashed mid-run, a lost update) falls back to the
@@ -1094,14 +1112,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const ms = () => (session.marked ? UNPROMPTED_MARK_MS : UNPROMPTED_QUIET_MS);
     session.quiet = setTimeout(function end() {
       if (session.tools.size) { session.quiet = setTimeout(end, ms()); session.quiet.unref?.(); return; }
-      session.quiet = null;
-      session.marked = null;
-      unpromptedEnd(session, id);
+      unpromptedEnd(session, id, true);
     }, ms());
     session.quiet.unref?.();
   };
+  // afterStop: a self-started run was stopped. The agent still closes its open tool calls after the cancel (the Claude
+  // adapter sends the interrupted tool results); those are the stopped run's last words, not a new run. A new tool call or
+  // message is a new run, and a prompt clears the flag.
   const unprompted = (session, id, update) => {
     if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
+    if (session.afterStop && update?.sessionUpdate !== 'tool_call' && update?.sessionUpdate !== 'agent_message_chunk') return;
+    session.afterStop = false;
     if (!session.quiet && !['tool_call', 'tool_call_update', 'agent_message_chunk'].includes(update?.sessionUpdate)) return;
     quiet(session, id);
   };
@@ -1121,9 +1142,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.marked = update.asyncTaskId;
       quiet(session, id);
     } else if (update?.sessionUpdate === 'async_task_state_update' && update.asyncTaskId === session.marked && ['completed', 'failed', 'stopped'].includes(update.state)) {
-      clearTimeout(session.quiet); session.quiet = null;
-      session.marked = null;
-      unpromptedEnd(session, id);
+      unpromptedEnd(session, id, true);
     }
   };
   const compacting = (session, id) => {
@@ -1280,12 +1299,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // that tool (Monitor). An ask with a reason (a hook's, most safety checks', as on writes to .git or .claude) still reaches
   // the user. Only an agent whose catalog entry says bypassAsks (Claude): Codex's Full access asks nothing itself, so an MCP
   // server's question there still shows. Never with the lock on, in a solo turn (ask() refuses those) or while a mode set is
-  // in flight (session.mode may be about to drop).
-  // ponytail: a user's own ask rule, and a safety check that could not finish, give no reason either (the adapter drops the
-  // ask's type), so they are answered Yes here too; the chat shows a note line for each.
+  // in flight (session.mode may be about to drop). Only Monitor's kind of ask is answered: _meta.claudeCode (patches/ on
+  // claude-agent-acp) says why Claude Code asked, and only a 'safetyCheck' with no matched ask rule goes; a user's own ask
+  // rule, a hook's ask and any other type, or an ask with no _meta (the patch gone), reach the user.
+  // ponytail: a safety check that could not finish has the same shape as Monitor's real ask (captured from a live chat), so
+  // it is answered Yes too; the chat shows a note line for each.
   const bypassed = (id, session, request) => {
-    const allow = request?.options?.find((o) => o?.kind === 'allow_once');
-    if (locked || session.solo || session.setWaits || !BYPASS_ASKS[session.provider] || tierOf(session.provider, session.mode) !== 4 || askReason(request) || typeof allow?.optionId !== 'string') return null;
+    const allow = request?.options?.find((o) => o?.kind === 'allow_once'), why = request?._meta?.claudeCode;
+    if (locked || session.solo || session.setWaits || !BYPASS_ASKS[session.provider] || tierOf(session.provider, session.mode) !== 4 || askReason(request)
+      || why?.decisionReasonType !== 'safetyCheck' || why.matchedAskRule || typeof allow?.optionId !== 'string') return null;
     emit(id, 'auto-allowed', { toolCall: trim(request.toolCall), by: 'bypass' });
     return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   };
@@ -1763,7 +1785,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (kind === 'approval' && (locked || session.solo)) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
-      session.pending.set(id, { kind, request, form, resolve: (answer) => {
+      session.pending.set(id, { kind, request, form, withdraw, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
@@ -1814,7 +1836,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update') toolStep(conversation.id, session, update);
         unprompted(session, conversation.id, update);
       },
-      // Never the SDK's second argument as a signal: only P9's own MCP approvals can be withdrawn.
+      // Never the SDK's second argument as a signal: an ask is withdrawn by P9's own MCP approvals' signal or by its tool call ending (toolStep).
       asyncTask: ({ update }) => marked(session, conversation.id, update),
       // O214: an ACP v2 agent took this turn's message (v1 has no such answer): it reached the agent even if P9 stops
       // before the turn ends. A failed turn undoes it (the prompt's failure handler).
@@ -2073,13 +2095,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (held?.length) crashAt('steer-taken');
     emit(id, 'user', user());
     // CP8: Codex started a turn of its own that P9 never prompted, so no end comes for it. ponytail: it is taken as
-    // ended after 10 s with no update from the agent; a long silent tool call ends it early (the next update shows anyway).
+    // ended after 10 s with no update from the agent and no tool call open.
     if (result.outcome === 'startedNewTurn' && !session.ghost) session.ghost = setTimeout(function ended() {
       // O253: during a Stop's pending cancel the run stays open; the cancel sends its one end, or a failed cancel leaves
-      // it open for a retry (checked again in 1 s).
-      if (session.unstop) { session.ghost = setTimeout(ended, 1000); return; }
-      session.ghost = null;
-      if (!session.turn && live.get(id) === session) emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true });
+      // it open for a retry. An open tool call (a silent command) holds it like the quiet time. Checked again in 1 s.
+      if (session.unstop || session.tools.size) { session.ghost = setTimeout(ended, 1000); return; }
+      unpromptedEnd(session, id, true);
     }, 10000);
     return { status: 202, steered: true };
   }
@@ -2152,6 +2173,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     if (update.status === 'completed' || update.status === 'failed') {
       session.tools.delete(update.toolCallId);
+      // An approval or question whose tool call ended unanswered (a subagent's, while the parent works on) is withdrawn, on
+      // every agent. An approval names its call in toolCall, a question (AskUserQuestion's elicitation) in toolCallId.
+      for (const p of [...session.pending.values()]) if ((p.kind === 'approval' ? p.request.toolCall?.toolCallId : p.request.toolCallId) === update.toolCallId) p.withdraw();
       for (const item of session.held.splice(0)) steerHeld(id, session, item);
     } else if (update.status === 'pending' || update.status === 'in_progress') { if (!session.tools.has(update.toolCallId)) act(id); session.tools.add(update.toolCallId); }
   }
@@ -2367,6 +2391,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // of its delivery: a message held for a running turn counts from its held event (which says who sent it; again: a restart's
     // second hold of one already counted), and the user event that later carries it (held: [ids]) does not. Not counted: what an
     // agent or P9 sent (from), a note (info), a command (the goal buttons). It reads the events_user and events_held indexes.
+    // raised: when the chat last ended a turn or asked the user something (RAISE, protocol), or null; the list moves a chat
+    // up by the later of it and said, so a chat that needs a look comes up once while its output never moves it.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     writeOnce, ownWriter,
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
@@ -2379,17 +2405,31 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
           COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
+        (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) ORDER BY cursor DESC LIMIT 1) AS raised,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
-        EXISTS (SELECT 1 FROM events a WHERE a.conversation = c.id AND a.type IN ('approval', 'question')
-          AND a.cursor > COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error') ORDER BY cursor DESC LIMIT 1), 0)
-          AND NOT EXISTS (SELECT 1 FROM events b WHERE b.conversation = c.id AND b.type = 'answered' AND b.cursor > a.cursor
-            AND json_extract(b.data, '$.request') = json_extract(a.data, '$.request'))) AS waiting
+        EXISTS (SELECT 1 FROM events a WHERE ${openAsk('c.id')}) AS waiting,
+        (SELECT COALESCE(
+            (SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND cursor > e.n ORDER BY cursor LIMIT 1),
+            (SELECT at FROM events WHERE conversation = c.id AND type = 'update' AND json_valid(data)
+                AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call')
+                AND cursor > COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND type = 'update' AND cursor > e.n AND json_valid(data)
+                  AND data ->> '$.sessionUpdate' = 'usage_update' AND data ->> '$.cost' IS NOT NULL ORDER BY cursor DESC LIMIT 1), e.n)
+              ORDER BY cursor LIMIT 1))
+          FROM (SELECT COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND (type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed')
+            OR (type = 'error' AND json_valid(data) AND data ->> '$.ends')) ORDER BY cursor DESC LIMIT 1), 0) AS n) e) AS turnAt
       FROM conversations c ORDER BY used DESC, created DESC`).all()
       // named: the title stays over the agent's (the user's rename, or O172 a sprint chat's role name, as the title update above).
       // unprompted (O253): a run nobody prompted is open (its state stays 'idle'), so a list row not loaded yet says Working.
       // waiting: a question or approval not answered since the chat's last turn ended (the phone's own rule, digest() in
       // phone.ts), so the phone's list says Needs you for a chat whose events it has not read.
-      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, ...(unpromptedOn(c.id) && { unprompted: true }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
+      // turnAt: when the open turn started, by the client's rule (chat-events.mjs, case 'update'): the first prompt after the
+      // last end (an error ends a turn only with ends, as the client's case 'error'; a retried 529 does not); with none, the
+      // first agent output after the later of the last end and the last costed usage_update (an unprompted run ends there).
+      // One difference: a prompt sent into a running unprompted run counts here from the prompt, while a window that saw
+      // the run keeps the run's start. For a running chat only; /next's row counts from it before
+      // the chat is read, and after, when its prompt is past the page read. The costed-usage lookup reads only the open
+      // segment, so the list stays quick.
+      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).
     // project (N1): the project the user started it in; without a folder it starts in the project's work folder. A chat
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.
@@ -2420,7 +2460,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
-    // following a link. Size, mtime and inode come with each piece, so main sees a file swapped between two pieces.
+    // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back).
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
     async foundPiece(id, body) {
       const { text, offset } = body ?? {};
@@ -2434,7 +2474,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const info = await file.stat();
         if (!info.isFile()) return refused(404, 'gone');
         if (PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return refused(403, 'program');
-        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
+        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
       } finally { await file.close(); }
     },
     // Delegate lineage is supplied internally.
@@ -2760,6 +2800,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       clearTimeout(session.ghost); session.ghost = null; // this turn's own end comes; no unprompted one to wait for
       clearTimeout(session.quiet); session.quiet = null; // O192: likewise for a resumed run
       session.marked = null; // O194: the prompt ends a marked run too (the adapter ends its mark as it takes the prompt)
+      session.afterStop = false;
       compacted.end(session, id, false);
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
@@ -2905,6 +2946,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const open = !!(session.quiet || session.ghost);
           clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null;
           emit(id, 'turn-end', { stopReason: 'cancelled', unprompted: true, ...(reason && { reason }) });
+          session.afterStop = true;
           if (open) unpromptedEnd(session, id);
         })();
         await session.unstop;
@@ -3365,6 +3407,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
   };
   try { sweepTmp(); } catch {} // #633: never stops P9 starting
-  setInterval(() => { try { sweepTmp(); } catch {} }, process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
+  try { sweepStages(); } catch {} // never stops P9 starting either
+  setInterval(() => { try { sweepTmp(); } catch {} try { sweepStages(); } catch {} },process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
   return api;
 }

@@ -149,6 +149,66 @@ test('drift check 5: a script src is followed, a script-shaped string is not a s
   }
 });
 
+test('drift check 6: script edges: a line-1 script, a self-closing script, same-value and destructuring writes, an inline cast spread', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-drift6-'));
+  const put = async (rel, text) => { await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true }); await writeFile(path.join(tmp, rel), text); };
+  const rules = async () => (await checkNextDrift(tmp)).map((f) => `${f.file}:${f.line} ${f.rule}`).sort();
+  try {
+    await put('apps/web/src/components/a.tsx', 'export const A = () => <input />;\n');
+    await put('apps/web/src/components/b.tsx', 'export const B = () => <select />;\n');
+    await put('apps/web/src/components/c.tsx', 'export const C = () => <textarea />;\n');
+    // No frontmatter: the first script sits on line 1, after the parse's own prefix.
+    await put('apps/web/src/pages/next.astro', [
+      "<script>import '../components/a'; React.createElement('button');</script>",
+      '<script src="../components/b.tsx" />',
+      '<div title="a>b"></div>',
+      "<script>import '../components/c';</script>",
+      '',
+    ].join('\n'));
+    await put('apps/web/src/next/Writes.tsx', [
+      "let D = 'button'; D = 'button'; export const d = () => <D />;",
+      "let T = 'button'; [T] = ['span']; export const t = () => <T />;",
+      "let U = 'button'; ({ U } = { U: 'span' }); export const u = () => <U />;",
+      "let V = 'button'; for (V of ['span']); export const v = () => <V />;",
+      "const o = { role: 'menu' }; o.role = 'note'; export const w = () => <div {...o} />;",
+      "const p = { role: 'menu' }; p['role'] = 'note'; export const x = () => <div {...p} />;",
+      "const o2 = { role: 'menu' }; o2.id = 'x'; o2.s.role = 1; o2['onClick'] = f; export const y = () => <div {...o2} />;",
+      "const o3 = { role: 'menu' }; o3[key] = 1; export const z = () => <div {...o3} />;",
+      "var W = 'button'; var W = 'span'; export const ww = () => <W />;",
+      '',
+    ].join('\n'));
+    await put('apps/web/src/next/Spread.tsx', [
+      "const role = 'menu'; export const a = () => <div {...({ role } as const)} />;",
+      "export const b = () => <div {...({ role: 'dialog' } satisfies object)} />;",
+      "const base = { popover: 'auto' }; export const c = () => <div {...({ ...base } as const)} />;",
+      "const R = 'tooltip'; export const d = () => <div role={R} />;",
+      'const q = { ...q }; export const e = () => <div {...q} />;',
+      "const a2 = { role: 'menu' }; const b2 = { ...a2, ...a2 }; export const f = () => <div {...b2} />;",
+      '',
+    ].join('\n'));
+    assert.deepEqual(await rules(), [
+      'apps/web/src/components/a.tsx:1 raw-input',
+      'apps/web/src/components/b.tsx:1 raw-select',
+      'apps/web/src/components/c.tsx:1 raw-textarea',
+      'apps/web/src/next/Spread.tsx:1 hand-rolled-overlay-role',
+      'apps/web/src/next/Spread.tsx:2 hand-rolled-overlay-role',
+      'apps/web/src/next/Spread.tsx:3 hand-rolled-popover',
+      'apps/web/src/next/Spread.tsx:4 hand-rolled-overlay-role',
+      'apps/web/src/next/Spread.tsx:6 hand-rolled-overlay-role',
+      'apps/web/src/next/Writes.tsx:1 raw-button',
+      'apps/web/src/next/Writes.tsx:7 hand-rolled-overlay-role',
+      'apps/web/src/pages/next.astro:1 raw-button',
+    ].sort());
+
+    // With frontmatter (CRLF too) the script body keeps the page's lines.
+    await put('apps/web/src/pages/next.astro', ['---', 'const x = 1;', '---', '<p>hi</p>', "<script>React.createElement('button');</script>", ''].join('\r\n'));
+    await rm(path.join(tmp, 'apps/web/src/next'), { recursive: true });
+    assert.deepEqual(await rules(), ['apps/web/src/pages/next.astro:5 raw-button']);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 test('drift check 2: clean pins pass, one-character edit to an installed component fails', async () => {
   const clean = await checkComponentPins(root);
   assert.ok(clean.count > 0, 'manifest must pin installed components');

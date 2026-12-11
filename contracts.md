@@ -9,7 +9,7 @@ re-checked in P9 on 2026-10-16 by the recorded turns in `test/fixtures/acp/`.
 | Package | Version | License | Role |
 |---|---|---|---|
 | `@agentclientprotocol/sdk` | 2.12.0 | Apache-2.0 | The connection (`apps/server/acp.mjs` wraps it), `ndJsonStream`, schema types for ACP 1 and 2 |
-| `@agentclientprotocol/claude-agent-acp` | 0.114.0 | Apache-2.0 | Claude adapter; brings `@anthropic-ai/claude-agent-sdk` 0.3.333 and its bundled Claude Code binary |
+| `@agentclientprotocol/claude-agent-acp` | 0.114.0 | Apache-2.0 | Claude adapter; brings `@anthropic-ai/claude-agent-sdk` 0.3.333 and its bundled Claude Code binary. Patched (`patches/`, pnpm-workspace.yaml): it passes why Claude Code asked on `_meta.claudeCode`; on a bump, port the patch or Bypass asks every time |
 | `@agentclientprotocol/codex-acp` | 2.13.0 | Apache-2.0 | Codex adapter; brings `@openai/codex` 0.172.0 |
 
 All three are exact pins in `package.json`. Upgrading one is a deliberate change: record new fixtures

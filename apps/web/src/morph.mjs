@@ -4,7 +4,7 @@
 // Mission panels, restarting every halo. paint writes only when the HTML changed; callers still re-wire their handlers.
 export const written = new WeakMap();
 // Brings el's children in line with html without rebuilding them (the flashing was still there after the blink fix: every
-// event rebuilt the panes, tabs and cards, restarting halos, blinks and thumbnails). Nodes are matched by data-key, else by position; kept
+// event rebuilt the panes, tabs and cards, restarting halos, blinks and thumbnails). Nodes are matched as sync says; kept
 // ones keep their animations, decoded images and scroll. Form values follow the new markup, as a rebuild did. Pets
 // (canvas.pet, added by tickPets) are left in place.
 export function morph(el, html) { const t = document.createElement('template'); t.innerHTML = html; sync(el, addHalos(t.content)); return el; }
@@ -15,16 +15,17 @@ export function addHalos(root) {
   return root;
 }
 // WALL-SV-MORPH-KEY: a child with data-key is matched to the old child with the same key, so a row drawn above or removed
-// above a focused row leaves the focus (and its state) on the same row; children without one match by position among
-// themselves. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
+// above a focused row leaves the focus (and its state) on the same row. Children without one match by position among the
+// old children of their own tag, so a status line of another tag drawn above a list does not shift every row onto the
+// next item. A kept child out of place moves with moveBefore where the browser has it (keeps focus and animations).
 const pet = n => n.nodeType === 1 && n.matches('canvas.pet'), keyOf = n => n.nodeType === 1 && n.getAttribute('data-key');
 export function sync(a, b) {
-  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), free = [];
-  for (const o of olds) { const k = keyOf(o); k && !byKey.has(k) ? byKey.set(k, o) : free.push(o); }
+  const olds = [...a.childNodes].filter(n => !pet(n)), byKey = new Map(), byTag = {};
+  for (const o of olds) { const k = keyOf(o); if (k && !byKey.has(k)) byKey.set(k, o); else (byTag[o.nodeName] ??= []).push(o); }
   // Pair every new child first, then remove the old ones nothing kept, then place: without moveBefore, insertBefore drops
   // the focus of a kept node it moves, and a stale node still above it would make it move (#630 r2).
   const pairs = [...b.childNodes].map(n => {
-    const k = keyOf(n), m = k ? byKey.get(k) : free.shift();
+    const k = keyOf(n), m = k ? byKey.get(k) : byTag[n.nodeName]?.shift();
     if (k) byKey.delete(k);
     return [n, m?.nodeName === n.nodeName ? m : null];
   });
@@ -48,6 +49,9 @@ function patch(o, n) {
   // F2: an unchanged subtree (most of a pane while one reply streams) is compared natively and left alone. Not when it holds
   // a form control: those take their value from the markup below, which the attributes alone do not show.
   if (o.isEqualNode(n) && !FORM.has(n.tagName) && !n.querySelector('input, textarea, select')) return;
+  // A kept node rewritten from its parent's markup no longer holds what setHTML last wrote into it, so its next setHTML must
+  // write again (Mission's Usage .pscroll stayed empty once morph kept it).
+  written.delete(o);
   attrs(o, n);
   if (o.tagName !== 'TEXTAREA') sync(o, n); // rewriting a textarea's text resets its caret
   // read from the markup: a template's own .value is not filled in

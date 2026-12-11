@@ -1,0 +1,20 @@
+--- a/dist/v1/acp-agent.js	2026-12-10 08:52:04.805964045 -0600
++++ b/dist/v1/acp-agent.js	2026-12-10 08:52:08.292099601 -0600
+@@ -7187,7 +7187,7 @@
+         };
+     }
+     canUseTool(sessionId) {
+-        return async (toolName, toolInput, { signal, suggestions, toolUseID, agentID, matchedAskRule, blockedPath, decisionReason, title, displayName, description, defaultToNo, suppressAlwaysAllowRule, mcpServer, }) => {
++        return async (toolName, toolInput, { signal, suggestions, toolUseID, agentID, matchedAskRule, blockedPath, decisionReason, decisionReasonType, title, displayName, description, defaultToNo, suppressAlwaysAllowRule, mcpServer, }) => {
+             const session = this.sessions[sessionId];
+             if (!session) {
+                 return {
+@@ -7308,6 +7308,8 @@
+             });
+             const response = await this.requestPermissionFromClient({
+                 ...presentation,
++                // P9: why Claude Code asked, so a host in Bypass can tell a user's ask rule from a safety check.
++                _meta: { ...presentation._meta, claudeCode: { decisionReasonType, matchedAskRule } },
+                 options: permissionOptions,
+                 sessionId: permissionSessionId,
+             }, toolName, signal, parentToolUseId, sessionId, agentID, toolInput, previewContent);
