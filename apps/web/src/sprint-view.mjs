@@ -134,10 +134,10 @@ globalThis.document?.addEventListener('click', e => {
   if (['steer', 'queue', 'note'].includes(act) && !text) return said('Write a message first.');
   const lock = on => { k.busy = on; box.querySelectorAll('[data-sv-act]:not([data-sv-act="copy"]), [data-sv-msg]').forEach(x => { x.disabled = on; }); };
   lock(true); said('Sending…');
-  const out = act === 'note' ? go('note', { text }) : act === 'stop' ? go('cancel', {})
+  const out = act === 'note' ? go('note', { text }) : act === 'stop' ? go('cancel', { reason: 'sprint-stop' })
     : act === 'review' ? go('prompt', { placed: true, when: 'queue', text: 'The owner asks you, from the Sprint View, to send your work for review now: call ready with your row id, the commit and each check. If it is not finished, say what is left instead.' })
     // Restart: its turn stops (none running is fine), then a message waits for the turn's end and starts the next one.
-    : act === 'restart' ? go('cancel', {}).then(r => r.status === 200 || r.body?.error === 'no-turn' ? go('prompt', { placed: true, when: 'queue', text: `The owner restarted you from the Sprint View: read ${b.dataset.notes} in the sprint folder first, then carry on with your work.` }) : r)
+    : act === 'restart' ? go('cancel', { reason: 'sprint-restart' }).then(r => r.status === 200 || r.body?.error === 'no-turn' ? go('prompt', { placed: true, when: 'queue', text: `The owner restarted you from the Sprint View: read ${b.dataset.notes} in the sprint folder first, then carry on with your work.` }) : r)
     : go('prompt', { placed: true, text, when: act });
   out.then(r => { const ok = r.status === 202 || r.status === 200; if (ok && ['steer', 'queue', 'note'].includes(act)) { k.text = ''; const t2 = li.querySelector('[data-sv-msg]'); if (t2) t2.value = ''; }
     said(act === 'restart' && ok ? 'Restarted: its turn stopped and it reads its notes next.' : answerSaid(act, r)); lock(false); });

@@ -96,7 +96,8 @@ export const chatRoutes = (AGENT_IDS) => {
     prompt: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/prompt`, body],
     upload: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/upload`, body], // a big file's pieces, before its prompt (attach.mjs)
     answer: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/answer`, body],
-    cancel: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/cancel`],
+    // reason: what sent the stop ('escape-key', 'stop-button', ...); the daemon writes it on the turn's end.
+    cancel: ({ id: chat, reason }) => uuid(chat) && (reason === undefined || typeof reason === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(reason)) && ['POST', `/chat/${chat}/cancel`, reason ? { reason } : {}],
     note: ({ id: chat, text, ...rest }) => uuid(chat) && typeof text === 'string' && text.length <= 20000 && !Object.keys(rest).length && ['POST', `/chat/${chat}/note`, { text }], // I3: the Sprint View's Note
     unhold: ({ id: chat, held, now, drop }) => uuid(chat) && uuid(held) && (now === undefined || now === true) && (drop === undefined || drop === true) && ['POST', `/chat/${chat}/unhold`, { held, ...(now && { now }), ...(drop && { drop }) }], // now: the bolt, send it now; drop: /next's bin
     goal: ({ id: chat, action, ...rest }) => uuid(chat) && (action === 'set' || action === 'clear') && !Object.keys(rest).length && ['POST', `/chat/${chat}/goal`, { action }], // the goal line's buttons

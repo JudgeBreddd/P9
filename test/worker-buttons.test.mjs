@@ -121,13 +121,13 @@ test('I3 buttons: Stop is its turn\'s cancel; Restart cancels, then queues "read
   try {
     const p = page('c2');
     p.press('stop');
-    assert.deepEqual(sent.at(-1), ['cancel', { id: 'c2' }]);
+    assert.deepEqual(sent.at(-1), ['cancel', { id: 'c2', reason: 'sprint-stop' }]);
     await answer(409, { error: 'no-turn' });
     assert.equal(p.said.textContent, 'It has no turn running.');
     const restart = async (cancelled) => {
       const n = sent.length;
       p.press('restart', { notes: 'notes/c2.md' });
-      assert.deepEqual(sent.at(-1), ['cancel', { id: 'c2' }]);
+      assert.deepEqual(sent.at(-1), ['cancel', { id: 'c2', reason: 'sprint-restart' }]);
       await answer(...cancelled);
       return sent.slice(n + 1);
     };

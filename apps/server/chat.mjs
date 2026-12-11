@@ -2212,7 +2212,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const [item] = list.splice(list.findIndex((x) => x.id === at), 1);
     nows.add(item.body); session.queued.unshift(item); markKept(id, item.id, { now: true }); // a restart sends it first (resumeLeft)
     if (!session.turn) { if (row(id)?.state !== 'turn') drain(id, session); return { status: 200, ok: true }; } // starting: first at its end
-    try { await api.cancel(id, undefined, true); } catch { nows.delete(item.body); markKept(id, item.id, { now: undefined }); return refused(502, 'cancel-failed'); }
+    try { await api.cancel(id, undefined, true, 'send-now'); } catch { nows.delete(item.body); markKept(id, item.id, { now: undefined }); return refused(502, 'cancel-failed'); }
     return { status: 200, ok: true };
   }
   // At a turn's end: one prompt of as many waiting messages as fit its limits, sent-now first, then held; the rest wait for its end.
@@ -2681,7 +2681,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (body.when === 'idle' && unpromptedOn(id)) { release(); return refused(409, 'turn-running'); }
       // O255: Interrupt during a run nobody prompted stops that run first, as it stops a prompted turn.
       if (body.when === 'now' && unpromptedOn(id)) {
-        const stopped = await api.cancel(id).catch(() => refused(502, 'cancel-failed'));
+        const stopped = await api.cancel(id, undefined, undefined, 'interrupt').catch(() => refused(502, 'cancel-failed'));
         if (stopped.status !== 200) { release(); return stopped; }
         if (!['idle', 'running', 'stopped'].includes(row(id).state)) { release(); return refused(409, row(id).state); }
       }
@@ -2822,7 +2822,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
       // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
-      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage); } catch {} } } };
+      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named)).then((content) => {
@@ -2933,7 +2933,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // by: what cut it when not the user (stop_chat names the chat), said with the chat's next prompt (O231).
     // now (sendNow only): the turn stops for a message sent now, which waits first; the user's Stop (no now) hands back
     // everything waiting, a message sent now included.
-    async cancel(id, by, now) {
+    // reason: what sent the stop ('escape-key', 'stop-chat', ...), written on that turn's turn-end.
+    async cancel(id, by, now, reason) {
       const session = ID.test(id) && live.get(id);
       if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
@@ -2951,7 +2952,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // A run whose quiet time or end mark came meanwhile had its end hooks but no turn-end the phone sees: send it.
           const open = !!(session.quiet || session.ghost);
           clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null;
-          emit(id, 'turn-end', { stopReason: 'cancelled', unprompted: true });
+          emit(id, 'turn-end', { stopReason: 'cancelled', unprompted: true, ...(reason && { reason }) });
           session.afterStop = true;
           if (open) unpromptedEnd(session, id);
         })();
@@ -2960,7 +2961,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       }
       if (typeof by === 'string') cutBy(id, by);
       if (!now) { session.halt = session.turn; for (const item of [...session.held, ...session.queued]) if (nows.delete(item.body)) markKept(id, item.id, { now: undefined }); }
-      session.cut = session.turn; // MC-15: a Stop while the turn's start snapshot runs sends no prompt
+      session.cut = session.turn; session.cutWhy = reason; // MC-15: a Stop while the turn's start snapshot runs sends no prompt
       try { await session.agent.cancel({ sessionId: session.sessionId }); } catch (error) { if (!now && session.halt === session.turn) session.halt = null; throw error; } // the turn runs on: sends wait again
       return { status: 200, ok: true };
     },

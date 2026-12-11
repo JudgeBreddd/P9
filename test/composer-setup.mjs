@@ -2,12 +2,12 @@
 // Electron window on it, plus the HTTP and event-reading helpers both composer files use.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, watchStartup, waitStartup } from './helpers.mjs';
+import { daemon, http, authenticated, root, watchStartup, waitStartup, versionSeen } from './helpers.mjs';
 
 export const fake = path.join(root, 'test/fake-acp-agent.mjs');
 export const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -25,10 +25,12 @@ export const until = async (check, what, ms = 15000) => {
 };
 
 // One chat with the given agent, answered "hello" once, and a window on it.
-export async function setup(t, name, { provider = 'claude', files = [], env: extra = {} } = {}) {
+// settings: the window's p9-settings.json, written before it starts (focus.chat false opens a chat as a dialog).
+export async function setup(t, name, { provider = 'claude', files = [], env: extra = {}, settings } = {}) {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   for (const file of files) await writeFile(path.join(instance.workspace, file), '');
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-' + name + '-')), 'profile');
+  if (settings) { await mkdir(profile, { recursive: true }); await writeFile(path.join(profile, 'p9-settings.json'), JSON.stringify(settings)); await versionSeen(profile); }
   const env = { ...process.env, ...extra }; delete env.ELECTRON_RUN_AS_NODE;
   const id = (await call(instance, '/chat', 'POST', { provider })).conversation;
   await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
@@ -41,9 +43,10 @@ export async function setup(t, name, { provider = 'claude', files = [], env: ext
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
-  await waitStartup(page, watch, page.locator('#navList .rowwrap[data-live] .row[data-chat="' + id + '"]'), { what: name + ' row live', chat: id, timeout: 15000 });
-  await page.locator('#nav .row[data-chat="' + id + '"]').click();
-  const pane = page.locator('.pane[data-id="' + id + '"]');
+  // With Chat Focus off the sidebar is its strip, one button per chat, and a chat opens as a dialog.
+  if (settings?.focus?.chat === false) await page.locator('#nav [data-chat="' + id + '"]').first().click({ timeout: 15000 });
+  else { await waitStartup(page, watch, page.locator('#navList .rowwrap[data-live] .row[data-chat="' + id + '"]'), { what: name + ' row live', chat: id, timeout: 15000 }); await page.locator('#nav .row[data-chat="' + id + '"]').click(); }
+  const pane = page.locator((settings?.focus?.chat === false ? 'dialog[open] ' : '') + '.pane[data-id="' + id + '"]');
   const type = async (text) => { await pane.locator('.composer textarea').click(); await page.keyboard.type(text); };
   const send = async (text) => { await type(text); await page.keyboard.press('Enter'); };
   return { app, instance, id, page, pane, type, send, agentSaid, errors };

@@ -1281,7 +1281,7 @@ export function createDelegate({ chat, allowed, usage }) {
     for (const id of all) {
       const no = settled && all.map(blocks).find(Boolean);
       if (no) return { ...no, stopped };
-      const result = args.close ? await chat.stop(id) : await chat.cancel(id, `stop_chat from another chat's agent, "${String(chat.info(caller)?.title ?? 'a chat').replace(/[\[\]"\n\r]/g, ' ').slice(0, 80)}" (chat ${caller})`);
+      const result = args.close ? await chat.stop(id) : await chat.cancel(id, `stop_chat from another chat's agent, "${String(chat.info(caller)?.title ?? 'a chat').replace(/[\[\]"\n\r]/g, ' ').slice(0, 80)}" (chat ${caller})`, undefined, 'stop-chat');
       if (result.status === 200) stopped.push(id);
       else if (args.close) return { error: 'stop-failed', chat: id, stopped };
     }

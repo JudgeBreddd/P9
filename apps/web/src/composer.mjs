@@ -29,6 +29,12 @@ export const strip = (s, since, local) => { const n = (s.held?.length ?? 0) + s.
 
 // What a key in the box does while a turn runs: 'steer', 'queue', 'cancel', or null (the box keeps the key).
 export const turnKey = e => e.shiftKey || e.altKey || e.ctrlKey || e.metaKey ? null : { Enter: 'steer', Tab: 'queue', Escape: 'cancel' }[e.key] ?? null;
+// What Escape in the box does while a turn runs. 'pass': an IME composition or a popup over the box owns the key, so it
+// is left alone. 'stop': the user pressed another key or the pointer in this window within ESC_FRESH ms before it.
+// 'again': nobody acted lately (a key sent to the window from elsewhere, with nobody at it, stopped turns), so it asks
+// for a second press. acted: the time of that last key or pointer press.
+export const ESC_FRESH = 4000;
+export const escapeDoes = (e, { popup, acted, now }) => e.isComposing || popup ? 'pass' : now - acted <= ESC_FRESH ? 'stop' : 'again';
 
 // CP4: a tool's edit as a line diff (longest common subsequence): unchanged lines show 3 either side of a change, and a
 // run of them cut out shows as one "⋯" line. ponytail: an n*m table, so an edit past 1M line pairs shows as all removed
