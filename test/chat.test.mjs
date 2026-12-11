@@ -423,6 +423,29 @@ test('approvals and questions are answered only with options and fields the agen
   console.log('PASS chat answers: unknown option 400, unknown request 404, unknown field 400; allow and colour reached the agent; busy 409; cancel; codex agent (Auto review)');
 });
 
+// A failed prompt's error line ends its asks on every screen, so the agent's wait on them ends too (cancelled, as
+// a stop does), for Claude and Codex alike; the daemon then holds no open ask for the chat.
+test('O406: a prompt that fails with an approval open answers that approval cancelled', async (t) => {
+  const instance = await start(t);
+  const log = path.join(instance.workspace, 'permission-fail.log');
+  let at = 0;
+  for (const [n, provider] of ['claude', 'codex'].entries()) {
+    const id = await create(instance, provider);
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'permission fail' });
+    const { hit: approval } = await until(instance, (event) => event.conversation === id && event.type === 'approval', at);
+    at = (await until(instance, (event) => event.conversation === id && event.type === 'error', at)).cursor;
+    let answers = [];
+    for (let i = 0; i < 50 && answers.length <= n; i += 1) {
+      answers = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+      if (answers.length <= n) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.deepEqual(answers, Array(n + 1).fill('cancelled'), provider + ': the agent still waits on the approval');
+    assert.equal((await call(instance, `/chat/${id}/answer`, 'POST', { request: approval.data.request, answer: { optionId: 'allow' } })).status, 404, provider);
+    assert.equal((await json(call(instance, '/chat'))).body.conversations.find((c) => c.id === id).waiting, false, provider);
+  }
+  console.log('PASS O406: a failed prompt answered its open approval cancelled, Claude and Codex; no open ask left');
+});
+
 // O133: a model or effort picked and sent mid-turn is not steered into the turn (which keeps its model): the message
 // waits for the turn's end and goes as the next prompt, on the picked model and effort, with a config event.
 test('O133: a message that picks another model and effort mid-turn waits for the turn end, then runs on them', { timeout: 120000 }, async (t) => {
