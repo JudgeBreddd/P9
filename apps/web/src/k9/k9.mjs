@@ -685,7 +685,14 @@ export async function mountK9(outer, opts = {}) {
         + btn('delete', 'trash', 'Delete', st.layouts.length < 2 ? ' disabled title="The last layout can\'t be deleted"' : '')
         + btn('sec-add', 'rows', 'Add section', secsNow().length >= MAX_SECTIONS ? ` disabled title="Up to ${MAX_SECTIONS} sections"` : '')
         + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
-    } else tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Build with an agent', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
+    } else {
+      tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Build with an agent', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
+      // A community tile whose widget is neither built in nor installed (dropped from the list, placed by an agent, or from
+      // a newer P9): its spot stays in the layout, and this says so with the way back (+ Add lists it from GitHub; adding it fills the kept spot).
+      const lost = Object.keys(cur.items).filter((k) => k.startsWith('folder:ekiben:') && !byKey.has(k) && !Object.hasOwn(pins, k.slice(14)));
+      if (lost.length) tools += `<span class="k9-note" data-k9-lost>${esc(lost.map((k) => k.slice(14)).join(', '))} ${lost.length === 1 ? 'is' : 'are'} not installed. `
+        + (readOnly ? 'Install it from Community on the desktop to bring the tile back.</span>' : `Install from Community to bring the tile back.</span>${btn('lost', 'plus', 'Install from Community')}`);
+    }
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top
     bar.innerHTML = `<h1 class="k9-title">Bento</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
 
@@ -1191,6 +1198,10 @@ export async function mountK9(outer, opts = {}) {
         if (colsNow() !== COLUMNS) return say('Make the window wider to edit the layout.');
         setEditing(true); refocus('done');
         return say('Editing the layout. Drag a tile to move it, or focus one and use the arrow keys.');
+      case 'lost':
+        if (colsNow() !== COLUMNS) return say('Make the window wider to edit the layout.');
+        adding = true; setEditing(true);
+        return addEl.querySelector('[data-k9="add"]')?.focus();
       case 'done': setEditing(false); refocus('edit'); return say(`Layout ${cur.name} saved.`);
       case 'new': case 'rename': case 'delete': case 'reset': case 'sec-add': case 'sec-rename': case 'sec-remove':
         mode = b.dataset.k9; modeSec = sec?.id ?? null; drawBar();

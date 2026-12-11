@@ -9,6 +9,18 @@ at startup or on a timer). **Add** keeps a copy of the widget as it was at that 
 when main has a newer copy, the panel offers **Update**. Offline or past GitHub's hourly limit, the panel says so in one
 line and the widgets already added keep working. Nothing from this folder is on a board until someone adds it.
 
+## Which ones come with P9
+
+Only the widgets named in [`built-in.json`](built-in.json) are built into P9: they are in the Add panel even offline and
+use the copy from P9's own release. Every other folder here comes only from GitHub: merging a widget does not build it
+into the next release, and **Add** installs it at main's commit, kept in the space file, with **Update** when its folder
+changes. Putting a widget on the built-in list is a separate choice by P9's owner, one line in `built-in.json`; a pull
+request that adds a widget leaves that file alone.
+
+Taking a widget off the list loses no board's tile. A board that installed it from Community keeps that copy. A board that
+used the built-in copy keeps the tile's spot, and Bento's bar says the widget is not installed, with an **Install
+from Community** button that opens **Add**; adding it from there brings the tile back.
+
 ## A widget is a folder with two files
 
 ```
@@ -127,7 +139,7 @@ for it before it is added. Such a widget cannot also name `data`.
 
 1. Make the folder and its two files (Bento's **Share to Community** on a widget you made writes them for you,
    with this pull request's text).
-2. Open a pull request that adds only that folder.
+2. Open a pull request that adds only that folder (not `built-in.json`).
 
 ## Review checklist
 

@@ -148,3 +148,21 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
   assert.deepEqual(await names(page), ['Bento', 'Bento'], 'first load with Bento on: the tab and top bar say Bento');
   console.log('PASS Bento on the phone: board read-only when on, phone list when off, no writes');
 });
+
+// The built-in community widgets load as chunks of their own when the board starts. One that does not load (P9's daemon
+// rebuilt under an open page, a dropped connection) leaves Try again, which draws the board once it loads.
+test('Bento: a built-in widget chunk that does not load offers Try again, which draws the board', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const { page } = await phone(t, server);
+  let down = true, refused = 0;
+  // The build names each widget file's chunk after it (card.<hash>.js, widget.<hash>.js); refused counts that it matched.
+  await page.route((u) => /\/_astro\/(card|widget)\b[^/]*\.js$/.test(u.pathname), (r) => (down ? (refused++, r.fulfill({ status: 503, body: '' })) : r.continue()));
+  await setBento(page, true);
+  await page.locator('#missionBoard :is([data-k9="retry"], .grid-stack-item), #missionBoard:has-text("did not start")').first().waitFor({ timeout: 20000 });
+  assert.ok(refused > 0, 'a widget chunk was asked for and refused');
+  assert.doesNotMatch(await page.locator('#missionBoard').innerText(), /did not start/, 'not the dead end');
+  assert.equal(await page.locator('#missionBoard [data-k9="retry"]').count(), 1, 'Try again is offered');
+  down = false;
+  await page.locator('#missionBoard [data-k9="retry"]').click();
+  await page.locator('#missionBoard .k9-root .grid-stack-item').first().waitFor({ timeout: 20000 });
+});

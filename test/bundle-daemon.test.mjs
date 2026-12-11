@@ -29,9 +29,11 @@ test('B10: the bundled daemon is a few dozen files, starts, and its agents answe
 
   const instance = await daemon(t, path.join(out, 'apps', 'server', 'main.mjs'));
   assert.ok(files.some((entry) => entry.name === 'mcp-relay.mjs'), 'the MCP relay is beside main.mjs');
-  // community_widget's check for a widget that comes with P9 resolves from main.mjs to the bundled widgets folder.
-  assert.match(await readFile(path.join(out, 'apps', 'server', 'main.mjs'), 'utf8'), /new URL\(["']\.\.\/\.\.\/community\/widgets\/["']/);
-  for (const slug of await readdir(path.join(root, 'community', 'widgets'))) if (!slug.includes('.')) assert.ok(files.some((e) => e.name === 'card.html' && e.parentPath.endsWith(path.join('community', 'widgets', slug))), slug + ' comes with the daemon');
+  // No community widget folder: the board's build carries the built-in ones, and community_widget (mcp.mjs) knows them
+  // from the built-in list inlined into main.mjs, so a folder on main that is not on the list installs from GitHub.
+  assert.deepEqual(files.filter((e) => e.parentPath.includes(path.join(out, 'community'))).map((e) => e.name), [], 'no widget folder comes with the daemon');
+  const builtIn = JSON.parse(await readFile(path.join(root, 'community', 'widgets', 'built-in.json'), 'utf8'));
+  assert.ok((await readFile(path.join(out, 'apps', 'server', 'main.mjs'), 'utf8')).replace(/\s/g, '').includes(JSON.stringify(builtIn)), 'the built-in list is inlined');
   // The installed daemon folder also holds package.json, scripts/teh.mjs (package-windows.mjs, package-linux.mjs) and
   // packages/ (package.json extraResources); teh doctor run from there must load and reach the bundled daemon.
   await cp(path.join(root, 'package.json'), path.join(out, 'package.json'));

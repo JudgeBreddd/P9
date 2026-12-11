@@ -934,7 +934,37 @@ test('Bento community widget that comes with P9: Remove on a copy that does not 
   assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /uses the copy that comes with P9 again/);
 });
 
-// A community widget that does not come with P9, added from the catalog in the real app: the daemon reads a loopback
+// A board using a widget's built-in copy, after that widget leaves the built-in list (never installed): the tile's spot
+// stays, the bar says the widget is not installed, and its button opens + Add, where it installs from GitHub.
+test('Bento: a tile whose widget left the built-in list keeps its spot and offers Install from Community', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:moon';
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 3, h: 2 } }, hidden: [], sections: [] }] };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(url);
+  await page.evaluate(async ({ overview, board }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    window.board = board;
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action, body) => {
+      if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
+      if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
+      return { status: 404, body: {} };
+    } };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets: [] });
+  }, { overview: overview(null), board });
+  const lost = page.locator('.k9-bar [data-k9-lost]');
+  await lost.waitFor({ timeout: 10000 });
+  assert.match(await lost.innerText(), /moon is not installed\. Install from Community/);
+  await page.locator('.k9-bar [data-k9="lost"]').click();
+  await page.locator('#k9-add-title').waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('.k9-bar [data-k9="done"]').count(), 1, 'it opened Edit layout with + Add');
+  assert.deepEqual(await page.evaluate((k) => window.board.layouts[0].items[k], KEY), { x: 6, y: 0, w: 3, h: 2 }, 'its spot is kept');
+});
+
+// A community widget that does not come with P9 (and one in community/widgets that is not on the built-in list), added from the catalog in the real app: the daemon reads a loopback
 // stand-in for GitHub (P9_GITHUB_API), so nothing leaves the machine. Added, it says it is installed at that commit and
 // has Remove; the space file holds the copy, and a reload draws the same.
 test('Bento in P9: a community widget that does not come with P9, added from the catalog, shows installed and stays after a reload', { timeout: 120000 }, async (t) => {
@@ -943,7 +973,9 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   const gh = createServer((req, res) => {
     const send = (body) => { res.writeHead(200); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (req.url.endsWith('/git/ref/heads/main')) return send({ object: { sha: commit } });
-    if (req.url.endsWith('/contents/community/widgets?ref=' + commit)) return send([{ name: SLUG, type: 'dir', sha: tree }]);
+    if (req.url.endsWith('/contents/community/widgets?ref=' + commit)) return send([SLUG, 'today'].map((name) => ({ name, type: 'dir', sha: tree })));
+    if (req.url.endsWith(`/${commit}/community/widgets/today/widget.json`)) return send(JSON.stringify({ name: 'Today', about: 'Today\'s date' }));
+    if (req.url.endsWith(`/${commit}/community/widgets/today/card.html`)) return send('<p>today</p>');
     if (req.url.endsWith(`/${commit}/community/widgets/${SLUG}/widget.json`)) return send(JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } }));
     if (req.url.endsWith(`/${commit}/community/widgets/${SLUG}/card.html`)) return send('<p>tide</p>');
     res.writeHead(404); res.end('{}');
@@ -967,6 +999,9 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   };
   await openAdd();
   assert.equal(await item.locator('.k9-add-from').count(), 0, 'listed, not installed yet: it does not say installed');
+  // today is a folder in community/widgets but not on the built-in list: the build leaves it out, so it is GitHub's to add.
+  const today = win.locator('.k9-add-item[data-key="folder:ekiben:today"]');
+  assert.deepEqual([await today.count(), await today.locator('.k9-add-from').count(), await today.getByRole('button', { name: 'Add Today' }).count()], [1, 0, 1], 'not on the built-in list: listed from GitHub with Add, never "Comes with P9."');
   assert.equal(await item.getByRole('button', { name: 'Remove Tide' }).count(), 0, 'listed, not installed yet: no Remove');
   await item.getByRole('button', { name: 'Add Tide' }).click();
   // File protection is on by default: added, the copy is not in the space file until the user saves by hand.

@@ -921,16 +921,16 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
 
 // Installed community widgets live in the board's pins field, so the p9 tools see and change them as Bento does: community_widget
 // installs main's copy (from a loopback stand-in for GitHub) and removes one with its tile; the schema and describe text name the field.
-test('community_widget: installs main\'s copy into the board\'s pins, removes it with its tile, keeps a bundled one\'s own copy, and describe_mission names the field', { timeout: 60000 }, async (t) => {
+test('community_widget: installs main\'s copy into the board\'s pins, removes it with its tile, keeps a bundled one\'s own copy, installs one not on the built-in list, and describe_mission names the field', { timeout: 60000 }, async (t) => {
   const commit = 'a'.repeat(40), tree = 'b'.repeat(40);
   let asked = 0;
   const gh = createServer((req, res) => {
     asked++;
     const send = (body) => { res.writeHead(200); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (req.url.endsWith('/git/ref/heads/main')) return send({ object: { sha: commit } });
-    if (req.url.includes('/contents/community/widgets?ref=' + commit)) return send([{ name: 'tide', type: 'dir', sha: tree }, { name: 'clock', type: 'dir', sha: tree }]);
-    const [, name, part] = req.url.match(/\/community\/widgets\/(tide|clock)\/(widget\.json|card\.html)$/) ?? [];
-    if (name) return send(part === 'widget.json' ? (name === 'tide' ? '{"name":"Tide"}' : '{"name":"Clock"}') : (name === 'tide' ? '<p>tide</p>' : '<p>clock</p>')); // fixed text: nothing from the request is sent back
+    if (req.url.includes('/contents/community/widgets?ref=' + commit)) return send(['tide', 'clock', 'today'].map((name) => ({ name, type: 'dir', sha: tree })));
+    const [, name, part] = req.url.match(/\/community\/widgets\/(tide|clock|today)\/(widget\.json|card\.html)$/) ?? [];
+    if (name) return send(part === 'widget.json' ? ({ tide: '{"name":"Tide"}', clock: '{"name":"Clock"}', today: '{"name":"Today"}' })[name] : ({ tide: '<p>tide</p>', clock: '<p>clock</p>', today: '<p>today</p>' })[name]); // fixed text: nothing from the request is sent back
     res.writeHead(404); res.end('{}');
   });
   await new Promise((resolve) => gh.listen(0, '127.0.0.1', resolve));
@@ -948,6 +948,10 @@ test('community_widget: installs main\'s copy into the board\'s pins, removes it
   assert.equal((await space()).board.pins.clock.html, '<p>clock</p>');
   assert.equal((await tool('community_widget', { slug: 'clock' })).action, 'installed', 'a bundled widget already pinned is refreshed, not answered as its own copy');
   assert.equal((await tool('community_widget', { slug: 'clock', remove: true })).action, 'removed');
+  // A folder in community/widgets that is not on the built-in list comes only from GitHub: installed, never "its own copy".
+  const listed = await tool('community_widget', { slug: 'today' });
+  assert.deepEqual([listed.isError, listed.unchanged, listed.action, (await space()).board.pins.today?.html], [false, undefined, 'installed', '<p>today</p>'], 'a widget not on the built-in list installs from main');
+  assert.equal((await tool('community_widget', { slug: 'today', remove: true })).action, 'removed');
   const got = await tool('community_widget', { slug: 'tide' });
   assert.deepEqual([got.isError, got.action, got.tile, got.commit], [false, 'installed', 'folder:ekiben:tide', commit]);
   assert.deepEqual((await space()).board.pins, { tide: { commit, tree, json: '{"name":"Tide"}', html: '<p>tide</p>' } }, 'a space with no board gets one holding the copy');
