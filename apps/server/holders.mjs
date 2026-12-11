@@ -19,7 +19,8 @@ export const PASS_MS = 20 * 60_000;
 // node process (about 50 MB) beside each agent, of no use where nothing ever writes the pass (a desktop, a container).
 export function createHolders(instance, { runtime = process.env.XDG_RUNTIME_DIR,
   enabled = !process.env.P9_NO_HOLDER && !!process.env.INVOCATION_ID && process.platform !== 'win32' && hasUserManager(runtime) } = {}) {
-  const dir = runtime ? path.join(runtime, 'p9-foundation', 'holders', instance) : null;
+  // Beside the daemon's state folder, never in it: a start refuses a state folder holding anything it does not know (main.mjs).
+  const dir = runtime ? path.join(runtime, 'p9-holders', instance) : null;
   const pass = dir && path.join(dir, 'pass.json'), manifest = dir && path.join(dir, 'held.json');
   // The unit's own UUID only: a socket path has room for 107 bytes, and the runtime folder's length is not P9's to pick.
   const socketOf = (unit) => path.join(dir, unit.slice(-36) + '.sock');

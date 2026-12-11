@@ -43,7 +43,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const until = async (fn, ms = 10_000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(100)) if (await fn()) return true; return !!(await fn()); };
 const active = (unit) => spawnSync('systemctl', ['--user', 'is-active', unit + '.scope'], { encoding: 'utf8' }).stdout.trim() === 'active';
 const scopeOf = (pid) => /(p9-chat-[0-9a-f]{8}-[0-9a-f-]{36})\.scope$/m.exec(readFileSync(`/proc/${pid}/cgroup`, 'utf8'))?.[1];
-const holders = (unit) => path.join(RUNTIME, 'p9-foundation', 'holders', /^p9-chat-([0-9a-f]{8})-/.exec(unit)[1]);
+const holders = (unit) => path.join(RUNTIME, 'p9-holders', /^p9-chat-([0-9a-f]{8})-/.exec(unit)[1]);
 // What update.mjs does just before its swap (chat.holders.grant()).
 const grant = (unit, ms) => { mkdirSync(holders(unit), { recursive: true }); writeFileSync(path.join(holders(unit), 'pass.json'), JSON.stringify({ deadline: Date.now() + ms })); };
 // What the swap does when it is done (update-swap.mjs done()).

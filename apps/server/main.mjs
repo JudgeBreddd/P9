@@ -115,13 +115,13 @@ await keepOldPhotos(state, ownershipDirectory);
 if ((await lstat(path.join(state, 'icons')).catch(() => null))?.isDirectory()) await rm(path.join(state, 'icons'), { recursive: true });
 const stateEntries = await readdir(state);
 if (windows) {
-  if (stateEntries.some((name) => name !== 'desktop.json')) throw new Error('state-directory-not-empty');
+  if (stateEntries.some((name) => !['desktop.json', 'mcp-port'].includes(name))) throw new Error('state-directory-not-empty');
   await unlink(path.join(state, 'desktop.json')).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 } else {
   const socketName = path.basename(socketPath);
   // editor.sock: Server mode's Dev Focus editor (server.mjs /dev/editor), and pv.sock (U11 macro preview), left by a
-  // daemon that died; the next start replaces them.
-  if (stateEntries.some((name) => !['desktop.json', socketName, 'editor.sock', 'pv.sock'].includes(name))) throw new Error('state-directory-not-empty');
+  // daemon that died; the next start replaces them. mcp-port: the last start's MCP port, kept so a kept agent's URL holds.
+  if (stateEntries.some((name) => !['desktop.json', socketName, 'editor.sock', 'pv.sock', 'mcp-port'].includes(name))) throw new Error('state-directory-not-empty');
   await unlink(path.join(state, 'desktop.json')).catch((error) => { if (error.code !== 'ENOENT') throw error; });
   await unlink(socketPath).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 }

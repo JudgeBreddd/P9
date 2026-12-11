@@ -194,8 +194,8 @@ test('update with holders on: no wait for the running turn, the pass is written 
   assert.equal(pushed.status, 202, JSON.stringify(pushed));
   await until(async () => (await job(instance))?.phase === 'restarting', 'the swap started with the turn still running');
   assert.equal((await call(instance, '/chat')).conversations.find((c) => c.id === id).state, 'turn', 'the turn was not stopped');
-  const [holders] = await readdir(path.join(runtime, 'p9-foundation', 'holders'));
-  pass = path.join(runtime, 'p9-foundation', 'holders', holders, 'pass.json');
+  const [holders] = await readdir(path.join(runtime, 'p9-holders'));
+  pass = path.join(runtime, 'p9-holders', holders, 'pass.json');
   const { deadline } = JSON.parse(await readFile(pass, 'utf8'));
   assert.ok(deadline > Date.now() + 15 * 60_000 && deadline <= Date.now() + 20 * 60_000, 'a 20-minute pass');
   assert.match(await swapCall(instance), new RegExp(' --pass ' + pass.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '( |$)'));
