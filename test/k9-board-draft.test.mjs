@@ -934,7 +934,7 @@ test('Bento community widget that comes with P9: Remove on a copy that does not 
   assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /uses the copy that comes with P9 again/);
 });
 
-// A community widget that does not come with P9, added from the catalog in the real app: the daemon reads a loopback
+// A community widget that does not come with P9 (and one in community/widgets that is not on the built-in list), added from the catalog in the real app: the daemon reads a loopback
 // stand-in for GitHub (P9_GITHUB_API), so nothing leaves the machine. Added, it says it is installed at that commit and
 // has Remove; the space file holds the copy, and a reload draws the same.
 test('Bento in P9: a community widget that does not come with P9, added from the catalog, shows installed and stays after a reload', { timeout: 120000 }, async (t) => {
@@ -943,7 +943,9 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   const gh = createServer((req, res) => {
     const send = (body) => { res.writeHead(200); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (req.url.endsWith('/git/ref/heads/main')) return send({ object: { sha: commit } });
-    if (req.url.endsWith('/contents/community/widgets?ref=' + commit)) return send([{ name: SLUG, type: 'dir', sha: tree }]);
+    if (req.url.endsWith('/contents/community/widgets?ref=' + commit)) return send([SLUG, 'today'].map((name) => ({ name, type: 'dir', sha: tree })));
+    if (req.url.endsWith(`/${commit}/community/widgets/today/widget.json`)) return send(JSON.stringify({ name: 'Today', about: 'Today\'s date' }));
+    if (req.url.endsWith(`/${commit}/community/widgets/today/card.html`)) return send('<p>today</p>');
     if (req.url.endsWith(`/${commit}/community/widgets/${SLUG}/widget.json`)) return send(JSON.stringify({ name: 'Tide', about: 'High and low tide today', size: { w: 3, h: 2 } }));
     if (req.url.endsWith(`/${commit}/community/widgets/${SLUG}/card.html`)) return send('<p>tide</p>');
     res.writeHead(404); res.end('{}');
@@ -967,6 +969,9 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   };
   await openAdd();
   assert.equal(await item.locator('.k9-add-from').count(), 0, 'listed, not installed yet: it does not say installed');
+  // today is a folder in community/widgets but not on the built-in list: the build leaves it out, so it is GitHub's to add.
+  const today = win.locator('.k9-add-item[data-key="folder:ekiben:today"]');
+  assert.deepEqual([await today.count(), await today.locator('.k9-add-from').count(), await today.getByRole('button', { name: 'Add Today' }).count()], [1, 0, 1], 'not on the built-in list: listed from GitHub with Add, never "Comes with P9."');
   assert.equal(await item.getByRole('button', { name: 'Remove Tide' }).count(), 0, 'listed, not installed yet: no Remove');
   await item.getByRole('button', { name: 'Add Tide' }).click();
   // File protection is on by default: added, the copy is not in the space file until the user saves by hand.

@@ -20,6 +20,7 @@ import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
+import BUILT_IN from '../../community/widgets/built-in.json' with { type: 'json' };
 
 const run = promisify(execFile);
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -356,8 +357,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         view: at.views?.tiles?.[tile] ?? null, min_w: at.views?.mins?.[tile]?.w ?? null }, accepted: (all) => all.board !== null };
     });
   }
-  // A widget that comes with P9: its folder in this checkout's community/widgets, which the board's build takes in.
-  const bundled = (slug) => lstat(new URL('../../community/widgets/' + slug + '/card.html', import.meta.url)).then(() => true, () => false);
+  // A widget that comes with P9: one on the built-in list (community/widgets/built-in.json), the only ones the board's build takes in.
+  const bundled = (slug) => BUILT_IN.includes(slug);
   // Whether the shown space's board already holds a community copy of slug (the user pressed Update in Bento): read only, never made.
   const pinned = async (slug) => {
     try { const pins = JSON.parse(stripBom((await files()).space?.content ?? '{}'))?.board?.pins; return !!pins && Object.hasOwn(pins, slug); } catch { return false; }
@@ -371,7 +372,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       if (chat.lock().on) return { error: 'agent-lock-on', detail: 'The agent lock is on: the user turns it off on the desktop.' };
       if (protection()) return { error: 'registry-read-only', detail: 'File protection is on: P9 writes no space file then. The user turns it off on the desktop.' };
       // A space that already holds main's copy of a bundled widget gets it refreshed, since that copy is the one the board draws.
-      if (!update && await bundled(slug) && !await pinned(slug)) return { unchanged: true, slug, detail: slug + ' comes with P9 and uses its own copy, as Bento\'s Add does; update: true takes main\'s copy instead.' };
+      if (!update && bundled(slug) && !await pinned(slug)) return { unchanged: true, slug, detail: slug + ' comes with P9 and uses its own copy, as Bento\'s Add does; update: true takes main\'s copy instead.' };
       const answer = await community?.();
       if (!answer?.widgets) return { error: 'catalog-unavailable', detail: 'The community list did not load from GitHub' + (answer?.error ? ' (' + answer.error + ')' : '') + '; try again later.' };
       const w = answer.widgets.find((x) => x.slug === slug);

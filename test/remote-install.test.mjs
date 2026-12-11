@@ -131,13 +131,12 @@ const tree = async (dir) => (await readdir(dir, { recursive: true, withFileTypes
 
 test('U8: a Temporary remote gets the slim P9 in ~/.local/share/p9/remote, no ~/p9; a newer one replaces it whole; an older one is refused unless forced', { skip, timeout: 60000 }, async () => {
   const s = await stage(), remote = path.join(s.home, '.local', 'share', 'p9', 'remote');
-  const first = await slimFolder(s.dir, 'v1', { 'apps/server/old-only.mjs': 'old\n', 'community/widgets/clock/card.html': 'card\n' });
+  const first = await slimFolder(s.dir, 'v1', { 'apps/server/old-only.mjs': 'old\n' });
   const result = await installRemote({ host: 'test-host', ssh: s.ssh, archive: slimArchive(first), version: '0.1.6', slim: true });
   assert.equal(result.phase, 'done', JSON.stringify(result));
   assert.equal(await exists(path.join(s.home, 'p9')), false, 'no ~/p9');
   assert.equal(await readFile(path.join(s.home, 'slim-args.txt'), 'utf8'), 'ARGS --headless --background --slim ' + remote + '\n');
-  // The bundled community widgets go too, so the board's community tool tells a bundled widget from a community one.
-  assert.deepEqual(await tree(remote), ['.p9-version', 'agents.json', 'apps/server/main.mjs', 'apps/server/old-only.mjs', 'community/widgets/clock/card.html', 'package.json', 'scripts/install.sh']);
+  assert.deepEqual(await tree(remote), ['.p9-version', 'agents.json', 'apps/server/main.mjs', 'apps/server/old-only.mjs', 'package.json', 'scripts/install.sh']);
   assert.equal(await readFile(path.join(remote, '.p9-version'), 'utf8'), '0.1.6\n');
   // A newer app: the whole folder is swapped, so a file only the old one had is gone; the old daemon is told to stop.
   await writeFile(path.join(s.home, 'stops.txt'), '');
