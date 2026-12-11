@@ -283,7 +283,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   let last647;
   const clear = async (label) => { const r = await narrow.evaluate(c => { const pane = c.closest('.pane'), h = pane.querySelector('.hist'); h.style.scrollBehavior = 'auto'; h.scrollTop = 0;
     const b = c.getBoundingClientRect(), col = h.querySelector('.col'), first = col && [...col.children].find(e => e.getBoundingClientRect().height > 0), cr = col?.getBoundingClientRect();
-    return { folded: c.dataset.folded, w: Math.round(b.width), h: Math.round(b.height), pane: Math.round(pane.getBoundingClientRect().width), first: !!first, pad: getComputedStyle(col).paddingTop, beside: b.left >= cr.right - 0.5, ok: !!first && (b.bottom <= first.getBoundingClientRect().top + 0.5 || b.left >= cr.right - 0.5) }; });
+    return { folded: c.dataset.folded, w: Math.round(b.width), h: Math.round(b.height), pane: Math.round(pane.getBoundingClientRect().width), first: !!first, pad: getComputedStyle(h, '::before').height, beside: b.left >= cr.right - 0.5, ok: !!first && (b.bottom <= first.getBoundingClientRect().top + 0.5 || b.left >= cr.right - 0.5) }; });
     last647 = r; console.log('#647 ' + label + ' ' + JSON.stringify(r)); assert.ok(r.first && r.ok, `${label}: the folded card covers the chat's first lines ${JSON.stringify(r)}`)
     if (r.beside) assert.equal(r.pad, '0px', `${label}: a card beside the column adds no room above it`); };
   await clear('split 1000');
@@ -307,7 +307,7 @@ test('U11 card: every chat pane has the macro card; empty, no project, running, 
   await frames();
   const gapAfter = async (text) => { await narrow.evaluate(c => { const h = c.closest('.pane').querySelector('.hist'); h.style.scrollBehavior = 'auto'; h.scrollTo({ top: h.scrollHeight, behavior: 'instant' }); });
     await page.evaluate(([id, text]) => { window.__r3.push({ t: 'agent', text }); window.__sprint.set(id, { events: window.__r3 }); }, [cid, text]);
-    return narrow.evaluate(c => { const h = c.closest('.pane').querySelector('.hist'); return { gap: Math.round(h.scrollHeight - h.scrollTop - h.clientHeight), pad: getComputedStyle(h.querySelector('.col')).paddingTop }; }); };
+    return narrow.evaluate(c => { const h = c.closest('.pane').querySelector('.hist'); return { gap: Math.round(h.scrollHeight - h.scrollTop - h.clientHeight), pad: getComputedStyle(h, '::before').height }; }); };
   const g = await gapAfter('The newest reply.');
   console.log('#756 r2 #3 ' + JSON.stringify(g));
   assert.ok(g.pad !== '0px' && g.gap <= 2, `a reader at the bottom is left short of the newest reply ${JSON.stringify(g)}`);
