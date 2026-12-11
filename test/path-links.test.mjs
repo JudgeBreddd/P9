@@ -4,8 +4,8 @@ import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, realpath, s
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, remoteDaemon, root, watchStartup, waitStartup } from './helpers.mjs';
+import { _electron, chromium } from '@playwright/test';
+import { daemon, http, authenticated, remoteDaemon, enrollDevice, passkeyDevice, root, watchStartup, waitStartup } from './helpers.mjs';
 import { phone, CHAT, seedChat, openChat } from './phone-c16-helpers.mjs';
 import { guardFolders, readImage } from '../packages/files/index.mjs';
 import { copyName, kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
@@ -394,4 +394,37 @@ test('path links: on /next in the window a pdf goes to main', { timeout: 120000 
   const opened = async () => readFile(path.join(top, 'opened'), 'utf8').catch(() => '');
   for (let i = 0; i < 100 && !(await opened()); i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal((await opened()).trim(), 'pdf:' + path.join(pl, 'doc.pdf'), 'the pdf goes to main by the daemon\'s path');
+});
+
+test('path links: a signed-in phone gets a workspace pdf in pieces, never a file outside the workspace, a program or a link', { skip: process.platform === 'win32' ? 'Windows CI has no Playwright Chromium' : false, timeout: 60000 }, async (t) => {
+  const server = await remoteDaemon(t);
+  seedChat(server);
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(5 * 1024 * 1024, 7)]);
+  await writeFile(path.join(server.workspace, 'doc.pdf'), pdf);
+  await writeFile(path.join(server.workspace, 'run.zip'), 'PK'); await chmod(path.join(server.workspace, 'run.zip'), 0o755);
+  const far = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-far-'))); await writeFile(path.join(far, 'far.pdf'), '%PDF far');
+  await symlink(path.join(far, 'far.pdf'), path.join(server.workspace, 'link.pdf'));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const session = await enrollDevice(server, await passkeyDevice(browser, server, 'phone'));
+  const piece = (text, offset, s = session, op = crypto.randomUUID()) => server.remote('/chat/' + CHAT + '/found-piece', { method: 'POST', session: s, body: { text, offset }, headers: { 'x-p9-op': op } });
+  const op = crypto.randomUUID(), one = await piece('doc.pdf', 0, session, op);
+  assert.equal(one.status, 200, one.text);
+  const two = await piece('doc.pdf', one.body.bytes);
+  assert.deepEqual([one.body.size, one.body.type, one.body.name, two.body.mtimeMs], [pdf.length, 'pdf', 'doc.pdf', one.body.mtimeMs]);
+  assert.ok(Buffer.concat([Buffer.from(one.body.data, 'base64'), Buffer.from(two.body.data, 'base64')]).equals(pdf), 'the two pieces are the file');
+  // A piece is a read: nothing kept in the operation ledger (it would hold 4 MiB of base64 for a week).
+  const db = new DatabaseSync(path.join(server.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations WHERE id = ?').get(op).n, 0);
+  db.close();
+  // Outside the workspace (Unrestricted mode): the desktop finds it, the phone does not; a link to it from the workspace is
+  // its real path, so the same; a file this machine could run is refused.
+  assert.equal((await server.desk('/file-protection', 'POST', { on: false })).body.on, false);
+  assert.equal((await server.desk('/chat/' + CHAT + '/found-piece', 'POST', { text: path.join(far, 'far.pdf'), offset: 0 })).status, 200, 'the desktop reads it');
+  assert.deepEqual([(await piece(path.join(far, 'far.pdf'), 0)).body.error, (await piece('link.pdf', 0)).body.error], ['gone', 'gone']);
+  await server.desk('/file-protection', 'POST', { on: true });
+  assert.deepEqual([(await piece('run.zip', 0)).status, (await piece('run.zip', 0)).body.error], [403, 'program']);
+  // No CSRF token: refused before it is read.
+  assert.equal((await piece('doc.pdf', 0, { token: session.token, csrf: 'wrong' })).status, 403);
+  console.log('PASS path links phone pieces: workspace pdf in two pieces, unledgered; outside, link out and program refused; CSRF needed');
 });
