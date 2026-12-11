@@ -82,12 +82,13 @@ test('with no new whats-new lines the notes are the dispatch\'s lines, else main
   assert.deepEqual(notesOr([], '- one\n\n * two \n', ['subject']), ['one', 'two']);
   assert.deepEqual(notesOr([], Array.from({ length: 12 }, (_, i) => 'line ' + i).join('\n')).length, 8);
   assert.equal(notesOr([], 'x'.repeat(300))[0].length, 200);
-  assert.deepEqual(notesOr([], '  \n', ['Fix: a thing (#12)', 'nightly version commit for v1', 'Merge branch x', '']), ['Fix: a thing (#12)']);
+  assert.deepEqual(notesOr([], '  \n', ['Revert "Add X (#10)" (#11)', 'Fix: a thing (#12)', 'nightly version commit for v1', 'Merge branch x', 'Update dependency @scope/pkg to v2 (#13)', '']), ['Revert "Add X (#10)" (#11)', 'Fix: a thing (#12)']);
   assert.deepEqual(notesOr([], '', []), []);
-  // The CLI the workflow calls: the 3rd and 4th arguments.
-  const { stdout } = await promisify(execFile)(process.execPath, ['scripts/nightly.mjs', 'notes', '', path.join(root, 'apps/web/src/whats-new.mjs'), '', 'A (#1)\nB (#2)'], { cwd: root });
-  const listed = JSON.parse(stdout);
-  assert.ok(Array.isArray(listed) && listed.length > 0);
+  // The CLI the workflow calls: the same list before and now gains no lines, so the 3rd, else the 4th argument decides.
+  const list = path.join(root, 'apps/web/src/whats-new.mjs');
+  const notes = async (...rest) => JSON.parse((await promisify(execFile)(process.execPath, ['scripts/nightly.mjs', 'notes', list, list, ...rest], { cwd: root })).stdout);
+  assert.deepEqual(await notes('', 'A (#1)\nB (#2)'), ['A (#1)', 'B (#2)']);
+  assert.deepEqual(await notes('- given', 'A (#1)'), ['given']);
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
   assert.match(yaml, /GIVEN: \$\{\{ inputs\.notes \}\}/, 'the input reaches the step through env, never pasted into the script');
   assert.match(yaml, /nightly\.mjs notes "\$before" apps\/web\/src\/whats-new\.mjs "\$GIVEN" "\$subjects"/);

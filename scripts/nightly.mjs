@@ -133,14 +133,15 @@ export function nightlyNotes(before, now) {
 }
 
 // The notes when whats-new.mjs gained no lines: the dispatch's notes input (the server writes it from the merged PRs),
-// else main's commit subjects since the last nightly (squash merges: the PR titles), so a release never says nothing.
+// else main's commit subjects since the last nightly (squash merges: the PR titles), so a release never says nothing. A revert
+// stays listed (the build lacks what it names); a dependency bump is dropped (its @scope would render as a mention).
 // ponytail: 8 given lines and 15 subjects, 200 characters each; the app's update popup shows a short list.
 export function notesOr(changes, given = '', subjects = []) {
   if (changes.length) return changes;
   const clip = (line) => (line.length > 200 ? line.slice(0, 199) + '…' : line);
   const lines = given.split('\n').map((l) => l.trim().replace(/^[-*•]\s+/, '')).filter(Boolean);
   if (lines.length) return lines.slice(0, 8).map(clip);
-  return subjects.map((l) => l.trim()).filter((l) => l && !/^(nightly version commit for |Merge |Revert ")/.test(l)).slice(0, 15).map(clip);
+  return subjects.map((l) => l.trim()).filter((l) => l && !/^(nightly version commit for |Merge |Update dependency )/.test(l)).slice(0, 15).map(clip);
 }
 
 // whats-new.mjs as one nightly build carries it: its own version, so the popup shows its lines.

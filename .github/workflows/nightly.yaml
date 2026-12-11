@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       notes:
-        description: 'The update list, one line each (the server timer writes it from the merged PRs); used when whats-new.mjs gained no lines'
+        description: 'Optional update list, one line each; used when whats-new.mjs gained no lines, else main''s commit subjects are'
         required: false
         default: ''
 
