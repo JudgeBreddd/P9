@@ -546,7 +546,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt }: 
 
 // The phone's Files: this origin's /files routes, behind the phone's cookie and CSRF token (phoneRequest; the daemon checks
 // every one, as for the old phone page). place: the outside folder the daemon checked (POST /files/root), else the workspace.
-// onLost: the daemon no longer has the outside folder (it restarted), so the view goes back to the workspace.
+// onLost: the daemon no longer has the outside folder (it restarted, or this phone was locked), so the view goes back to the workspace.
 type Net = Parameters<typeof phoneRequest>[3]
 const LOST = /^dev-root-(unset|changed)$/
 
@@ -573,7 +573,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
       if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
-      if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed when P9 restarted; open it again with Change folder, then save" }
+      if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
       return r.status === 200 ? saved(r) : { error: saveWords(r) }
     },
     edit: {
