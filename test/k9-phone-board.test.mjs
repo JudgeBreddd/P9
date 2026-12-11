@@ -35,6 +35,7 @@ const setBento = async (page, on) => {
   if ((await page.locator('#setBento').isChecked()) !== on) await page.locator('#setBento').click();
   // Bento on renames Mission's Settings heading too, right away
   await page.locator('#phoneSettings h2', { hasText: on ? 'Bento files' : 'Mission Control files' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('#setBento + span .muted').textContent(), (on ? 'Bento' : 'Mission') + ' shows the widget board, read-only. Kept on this phone.', 'the switch\'s help names Mission as the tab does');
   await page.keyboard.press('Escape');
   await page.click('[data-nav="mission"]');
 };
