@@ -8670,6 +8670,12 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   assert.deepEqual(pieces.splice(0), [['doc.pdf', 0, 'token'], ['doc.pdf', 40, 'token']], 'asked in pieces, with the CSRF token');
   await plain.link('pack.zip').click();
   assert.deepEqual(await got(1), [['download', 'pack.zip', 'application/octet-stream', 'PK zip']], 'another kind downloads, never typed by its name');
+  // A slow pdf has spent the tap, so a new tab would be blocked: the toast's button opens it.
+  await plain.link('slow.pdf').click();
+  // dispatchEvent: the toast stack is still moving in as the new toast lands, so a pointer click waits on it.
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open slow.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
+  assert.deepEqual(await got(1), [['tab _blank noopener', '', 'application/pdf', pdf]], 'a slow pdf opens from the button');
+  pieces.splice(0);
   await plain.link('far.zip').click(); await toastSays('far.zip did not open: P9 never runs a program from a link.');
   await plain.link('big.pdf').click(); await toastSays('big.pdf is over 64 MiB, so it opens in the P9 desktop app.');
   assert.equal(await plain.page.locator('[data-slot="file-editor"]').count(), 0, 'no editor for a pdf');
@@ -8685,10 +8691,10 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   assert.deepEqual(await shared(1), [['doc.pdf', 'application/pdf', pdf]]);
   await pg.evaluate(() => window.__deny.push('NotAllowedError'));
   await plain.link('doc.pdf').click();
-  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open doc.pdf' }).first().click();
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open doc.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
   assert.deepEqual(await shared(1), [['doc.pdf', 'application/pdf', pdf]], 'the toast button shares it');
   await plain.link('slow.pdf').click();
-  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open slow.pdf' }).first().click({ timeout: 10000 });
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open slow.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
   assert.deepEqual(await shared(1), [['slow.pdf', 'application/pdf', pdf]], 'a slow fetch shares from the button');
   await pg.evaluate(() => window.__deny.push('AbortError'));
   await plain.link('doc.pdf').click();

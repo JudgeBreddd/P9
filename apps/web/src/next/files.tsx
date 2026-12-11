@@ -437,10 +437,11 @@ async function openHere(chat: string, text: string, pdf: boolean): Promise<strin
     } while (offset < size)
   } finally { clearTimeout(slow) }
   const file = new File(parts as BlobPart[], name, { type: pdf ? "application/pdf" : "application/octet-stream" })
-  // A fetch over a second has used up the tap: the toast's button is the fresh one.
+  // A fetch over a second has used up the tap (a share, or a pdf's new tab, which a browser blocks then): the toast's
+  // button is the fresh one.
   const ready = () => void toast.add({ title: name + " is ready.", type: "success", timeout: 20000,
     actionProps: { children: "Open " + name, onClick: () => void hand(file, pdf).then((again) => again && say({ kind: "chat", txt: text + " did not open.", level: "warn" }, true)) } })
-  if (Date.now() - began > 1000 && navigator.canShare?.({ files: [file] })) return ready(), null
+  if (Date.now() - began > 1000 && (pdf || navigator.canShare?.({ files: [file] }))) return ready(), null
   if (await hand(file, pdf)) ready()
   return null
 }
@@ -465,15 +466,17 @@ export async function openReplyPath(chat: string, text: string, project: string 
   const f = await askAgain(chat, text) as Found | "gone" | null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
   if (f.type === "dir") return { dir: f.rel! }
-  // No main (the phone, a browser): the file comes here in pieces and opens here.
+  // The phone reads only the workspace: a project's own file or an outside one says where it opens.
+  const away = () => say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true)
+  // No main (the phone, a browser): a workspace file comes here in pieces and opens here.
   if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound) {
+    if (f.rel === undefined || f.project) return away(), null
     const why = await openHere(chat, text, f.type === "pdf")
     if (why) say({ kind: "chat", txt: why, level: "warn" }, true)
     return null
   }
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
-  if (phone && (f.rel === undefined || f.project))
-    return say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true), null
+  if (phone && (f.rel === undefined || f.project)) return away(), null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
   return name ? { name, line: f.line } : null
