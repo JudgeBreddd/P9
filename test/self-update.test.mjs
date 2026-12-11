@@ -182,9 +182,10 @@ test('update with holders on: no wait for the running turn, the pass is written 
   await mkdir(path.join(runtime, 'systemd'));
   await writeFile(path.join(runtime, 'systemd', 'private'), ''); // what hasUserManager looks for
   const instance = await server(t, { env: { XDG_RUNTIME_DIR: runtime }, scopes: true });
-  // The stubbed swap never removes the pass: removed here, so the daemon's close stops its chat (no holder left), then the folder.
+  // The stubbed swap never removes the pass: removed before the daemon stops (t.after hooks run in order, after server()'s), so
+  // its close stops the chat and leaves no holder; then the folder.
   let pass = null;
-  t.after(async () => { if (pass) await rm(pass, { force: true }); });
+  instance.beforeStop(async () => { if (pass) await rm(pass, { force: true }); });
   t.after(() => rm(runtime, { recursive: true, force: true }));
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   assert.equal((await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'slow' })).status, 202);
