@@ -4,6 +4,7 @@
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, recent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
+import { raises } from '../../../../packages/protocol/index.mjs';
 import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
@@ -35,8 +36,9 @@ const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 
 // An Ask (asks.mjs) as a block, applied here and not in chat-events.mjs: only /next draws one, and that file is the old
 // shell's startup JS too (test/shell-bundle.test.mjs). The block stays where it was first asked, each later change
 // (answered, withdrawn) updating it there; the event also comes on a chat an answer opened in the asker's place, which
-// draws no block for it. 'ask' is in NOT_USE, so applyEvent would do nothing else with it.
+// draws no block for it. 'ask' is in NOT_USE; an open one raises its chat in the list, as the daemon's list (raises).
 const apply = (s, ev, into, on) => { const d = ev.data; if (ev.type !== 'ask') return applyEvent(s, ev, into, on);
+  if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   if (d?.chat === s.id && typeof d.id === 'string') { const e = s.events.find(x => x.t === 'userAsk' && x.ask.id === d.id); if (e) e.ask = d; else s.events.push({ t: 'userAsk', ask: d, at: ev.at }); } };
 // A tool's diff rows (chat-events.mjs toolDiff) as the unified patch a step draws as a diff: a file's name and a mark
 // (Deleted, Renamed from…) read as hunk lines; rows with no hunk of their own start one. A hunk's header gets its line
@@ -141,10 +143,12 @@ export function toMessages(s, titleOf = () => null, skip = null) {
 const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a project in the list again.', 'folder-unavailable': 'This project\'s folder is not there now. Check where the project points before starting a chat in it.' };
 // A chat from the daemon's list, its events not read yet (the old screen's stubOf, the fields /next draws). named: the
 // title stays over the agent's. waiting: an ask not answered yet; turn or unprompted: a run is going (the daemon's state
-// 'turn', or a run nobody prompted). Its events, once loaded or as they come, keep both current.
+// 'turn', or a run nobody prompted). Its events, once loaded or as they come, keep both current. The daemon's 'turn' is
+// a prompted turn in a live session: the store's state for that is 'running' with prompted set, as chat-events.mjs
+// leaves it after a prompt, so the replayed tail (an error that does not end the turn, a costed usage line) keeps it working.
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
 const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state ?? 'idle', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;

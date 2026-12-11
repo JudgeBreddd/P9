@@ -405,7 +405,7 @@ test('live store: two running chats emitting output keep their order; a send mov
 
 // A turn end or an ask (question, approval) moves its chat up once, as a send does; output between them never does. The
 // list's raised carries the newest one across a reload. Opening still picks the chat the user wrote in last.
-test('live store: a turn end or a question moves its chat up once, output does not, and opening picks the chat last written in', async (t) => {
+test('live store: a turn end, a question or an open Ask moves its chat up once, output and an answered Ask do not, and opening picks the chat last written in', async (t) => {
   const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
   const list = [{ id: D, provider: 'claude', title: 'Said last', folder: '/w', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'turn' },
     { id: E, provider: 'codex', title: 'Ended last', folder: '/w', created: T0 - 9000, used: T0 - 1000, said: T0 - 3000, raised: T0 - 1000, state: 'turn' }];
@@ -427,6 +427,13 @@ test('live store: a turn end or a question moves its chat up once, output does n
   assert.deepEqual(ids(), [E, D], 'an error that ended the turn moves its chat to the top');
   b.push(ev(18, D, 'error', { message: 'A warning mid-turn' })); await b.polled(18);
   assert.deepEqual(ids(), [E, D], 'an error the turn goes on after moves nothing');
+  const ask = (state) => ({ id: 'k1', chat: D, from: E, question: 'Which branch?', state });
+  b.push(ev(19, D, 'ask', ask('open'))); await b.polled(19);
+  assert.deepEqual(ids(), [D, E], 'an open Ask moves its chat to the top');
+  b.push(ev(20, E, 'turn-end', { stopReason: 'end_turn' }), ev(21, D, 'ask', ask('answered'))); await b.polled(21);
+  assert.deepEqual(ids(), [E, D], 'its answer does not move it back up');
+  b.push(ev(22, D, 'ask', ask('withdrawn'))); await b.polled(22);
+  assert.deepEqual(ids(), [E, D], 'nor does its withdrawal');
 });
 
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
@@ -1678,8 +1685,11 @@ test('/next: a running chat\'s row counts its turn up from the prompt, and a Cla
     if (phone) await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
     const row = page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).first();
     const first = (await row.getByText(/^Working/).textContent()).trim();
-    assert.match(first, /^Working 21m \d+s$/, 'the row counts from the prompt, not a fixed 12s: ' + first);
-    await page.waitForFunction(was => [...document.querySelectorAll('[data-slot="sidebar-thread-card"]')].some(r => /Working 21m \d+s/.test(r.textContent) && !r.textContent.includes(was)), first, { timeout: 4000 });
+    // Whole minutes past the first one: a short time whose width changes once a minute, so the title keeps its room.
+    assert.match(first, /^Working 2[12]m$/, 'the row counts from the prompt in whole minutes, not a fixed 12s: ' + first);
+    const title = row.locator('[data-slot="thread-title"]');
+    assert.equal((await title.textContent()).trim(), 'Deploy check');
+    assert.ok(await title.evaluate(el => el.scrollWidth <= el.clientWidth), 'the title beside the time is drawn whole, not cut');
     if (phone) {
       if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-phone-rows ' + (await page.screenshot()).toString('base64'));
       await page.keyboard.press('Escape');
@@ -1699,6 +1709,42 @@ test('/next: a running chat\'s row counts its turn up from the prompt, and a Cla
     }
     await page.close();
   }
+  assert.deepEqual(errors, []);
+});
+
+// The list says a prompted turn is running ('turn') and its prompt is past the page read: the turn's later events (an error
+// the turn goes on after, then more output, then a costed usage line) leave the row Working, counted from the list's start.
+test('/next: a chat listed mid-turn, its prompt past the page, stays Working through an error the turn goes on after', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, A }) => {
+    const now = Date.now(), up = (n, at, data) => ({ cursor: n, conversation: A, type: 'update', at: now - at * 60000, data });
+    const HISTORY = [up(1, 4, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Reading the logs.' }, messageId: 'm1' }),
+      { cursor: 2, conversation: A, type: 'error', at: now - 3 * 60000, data: { message: 'API Error: 529 Overloaded' } },
+      up(3, 2, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Still on it.' }, messageId: 'm2' }),
+      up(4, 1.5, { sessionUpdate: 'usage_update', used: 2, size: 200000, cost: { amount: 0.1, currency: 'USD' } })];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST.map(c => c.id === A ? { ...c, state: 'turn', turnAt: now - 5 * 60000 } : c), lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, A });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Still on it.').first().waitFor({ timeout: 15000 });
+  const row = page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).first();
+  await row.getByText(/^Working/).waitFor({ timeout: 5000 });
+  assert.match((await row.getByText(/^Working/).textContent()).trim(), /^Working [56]m$/, 'counted from the list\'s turn start');
   assert.deepEqual(errors, []);
 });
 
@@ -8382,12 +8428,12 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
   const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
     syncthing: { laptop: [], server: ['docs'] }, summary: { laptopNewer: 1, serverNewer: 1 }, list: [{ path: 'a.txt', text: 'newer here' }], deleteList: ['gone.txt'] };
-  const open = async (xfer) => {
+  const open = async (xfer, status = null) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ list, history, P3, plan, xfer }) => {
+    await page.addInitScript(({ list, history, P3, plan, xfer, status }) => {
       window.__calls = []; window.__plan = plan; window.__run = 'hold'; window.__xfer = null;
       const keep = (name, answer) => async (...args) => { window.__calls.push([name, ...args]); return answer(...args); };
       window.p9 = {
@@ -8402,12 +8448,14 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
         server: keep('server', (...a) => a.length ? { ok: true } : { host: null, last: 'box' }),
         sendToServer: keep('sendToServer', () => ({ status: 200, body: {} })), cancelMove: async () => ({ ok: true }), onMove: () => {},
       };
+      if (status) window.p9.getStatus = async () => status;
       if (xfer) Object.assign(window.p9, {
-        xferPlan: keep('xferPlan', () => window.__plan),
+        xferPlan: keep('xferPlan', (...a) => typeof window.__plan === 'function' ? window.__plan(...a) : window.__plan),
+        xferFolders: keep('xferFolders', async (kind) => kind === 'folders' ? { status: 403, body: { error: 'unrestricted-only' } } : { status: 200, body: { entries: [{ name: 'app', dir: true }] } }),
         xferRun: keep('xferRun', () => window.__run === 'hold' ? new Promise(r => { window.__done = r; }) : window.__run),
         onXfer: (fn) => { window.__xfer = fn; },
       });
-    }, { list, history: HISTORY, P3, plan, xfer });
+    }, { list, history: HISTORY, P3, plan, xfer, status });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
     await page.click('[data-slot="workspace-folder-btn"]');
@@ -8469,6 +8517,21 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await btn.click();
   await ask.getByText('No remote yet: add one in Settings > Remote Connect first.', { exact: true }).waitFor();
   await ask.getByRole('button', { name: 'Close' }).click();
+  // While main plans, a dialog says so. A folder the remote lacks: the server folder picker, then the plan again to the folder picked.
+  await page.evaluate(p => { window.__plan = (folder, to) => new Promise(r => { window.__planned = () => r(to !== undefined ? { ...p, asked: 0, deletes: 0, send: 0, syncthing: { laptop: [], server: [] } }
+    : { error: 'pick-folder', message: 'The remote has no folder proj.' }); }); }, plan);
+  await btn.click();
+  await ask.getByText('Checking proj…', { exact: true }).waitFor();
+  await page.evaluate(() => window.__planned());
+  const pick = page.locator('[data-slot="remote-folders"]');
+  await pick.getByText('Choose where the files go on the remote', { exact: true }).waitFor();
+  await pick.getByText('The remote has no folder proj.', { exact: true }).waitFor();
+  await pick.getByRole('button', { name: 'Select' }).click();
+  await ask.getByText('Checking proj…', { exact: true }).waitFor(); // the plan again, with the folder picked, says so too
+  await page.evaluate(() => window.__planned());
+  await ask.getByText('Nothing to send', { exact: true }).waitFor();
+  assert.equal((await calls(page, 'xferPlan')).at(-1).length, 2, 'the plan again, with the folder picked');
+  await ask.getByRole('button', { name: 'Close' }).click();
   // A P9 project's own files: no Send files.
   await page.getByText('Old chat', { exact: true }).click();
   await panel.locator('[data-slot="files-where"]').getByText('Plans / files', { exact: true }).waitFor();
@@ -8487,6 +8550,11 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await other.page.locator('[data-slot="files-panel"] [data-slot="file-tree"]').waitFor();
   assert.equal(await other.page.locator('[data-slot="files-send"]').count(), 0);
   await other.page.close();
+  // A window on the remote (Remote mode): its files are the remote's own, so no Send files.
+  const there = await open(true, { status: 'ok', mode: 'server', host: 'box' });
+  await there.page.locator('[data-slot="files-panel"] [data-slot="file-tree"]').waitFor();
+  await there.page.locator('[data-slot="files-send"]').waitFor({ state: 'detached', timeout: 5000 }); // gone once the status says Remote mode
+  await there.page.close();
   assert.deepEqual(errors, []);
 });
 
