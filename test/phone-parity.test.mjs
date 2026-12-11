@@ -510,6 +510,9 @@ test('P4: one tap on send posts the message and the box keeps focus (the keyboar
 });
 const sendLabel = (page, text) => page.waitForFunction((want) => document.querySelector('#composer button[type="submit"]').textContent === want, text, { timeout: 15000 });
 const said = (page, text) => page.waitForFunction((want) => [...document.querySelectorAll('#events .md')].some((el) => el.textContent.includes(want)), text, { timeout: 15000 });
+// A deliberate tap on the composer's Stop. The phone ignores a tap within 700 ms of Send turning into Stop (it was a second
+// tap meant for Send; phone-stop.test.mjs covers that), and here the swap is the send a moment ago: the tap comes after it.
+const stopTap = async (page) => { await sendLabel(page, 'Stop'); await page.waitForTimeout(800); await page.click('#composer button[type="submit"]'); };
 test('P4: during a turn, text goes in with Steer or waits with Queue, and a queued one can be taken back', { timeout: 90000 }, async (t) => {
   const { page } = await phoneOn(t);
   await newChat(page, 'claude');
@@ -533,8 +536,7 @@ test('P4: with an empty box during a turn the send button is Stop, and Stop ends
   await newChat(page, 'claude');
   await send(page, 'slow');
   await said(page, 'working');
-  await sendLabel(page, 'Stop');
-  await page.click('#composer button[type="submit"]');
+  await stopTap(page);
   await sendLabel(page, 'Send message');
   await send(page, 'after');
   await said(page, 'echo:after');
@@ -590,7 +592,7 @@ test('P18: a message held for the turn comes back to the box when the turn is st
   await page.click('#midTurn [data-when="queue"]');
   await page.waitForSelector('#queued:not([hidden]) article:has-text("keep me")', { state: 'attached', timeout: 15000 });
   assert.equal(await page.inputValue('#prompt'), '');
-  await page.click('#composer button[type="submit"]'); // the empty box's Stop
+  await stopTap(page); // the empty box's Stop
   await page.waitForFunction(() => document.querySelector('#prompt').value === 'keep me' && document.querySelector('#queued').hidden, null, { timeout: 15000 });
   await shot(page, 'p18-kept');
 });
@@ -723,7 +725,7 @@ test('O55: a send empties the box on every path; an empty Send posts nothing', {
   assert.equal(await box(), '', 'a steered send empties the box');
   assert.equal(posts, beforeSteer + 1, 'the steer is one prompt post');
   // An empty tap mid-turn is Stop (P3), never a prompt; it ends the turn.
-  await page.click('#composer button[type="submit"]');
+  await stopTap(page);
   await untilLabel('Send message');
   assert.equal(posts, beforeSteer + 1, 'an empty Send mid-turn posts no prompt');
   // A held steer (a tool call running): held to the step's end, the box empties at once, one prompt post.
