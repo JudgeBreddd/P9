@@ -1337,7 +1337,7 @@ test('O262 round 3: Stop stays while a send has no answer and the agent is worki
   await page.waitForFunction(() => !!document.querySelector('[data-bar="chat"] .run'), null, { timeout: 10000 });
   await pendingSend(page, 'slow');
   assert.equal(await page.getAttribute('#composer button[type="submit"]', 'data-stop'), 'true', 'Stop is gone while the send has no answer');
-  await page.click('#composer button[type="submit"]');
+  await stopTap(page); // Send turned into Stop when the run showed, a moment ago
   await page.waitForFunction(() => !document.querySelector('[data-bar="chat"] .run'), null, { timeout: 15000 });
   assert.equal(cancels.length, 1, 'the tap stopped the turn');
 });
