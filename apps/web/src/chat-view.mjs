@@ -1084,8 +1084,8 @@ function finished(s) {
 let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 step 1)
 // escapeDoes's last act: any key but Escape, or a pointer press, in this window.
 let lastActed = 0; const ESC_AGAIN = 'Press Esc again to stop this turn.';
-addEventListener('keydown', e => { if (e.key !== 'Escape') lastActed = Date.now(); }, true);
-addEventListener('pointerdown', () => { lastActed = Date.now(); }, true);
+const acted = e => { if (e.key !== 'Escape') lastActed = Date.now(); }; // a pointer press has no key
+addEventListener('keydown', acted, true); addEventListener('pointerdown', acted, true);
 // Hand-backs waiting (s.waiting): one fits when the box with it stays within what one message may carry. After a send the
 // first ones come into the emptied box, as many as fit together, in the order handed back. An empty box (filled false) takes
 // the next one whole even over a limit (a refused 100k paste comes back to be cut, not out of reach), and a box emptied

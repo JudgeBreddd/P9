@@ -436,10 +436,10 @@ export const filesRoot = p => p?.work?.kind === 'p9' || ABSOLUTE.test(p?.work?.f
 
 // A stopped turn's end-of-turn line, from the reason its cancel sent (server.mjs /chat/:id/cancel). A reason with no words
 // here, or none, keeps the old line with the agent's stop reason. sep: ': ' on the desktop, ' · ' on the phone.
-const STOPPED = { 'escape-key': 'Stopped by Escape.', 'stop-button': 'Stopped with the Stop button.', 'next-stop': 'Stopped with the Stop button.',
-  'phone-stop': 'Stopped from the phone.', 'phone-bar-stop': 'Stopped from the phone.', 'sprint-stop': 'Stopped from the Sprint View.',
-  'sprint-restart': 'Restarted from the Sprint View.', 'stop-chat': 'Stopped by another chat.', 'send-now': 'Stopped to send your message now.',
-  interrupt: 'Stopped to send your message now.' };
+const BUTTON = 'Stopped with the Stop button.', PHONE = 'Stopped from the phone.', NOW = 'Stopped to send your message now.';
+const STOPPED = { 'escape-key': 'Stopped by Escape.', 'stop-button': BUTTON, 'next-stop': BUTTON, 'phone-stop': PHONE, 'phone-bar-stop': PHONE,
+  'sprint-stop': 'Stopped from the Sprint View.', 'sprint-restart': 'Restarted from the Sprint View.', 'stop-chat': 'Stopped by another chat.',
+  'send-now': NOW, interrupt: NOW };
 export const stopSaid = (d, sep) => Object.hasOwn(STOPPED, d.reason ?? '') ? STOPPED[d.reason] : 'Turn ended' + sep + d.stopReason;
 
 // The usage ping's one sentence: Settings, the setup wizard's You step and What's new, on both screens (SECURITY.md § Usage ping).
