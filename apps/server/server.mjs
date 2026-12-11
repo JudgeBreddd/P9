@@ -742,6 +742,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
   api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths)); });
+  // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
+  // from them and opens or shares it itself (files.tsx openReplyPath). A phone gets workspace files only (chat.foundPiece).
+  api.post('/chat/:id/found-piece', async (c) => reply(c, await chat.foundPiece(c.req.param('id'), await json(c), !!c.get('device'))));
   // O302: a chat the unused-chats check archived comes back, with its group, once its message or note is taken (#601 r2).
   const taken = (id, r) => { if (r.status < 300) chat.projects.chats.used(id); return r; };
   // macro (U11): a prompt macro's send carries its macro's id and rev, and goes only as that entry is now (macros.promptCheck).
@@ -902,8 +905,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.get('/profiles', (c) => reply(c, chat.profiles.list()));
   app.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
   app.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
-  // A linked pdf or document in pieces, for desktop main to open on its own machine (desktop only, never the phone).
-  app.post('/chat/:id/found-piece', async (c) => reply(c, await chat.foundPiece(c.req.param('id'), await json(c))));
   app.post('/chat/:id/send-away', async (c) => reply(c, await chat.sendAway(c.req.param('id'))));
   app.get('/chat/:id/move-part', async (c) => reply(c, await chat.part(c.req.param('id'), c.req.query('kind'), Number(c.req.query('offset')))));
   app.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c))));

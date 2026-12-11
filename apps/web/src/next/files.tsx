@@ -16,6 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords } from "../helpers.mjs"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
+import { toast } from "@/components/ui/toast"
 
 export type Entry = { name: string; dir: boolean }
 type Failed = { error: string }
@@ -404,19 +405,78 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
 // file by its project, a file outside the workspace (Unrestricted mode) by its real path; the daemon checks each read and save
 // again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. line: a `file:line`
 // path's line, where the editor opens. dir: a workspace folder, for the Files panel. A pdf or any other kind goes to main, as
-// on the old screen; without main (the phone, a browser) a workspace one gives its folder. null: nothing for NextApp to open.
+// on the old screen; without main (the phone, a browser) a workspace one opens here (openHere). null: nothing for NextApp to open.
 type Found = { type: string; rel?: string; real?: string; project?: boolean; line?: number }
+
+// A pdf or listed document linked in a reply, opened on a device with no main (the phone): its pieces from the daemon
+// (found-piece, workspace files only for a phone), put together into one file whose type comes from its kind, never from
+// its bytes or name. Where the device can share files (the share sheet shows a pdf) it is shared; else a pdf opens in a new
+// tab and anything else downloads. A share needs a fresh tap, which a slow fetch has spent: then a toast's button shares it.
+// Null once it opened (or the sheet was closed), else the toast's words.
+const OPEN_HERE_MAX = 64 * 1024 * 1024 // ponytail: the whole file sits in the phone's memory; a bigger one opens in the desktop app
+type Piece = { data?: unknown; size?: unknown; mtimeMs?: unknown; ctimeMs?: unknown; ino?: unknown; name?: unknown; error?: unknown }
+async function openHere(chat: string, text: string, pdf: boolean): Promise<string | null> {
+  const began = Date.now(), parts: Uint8Array[] = []
+  let size = 0, offset = 0, was = "", name = ""
+  const slow = setTimeout(() => say({ kind: "chat", txt: text + " is opening.", level: "ok" }, true), 1500)
+  try {
+    do {
+      const r = await phoneRequest("POST", "/chat/" + chat + "/found-piece", { text, offset }), b = (r.body ?? {}) as Piece
+      if (r.status === 403 && b.error === "program") return text + " did not open: P9 never runs a program from a link."
+      if (r.status !== 200 || typeof b.data !== "string" || typeof b.size !== "number" || !Number.isSafeInteger(b.size) || b.size < 0)
+        return r.status === 404 ? text + " is not there any more." : text + " did not open."
+      // Size, times and inode come with each piece, so a file swapped between two pieces is never opened half old, half new.
+      const now = [b.size, b.mtimeMs, b.ctimeMs, b.ino].join()
+      if (!was) {
+        if (b.size > OPEN_HERE_MAX) return text + " is over 64 MiB, so it opens in the P9 desktop app."
+        was = now; size = b.size; name = String(b.name ?? "").split(/[\\/]/).pop() || (pdf ? "file.pdf" : "file")
+      }
+      const bytes = Uint8Array.from(atob(b.data), (ch) => ch.charCodeAt(0))
+      if (now !== was || (!bytes.length && offset < size)) return text + " changed while it came; tap it again."
+      parts.push(bytes); offset += bytes.length
+    } while (offset < size)
+  } finally { clearTimeout(slow) }
+  const file = new File(parts as BlobPart[], name, { type: pdf ? "application/pdf" : "application/octet-stream" })
+  // A fetch over a second has used up the tap (a share, or a pdf's new tab, which a browser blocks then): the toast's
+  // button is the fresh one.
+  const ready = () => void toast.add({ title: name + " is ready.", type: "success", timeout: 20000,
+    actionProps: { children: "Open " + name, onClick: () => void hand(file, pdf).then((again) => again && say({ kind: "chat", txt: text + " did not open.", level: "warn" }, true)) } })
+  if (Date.now() - began > 1000 && (pdf || navigator.canShare?.({ files: [file] }))) return ready(), null
+  if (await hand(file, pdf)) ready()
+  return null
+}
+// Shares the file, or opens it (pdf) or downloads it. True when the share needs a fresh tap.
+async function hand(file: File, pdf: boolean): Promise<boolean> {
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return false } catch (error) {
+      const why = (error as { name?: string }).name
+      if (why === "AbortError") return false // the sheet was closed
+      if (why === "NotAllowedError") return true
+    }
+  }
+  const a = document.createElement("a")
+  a.href = URL.createObjectURL(file)
+  if (pdf) { a.target = "_blank"; a.rel = "noopener" } else a.download = file.name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+  return false
+}
 export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<{ name: string; line?: number } | { dir: string } | null> {
   const { askAgain, missWords, openFound } = await import("../chat-paths.mjs")
   const f = await askAgain(chat, text) as Found | "gone" | null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
   if (f.type === "dir") return { dir: f.rel! }
-  // No main (the phone, a browser): nothing here can show it, so its folder opens in Files and a toast says where it opens.
-  if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound)
-    return say({ kind: "chat", txt: text + " opens in the P9 desktop app; its folder is open in Files.", level: "ok" }, true), { dir: f.rel!.split("/").slice(0, -1).join("/") }
+  // The phone reads only the workspace: a project's own file or an outside one says where it opens.
+  const away = () => say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true)
+  // No main (the phone, a browser): a workspace file comes here in pieces and opens here.
+  if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound) {
+    if (f.rel === undefined || f.project) return away(), null
+    const why = await openHere(chat, text, f.type === "pdf")
+    if (why) say({ kind: "chat", txt: why, level: "warn" }, true)
+    return null
+  }
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
-  if (phone && (f.rel === undefined || f.project))
-    return say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true), null
+  if (phone && (f.rel === undefined || f.project)) return away(), null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
   return name ? { name, line: f.line } : null
