@@ -1,13 +1,17 @@
 // The Usage page on /next: the desktop footer's Usage and the phone's, one page. Limits are
 // each agent's plan windows with the pace mark (helpers.mjs planWindows, the old screens' rows); Tokens and Cost are the old
-// Usage window's history (usage-history.mjs, loaded the first time one opens). Reads: the desktop's bridge (p9.usage,
+// Usage window's history (usage-history.mjs, loaded the first time one opens). Each agent's sign-in (agent-sign-in.tsx,
+// the wizard's own) sits in its plan card, so a signed-out agent says so beside the limits it stops. Reads: the desktop's bridge (p9.usage,
 // p9.usageTurns), else on a phone this origin's /usage routes, which the daemon serves the phone page.
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { esc, limitLines, paceRow, planWindows } from "../helpers.mjs"
-import { toLogin } from "./phone-chat.mjs"
+import { esc, limitAgents, limitLines, paceRow, planWindows } from "../helpers.mjs"
+import { WIZ_ERR } from "../wiz-err.mjs"
+import { phoneRequest, toLogin } from "./phone-chat.mjs"
+import { loadSetup, setupStore } from "./setup-open"
+import { AgentSignIn, type Login, type SignAct, type SignInAgent } from "./agent-sign-in"
 
 type Answer = { status: number; body: any }
 type Api = { usage: () => Promise<Answer>; turns: ((days: number) => Promise<Answer>) | null }
@@ -27,7 +31,80 @@ function usageApi(): Api | null {
   return { usage: () => get("/usage"), turns: (days) => get("/usage/turns?days=" + days) }
 }
 
-function Limits({ data, names }: { data: any; names: Record<string, string> }) {
+// Each agent's sign-in, read with the limits it affects. The desktop asks main (p9.agentLogin, which holds the vendor's
+// page) and /setup for who is signed in, as the setup wizard does; a phone asks the daemon's /phone/sign-in routes, which
+// hand over only a checked vendor address and code.
+type Entry = SignInAgent & { signedIn: boolean; login: Login }
+type SignApi = { read: () => Promise<Entry[] | null>; act: (what: SignAct, agent: string, code: string) => Promise<Answer> }
+const named = (agents: any[]) => agents.map((a) => ({ short: a.name, ...a })) as SignInAgent[] // an older daemon's has no short
+function signInApi(): SignApi | null {
+  const p9 = (window as { p9?: any }).p9
+  if (p9?.agentLogin && p9.chat) return {
+    read: async () => {
+      const [agents, setup, state] = await Promise.all([p9.chat("agents", {}).catch(() => null), loadSetup(), p9.agentLogin("state").catch(() => null)])
+      if (agents?.status !== 200 || !setup) return null
+      setupStore.set(setup) // the bell's Set up row follows a sign-in made here
+      return named(agents.body.agents).map((a) => ({ ...a, signedIn: !!setup[a.id], login: state?.status === 200 ? state.body[a.id] ?? {} : {} }))
+    },
+    act: (what, agent, code) => what === "code" ? p9.agentLogin("code", agent, code) : p9.agentLogin(what, agent),
+  }
+  if (!document.querySelector('meta[name="p9-remote"]')) return null
+  return {
+    read: async () => {
+      const [agents, state] = await Promise.all([phoneRequest("GET", "/agents"), phoneRequest("GET", "/phone/sign-in")])
+      if (agents.status !== 200 || state.status !== 200) return null
+      return named(agents.body.agents).filter((a) => state.body[a.id]).map((a) => {
+        const { signedIn, external, name, how, ...login } = state.body[a.id]
+        return { ...a, signedIn: !!signedIn, login }
+      })
+    },
+    act: (what, agent, code) => phoneRequest("POST", "/phone/sign-in" + (what === "start" ? "" : "/" + what), what === "code" ? { agent, code } : { agent }),
+  }
+}
+
+function useSignIns() {
+  const api = React.useMemo(signInApi, [])
+  const [entries, setEntries] = React.useState<Entry[] | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  const [code, setCode] = React.useState("")
+  const [notes, setNotes] = React.useState<Record<string, { error?: string; info?: string } | null>>({})
+  const seq = React.useRef(0)
+  // The newest read wins; a failed one keeps the cards as last read.
+  const read = React.useCallback(async () => {
+    if (!api) return
+    const at = ++seq.current, got = await api.read().catch(() => null)
+    if (at === seq.current && got) setEntries(got)
+  }, [api])
+  // Every 20 s as the limits are, and every 2 s while a sign-in runs (its page and code arrive a moment after Sign in).
+  const running = !!entries?.some((e) => e.login.running)
+  React.useEffect(() => {
+    void read()
+    const t = setInterval(() => { if (!document.hidden) void read() }, running ? 2000 : 20000)
+    return () => clearInterval(t)
+  }, [read, running])
+  const act = async (what: SignAct, agent: string) => {
+    if (!api) return
+    setBusy(true)
+    const r = await api.act(what, agent, code.trim()).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
+    setBusy(false)
+    setNotes((n) => ({ ...n, [agent]: r.status >= 400 ? { error: r.body?.error || String(r.status) }
+      : what === "open" && r.body?.opened ? { info: "Opened the sign-in page in your browser. Sign in there, then enter the code." } : null }))
+    if (what === "code" && r.status < 400) setCode("")
+    void read()
+  }
+  const card = (e: Entry) => {
+    const error = notes[e.id]?.error, [cause, fix] = error ? (WIZ_ERR as Record<string, string[]>)[error] || ["That did not work (" + error + ").", "Try again."] : []
+    return (
+      <AgentSignIn key={e.id} slot="usage-sign-in" agent={e} signedIn={e.signedIn} login={e.login} busy={busy} code={code} setCode={setCode}
+        onSignIn={(what) => void act(what, e.id)} info={notes[e.id]?.info}>
+        {error && <p role="alert" className="text-xs text-status-interrupted">{cause} {fix}</p>}
+      </AgentSignIn>
+    )
+  }
+  return { entries, card, read }
+}
+
+function Limits({ data, names, signIn, rest }: { data: any; names: Record<string, string>; signIn: (id: string) => React.ReactNode; rest: React.ReactNode }) {
   const now = Date.now()
   const lines = data.limits ? limitLines(data.limits, names, now) : []
   return (
@@ -39,16 +116,20 @@ function Limits({ data, names }: { data: any; names: Record<string, string> }) {
           : "Last read " + l.text.split(" · ").at(-1).replace(/ old$/, " ago") + (l.shared ? " · shared plan with " + l.shared : "")) + l.spent
         const rows = off ? "" : planWindows(data.limits[l.id]).map(([label, w, mins]: [string, any, number]) => paceRow(label, w, mins, now)).join("")
         return (
-          <article key={l.id} data-agent={l.id} data-stale={l.stale ? "" : undefined}
-            className={cn("flex flex-col gap-2.5 rounded-xl border border-border p-3", l.stale && "opacity-70")}>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <h3 className="text-sm font-medium">{l.name} plan</h3>
-              <span className="text-xs text-muted-foreground">{note}</span>
+          <article key={l.id} data-agent={l.id} data-stale={l.stale ? "" : undefined} className="flex flex-col gap-2.5 rounded-xl border border-border p-3">
+            {/* An old reading is dimmed; its sign-in is not, as that is what to do about it. */}
+            <div className={cn("flex flex-col gap-2.5", l.stale && "opacity-70")}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <h3 className="text-sm font-medium">{l.name} plan</h3>
+                <span className="text-xs text-muted-foreground">{note}</span>
+              </div>
+              {rows && <div dangerouslySetInnerHTML={{ __html: rows }} />}
             </div>
-            {rows && <div dangerouslySetInnerHTML={{ __html: rows }} />}
+            {signIn(l.id)}
           </article>
         )
       })}
+      {rest}
       {data.state === "unavailable" ? (
         <p className="text-xs text-muted-foreground">No chat token records yet. Token counts arrive when a P9 chat turn ends.</p>
       ) : (
@@ -66,8 +147,19 @@ function Limits({ data, names }: { data: any; names: Record<string, string> }) {
 
 export function UsagePage({ names, onClose }: { names: Record<string, string>; onClose: () => void }) {
   const api = React.useMemo(usageApi, [])
+  const signIns = useSignIns()
   const [data, setData] = React.useState<any>(null)
   const [failed, setFailed] = React.useState(false)
+  // Each agent's sign-in sits in its plan card, under the windows it affects.
+  const planned: string[] = data?.limits ? limitAgents(data.limits) : []
+  const inPlan = (id: string) => {
+    const e = signIns.entries?.find((x) => x.id === id)
+    return e && <div className="border-t border-border">{signIns.card(e)}</div>
+  }
+  // An agent with no plan line (one that reports no limits) gets its sign-in on a card of its own.
+  const rest = signIns.entries?.filter((e) => !planned.includes(e.id)).map((e) => (
+    <section key={e.id} data-slot="sign-in-card" className="rounded-xl border border-border px-3 py-1">{signIns.card(e)}</section>
+  ))
   const [tab, setTab] = React.useState<Tab>("limits")
   const [hist, setHist] = React.useState<{ days: number; by: string; page: any }>({ days: 7, by: "model", page: null })
   const [draw, setDraw] = React.useState<{ html?: (u: unknown, e: typeof esc, n: Record<string, string>) => string; failed?: boolean }>({})
@@ -127,7 +219,7 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
       <div className="flex items-center justify-between gap-2">
         <div className="text-sm font-medium text-foreground">Usage</div>
         <div className="flex items-center gap-1">
-          {api && <Button type="button" variant="ghost" size="xs" onClick={() => { void readUsage(); if (onHistory) void readTurns(hist.days) }}>Refresh</Button>}
+          {api && <Button type="button" variant="ghost" size="xs" onClick={() => { void readUsage(); void signIns.read(); if (onHistory) void readTurns(hist.days) }}>Refresh</Button>}
           <Button type="button" variant="ghost" size="xs" onClick={onClose}>Done</Button>
         </div>
       </div>
@@ -145,8 +237,11 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
           )}
           <div id="upanel" role={tabsShown ? "tabpanel" : undefined} aria-labelledby={tabsShown ? "utab-" + tab : undefined} className="mt-3">
             {tab === "limits" || !tabsShown ? (
-              data ? <Limits data={data} names={names} />
-                : <p className="text-xs text-muted-foreground">{failed ? "Usage unavailable: P9 did not answer. It is read again in 20 seconds." : "Loading…"}</p>
+              data ? <Limits data={data} names={names} signIn={inPlan} rest={rest} />
+                : <div className="flex flex-col gap-3">
+                  <p className="text-xs text-muted-foreground">{failed ? "Usage unavailable: P9 did not answer. It is read again in 20 seconds." : "Loading…"}</p>
+                  {rest}
+                </div>
             ) : draw.html ? (
               <div className="next-usage" onClick={onHistoryClick} dangerouslySetInnerHTML={{ __html: draw.html({ ...hist, tab }, esc, names) }} />
             ) : draw.failed ? (
