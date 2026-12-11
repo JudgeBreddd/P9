@@ -15,8 +15,8 @@ import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDir
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
-import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames } from './mission.mjs';
-import { SETTINGS, SPACES_DIR, TEMPLATES } from './mission-fields.mjs';
+import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames, stripBom } from './mission.mjs';
+import { SETTINGS, SPACES_DIR, TEMPLATES, activeOnly } from './mission-fields.mjs';
 import { GUIDE, buildPrompt } from './templates/guide.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -389,8 +389,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (target.error) return reply(c, target);
     const input = parseSave(outside ? { ...body, path: target.file } : withoutRoot(body));
     await reloadSettings();
-    // Read-only names are workspace paths; the second root and a file outside the workspace have none.
-    if (!dev && !outside && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
+    // Read-only names are workspace paths; the second root and a file outside the workspace have none. The space file still
+    // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash).
+    const activePick = async () => {
+      if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return false;
+      try {
+        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot });
+        return disk.hash === input.hash && activeOnly(JSON.parse(stripBom(disk.content)), JSON.parse(stripBom(input.content)));
+      } catch { return false; }
+    };
+    if (!dev && !outside && readOnly(input.path) && !await activePick()) return c.json({ error: 'registry-read-only' }, 403);
     const result = await guardedSave(target.root, input.path, input.hash, input.content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));

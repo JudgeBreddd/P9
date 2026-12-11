@@ -16,7 +16,7 @@ import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
-import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, COMMUNITY } from './mission-fields.mjs';
+import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, COMMUNITY } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -60,7 +60,7 @@ const spaceField = { type: 'string', description: 'Optional. Without it a tool r
   + 'picked in Mission\'s space picker); every reply names the file. A name (' + SPACE_NAME_RULE + ') writes that scratch space instead, made on the first write; '
   + '"" writes the main space while a scratch space is shown.' };
 const newBoard = () => ({ active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] }); // a space's first board
-const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile', 'community_widget', 'set_section_view']);
+const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile', 'community_widget', 'set_section_view', 'show_layout']);
 const setField = { type: 'object', description: 'The fields to write, by name, each to its new value; null removes one. Checked by the same tables as the file (describe_mission).' };
 // A save racing another edit (the desktop form, or an agent that read the file a while ago): with base, a changed file is no reason to refuse.
 const baseField = { type: 'object', description: 'Optional, with hash: each field of set as it was when you read the record (null or left out: it had none). If the file changed since hash, '
@@ -141,6 +141,8 @@ export const TOOLS = [
       view: { type: ['string', 'null'], enum: [...BOARD_VIEWS, null], description: 'How the section\'s tiles show: min, norm or exp; null or norm goes back to the default (norm).' },
       folded: { type: 'boolean', description: 'true folds the section, false opens it.' },
       layout: { type: 'string', description: 'The layout\'s name, one already on the board. Default: the one shown.' }, space: spaceField, hash: hashField }, ['section'])],
+  ['show_layout', 'Show one layout of the Bento board, as its layout pills do (the board\'s active field). It changes nothing else, so it works with File protection on.',
+    input({ layout: { type: 'string', description: 'The layout\'s name, one already on the board.' }, space: spaceField, hash: hashField }, ['layout'])],
   ['run_script', 'Run a Mission Control script or space button by ID, after the user allows it in this chat. Waits up to 45 s; follow a longer run with status.',
     input({ id: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'The values for the script\'s args, in order.' } }, ['id'])],
   ['list_needs_you', 'The needs-you items waiting for the user, with each one\'s hash and whether it has an empty answer line.', input({})],
@@ -249,19 +251,24 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   // One edit of the registry or the space: change(data) edits the parsed file and says what it did; the new file must
   // still parse, and accepted(all) says whether Mission Control keeps what was added. Then the guarded save.
   // by.user: the desktop's edit form. The agent lock is about agents, so it does not stop the user; File protection still
-  // does, unless the form got the user's confirmation first (by.confirm).
+  // does, unless the form got the user's confirmation first (by.confirm), or the change picks the board's active layout and
+  // nothing else (activeOnly, compared on the file as read and as it would be written).
   async function edit(which, hash, change, by = {}) {
     if (chat.lock().on && !by.user) return { error: 'agent-lock-on', detail: 'The agent lock is on: the user turns it off on the desktop.' };
     if (hash !== undefined && !(typeof hash === 'string' && HASH.test(hash))) return { error: 'request-refused', detail: 'hash: 64 hex characters' };
     // A tool's space argument, else the space Mission shows (W-A), for the tools and the desktop form alike. Only a named space refuses a registry write.
     const draft = shown();
+    let refused; // File protection's answer, held until the change is known
     let settings = need(), file = which === 'registry' ? settings.registry : spaceFile(settings, drafts, draft);
     if (which === 'registry' && settings.registry === undefined) return { error: 'request-refused', detail: 'No registry file is set in settings.json.' };
     if (drafting.getStore() && which === 'registry') return { error: 'request-refused', detail: 'A scratch space holds sections only. Buttons outside a section, apps and pages go to the registry: leave space out.' };
     if (which === 'space' && draft) {
       // A draft is written under the same rules as the live space: the lock (above), then File protection on every write.
       if (!file) return badName();
-      if (protection() && !(by.user && by.confirm)) return { error: 'registry-read-only', detail: 'File protection is on: P9 writes no space file then, scratch spaces included. The user turns it off on the desktop.' };
+      if (protection() && !(by.user && by.confirm)) {
+        refused = { error: 'registry-read-only', detail: 'File protection is on: P9 writes no space file then, scratch spaces included. The user turns it off on the desktop.' };
+        if (!await lstat(file).catch(() => null)) return refused; // a draft not made yet has no active layout to pick
+      }
       const made = await makeDraft(file);
       if (made.error) return made;
     } else if (which === 'space' && !file) {
@@ -274,19 +281,32 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       settings = need(); file = settings.space;
       if (file !== defaultSpace()) return { error: 'save-failed', detail: 'P9 made ' + defaultSpace() + ' but could not name it in settings.' };
     }
-    if (readOnly(file) && !(by.user && by.confirm)) return { error: 'registry-read-only', detail: 'File protection is on: P9 never writes ' + file + ' then. The user turns it off on the desktop.' };
+    if (readOnly(file) && !(by.user && by.confirm)) {
+      const refusal = { error: 'registry-read-only', detail: 'File protection is on: P9 never writes ' + file + ' then. The user turns it off on the desktop.' };
+      if (which !== 'space') return refusal;
+      refused ??= refusal;
+    }
     const both = await files(settings, draft), disk = which === 'registry' ? both.registry : both.space;
+    let was; // the file as read, when File protection lets only an active-layout pick through
+    if (refused) { try { was = JSON.parse(stripBom(disk?.content ?? '')); } catch { return refused; } }
     if (!disk) return which === 'space' ? missingSpace(file) : { error: 'file-missing', file };
-    if (hash !== undefined && hash !== disk.hash) return { error: 'hash-conflict', file, diskHash: disk.hash };
+    if (hash !== undefined && hash !== disk.hash) return refused ?? { error: 'hash-conflict', file, diskHash: disk.hash };
     if (which === 'space' && !disk.content.trim()) return { file, ...spaceWords('The space file ' + file, 'empty') };
     let data;
     try { data = JSON.parse(stripBom(disk.content)); } catch (error) { return { file, ...(which === 'space' ? spaceWords('The space file ' + file, error) : unparsable(error)) }; }
     if (!object(data)) return which === 'space' ? { file, ...spaceWords('The space file ' + file) } : { error: 'invalid-' + which, file };
     // An older space gets its sections' ids saved now (the same ids parseSpace gives them on every load), its old text kept first.
-    const before = which === 'space' && Array.isArray(data.sections) && data.sections.some((entry) => object(entry) && entry.id === undefined) ? disk.content : undefined;
+    let before = which === 'space' && Array.isArray(data.sections) && data.sections.some((entry) => object(entry) && entry.id === undefined) ? disk.content : undefined;
     if (before !== undefined) data.sections = withIds(data.sections);
     const done = change(data);
     if (done.error) return { file, ...done };
+    if (refused) {
+      // Through File protection only the pick goes: compared with the file as read (its ids filled in the same way), and the file
+      // is written as it was read with only active changed, so no section id or filled-in default lands while protection is on.
+      if (!activeOnly(before !== undefined ? { ...was, sections: withIds(was.sections) } : was, data)) return refused;
+      data = { ...was, board: { ...was.board, active: data.board.active } };
+      before = undefined;
+    }
     // ponytail: the file is written back as 2-space JSON, so hand formatting is lost; a text-level splice if that matters.
     const text = JSON.stringify(data, null, 2) + '\n';
     let all;
@@ -431,6 +451,16 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       data.board = board;
       return { changed: { action: 'section-view', section, layout: name, view: at.views?.secs?.[section] ?? 'norm', folded: (at.sections ?? []).some((entry) => entry.id === section && entry.folded) },
         accepted: (all) => all.board !== null };
+    });
+  }
+  // The layout the board shows (its active field), as Bento's layout pills pick it.
+  function showLayout({ layout, hash }) {
+    if (!words(layout)) return { error: 'request-refused', detail: 'layout: a name' };
+    return edit('space', hash, (data) => {
+      const got = boardLayout(data, layout, false);
+      if (got.error) return got;
+      data.board.active = got.at.name;
+      return { changed: { action: 'shown', layout: got.at.name }, accepted: (all) => all.board !== null };
     });
   }
   // Bento saves the user's own board (the desktop's board action): the whole board, or null to drop it, into the space it was drawn
@@ -867,6 +897,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     place_tile: (args) => placeTile(args),
     community_widget: (args) => communityWidget(args),
     set_section_view: (args) => setSectionView(args),
+    show_layout: (args) => showLayout(args),
     run_script: (args, conversation, signal) => runScript(conversation, args, signal),
     allow_folder: (args, conversation, signal) => allowFolder(conversation, args, signal),
     list_needs_you: async () => { need(); return { items: (await currentMission().overview()).queue.map(({ name, title, age, hash, answerable, content }) => ({ name, title, age, hash, answerable, content })) }; },

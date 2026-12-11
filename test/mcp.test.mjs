@@ -75,7 +75,7 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   assert.deepEqual(entry.env.map(({ name }) => name), ['P9_MCP_SOCKET', 'P9_MCP_TOKEN']);
   assert.match(entry.env[1].value, /^[0-9a-f]{64}$/);
   assert.equal(client.getServerVersion().name, 'p9');
-  assert.equal((await client.listTools()).tools.length, 71); // every tool the p9 server lists; a new tool raises it
+  assert.equal((await client.listTools()).tools.length, 72); // every tool the p9 server lists; a new tool raises it
   const schema = JSON.parse((await client.readResource({ uri: 'p9://schema/registry' })).contents[0].text);
   assert.ok(schema.properties.scripts.items.properties.cmd.description);
   const registry = JSON.parse((await client.readResource({ uri: 'p9://registry' })).contents[0].text);
@@ -765,6 +765,60 @@ test('#661 Bento board: kept in the space; the desktop saves it, place_tile plac
   assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 0, w: 4, h: 4 })).isError, false, 'the first place makes a board');
   assert.deepEqual((await space()).board, { active: 'Main', layouts: [{ name: 'Main', items: { 'p9:usage': { x: 0, y: 0, w: 4, h: 4 } }, hidden: [], sections: [] }] });
   assert.ok((await tool('describe_mission', {})).schema.properties.board.example.layouts.length);
+});
+
+// File protection lets one space write through: a pick of the board's active layout and nothing else, by every way the space is
+// edited (Bento's board save, the show_layout tool, the file editor's save). Anything else in the same write is still refused.
+test('Bento layout pick: a write that changes only the board\'s active layout passes File protection, any other change with it is refused', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  const items = { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } };
+  const board = { active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [] }, { name: 'School', items, hidden: [], sections: [] }] };
+  const save = (body) => call(instance, '/mission/board', 'POST', body);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  assert.equal((await save({ space: null, board })).status, 200);
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).body.on, true);
+
+  // Bento's pill: the whole board, only active changed.
+  const school = { ...board, active: 'School' };
+  const picked = await save({ space: null, board: school, base: board });
+  assert.deepEqual([picked.status, (await space()).board], [200, school], 'the pick is saved with File protection on');
+  // active plus anything else, in the same write: refused, the file as it was.
+  const moved = { ...board, layouts: [{ ...board.layouts[0], items: { 'section:ops': { x: 0, y: 0, w: 6, h: 6 } } }, board.layouts[1]] };
+  const both = await save({ space: null, board: moved, base: school });
+  assert.deepEqual([both.status, both.body.error, (await space()).board], [403, 'registry-read-only', school], 'active and a tile together are refused');
+  assert.equal((await save({ space: null, board: { ...school, layouts: [...school.layouts, { name: 'Home', items: {}, hidden: [], sections: [] }] }, base: school })).status, 403, 'a new layout is refused');
+  assert.equal((await save({ space: null, board: null, base: school })).status, 403, 'dropping the board is refused');
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only', 'other tools stay guarded');
+
+  // The show_layout tool: the same pick, under the agent's rules (the agent lock still stops it).
+  const shown = await tool('show_layout', { layout: ' Main ' });
+  assert.deepEqual([shown.isError, shown.layout, (await space()).board.active], [false, 'Main', 'Main']);
+  assert.match((await tool('show_layout', { layout: 'Nope' })).detail, /no layout Nope/);
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  assert.equal((await tool('show_layout', { layout: 'School' })).error, 'agent-lock-on');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+
+  // The file editor's save of the space file: active alone passes, active and a section title is refused.
+  const disk = await file(instance, SETTINGS.space), now = JSON.parse(disk);
+  const put = (content) => call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(disk), content });
+  const sneak = { ...now, board: { ...now.board, active: 'School' }, sections: [{ ...now.sections[0], title: 'Changed' }] };
+  assert.deepEqual([(await put(JSON.stringify(sneak))).status, await file(instance, SETTINGS.space)], [403, disk], 'a section change rides along: refused');
+  const asFile = JSON.stringify({ ...now, board: { ...now.board, active: 'School' } }, null, 2);
+  assert.deepEqual([(await put(asFile)).status, (await space()).board.active], [200, 'School'], 'the editor\'s pick is saved');
+  const stale = JSON.stringify({ ...now, board: { ...now.board, active: 'Main' } });
+  assert.deepEqual([(await put(stale)).status, (await space()).board.active], [403, 'School'], 'a pick from bytes no longer on disk is refused');
+
+  // A hand-written file: a section with no id, layouts with no hidden or sections. Bento sends those filled in; the pick still
+  // passes, and only active changes on disk (no id or default is written while protection is on).
+  const bare = { sections: [{ title: 'Ops', text: 'A note.' }], board: { active: 'Main', layouts: [{ name: 'Main', items }, { name: 'School', items }] } };
+  await writeFile(path.join(instance.workspace, SETTINGS.space), JSON.stringify(bare));
+  const filled = { active: 'School', layouts: bare.board.layouts.map((l) => ({ ...l, hidden: [], sections: [] })) };
+  assert.equal((await save({ space: null, board: filled, base: bare.board })).status, 200, 'the filled-in pick passes');
+  assert.deepEqual(await space(), { ...bare, board: { ...bare.board, active: 'School' } }, 'only active changed in the file');
+  assert.equal((await tool('show_layout', { layout: 'Main' })).layout, 'Main');
+  assert.deepEqual(await space(), bare, 'show_layout adds no section id under protection');
 });
 
 // Tile views live in the space file too (each layout's optional views field), so the p9 tools and other machines see what

@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, _electron } from '@playwright/test';
-import { daemon, root, versionSeen } from './helpers.mjs';
+import { daemon, root, versionSeen, http, authenticated } from './helpers.mjs';
 import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
 import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
 import { tileMenu } from '../apps/web/src/k9/menu.mjs';
@@ -958,4 +958,51 @@ test('Bento looks: the agent picker fits its text and is no pill, an empty Waiti
   const got = await pick.evaluate((s) => ({ scroll: s.scrollHeight, client: s.clientHeight, radius: parseFloat(getComputedStyle(s).borderTopLeftRadius), h: s.offsetHeight }));
   assert.ok(got.scroll <= got.client, 'the text fits: ' + JSON.stringify(got));
   assert.ok(got.radius > 0 && got.radius < got.h / 2, 'rounded corners, not a pill, with no theme radius set: ' + JSON.stringify(got));
+});
+
+// A layout pill with File protection on, against the real daemon: the pick is saved to the space file and says no Not saved;
+// a real edit after it still does. The page's bridge sends what the desktop's does (main.mjs's overview and board routes).
+test('Bento layout pill with File protection on: the pick saves to the space file, no Not saved; a tile change still says it', { timeout: 60000 }, async (t) => {
+  const items = { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } };
+  const board = { active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [] }, { name: 'School', items, hidden: [], sections: [] }] };
+  const instance = await daemon(t, undefined, false, async ({ directory, workspace }) => {
+    await mkdir(path.join(workspace, 'hub'));
+    await writeFile(path.join(workspace, 'hub/registry.json'), JSON.stringify({ scripts: [] }));
+    await writeFile(path.join(workspace, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'ops', title: 'Ops', text: 'A note.' }], board }, null, 2) + '\n');
+    await writeFile(path.join(directory, 'settings.json'), JSON.stringify({ registry: 'hub/registry.json', space: 'hub/space.json' }));
+    return { args: ['--settings', path.join(directory, 'settings.json')] };
+  });
+  const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    .then((r) => ({ status: r.status, body: r.text ? JSON.parse(r.text) : null }));
+  assert.equal((await call('/file-protection')).body.on, true, 'File protection is on by default');
+  const onDisk = async () => JSON.parse(await readFile(path.join(instance.workspace, 'hub/space.json'), 'utf8')).board;
+
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.exposeFunction('p9mission', (action, body) => (action === 'overview' ? call('/mission')
+    : action === 'board' ? call('/mission/board', 'POST', body) : { status: 404, body: {} }));
+  await page.goto(url);
+  await page.evaluate(async () => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {}, storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge: { mission: (a, b) => window.p9mission(a, b) }, storage });
+  });
+  await page.locator('.k9-pill', { hasText: 'School' }).click();
+  for (let n = 0; n < 50 && (await onDisk()).active !== 'School'; n++) await page.waitForTimeout(100);
+  assert.deepEqual(await onDisk(), { ...board, active: 'School' }, 'the pick, and nothing else, is in the space file');
+  await page.waitForTimeout(500);
+  assert.doesNotMatch(await note(page).innerText().catch(() => ''), /Not saved/);
+
+  await page.locator('.k9-pill', { hasText: 'Main' }).click(); // and back: each pick saves
+  for (let n = 0; n < 50 && (await onDisk()).active !== 'Main'; n++) await page.waitForTimeout(100);
+  assert.equal((await onDisk()).active, 'Main');
+  assert.doesNotMatch(await note(page).innerText().catch(() => ''), /Not saved/);
+
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await resize(page, 18);
+  await note(page).getByRole('button', { name: 'Save to space file' }).waitFor({ timeout: 5000 });
+  assert.match(await note(page).innerText(), /Not saved\.\s+File protection is on/);
+  assert.deepEqual(await onDisk(), board, 'the tile change is not written');
 });
