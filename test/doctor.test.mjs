@@ -355,7 +355,7 @@ const atCap = { current: 7.5 * G, high: 7.5 * G, max: null, some: 2, full: 1, sw
     pressure: 'some avg10=31.00 avg60=20.00 | full avg10=12.00 avg60=8.00', groups: [{ name: 'p9-foundation.service', bytes: 2.6 * G }], procs: [{ name: 'node', group: 'p9-foundation.service', bytes: 2.4 * G }] } };
 const filed = (out) => new URL(/https:\S+/.exec(out)[0]).searchParams.get('doctor');
 
-// #1068, the reporter's three runs: a second copy (~/p9, beta.32) runs the doctor while the service runs the installed copy
+// A reported case, three runs: a second copy (~/p9, beta.32) runs the doctor while the service runs the installed copy
 // (beta.34), and P9 sits at its 7.5 GB cap. Then three restarts in 38 s each said "Done." and the issue showed neither path.
 test('#1068 replayed: both copies named, no restart for a copy mismatch, the restart checked again, the memory from before it kept in the issue', async () => {
   const home = os.homedir(), stale = path.join(home, 'p9'), installed = path.join(home, '.local', 'share', 'p9', 'source');
