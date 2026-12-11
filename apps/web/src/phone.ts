@@ -2381,7 +2381,9 @@ const forgetMission = () => { try { localStorage.removeItem('p9-mission'); local
 // phone (off by default). Off, nothing of the board loads or runs. It sits beside #mission, so Mission's own handlers never see it.
 const bentoOn = () => { try { return localStorage.getItem('p9-bento') === '1'; } catch { return false; } };
 // With Bento on, Mission is shown as Bento (missionName): its tab, its top bar and its Settings heading, renamed in place.
+const bentoHelp = () => missionName(bentoOn(), false, true) + ' shows the widget board, read-only. Kept on this phone.';
 const nameMission = () => {
+  const help = document.querySelector('#setBento + span .muted'); if (help) help.textContent = bentoHelp();
   one('[data-nav="mission"]').lastChild!.textContent = one('[data-bar="mission"] h1').textContent = missionName(bentoOn(), false, true);
   const files = document.getElementById('missionFilesHead'); if (files) files.textContent = missionName(bentoOn()) + ' files';
 };
@@ -3218,7 +3220,7 @@ function drawSettings(note = '') {
     + toggle('setWarn', modesKnown() ? SECURITY.warn : [SECURITY.warn[0], modesNote()], warnsLoose(), !modesKnown())
     + toggle('setFree', modesKnown() ? SECURITY.unrestricted : [SECURITY.unrestricted[0], modesNote()], unrestricted(lock, protect, START), freeLocked(lock, protect))
     + `<p class="muted" id="secNote" role="status">${escape(note)}</p>`
-    + '<h2 class="eyebrow">Bento</h2>' + toggle('setBento', ['Bento board', 'Mission shows the widget board, read-only. Kept on this phone.'], bentoOn())
+    + '<h2 class="eyebrow">Bento</h2>' + toggle('setBento', ['Bento board', bentoHelp()], bentoOn())
     + (settings ? `<h2 class="eyebrow" id="missionFilesHead">${missionName(bentoOn())} files</h2>` + missionKeys().map(([k, name]) => `<label class="mission-file"><strong>${escape(name)}</strong>`
       + (k === 'notes_roots' ? `<textarea class="mono" data-mission="${k}" rows="2" maxlength="8000" spellcheck="false">${escape(missionShown(k, settings[k]))}</textarea>`
         : `<input class="mono" data-mission="${k}" value="${escape(missionShown(k, settings[k]))}" maxlength="400" autocomplete="off" spellcheck="false">`) + '</label>').join('')

@@ -30,7 +30,7 @@ function applySettings() {
   if (outer.live.on) outer.dataNote(); // the status bar names Bento while it is on
   // Bento turned on or off renames Mission (missionName): the rail, the top bar and Mission's page say it again.
   if (outer.focusOn('bento') !== bentoWas) {
-    const m = outer.focusNames.mission, r = outer.$('#rMission'); r.title = m + ' (Ctrl 3)'; r.lastChild.textContent = missionName(bentoWas = outer.focusOn('bento'), true, true);
+    const m = outer.focusNames.mission, r = outer.$('#rMission'); r.title = m + ' (Ctrl 3)'; outer.$('#fMission').ariaLabel = m; r.lastChild.textContent = missionName(bentoWas = outer.focusOn('bento'), true, true);
     outer.$('#focusTitle').textContent = outer.focusNames[outer.S.focus]; outer.renderMission();
   }
   if (outer.$('#setDlg').open) renderSettings();
@@ -482,7 +482,7 @@ function renderSettings() {
     + (window.p9?.chat ? `<fieldset class="set-group" id="setDevices"><legend>Devices ${info('Phones that asked to use this P9 over the network, and the ones signed in. Only this window approves or removes one; a phone cannot.', 'remote-connect-send-to-remote-and-send-files')}</legend><div id="setDevicesList"><p class="muted sm">Loading…</p></div></fieldset>` : '')
     + (window.p9?.xferPlan && outer.settings.xfer ? `<fieldset class="set-group"><legend>Send files ${info('Limits on one Send files to remote (the files panel\'s button): a send past one is refused before anything is copied, and the refusal names the limit.', 'send-files')}</legend>${Object.entries(outer.XFER_SETTINGS).map(([k, [label, unit, max]]) => `<label class="set-row"><span><strong>${label}</strong><span class="muted sm">${unit}, 1 to ${max.toLocaleString()}</span></span><span class="spacer"></span><input data-slot="input" type="number" min="1" max="${max}" step="1" id="setXfer-${k}" data-xfer-limit="${k}" value="${outer.settings.xfer[k]}" style="width:9em"></label>`).join('')}</fieldset>` : '')
     + (outer.ping?.address ? `<fieldset class="set-group" id="setPrivacy"><legend>Privacy</legend>${box('setPing', 'Send a usage ping', outer.ping.on, PING_NOTE)}</fieldset>` : '')
-    + maintenanceGroup(outer.updates);
+    + maintenanceGroup(outer.updates, bentoWas);
   settingsPages();
   const devices = outer.$('#setDevicesList'), loadDevices = () => import('./devices-view.mjs').then(m => m.drawDevices(devices, outer.serverInfo?.host)).catch(() => {
     devices.innerHTML = '<div class="set-row"><span class="warn sm" role="alert">The device list did not load.</span><span class="spacer"></span><button data-slot="button" data-variant="outline" data-size="sm" data-devices-retry>Try again</button></div>';

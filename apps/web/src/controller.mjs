@@ -13,7 +13,7 @@ import { PATH_KEYS, missionKeys, missionShown, missionValue, editItems } from '.
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, sentMode, defaultMode, startMode } from './security.mjs';
 import { tileHtml, tileLevel, linkHtml, tileAnswer, quickNotePath, quickNoteHtml, quickNoteWords } from './data-tiles.mjs';
 import { checklistHtml, checklistAction, checklistAnswer } from './checklist.mjs';
-import { onboardCard, templateWords, previewCard, freeName, missionName } from './onboarding.mjs';
+import { onboardCard, templateWords, previewCard, freeName, missionName, named } from './onboarding.mjs';
 import { createSky } from './landing-sky.mjs';
 import { pinned, applyCard } from './pinned.mjs';
 import { createSide, SIDE_GAP, SIDE_MIN } from './side.mjs';
@@ -625,7 +625,7 @@ function renderMission() {
     + (lay ? '<div class="mrow" data-placed>' + placedCols().map(c => `<div class="mcol" data-col="${c.n}"${c.w ? ` data-w="${c.w}"` : ''}>${c.mine.map(placedHtml).join('')}</div>`).join('') + '</div>'
       : '<div class="mrow">' + (widgetOn('waiting') ? NEEDS : '')
     + '<div class="mcol">' + byFile([['primary', '<div data-card="mprimary"></div>'], ['usage', winPanel('musage')]]) + '</div>'
-    + '<div class="mcol">' + byFile([['apps', winPanel('mlaunch')], ['notifications', '<div class="wins" aria-label="Mission sections"></div>']]) + '</div></div>'));
+    + '<div class="mcol">' + byFile([['apps', winPanel('mlaunch')], ['notifications', '<div class="wins" aria-label="' + missionName(focusOn('bento'), true, true) + ' sections"></div>']]) + '</div></div>'));
   $('#fMission').querySelectorAll('[data-group]').forEach(b => b.onclick = () => openModal({ kind: 'scripts', g: b.dataset.key ?? b.dataset.group }));
   $('#fMission').querySelectorAll('[data-wtile]').forEach(b => b.onclick = () => openModal(b.dataset.wtile === 'waiting' ? { kind: 'reviews' } : { kind: 'win', id: b.dataset.wtile }));
   $('#fMission').querySelectorAll('[data-restart-btn]').forEach(b => b.onclick = () => restartP9(b));
@@ -954,7 +954,7 @@ const cmds = commands();
 cmds.add(['Command palette', () => $('#palette').open ? $('#palette').close() : openPal(), { hint: 'Ctrl K', key: e => (e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k', palette: false }],
   ['Notification Center', e => e && mdl.open && S.modal?.kind === 'center' ? closeModal() : openModal({ kind: 'center' }), { hint: 'Ctrl Shift N', key: e => e.ctrlKey && e.shiftKey && e.code === 'KeyN' }], ['Usage', () => openUsage()], ['Walkthrough', () => walkthrough()],['Simulate an agent question', () => askNow()], ['Simulate a system notification', () => toast({ kind: 'silent job', txt: 'nightly-backup did not report in', level: 'bad' })], ['Chat Focus', () => setFocus('chat'), { hint: 'Ctrl 1', key: e => focusKey(e, 'Digit1'), when: () => focusOn('chat') }], ['Dev Focus', () => setFocus('dev'), { hint: 'Ctrl 2', key: e => focusKey(e, 'Digit2'), when: () => focusOn('dev') }], { get 0() { return focusNames.mission; }, 1: () => setFocus('mission'), 2: { hint: 'Ctrl 3', key: e => focusKey(e, 'Digit3'), when: () => focusOn('mission'), also: 'mission control' } }, ['Bento', () => setFocus('bento'), { hint: 'Ctrl 4', key: e => focusKey(e, 'Digit4'), when: () => focusOn('bento') }], ['New Codex session', () => newSession('codex', liveChat.on ? '' : 'gpt-5.1-codex')], ['New Claude session', () => newSession('claude', liveChat.on ? '' : 'Opus 5.5')], ['Toggle chat split', toggleSplit], ['Browse files', TOOLS.search], ['Toggle files pane', toggleFiles], ['Toggle terminal', toggleTerm, { hint: 'Ctrl `', key: e => e.code === 'Backquote' && e.ctrlKey }], ['Stop all sessions', () => $('#stopAll').click()], ['Look: Night Drive', () => DUWOP.set('night-drive')], ['Look: Duskwood', () => DUWOP.set('duskwood')],
   ['Zoom in', () => zoomBy(0.1), { hint: 'Ctrl =', key: e => zoomKey(e, 'Equal'), when: zooms }], ['Zoom out', () => zoomBy(-0.1), { hint: 'Ctrl -', key: e => zoomKey(e, 'Minus'), when: zooms }], ['Reset zoom', () => zoomTo(1), { hint: 'Ctrl 0', key: e => zoomKey(e, 'Digit0'), when: zooms }],
-  ...panel.commands, ...MAINTENANCE.filter(m => m.when()).map(m => [m.label, maintain[m.id], m.focus && { when: () => focusOn(m.focus) }]));
+  ...panel.commands, ...MAINTENANCE.filter(m => m.when()).map(m => ({ get 0() { return named(m.label, focusOn('bento')); }, 1: maintain[m.id], 2: m.focus && { when: () => focusOn(m.focus) } })));
 let palSel = 0;
 // N1 point 5: Ctrl K also jumps to a chat or a project (panel.jumps: [label, run, icon, hint]); run() indexes this list.
 let palRows = [];
