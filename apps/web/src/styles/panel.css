@@ -5,6 +5,7 @@
 .lpanel{--pw:272px;--cw:48px;--ease:cubic-bezier(.2,.8,.2,1);position:relative;width:var(--pw);min-height:0;min-width:0;overflow:hidden;display:flex;flex-direction:column;
   border-right:1px solid var(--border);background:var(--background);transition:width .22s var(--ease)}
 .lpanel[data-collapsed]{width:var(--cw)}
+.lpanel[data-snap]{transition:none}
 .lpanel svg{width:16px;height:16px;flex:none}
 .lpanel [data-slot="button"][data-size="icon-sm"]{width:32px;height:32px}
 .lpanel .grow{flex:1}

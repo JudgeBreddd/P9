@@ -1,0 +1,20 @@
+<!doctype html>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; display: grid; place-items: center; min-height: 100vh; text-align: center; }
+  /* P9's style kit colours the big number (.p9-stat) and the small lines (.p9-muted) in the theme's colours. */
+  .p9-stat { font-size: 56px; line-height: 1; }
+  .p9-muted { margin-top: 6px; font-size: 13px; }
+</style>
+<div><div class="p9-muted" id="w"></div><div class="p9-stat" id="d"></div><div class="p9-muted" id="m"></div></div>
+<script>
+  // No data: the date comes from the device, so this widget works in any space. It checks once a minute for midnight.
+  const draw = () => {
+    const now = new Date();
+    document.getElementById('w').textContent = now.toLocaleDateString([], { weekday: 'long' });
+    document.getElementById('d').textContent = now.getDate();
+    document.getElementById('m').textContent = now.toLocaleDateString([], { month: 'long', year: 'numeric' });
+  };
+  draw();
+  setInterval(draw, 60000);
+</script>

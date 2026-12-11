@@ -11,6 +11,11 @@ name: Nightly
 on:
   # Dispatch only: a maintainers' timer starts it on time. GitHub's own schedule ran late and cut an extra build.
   workflow_dispatch:
+    inputs:
+      notes:
+        description: 'Optional update list, one line each; used when whats-new.mjs gained no lines, else main''s commit subjects are'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -86,15 +91,20 @@ jobs:
       - name: The update list since the last nightly
         id: notes
         if: steps.next.outputs.go == 'true'
+        env:
+          GIVEN: ${{ inputs.notes }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
         run: |
-          before=''
+          before='' subjects=''
           if [ -n "$last" ]; then
             before="$RUNNER_TEMP/before.mjs"
             # Main's whole list at the last nightly's main commit: a version commit's own list holds only that nightly's changes.
             base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
             gh api "repos/$GITHUB_REPOSITORY/contents/apps/web/src/whats-new.mjs?ref=$base" -H 'Accept: application/vnd.github.raw' > "$before"
+            # The fallback list, newest first: main's commit subjects since then.
+            subjects=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" -q '[.commits[].commit.message | split("\n")[0]] | reverse | .[]') || subjects=''
           fi
-          notes=$(node scripts/nightly.mjs notes "$before" apps/web/src/whats-new.mjs)
+          notes=$(node scripts/nightly.mjs notes "$before" apps/web/src/whats-new.mjs "$GIVEN" "$subjects")
           echo "$notes"
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
 

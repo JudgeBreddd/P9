@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { nextNightly, parseTags, nightlyNotes, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease } from '../scripts/nightly.mjs';
+import { nextNightly, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease } from '../scripts/nightly.mjs';
 import { candidateVersion, buildVersion } from '../scripts/candidate-version.mjs';
 import { pathToFileURL } from 'node:url';
 import { root } from './helpers.mjs';
@@ -75,6 +75,23 @@ test('the notes are the lines added since the last nightly; the build carries th
   } finally { await rm(dir, { recursive: true, force: true }); }
   // The popup reads the release body's list items.
   assert.equal(releaseBody(['one', 'two'], head), `- one\n- two\n\nBuilt from ${head} by the nightly.\n`);
+});
+
+test('with no new whats-new lines the notes are the dispatch\'s lines, else main\'s commit subjects; never empty while main moved', async () => {
+  assert.deepEqual(notesOr(['from the list'], 'given', ['subject']), ['from the list']);
+  assert.deepEqual(notesOr([], '- one\n\n * two \n', ['subject']), ['one', 'two']);
+  assert.deepEqual(notesOr([], Array.from({ length: 12 }, (_, i) => 'line ' + i).join('\n')).length, 8);
+  assert.equal(notesOr([], 'x'.repeat(300))[0].length, 200);
+  assert.deepEqual(notesOr([], '  \n', ['Revert "Add X (#10)" (#11)', 'Fix: a thing (#12)', 'nightly version commit for v1', 'Merge branch x', 'Update dependency @scope/pkg to v2 (#13)', '']), ['Revert "Add X (#10)" (#11)', 'Fix: a thing (#12)']);
+  assert.deepEqual(notesOr([], '', []), []);
+  // The CLI the workflow calls: the same list before and now gains no lines, so the 3rd, else the 4th argument decides.
+  const list = path.join(root, 'apps/web/src/whats-new.mjs');
+  const notes = async (...rest) => JSON.parse((await promisify(execFile)(process.execPath, ['scripts/nightly.mjs', 'notes', list, list, ...rest], { cwd: root })).stdout);
+  assert.deepEqual(await notes('', 'A (#1)\nB (#2)'), ['A (#1)', 'B (#2)']);
+  assert.deepEqual(await notes('- given', 'A (#1)'), ['given']);
+  const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  assert.match(yaml, /GIVEN: \$\{\{ inputs\.notes \}\}/, 'the input reaches the step through env, never pasted into the script');
+  assert.match(yaml, /nightly\.mjs notes "\$before" apps\/web\/src\/whats-new\.mjs "\$GIVEN" "\$subjects"/);
 });
 
 test('a build version is a candidate with no tag, a nightly beta with its own tag, or the source\'s own for its tag', () => {
