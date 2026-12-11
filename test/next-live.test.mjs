@@ -2388,7 +2388,7 @@ test('/next: the project page lists the folder sprints; a review shows the chang
   // Applied: the server's sentence and the three lists, None. where a list is empty, a reason for each path left.
   await row.nth(1).click();
   await review.getByText('2 of 3 files written; 1 left.').waitFor();
-  assert.deepEqual(await text(review.locator('h3')), ['Written', 'Rolled back', 'Left or failed']);
+  assert.deepEqual(await review.locator('h3').allTextContents(), ['Written', 'Rolled back', 'Left or failed']);
   assert.deepEqual(await text(review.locator('code')), ['src/a.ts', 'src/b.ts', 'big.bin']);
   assert.match(await review.textContent(), /Rolled backNone\.Left or failedbig\.bin: over the size limit/);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT folder-sprint-applied ' + (await page.screenshot()).toString('base64'));
