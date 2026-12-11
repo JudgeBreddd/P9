@@ -2,10 +2,10 @@ import * as React from "react"
 import {
   ArchiveIcon,
   CheckIcon,
+  ClockIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChartNoAxesColumnIcon,
-  ClockIcon,
   FileTextIcon,
   FolderIcon,
   MessageCircleQuestionIcon,
@@ -84,9 +84,11 @@ import {
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { AskBlock, type UserAsk } from "./ask-block"
-import { phoneChat } from "./phone-chat.mjs"
+import { phoneChat, phoneRequest } from "./phone-chat.mjs"
+import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY } from "../helpers.mjs"
+import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
@@ -361,6 +363,19 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
   )
 }
 
+// The old screen's cache clock (helpers.mjs cacheClock): minutes left of a Claude chat's 1-hour prompt cache since its
+// last output, on the shared 1 s clock. from: that output's time; null, a chat with no output yet.
+const CACHE_TONE: Record<string, string> = { warm: "text-success", cooling: "text-status-interrupted", cold: "text-destructive", "": "text-muted-foreground" }
+function CacheClock({ from }: { from: number | null }) {
+  const now = useNow(from !== null)
+  const [text, state] = cacheClock(from === null ? null : Math.floor((now - from) / 60000))
+  return (
+    <span data-slot="cache-clock" data-s={state} title={CACHE_WHY} className={cn("inline-flex items-center gap-1 font-medium tabular-nums normal-case", CACHE_TONE[state])}>
+      <ClockIcon className="size-3" aria-hidden="true" />Cache {text}
+    </span>
+  )
+}
+
 type ChatThread = {
   id: string
   title: string
@@ -371,6 +386,7 @@ type ChatThread = {
   branch: string
   updated: string
   elapsed?: string
+  since?: number // live: when its turn began, so its row counts up
   state: "running" | "idle" | "stopped" | "needs-review"
   unseen?: "done" | "failed" | null // live: a turn ended off screen (done) or it errored, not yet seen
   pinned: boolean
@@ -704,6 +720,17 @@ export default function NextApp() {
     localStorage.setItem("p9-open-sprint", JSON.stringify({ project: projectPage, lead }))
     nextChat(false).catch(() => localStorage.removeItem("p9-open-sprint"))
   } : undefined
+  // A phone has no Sprint View: a sprint's Start or Close ask goes in the box of the project's newest chat that is no
+  // sprint's (a new one when it has none), as the old phone sheet did; sending it is the ask.
+  const askSprint = isPhone && projectPage ? async (text: string, leads: string[]) => {
+    const pid = projectPage
+    // The rows carry no time, so askingChat keeps their order: the store's list, newest first.
+    const id = askingChat(chats.map((c) => ({ id: c.id, project: c.projectId, archived: c.archived, parent: c.parentId })), pid, leads.map((lead) => ({ lead })))
+      ?? await (store.addChat({ projectId: pid }) as unknown as Promise<string | null>)
+    if (!id) return setProjectPage(null) // not made: the live store says why above the box, which the page hides
+    setDrafts((all) => { const d = all[id] ?? { text: "", chips: [] }; return { ...all, [id]: { ...d, text: d.text.includes(text) ? d.text : (d.text ? d.text + "\n" : "") + text } } })
+    handleSelectThread(id)
+  } : undefined
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
@@ -889,7 +916,9 @@ export default function NextApp() {
   React.useEffect(() => (store as { onOpenPreview?: (fn: (m: { url: string; name: string }) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
   React.useEffect(() => (store as { onPickRemote?: (fn: () => Promise<string | undefined>) => () => void }).onPickRemote?.(() => new Promise((done) => setServerFolders({
-    ask: (kind, path) => (window as any).p9.mission(kind, { path }),
+    // A phone asks its own listener's routes, the ones the window's bridge asks for it.
+    ask: (kind, path) => isPhone ? phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })) : (window as any).p9.mission(kind, { path }),
+    ...(isPhone && { title: "Start chat in" }),
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
@@ -1748,6 +1777,7 @@ export default function NextApp() {
                     className="border-t border-border pt-3"
                     contextPercent={on("context") ? snap.usage.contextPercent : undefined}
                     windows={on("usage") ? snap.usage.windows : []}
+                    cache={(f => f !== undefined && <CacheClock from={f} />)((snap.usage as { cacheFrom?: number | null }).cacheFrom)}
                   />
                 )}
               </WorkspacePanel>
@@ -1980,6 +2010,7 @@ export default function NextApp() {
                 addFile={addProjectFile}
                 removeFile={removeProjectFile}
                 onOpenSprint={openSprint}
+                onAskSprint={askSprint}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
@@ -2248,16 +2279,27 @@ export default function NextApp() {
                 <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
               )}
               {/* What the agent pinned stays in view above the box (the old screen's pinned strip); a long one scrolls in its place. */}
-              {!!activeChat?.cards?.length && (
-                <div data-slot="pinned-cards" aria-label="Pinned" className="flex max-h-[35vh] flex-col gap-2 overflow-y-auto">
-                  {activeChat.cards.map((c) => (
-                    <div key={c.id} data-slot="pinned-card" data-card={c.id} className="rounded-xl border border-border bg-panel/95 px-3 py-2 text-sm">
-                      <div className="text-xs tracking-wide text-muted-foreground uppercase">{c.id} · {c.kind}</div>
-                      <Markdown text={c.text} chat={activeChat.id} />
-                    </div>
-                  ))}
-                </div>
-              )}
+              {!!activeChat?.cards?.length && (() => {
+                const cards = (
+                  <div data-slot="pinned-cards" aria-label="Pinned" className="flex max-h-[35vh] flex-col gap-2 overflow-y-auto">
+                    {activeChat.cards.map((c) => (
+                      <div key={c.id} data-slot="pinned-card" data-card={c.id} className="rounded-xl border border-border bg-panel/95 px-3 py-2 text-sm">
+                        <div className="text-xs tracking-wide text-muted-foreground uppercase">{c.id} · {c.kind}</div>
+                        <Markdown text={c.text} chat={activeChat.id} />
+                      </div>
+                    ))}
+                  </div>
+                )
+                // A phone keeps the box's room: the cards fold to one line, a tap opens them; each chat starts folded.
+                return isPhone ? (
+                  <details key={activeChat.id} data-slot="pinned-fold" className="group">
+                    <summary className="flex cursor-pointer list-none items-center gap-1 rounded-xl border border-border bg-panel/95 px-3 py-1.5 text-sm text-muted-foreground">
+                      <ChevronRightIcon className="size-4 group-open:rotate-90" />{activeChat.cards.length} pinned
+                    </summary>
+                    <div className="pt-2">{cards}</div>
+                  </details>
+                ) : cards
+              })()}
               {/* The open worker report, folded to its title: the title slides it up and down, its x closes it. */}
               {activeChat?.report && (() => {
                 const rep = activeChat.report, up = reportsUp.has(rep.key)

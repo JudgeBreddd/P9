@@ -171,9 +171,9 @@ test('c18 row 66: the phone turns the agent lock and File protection on and off 
   }
   assert.equal((await server.remote('/setup/settings', { method: 'POST', body: { server_host: 'other' }, headers: op() })).status, 401);
   assert.deepEqual(await onDisk(server), { ...SETTINGS, server_host: 'box' }, 'nothing written by a refused save');
-  // The rest of /setup and new files stay the desktop's.
+  // The rest of /setup stays the desktop's; a new file is the phone's too, through the same guarded route.
   for (const route of ['/setup/starter', '/setup/login', '/setup/agent-terminal']) assert.equal((await post(route, {})).status, 404, route);
-  assert.equal((await post('/files', { path: 'phone-made.txt', content: 'x' })).status, 404);
+  assert.equal((await post('/files', { path: 'phone-made.txt', content: 'x' })).status, 201);
   assert.deepEqual([(await server.remote('/delegation', { session })).status, (await post('/delegation', { start: 'agent', max: 20, workers: [] })).status], [404, 404], 'Settings > Delegation is the desktop\'s');
   assert.deepEqual([(await server.remote('/notices', { session })).status, (await post('/notices', { set: { ended: 'message' } })).status], [404, 404], 'Settings > Notices is the desktop\'s (O197)');
   assert.equal((await post('/sprints/' + (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation + '/clean', {})).status, 404, 'worker-folder clean-up is the desktop\'s');

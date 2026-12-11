@@ -617,6 +617,52 @@ test('live store: a chat by a catalog agent shows its short name, not its id', a
   const replies = a.messages.filter(m => m.role === 'assistant');
   assert.ok(replies.length && replies.every(m => m.author === 'Extra'), JSON.stringify(a.messages.map(m => [m.role, m.author])));
 });
+
+test('live store: a running chat\'s row counts from its turn\'s start, kept on a steer and gone at its end; a Claude chat\'s card carries its cache clock, a Codex one\'s none', async (t) => {
+  const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = s => s.chats.find(c => c.id === A);
+  let s = await until(store, s => a(s)?.messages.length);
+  assert.equal(a(s).since, undefined, 'an idle chat has no turn start');
+  assert.equal(s.usage.cacheFrom, T0 + 8000, 'the cache clock runs from the agent\'s last output (the old screen\'s lastEnd)');
+  b.push(ev(9, A, 'user', { text: 'again' }));
+  s = await until(store, s => a(s).state === 'running');
+  assert.equal(a(s).since, T0 + 9000, 'the turn starts at its prompt');
+  b.push(ev(10, A, 'user', { text: 'a steer' }), chunk(11, A, 'ok'));
+  await b.polled(11);
+  s = store.getState();
+  assert.equal(a(s).since, T0 + 9000, 'a steer keeps the turn\'s start');
+  assert.equal(s.usage.cacheFrom, T0 + 11000, 'output re-warms the cache');
+  b.push(ev(11.5, A, 'error', { message: 'hand-off refused' }), chunk(11.7, A, 'on')); // review #978 r1
+  await b.polled(11.7);
+  assert.equal(a(store.getState()).since, T0 + 9000, 'an error that does not end the turn keeps its start');
+  b.push(ev(12, A, 'turn-end', { stopReason: 'end_turn' }));
+  s = await until(store, s => a(s).state === 'idle');
+  assert.equal(a(s).since, undefined, 'the turn\'s end clears it');
+  // A turn nobody prompted (a background task's report) starts at its first output and ends at its costed usage.
+  b.push(chunk(13, A, 'woke up'));
+  s = await until(store, s => a(s).state === 'running');
+  assert.equal(a(s).since, T0 + 13000);
+  b.push(ev(14, A, 'update', { sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount: 0.01 } }));
+  s = await until(store, s => a(s).state === 'idle');
+  assert.equal(a(s).since, undefined);
+  assert.ok(store.selectChat(B));
+  s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).messages !== undefined && s.workspace.folder);
+  assert.equal(s.usage.cacheFrom, undefined, 'a Codex chat has no cache clock');
+});
+
+// Review #978 r1: a chat already running when the window opened counts from its turn's start, as the daemon's list sends
+// it, before its events are read and after, though its prompt is past the page read.
+test('live store: a chat listed running counts from the turn start the list sends, read or not', async (t) => {
+  const list = [{ ...LIST[0], state: 'turn', turnAt: T0 + 2000 }, { id: C, provider: 'codex', title: 'Unread', folder: '/w', created: T0, used: T0 - 1, state: 'turn', turnAt: T0 + 500 }];
+  const b = bridge({ list, history: [chunk(3, A, 'still '), chunk(4, A, 'going')] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = s => s.chats.find(c => c.id === A);
+  let s = await until(store, s => a(s)?.messages.length);
+  assert.equal(s.chats.find(c => c.id === C).since, T0 + 500, 'a chat not read yet counts from the list\'s turn start');
+  assert.equal(a(s).since, T0 + 2000, 'a read chat whose prompt is past the page keeps the list\'s turn start');
+});
+
 test('live store: a project renamed with no chat event shows its new name, from the poll\'s project count', async (t) => {
   let names = 'first', count = 3;
   const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }], seen: () => count });
@@ -831,6 +877,10 @@ test('live store: a Stop with no answer says the turn may still be running; one 
   await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
   assert.equal(chat().sendError, null);
   assert.equal(store.toggleThreadState(A), false, 'no Stop on an idle chat');
+  // Review #978 r1: the next run counts from its own start, not the turn Stop found gone.
+  b.push(chunk(20, A, 'woke up'));
+  await until(store, s => s.chats.find(c => c.id === A).state === 'running');
+  assert.equal(chat().since, T0 + 20000, 'a run after a no-turn Stop counts from its own start');
 });
 
 test('live store: a send while the agent\'s question or approval is open goes bare, so the daemon steers it in and declines the ask', async (t) => {
@@ -1594,6 +1644,61 @@ test('/next: a waiting message can be taken back into the box or dropped', { tim
   await page.getByText('and the tests', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
   assert.equal(await box.inputValue(), 'then fix the docs', 'the dropped one did not go in the box');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a running chat\'s row counts its turn up from the prompt, and a Claude chat shows the old cache clock beside Context, a Codex chat none', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, A }) => {
+      // Times from the page's own clock: the prompt 21 min ago, the agent's last output 20.5 min ago.
+      const now = Date.now(), HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: now - 21 * 60000, data: { text: 'Long job' } },
+        { cursor: 2, conversation: A, type: 'update', at: now - 20.5 * 60000, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working on it.' }, messageId: 'm1' } }];
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST: [{ ...LIST[0], state: 'turn' }, LIST[1]], A });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Working on it.').first().waitFor({ timeout: 15000 });
+    const phone = width < 800;
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+    const row = page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).first();
+    const first = (await row.getByText(/^Working/).textContent()).trim();
+    assert.match(first, /^Working 21m \d+s$/, 'the row counts from the prompt, not a fixed 12s: ' + first);
+    await page.waitForFunction(was => [...document.querySelectorAll('[data-slot="sidebar-thread-card"]')].some(r => /Working 21m \d+s/.test(r.textContent) && !r.textContent.includes(was)), first, { timeout: 4000 });
+    if (phone) {
+      if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-phone-rows ' + (await page.screenshot()).toString('base64'));
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+    }
+    const clock = page.locator('[data-slot="cache-clock"]');
+    await clock.waitFor();
+    assert.equal((await clock.textContent()).trim(), 'Cache 40 min', 'minutes left of the hour since the last output');
+    assert.equal(await clock.getAttribute('data-s'), 'warm');
+    assert.match(await clock.getAttribute('title'), /1-hour prompt cache/);
+    if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-' + (phone ? 'phone-card' : 'desktop') + ' ' + (await page.screenshot()).toString('base64'));
+    if (!phone) {
+      await page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Old chat' }).first().click();
+      await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]').filter({ hasText: 'Old chat' }).waitFor();
+      await page.locator('[data-slot="usage-pace"]').waitFor();
+      assert.equal(await clock.count(), 0, 'a Codex chat has no cache clock');
+    }
+    await page.close();
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -4259,6 +4364,9 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
     ['projectRead', { project: '44444444-4444-4444-8444-444444444444', path: 'x.md' }], ['image', { path: 'x.png' }],
     ['projectImage', { project: '44444444-4444-4444-8444-444444444444', path: 'x.png' }], ['save', { path: 'x.md', hash: 'h', content: 'a' }]])
     assert.equal(typeof (await said(([a, b]) => window.p9.mission(a, b).then(r => r.status), [act, body])), 'number', `the Files panel's ${act} reaches main`);
+  // Its New file, New folder, rename and delete reach main too (each body here is one main refuses by shape, so nothing is made).
+  for (const act of ['fileMake', 'fileRename', 'fileRemove'])
+    assert.equal(await said(a => window.p9.mission(a, { path: 'x.md', extra: 1 }).then(r => r.status), act), 400, `the Files panel's ${act} reaches main`);
   assert.equal(await said(() => window.p9.mission('run', { id: 'doctor' })), 'refused');
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
   // Settings on /next: the saved settings (read, and saved back whole), the terminal welcome message and the Usage tabs
@@ -8111,6 +8219,147 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await foot.getByRole('button', { name: 'Save' }).click({ trial: true, timeout: 3000 });
   await foot.getByRole('button', { name: 'Discard' }).click({ trial: true, timeout: 3000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-editor-phone ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
+// The Files panel's New file, New folder, rename and delete: each one guarded route through window.p9.mission (fileMake,
+// fileRename, fileRemove), a name with a slash or .. refused before it is sent, the route's refusal shown in words in the
+// ask, one request per click, delete asked first and sent with the hash of the bytes read just then, a draft moved with its
+// file's new name, and none of it on a project's own files.
+test('/next Files panel: New file, New folder, rename and delete go through the guarded routes, ask first and show refusals', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const P3 = '44444444-4444-4444-8444-444444444444', PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
+  await page.addInitScript(({ list, history, P3, PNG }) => {
+    window.__calls = []; window.__answers = [];
+    window.__dirs = { proj: [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }], 'proj/src': [], '': [{ name: 'proj', dir: true }] };
+    window.__disk = { 'proj/README.md': { content: '# Hi', hash: 'a'.repeat(64) } };
+    const parent = (p) => p.split('/').slice(0, -1).join('/'), base = (p) => p.split('/').pop();
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', work: { kind: 'linked', folder: 'proj' } }, { id: P3, name: 'Plans', work: { kind: 'p9', folder: null } }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      },
+      mission: async (action, body) => {
+        if (action === 'list') return window.__dirs[body.path] ? { status: 200, body: { entries: window.__dirs[body.path] } } : { status: 404, body: { error: 'not-found' } };
+        if (action === 'projectList') return { status: 200, body: { entries: [{ name: 'plan.md', dir: false }] } };
+        if (action === 'read') return window.__disk[body.path] ? { status: 200, body: window.__disk[body.path] } : { status: 404, body: { error: 'not-found' } };
+        if (action === 'image') return { status: 200, body: { mimeType: 'image/png', data: PNG } };
+        if (!action.startsWith('file')) return { status: 400, body: { error: 'request-refused' } };
+        window.__calls.push([action, body]);
+        const a = window.__answers.shift();
+        if (a === 'hold') return new Promise(r => { window.__release = r; });
+        if (a) return a;
+        const dir = window.__dirs[parent(body.path)];
+        if (action === 'fileMake') { dir.push({ name: base(body.path), dir: body.folder }); if (body.folder) window.__dirs[body.path] = []; return { status: 201, body: { kind: 'created' } }; }
+        if (action === 'fileRename') { dir.find(e => e.name === base(body.path)).name = base(body.to); window.__disk[body.to] = window.__disk[body.path]; return { status: 200, body: { kind: 'moved' } }; }
+        dir.splice(dir.findIndex(e => e.name === base(body.path)), 1);
+        return { status: 200, body: { kind: 'removed' } };
+      },
+    };
+  }, { list, history: HISTORY, P3, PNG });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
+  const panel = page.locator('[data-slot="files-panel"]'), where = panel.locator('[data-slot="files-where"]');
+  const ask = page.locator('[data-slot="file-name-ask"]'), name = ask.getByRole('textbox', { name: 'Name' }), note = ask.locator('[data-slot="file-ask-note"]');
+  const del = page.locator('[data-slot="file-delete-ask"]');
+  const calls = () => page.evaluate(() => window.__calls);
+  const menu = async (p, item) => { await panel.locator(`[data-file="${p}"], [data-dir="${p}"]`).hover(); await panel.getByRole('button', { name: 'More for ' + p.split('/').pop() }).click(); await page.getByRole('menuitem', { name: item }).click(); };
+  await page.click('[data-slot="workspace-folder-btn"]');
+  await where.getByText('proj', { exact: true }).waitFor();
+  await panel.locator('[data-file="proj/README.md"]').waitFor();
+  // New file in the shown folder: a slash or .. is refused before anything is sent; a good name is made and listed.
+  await panel.getByRole('button', { name: 'New file' }).click();
+  // A name over 255 bytes (100 three-byte characters) is refused too: file systems count bytes, not characters.
+  for (const bad of ['a/b.md', '..', 'a\\b', '語'.repeat(100)]) {
+    await name.fill(bad);
+    await ask.getByRole('button', { name: 'Create' }).click();
+    await note.getByText(/one name, with no \/ or \\/).waitFor();
+  }
+  assert.deepEqual(await calls(), [], 'a bad name never reaches the route');
+  await name.fill('new.md');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await ask.waitFor({ state: 'detached' });
+  await panel.locator('[data-file="proj/new.md"]').waitFor();
+  // New folder from a folder's menu: made inside it, and the folder opens to show it.
+  await menu('proj/src', 'New folder…');
+  await name.fill('lib');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await panel.locator('[data-dir="proj/src/lib"]').waitFor();
+  assert.deepEqual(await calls(), [['fileMake', { path: 'proj/new.md', folder: false }], ['fileMake', { path: 'proj/src/lib', folder: true }]]);
+  // A double click sends one request.
+  await page.evaluate(() => window.__answers.push('hold'));
+  await panel.getByRole('button', { name: 'New folder' }).click();
+  await name.fill('twice');
+  await ask.getByRole('button', { name: 'Create' }).dblclick();
+  await page.evaluate(() => window.__release({ status: 201, body: { kind: 'created' } }));
+  await ask.waitFor({ state: 'detached' });
+  assert.equal((await calls()).filter(([a, b]) => a === 'fileMake' && b.path === 'proj/twice').length, 1, 'one request for a double click');
+  // A draft, then rename onto a taken name: the route's refusal shows in the ask, which stays open; then a free name.
+  await panel.locator('[data-file="proj/README.md"]').click();
+  const text = page.locator('[data-slot="file-text"]');
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi');
+  await text.fill('# Hi, draft');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached' });
+  await menu('proj/README.md', 'Rename…');
+  assert.equal(await name.inputValue(), 'README.md', 'the rename starts from the name');
+  await page.evaluate(() => window.__answers.push({ status: 409, body: { error: 'file-exists' } }));
+  await name.fill('new.md');
+  await ask.getByRole('button', { name: 'Rename' }).click();
+  await note.getByText('Not renamed: that name is taken.').waitFor();
+  await name.fill('NOTES.md');
+  await ask.getByRole('button', { name: 'Rename' }).click();
+  await panel.locator('[data-file="proj/NOTES.md"]').waitFor();
+  assert.equal(await panel.locator('[data-file="proj/README.md"]').count(), 0);
+  assert.deepEqual((await calls()).filter(([a]) => a === 'fileRename').at(-1), ['fileRename', { path: 'proj/README.md', to: 'proj/NOTES.md' }]);
+  await panel.locator('[data-file="proj/NOTES.md"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi, draft');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached' });
+  // Delete asks first, says the draft goes too; Cancel sends nothing.
+  await menu('proj/NOTES.md', 'Delete…');
+  await del.getByText(/unsaved changes/).waitFor();
+  await del.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal((await calls()).filter(([a]) => a === 'fileRemove').length, 0, 'Cancel deletes nothing');
+  // A file changed on disk since it was read: refused, said in the ask; then deleted with the hash read just then.
+  await menu('proj/NOTES.md', 'Delete…');
+  await page.evaluate(() => window.__answers.push({ status: 409, body: { kind: 'changed' } }));
+  await del.getByRole('button', { name: 'Delete' }).click();
+  await del.getByText('Not deleted: it changed on disk since it was read.').waitFor();
+  await del.getByRole('button', { name: 'Delete' }).click();
+  await panel.locator('[data-file="proj/NOTES.md"]').waitFor({ state: 'detached' });
+  assert.deepEqual((await calls()).filter(([a]) => a === 'fileRemove').at(-1), ['fileRemove', { path: 'proj/NOTES.md', hash: 'a'.repeat(64) }]);
+  // A picture is deleted with the hash of its bytes.
+  await menu('proj/logo.png', 'Delete…');
+  await del.getByRole('button', { name: 'Delete' }).click();
+  await panel.locator('[data-file="proj/logo.png"]').waitFor({ state: 'detached' });
+  const { createHash } = await import('node:crypto');
+  assert.deepEqual((await calls()).at(-1), ['fileRemove', { path: 'proj/logo.png', hash: createHash('sha256').update(Buffer.from(PNG, 'base64')).digest('hex') }]);
+  // A folder's menu has no rename or delete (the routes act on one file).
+  await panel.locator('[data-dir="proj/src"]').hover();
+  await panel.getByRole('button', { name: 'More for src' }).click();
+  await page.getByRole('menuitem').first().waitFor();
+  assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['New file…', 'New folder…']);
+  await page.keyboard.press('Escape');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-edit ' + (await page.screenshot()).toString('base64'));
+  // A project's own files: no New buttons, no menus.
+  await page.getByText('Old chat', { exact: true }).click();
+  await where.getByText('Plans / files', { exact: true }).waitFor();
+  await panel.locator(`[data-file=":project-files/${P3}/plan.md"]`).waitFor();
+  assert.equal(await panel.getByRole('button', { name: /^(New file|New folder|More for)/ }).count(), 0, 'a project\'s own files are not changed here');
   assert.deepEqual(errors, []);
 });
 
