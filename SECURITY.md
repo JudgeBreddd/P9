@@ -1698,7 +1698,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   sends only the chat and the words), then refuses anything that is not a regular file, has a program's name or has an
   execute bit (outside Windows).
 - A chat running on a remote daemon has the file on that server. Desktop main fetches it over the SSH tunnel in pieces
-  (`POST /chat/:id/found-piece`, desktop only, never the phone), copies it into a private folder in its own data
+  (`POST /chat/:id/found-piece`), copies it into a private folder in its own data
   folder (cleared at the next start; each file 1 GiB at most, the folder has no total), and opens the copy with the checks
   above. Desktop main does not take the server's word for the kind: it works it out again from the name and refuses a
   mismatch, so a program the server calls a document is never copied; a character Windows cannot hold in a name becomes
@@ -1706,6 +1706,12 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   (on a Windows server, not even that), and refuses a program's name or an execute bit there, since the copy has no execute bit.
   A file whose size, mtime, ctime or inode changes during the copy is not opened (ctime too, since a rewrite can put its
   mtime back). A second click reuses the copy while those four still match and the copy here has its own size and mtime.
+- On a signed-in phone (no desktop main) a linked pdf or listed document comes over the same route, with the session and its
+  CSRF token, and only for a workspace file: never a project's own file or one outside the workspace, in any mode. The phone
+  refuses a file over 64 MiB and one that changes between pieces. The daemon only ever answers with JSON, so no file's bytes are served from its
+  origin; the phone builds the file with a type it sets from the kind (`application/pdf`, else `application/octet-stream`),
+  never from the file's name or bytes, then hands it to the system share sheet, or opens a pdf in a new tab and downloads
+  anything else. The pieces are reads, so the operation ledger keeps none of them.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
