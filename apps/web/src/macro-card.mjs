@@ -279,13 +279,18 @@ function placeSprints() {
     const c = sp.getBoundingClientRect(), h = p.querySelector('.hist'), col = h?.querySelector('.col')?.getBoundingClientRect();
     const was = parseFloat(ROOM.get(p)) || 0; // the last room set (a paint's morph clears the style, not this)
     ROOM.set(p, !open && col && c.left < col.right && c.right > col.left ? Math.max(0, Math.ceil(c.bottom - h.getBoundingClientRect().top - 10)) + 'px' : '0px');
-    const st = h?.scrollTop; // read before the room changes: a shrink makes the browser clamp it to the new bottom
+    const st = h?.scrollTop; // read before the room changes
     p.style.setProperty('--pc-room', ROOM.get(p));
-    // The room is padding at the column's top, which the browser's scroll anchoring ignores: a reader scrolled into the chat
-    // keeps the same text on screen when it changes outside a paint (a pane resized as a focus comes back). At the very top
-    // the text moves with it, so the first lines stay clear of the card. Instant: the history scrolls smoothly otherwise.
-    const grew = parseFloat(ROOM.get(p)) - was, v = outer.view[p.parentElement?.id + ':' + p.dataset.id];
-    if (grew && st > 0) { h.scrollTo({ top: st + grew, behavior: 'instant' }); if (v) v.at = h.scrollTop; } // our scroll, not the reader's
+    // The room is a spacer above the column (shell.css), so the browser's scroll anchoring keeps a reader scrolled into the
+    // chat on the same text when it changes outside a paint, and a smooth scroll on its way keeps its target. At the very
+    // top nothing is anchored and the text moves with it; a reader less than the room from the top goes back to the top,
+    // so the chat's first lines are never left under the card.
+    const room = parseFloat(ROOM.get(p)), grew = room - was, v = outer.view[p.parentElement?.id + ':' + p.dataset.id];
+    if (grew && st > 0) {
+      if (st < room) h.scrollTo({ top: 0, behavior: 'instant' });
+      // The paint's record moves with the text: a hand scroll up since the last paint still reads as reading up.
+      if (v) v.at = (v.at ?? v.top) + grew;
+    }
     sp.querySelector('[data-sprint-fold]')?.setAttribute('aria-expanded', String(open));
   }
 }
