@@ -1454,21 +1454,26 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
   await page.locator('[data-slot="settings-window"]').waitFor({ state: 'detached' });
   await page.waitForTimeout(300);
   assert.equal(await top(), before, 'Settings opened and closed keeps the place');
-  // A footer page (Usage) draws in the chat's own scroller, and its short body scrolls it to the top; Done puts the reader back.
-  const footerPage = async () => {
-    await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  // Every footer page (Usage, Terminal, Split view) draws in the chat's own scroller, and its short body scrolls it to the
+  // top; Done puts the reader back.
+  const footerPage = async (name) => {
+    await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name, exact: true }).click();
     await page.locator('[data-slot="footer-page"]').waitFor();
     await page.locator('[data-slot="footer-page"]').getByRole('button', { name: 'Done', exact: true }).click();
     await page.locator('[data-slot="footer-page"]').waitFor({ state: 'detached' });
     await page.waitForTimeout(300);
   };
-  await footerPage();
-  assert.equal(await top(), before, 'a footer page opened and closed keeps the place');
+  for (const name of ['Usage', 'Terminal', 'Split view']) {
+    await footerPage(name);
+    assert.equal(await top(), before, `${name} opened and closed keeps the place`);
+  }
   // Following the bottom, it comes back to the bottom.
   await scroller.evaluate(e => { e.scrollTop = e.scrollHeight; });
   await page.waitForTimeout(300);
-  await footerPage();
-  assert.ok(await bottomGap() < 48, 'following the bottom comes back to the bottom');
+  for (const name of ['Usage', 'Terminal', 'Split view']) {
+    await footerPage(name);
+    assert.ok(await bottomGap() < 48, `following the bottom, ${name} comes back to the bottom`);
+  }
   assert.deepEqual(errors, []);
 });
 
