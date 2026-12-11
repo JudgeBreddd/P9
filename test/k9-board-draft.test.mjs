@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, _electron } from '@playwright/test';
-import { daemon, root, versionSeen } from './helpers.mjs';
+import { closeApp, daemon, root, versionSeen } from './helpers.mjs';
 import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
 import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
 import { tileMenu } from '../apps/web/src/k9/menu.mjs';
@@ -17,6 +17,21 @@ import { PINS_BYTES } from '../packages/protocol/index.mjs';
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
 const proto = path.join(root, 'packages/protocol/index.mjs'); // ekiben.mjs reads its limits from here
 const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
+// The real P9 app on a daemon instance, on a fresh profile, with Bento turned on in Settings; closed before the daemon stops.
+async function bentoApp(instance) {
+  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-bento-')), 'profile');
+  await mkdir(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  instance.beforeStop(() => closeApp(app));
+  const win = await app.firstWindow();
+  await win.locator('#rChat').waitFor();
+  await win.keyboard.press('Escape');
+  await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
+  await win.locator('#setF-bento').evaluate((e) => { e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); });
+  await win.click('#setClose');
+  return win;
+}
 async function serve(t) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x').pathname;
@@ -340,22 +355,13 @@ test('Bento names: the Add panel says Built in, Yours and Community; Share to Co
 
   // The real app's status bar: with Bento on it says "Bento live"; turned off, it keeps "Mission Control live".
   const instance = await daemon(t);
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-names-')), 'profile');
-  await mkdir(profile, { recursive: true }); await versionSeen(profile);
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
-  const win = await app.firstWindow();
+  const win = await bentoApp(instance);
   const note = win.locator('#dataNote');
-  await win.locator('#rChat').waitFor();
-  await win.keyboard.press('Escape');
   const bento = async (on) => {
     await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
     await win.locator('#setF-bento').evaluate((e, on) => { e.checked = on; e.dispatchEvent(new Event('change', { bubbles: true })); }, on);
     await win.click('#setClose');
   };
-  await bento(true);
   await note.filter({ hasText: /^Bento live/ }).waitFor({ timeout: 20000 }).catch(() => {});
   assert.match(await note.textContent(), /^Bento live/, 'Bento on: the status bar says Bento');
   await bento(false);
@@ -773,21 +779,12 @@ test('Bento views: a file that already holds views marks this browser\'s views a
 // so in place (it used to do nothing), and with it on the button opens Mission Control's setup.
 test('Bento empty space in P9: Set up this space opens Mission Control\'s setup, and with Mission Control off says how to reach it', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t);
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-setup-')), 'profile');
-  await mkdir(profile, { recursive: true }); await versionSeen(profile);
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
-  const win = await app.firstWindow();
-  await win.locator('#rChat').waitFor();
-  await win.keyboard.press('Escape');
+  const win = await bentoApp(instance);
   const focusSet = async (id, on) => {
     await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
     await win.locator('#' + id).evaluate((e, on) => { e.checked = on; e.dispatchEvent(new Event('change', { bubbles: true })); }, on);
     await win.click('#setClose');
   };
-  await focusSet('setF-bento', true);
   await win.locator('#rBento').click();
   const setUp = win.locator('.k9-empty-note').getByRole('button', { name: 'Set up this space' });
   await setUp.click({ timeout: 20000 });
@@ -960,18 +957,7 @@ test('Bento in P9: a community widget that does not come with P9, added from the
     await writeFile(path.join(directory, 'settings.json'), JSON.stringify({ space: 'p9/mission-space.json' }));
     return { args: ['--settings', path.join(directory, 'settings.json')], env: { P9_GITHUB_API: 'http://127.0.0.1:' + gh.address().port } };
   });
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-ekiben-')), 'profile');
-  await mkdir(profile, { recursive: true }); await versionSeen(profile);
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
-  const win = await app.firstWindow();
-  await win.locator('#rChat').waitFor();
-  await win.keyboard.press('Escape');
-  await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
-  await win.locator('#setF-bento').evaluate((e) => { e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); });
-  await win.click('#setClose');
+  const win = await bentoApp(instance);
   const item = win.locator(`.k9-add-item[data-key="${KEY}"]`);
   const openAdd = async () => {
     await win.locator('#rBento').click();
@@ -981,10 +967,13 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   };
   await openAdd();
   assert.equal(await item.locator('.k9-add-from').count(), 0, 'listed, not installed yet: it does not say installed');
+  assert.equal(await item.getByRole('button', { name: 'Remove Tide' }).count(), 0, 'listed, not installed yet: no Remove');
   await item.getByRole('button', { name: 'Add Tide' }).click();
-  const save = win.locator('.k9-board-note').getByRole('button', { name: 'Save to space file' });
-  await save.click({ timeout: 10000 }); // File protection is on by default: the user saves by hand
-  const pinned = item.locator('.k9-add-from').filter({ hasText: 'Installed from Community at aaaaaaa.' });
+  // File protection is on by default: added, the copy is not in the space file until the user saves by hand.
+  const from = item.locator('.k9-add-from');
+  await from.filter({ hasText: 'Installed from Community at aaaaaaa. Not saved yet.' }).waitFor({ timeout: 10000 });
+  await win.locator('.k9-board-note').getByRole('button', { name: 'Save to space file' }).click({ timeout: 10000 });
+  const pinned = from.filter({ hasText: /^Installed from Community at aaaaaaa\.$/ });
   await pinned.waitFor({ timeout: 10000 });
   assert.equal(await item.getByRole('button', { name: 'Remove Tide' }).count(), 1, 'installed: Remove');
   let kept = null;

@@ -349,7 +349,7 @@ export async function mountK9(outer, opts = {}) {
     pendingKey = null; landed();
     if (stopped) return;
     for (const b of noteEl.querySelectorAll('button')) b.disabled = false;
-    if (r?.status === 200) drawNote(null);
+    if (r?.status === 200) { drawNote(null); drawAdd(); } // an installed copy the file now holds drops its Not saved yet
     else if (error === 'board-changed') { theirs = r.body.board ?? null; drawNote('changed'); }
     else if (r?.status === 403) { if (shout || noteEl.dataset.why) drawNote('protected'); }
     else if (error === 'no-space') drawNote('no-space');
@@ -720,7 +720,10 @@ export async function mountK9(outer, opts = {}) {
     if (open && !cat) loadCat();
     const there = (i) => onBoard(cur, i) && !hidden.has(i.key);
     const found = open && cat?.items ? cat.items : [];
-    const sig = open ? JSON.stringify([insts.map(there), shared, cat?.loading ?? null, cat?.say ?? null, Object.keys(pins), found.map((c) => [c.key, byKey.has(c.key), moved(c)])]) : '';
+    // The tree of each installed copy the space file holds (null: kept in this browser, saved at once).
+    const keptTree = fileBoard ? Object.fromEntries(Object.entries(JSON.parse(boardSeen)?.pins ?? {}).map(([s, p]) => [s, p?.tree])) : null;
+    const unsaved = (i) => Boolean(keptTree && i.pin && keptTree[i.pin.slug] !== i.pin.tree);
+    const sig = open ? JSON.stringify([insts.map(there), insts.map(unsaved), shared, cat?.loading ?? null, cat?.say ?? null, Object.keys(pins), found.map((c) => [c.key, byKey.has(c.key), moved(c)])]) : '';
     if (sig === addSig) return;
     addSig = sig;
     for (const stop of previews) stop();
@@ -738,7 +741,7 @@ export async function mountK9(outer, opts = {}) {
       // One that comes with P9 uses its own copy; Install from Community takes main's copy into the space instead (as Update does).
       const install = n >= 0 && !i.pin && c?.inst && !moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Install ${name} from Community">${icon('out')}Install from Community</button>` : '';
       // A catalog entry not added yet (n < 0) carries the pin it would get, so only one on the board's list says installed.
-      const from = groupOf(i) !== 'ekiben' || n < 0 ? '' : i.pin ? `Installed from Community at ${esc(String(i.pin.commit ?? '').slice(0, 7))}.` : 'Comes with P9.';
+      const from = groupOf(i) !== 'ekiben' || n < 0 ? '' : i.pin ? `Installed from Community at ${esc(String(i.pin.commit ?? '').slice(0, 7))}.${unsaved(i) ? ' Not saved yet.' : ''}` : 'Comes with P9.';
       const remove = i.pin && Object.hasOwn(pins, i.pin.slug) && byKey.get(i.key) === i ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
       const gone = i.pin && cat?.items && !cat.items.some((x) => x.slug === i.pin.slug) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
       const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
