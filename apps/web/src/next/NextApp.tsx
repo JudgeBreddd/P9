@@ -114,6 +114,7 @@ import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 const ScheduleDialog = React.lazy(() => import("./schedule"))
+const SprintScripts = React.lazy(() => import("./sprint-scripts"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
@@ -599,6 +600,7 @@ export default function NextApp() {
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
+  const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string } | null>(null)
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
@@ -2018,6 +2020,7 @@ export default function NextApp() {
                 removeFile={removeProjectFile}
                 onOpenSprint={openSprint}
                 onAskSprint={askSprint}
+                onScripts={isPhone ? undefined : (lead) => setSprintScripts({ project: projectPage, lead })}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
@@ -2766,6 +2769,11 @@ export default function NextApp() {
               run={(m) => store.toggleMacro(m.id, "run")}
               close={() => setMacroEdit(null)}
             />
+          </React.Suspense>
+        )}
+        {sprintScripts && (
+          <React.Suspense fallback={null}>
+            <SprintScripts project={sprintScripts.project} lead={sprintScripts.lead} read={readProject} close={() => setSprintScripts(null)} />
           </React.Suspense>
         )}
         {sched && (

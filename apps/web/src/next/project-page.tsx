@@ -83,7 +83,7 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onAskSprint, chats, onOpenChat, onNewChat, onClose }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onAskSprint, onScripts, chats, onOpenChat, onNewChat, onClose }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -92,6 +92,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   removeFile: (id: string, name: string) => Promise<Read>
   onOpenSprint?: (lead: string) => void // missing where there is no old screen to open it on (a phone)
   onAskSprint?: (text: string, leads: string[]) => void // a phone: types a sprint's Start or Close ask into a chat of the project
+  onScripts?: (lead: string) => void // the Sprint scripts window (sprint-scripts.tsx); missing on a phone, which the daemon refuses
   chats: Row[]
   onOpenChat: (id: string) => void
   onNewChat: () => void
@@ -347,10 +348,15 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
                   <span className="min-w-0 flex-1 truncate text-sm text-foreground">{sp.title}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{sprintState(sp)}</span>
                 </>
+                // Sprint scripts opens here, beside the row; a closed sprint has none to change (as the old page).
+                const scripts = onScripts && !sp.closed && <Button type="button" variant="ghost" size="xs" className="shrink-0" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={() => onScripts(sp.lead)}>Sprint scripts</Button>
                 return onOpenSprint ? (
-                  <Button key={sp.lead} type="button" variant="ghost" data-slot="project-sprint" className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal"
-                    title={sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => openSprint(sp.lead)}>{inner}</Button>
-                ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}
+                  <div key={sp.lead} className="flex items-center gap-1">
+                    <Button type="button" variant="ghost" data-slot="project-sprint" className="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-1.5 text-left font-normal"
+                      title={sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => openSprint(sp.lead)}>{inner}</Button>
+                    {scripts}
+                  </div>
+                ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}{scripts}
                   {onAskSprint && (ask => ask && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => onAskSprint(askText(sp, ask), p.sprints!.map((s) => s.lead))}>Ask to {ask}</Button>)(sprintAsk(sp))}
                 </div>
               })}

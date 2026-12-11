@@ -2198,6 +2198,90 @@ test('/next: the project page lists its sprints with each one\'s state, and a sp
   assert.deepEqual(errors, []);
 });
 
+test('/next: Sprint scripts opens from a sprint row: approve a waiting script, Allow asks first, save one to the sprint, run an approved one', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const at = Date.UTC(2026, 11, 3, 12), lint = { name: 'lint', command: 'pnpm lint', point: 'before-merge', blocking: true }, fmt = { name: 'fmt', command: 'pnpm fmt', point: 'before-ready' };
+  const hooks = (rows) => [{ name: 'hooks.json', text: JSON.stringify({ scripts: rows }) }];
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
+    sprints: [{ lead: 's-run', title: 'Phase 9', prep: false, started: { at, scripts: [lint] }, files: hooks([lint, fmt]) }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at }, files: [] }] };
+  await page.addInitScript(({ project, LIST, HISTORY, lint, fmt }) => {
+    window.calls = [];
+    const st = { library: [{ name: 'backup', command: '/usr/bin/backup now', point: 'after-close' }], allowed: false, additional: [], waiting: [fmt], hash: 'h1' };
+    const points = ['before-start', 'before-new-worker', 'before-merge', 'before-close', 'sprint-start', 'before-ready', 'every'];
+    window.p9 = { chat: async (action, body) => {
+      window.calls.push([action, body]);
+      const sp = project.sprints[0], file = () => JSON.parse(sp.files[0].text).scripts;
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'scriptLibrary') return { status: 200, body: { ...st, points, blocking: points.slice(0, 4) } };
+      if (action === 'approveScripts') { const got = st.waiting.filter(w => !body.names || body.names.includes(w.name)); st.waiting = st.waiting.filter(w => !got.includes(w)); st.additional.push(...got); st.hash = 'h2'; return { status: 200, body: { approved: got } }; }
+      if (action === 'saveScript' && body.sprint) { sp.files[0].text = JSON.stringify({ scripts: [...file(), body.script] }); st.waiting.push(body.script); return { status: 200, body: { pending: true } }; }
+      if (action === 'runSprintScript') return { status: 200, body: { exit: 0, ms: 12, line: 'ok' } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { project, LIST, HISTORY, lint, fmt });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-page"]');
+  await pj.locator('[data-slot="project-sprint"]').first().waitFor();
+  assert.equal(await pj.getByRole('button', { name: 'Sprint scripts' }).count(), 1, 'a closed sprint has no scripts to change');
+  await pj.getByRole('button', { name: 'Sprint scripts' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Sprint scripts: Phase 9' });
+  const rows = (where) => dlg.locator(`[data-slot="script-row"][data-where="${where}"] .font-mono`).allInnerTexts();
+  const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, { op, ...b }]) => b), a);
+  const said = dlg.locator('[data-slot="scripts-said"]');
+  await dlg.locator('[data-slot="script-row"]').first().waitFor();
+  assert.deepEqual(await rows('approved'), ['lint (before-merge, blocking): pnpm lint']);
+  assert.deepEqual(await rows('waiting'), ['fmt (before-ready): pnpm fmt']);
+  assert.deepEqual(await rows('sprint'), ['lint (before-merge, blocking): pnpm lint', 'fmt (before-ready): pnpm fmt'], 'hooks.json, in the shared scriptLine words');
+  assert.deepEqual(await rows('library'), ['backup (after-close): /usr/bin/backup now']);
+  // Approve: the hash it was read with goes back; the row moves to Running.
+  await dlg.locator('[data-where="waiting"]').getByRole('button', { name: 'Approve' }).click();
+  await said.filter({ hasText: 'Approved: fmt. It runs at its point from now on.' }).waitFor();
+  assert.deepEqual(await sent('approveScripts'), [{ sprint: 's-run', hash: 'h1', names: ['fmt'] }]);
+  assert.deepEqual(await rows('additional'), ['fmt (before-ready): pnpm fmt']);
+  // Allow additional scripts: on is asked first, and Keep off sends nothing.
+  await dlg.getByRole('checkbox', { name: 'Allow additional scripts' }).click();
+  await dlg.locator('[data-slot="scripts-warn"]').waitFor();
+  await dlg.getByRole('button', { name: 'Keep off' }).click();
+  assert.equal(await dlg.locator('[data-slot="scripts-warn"]').count(), 0);
+  assert.deepEqual(await sent('allowScripts'), [], 'nothing changed without Turn on');
+  // A new row: Every shows only at every, Blocking only before a step; it waits for an approval, says the daemon's read.
+  assert.equal(await dlg.getByRole('spinbutton', { name: 'Every (minutes)' }).count(), 0);
+  await dlg.getByRole('textbox', { name: 'Name' }).fill('smoke');
+  await dlg.getByRole('textbox', { name: 'Command' }).fill('pnpm smoke');
+  await dlg.getByRole('button', { name: 'When' }).click();
+  await page.getByRole('menuitemradio', { name: 'every' }).click();
+  await dlg.getByRole('spinbutton', { name: 'Every (minutes)' }).fill('30');
+  assert.equal(await dlg.getByRole('checkbox', { name: /Blocking/ }).isDisabled(), true, 'every cannot refuse a step');
+  await dlg.getByRole('button', { name: 'Save to sprint' }).click();
+  await said.filter({ hasText: 'In this sprint: smoke. It waits under Added after Start until you approve it.' }).waitFor();
+  assert.deepEqual(await sent('saveScript'), [{ script: { name: 'smoke', command: 'pnpm smoke', point: 'every', every: 30 }, sprint: 's-run' }]);
+  assert.deepEqual((await rows('sprint')).at(-1), 'smoke (repeats every 30 minutes): pnpm smoke', 'the project is read again');
+  // Run now: the run's answer in the window.
+  await dlg.locator('[data-where="approved"]').getByRole('button', { name: 'Run now' }).click();
+  await said.filter({ hasText: 'Ran lint: exit 0 in 12 ms, it said: ok. The run is in hooks.log.' }).waitFor();
+  assert.deepEqual(await sent('runSprintScript'), [{ sprint: 's-run', name: 'lint' }]);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-scripts ' + (await page.screenshot()).toString('base64'));
+  assert.deepEqual(errors, []);
+});
+
 test('/next draws a question as its form, and Submit answer sends what was picked and typed', { timeout: 60000 }, async (t) => {
   // Also: what was picked and typed is still there after a chat switch and back; a number the daemon would refuse is
   // refused under its field with the rule, before anything is sent; the card shows the answer on its way and takes no other;
@@ -3261,8 +3345,9 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   // The pages call the bridge themselves too (Settings): every p9().chat("x") in a /next page is one the desktop lets through.
   const dir = new URL('../apps/web/src/next/', import.meta.url);
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
-  const fromPages = [...new Set([...pages.matchAll(/\bp9\(\)\??\.chat\??\.?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
-  assert.ok(fromPages.includes('notices') && fromPages.includes('delegation'), 'the pages\' actions were found: ' + fromPages);
+  // call("x") and act("x", …): a page's own liveCall over the bridge (sprint-scripts.tsx).
+  const fromPages = [...new Set([...pages.matchAll(/\b(?:p9\(\)\??\.chat\??\.?|call|act)\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
+  assert.ok(fromPages.includes('notices') && fromPages.includes('delegation') && fromPages.includes('saveScript'), 'the pages\' actions were found: ' + fromPages);
   assert.deepEqual(fromPages.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next pages');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });

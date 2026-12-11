@@ -70,6 +70,14 @@ export const NEXT_ACTIONS = [
   'removeSchedule',
   'createProject',
   'startedIn',
+  // The Sprint scripts window (next/sprint-scripts.tsx), the old window's calls.
+  'scriptLibrary',
+  'saveScript',
+  'removeScript',
+  'addScript',
+  'allowScripts',
+  'approveScripts',
+  'runSprintScript',
 ];
 
 export const chatRoutes = (AGENT_IDS) => {
