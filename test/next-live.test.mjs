@@ -8373,6 +8373,7 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   // No main (a browser): a pdf and another kind are links too; one opens Files at its folder and says where the file opens.
   const plain = await open(false);
   await plain.link('pack.zip').waitFor({ timeout: 15000 });
+  await plain.link('docs/deep/sub').waitFor({ timeout: 5000 });
   await plain.link('doc.pdf').click();
   const box = plain.page.locator('[data-slot="files-panel"]');
   await box.locator('[data-file="top.txt"]').waitFor({ timeout: 10000 });
