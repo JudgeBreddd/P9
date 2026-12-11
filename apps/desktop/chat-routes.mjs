@@ -84,6 +84,13 @@ export const NEXT_ACTIONS = [
   'sprintStatus',
   'closeSprint',
   'ownerDone',
+  // Sprint Setup (next/sprint-setup.tsx) and the Sprint page's switches: the old screen's calls. The merge switch stays the
+  // owner's: these routes are the desktop's alone, and no agent tool sets it.
+  'sprintFile',
+  'startSprint',
+  'pauseSprint',
+  'resumeSprint',
+  'standingMerge',
 ];
 
 export const chatRoutes = (AGENT_IDS) => {
