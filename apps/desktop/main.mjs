@@ -825,8 +825,9 @@ export async function createDesktop({ state, open } = {}) {
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     // A Default save given up on (no answer in time) frees the page's queue, but may still reach the daemon after the next
     // one: each carries this process's id and send count, and the daemon applies none older than the last it applied
-    // from here. Here, not in the page, so a reload or a switch between screens keeps the count.
-    if (action === 'newChatDefaults' && route[0] === 'POST') route[1] += '?window=' + startsId + '&n=' + ++startsN;
+    // from here. Here, not in the page, so a reload or a switch between screens keeps the count. The one-time move of
+    // defaults kept in the browser (onlyEmpty) goes unnumbered: answered stale, the page would still drop them.
+    if (action === 'newChatDefaults' && route[0] === 'POST' && !rest.onlyEmpty) route[1] += '?window=' + startsId + '&n=' + ++startsN;
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
