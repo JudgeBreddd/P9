@@ -680,7 +680,7 @@ export default function NextApp() {
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
-  // kind opens Files at its folder instead.
+  // kind comes over and opens, shares or downloads there (files.tsx openHere).
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
   // Files closed: opened again by its button, it is at its own scope, not the last linked folder.

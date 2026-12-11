@@ -2465,12 +2465,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
     // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back).
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
-    async foundPiece(id, body) {
+    // device: a phone's ask, which gets workspace files only, as its links and Files panel do (no project file, nothing outside).
+    async foundPiece(id, body, device = false) {
       const { text, offset } = body ?? {};
       if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
       const r = await api.paths(id, [text]), f = r.found?.[0];
       if (r.status !== 200) return r;
-      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type)) return refused(404, 'gone');
+      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type) || device && (typeof f.rel !== 'string' || f.project)) return refused(404, 'gone');
       const file = await open(f.real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => null);
       if (!file) return refused(404, 'gone');
       try {
