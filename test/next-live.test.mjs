@@ -3584,7 +3584,9 @@ test('every action the live store asks the bridge for is one the desktop lets /n
 // must reach one that also takes fromPage (the loaded page), whether it checks fromApp or APP_URL by hand. The mocked
 // page tests never go through main's handlers.
 test('every desktop call a /next page makes reaches a handler that takes /next, not only the old screen', async () => {
-  const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
+  // main.mjs and the handlers split out of it (pets-ipc.mjs and the other *-ipc.mjs files).
+  const desk = new URL('../apps/desktop/', import.meta.url);
+  const main = (await Promise.all(['main.mjs', ...(await readdir(desk)).filter(f => f.endsWith('-ipc.mjs'))].map(f => readFile(new URL(f, desk), 'utf8')))).join('\n');
   const preload = await readFile(new URL('../apps/desktop/preload.cjs', import.meta.url), 'utf8');
   const dir = new URL('../apps/web/src/next/', import.meta.url);
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
@@ -7263,6 +7265,84 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
   await page.locator('[data-slot="center-waiting"]').filter({ hasText: '1 item in _inbox/' }).click();
   await page.locator('[data-slot="review-row"]').click();
   await page.locator('[data-slot="review-window"]').getByText('needs Sam · 1 m').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('/next: pets are off by default; Settings → General → Pets turns them on in Claude and Codex chats and off again', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const chunks = []; page.on('request', r => { if (r.url().endsWith('.js')) chunks.push(r.url()); });
+  const list = [{ ...LIST[0] }, { id: B, provider: 'codex', title: 'Codex chat', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle' }];
+  await page.addInitScript(([list, history]) => {
+    // A fresh install's pets: every focus off, the bundled System pet picked; Codex has its own.
+    const look = codex => ({ on: false, size: 64, claude: null, codex, system: 'skipper', top: null, pane: null });
+    let saved = { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: { chat: look('boba'), dev: look(null), mission: look(null) }, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true };
+    window.calls = [];
+    // An 8 x 9 sheet of 192 x 208 frames, one colour per pet.
+    const sheet = async colour => { const c = new OffscreenCanvas(8 * 192, 9 * 208), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, c.width, c.height); return URL.createObjectURL(await c.convertToBlob()); };
+    window.p9 = {
+      getSettings: async () => saved,
+      setSettings: async s => { window.calls.push(['save', s]); saved = s; return s; },
+      listPets: async () => ({ pets: [{ name: 'skipper', displayName: 'Skipper' }, { name: 'boba', displayName: 'Boba' }], importable: 0 }),
+      loadPet: async name => { window.calls.push(['loadPet', name]); return { sprite: await sheet(name === 'boba' ? 'tan' : 'teal'), displayName: name }; },
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }] } };
+        if (action === 'events' && body.only) { const events = history.filter(e => body.only.includes(e.conversation)); return { status: 200, body: { events, cursor: 8 } }; }
+        return new Promise(() => {});
+      },
+    };
+  }, [list, HISTORY]);
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const pet = page.locator('[data-slot="chat-main"] [data-slot="chat-pet"]');
+  await page.locator('[data-slot="composer"]').first().waitFor();
+  await page.getByText('Live commit is 4b33af2a.').waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(await pet.count(), 0, 'no pet in a chat by default');
+  assert.deepEqual((await page.evaluate(() => window.calls)).filter(c => c[0] === 'loadPet'), [], 'no sheet loaded at startup');
+  assert.ok(!chunks.some(u => /\/pets[-.]/.test(u)), 'the pet chunk is not loaded at startup: ' + chunks.filter(u => /pets/.test(u)));
+  // Turned on in Settings → General → Pets: Chat Focus's Show switch.
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]'), group = win.locator('[data-slot="settings-pets"]');
+  await group.getByRole('figure', { name: 'Boba' }).waitFor({ timeout: 15000 });
+  assert.equal(await group.getByRole('button', { name: 'Chat Focus' }).getAttribute('aria-pressed'), 'true');
+  const show = group.getByRole('checkbox', { name: 'Show pets in Chat Focus' });
+  assert.equal(await show.getAttribute('aria-checked'), 'false');
+  assert.deepEqual(await Promise.all(['System pet', 'Codex pet'].map(n => group.getByRole('button', { name: n, exact: true }).getAttribute('data-value'))), ['skipper', 'boba']);
+  await show.scrollIntoViewIfNeeded();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT pets-settings ' + (await page.screenshot()).toString('base64')); }
+  await show.click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].pet.chat.on === true));
+  const saved = (await page.evaluate(() => window.calls)).filter(c => c[0] === 'save').at(-1)[1];
+  assert.deepEqual([saved.pet.chat.on, saved.pet.chat.codex, saved.pet.dev.on, saved.zoom], [true, 'boba', false, 1], 'one focus changes; the rest is sent back as it was');
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'detached' });
+  // The Claude chat shows System's pet, beside its message box.
+  await pet.waitFor({ timeout: 10000 });
+  assert.equal(await pet.getAttribute('data-pet-name'), 'skipper');
+  const [cv, box] = await Promise.all([pet.boundingBox(), page.locator('[data-slot="chat-main"] [data-slot="composer"]').boundingBox()]);
+  assert.ok(cv.width > 0 && cv.height === 64 && cv.y < box.y + box.height, 'drawn at its size, by the message box: ' + JSON.stringify([cv, box]));
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT pets-claude-chat ' + (await page.screenshot()).toString('base64')); }
+  // The Codex chat shows Codex's own pet.
+  await page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Codex chat' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-main"] [data-slot="chat-pet"]')?.dataset.petName === 'boba');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT pets-codex-chat ' + (await page.screenshot()).toString('base64')); }
+  // Turned off again: the pet is gone.
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await show.click();
+  await page.waitForFunction(() => window.calls.filter(c => c[0] === 'save').at(-1)[1].pet.chat.on === false);
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'detached' });
+  await pet.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 

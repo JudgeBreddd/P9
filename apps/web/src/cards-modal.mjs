@@ -3,16 +3,9 @@ import { esc, svg } from './helpers.mjs';
 
 export function installCards(outer) {
 const centerCount = () => outer.cardList().length + outer.S.alerts.length;
-async function petLook(name) {
-  const pet = await window.p9.loadPet(name).catch(() => null), img = new Image();
-  if (pet) { img.src = pet.sprite; await img.decode().catch(() => {}); }
-  if (img.naturalWidth < 1536) return null;
-  // A CPU-backed canvas and only the alpha bytes looked at (window-4, O14): the scan ran on the window's main thread at startup.
-  const cv = new OffscreenCanvas(img.naturalWidth, img.naturalHeight), g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
-  const seen = d => { for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; };
-  const frames = row => { let n = 0; while (n < 8 && seen(g.getImageData(n * 192, row * 208, 192, 208).data)) n++; return n || 1; };
-  return { img, displayName: pet.displayName, rows: Array.from({ length: 9 }, (_, row) => frames(row)) };
-}
+// The pet code (pets.mjs) loads with the first sheet, or with Settings' pet list (controller.mjs setLoad); kept in IND.mod.
+const petCode = () => import('./pets.mjs').then(m => outer.IND.mod = m);
+const petLook = name => petCode().then(m => m.petLook(name));
 async function loadPetLook() {
   if (!window.p9?.loadPet) return;
   // O123: only the focus modes with pets on: a sheet for a focus with pets off was decoded at startup and never drawn.
@@ -35,9 +28,7 @@ const petCanvas = (name, rows, size, drag = true) => `<canvas class="pet" data-p
 // a jump for 4 s when a turn ends, else idle. Rows: 0 idle, 3 wave, 4 jump, 5 failed, 6 waiting, 7 running, 8 review.
 const petRows = s => { const last = s.events.at(-1); return s.pending ? '6' : outer.busy(s) ? (last?.t === 'thought' ? '8' : '7') : last?.t === 'error' ? '5' : Date.now() - (s.lastEnd || 0) < 4000 ? '4' : '0'; };
 function drawPet(cv) {
-  const look = outer.IND.looks.get(cv.dataset.petName); if (!look) return;
-  const seq = cv.dataset.rows.split(',').flatMap(row => Array.from({ length: look.rows[row] }, (_, i) => [+row, i])), [row, i] = seq[(outer.IND.frame + (+cv.dataset.phase || 0)) % seq.length];
-  const g = cv.getContext('2d'); g.clearRect(0, 0, 192, 208); g.drawImage(look.img, i * 192, row * 208, 192, 208, 0, 0, 192, 208);
+  const look = outer.IND.looks.get(cv.dataset.petName); if (look) outer.IND.mod.drawFrame(cv.getContext('2d'), look, cv.dataset.rows, outer.IND.frame + (+cv.dataset.phase || 0));
 }
 // ponytail: one 125 ms timer redraws every pet and re-finds the chat panes (they are re-rendered often); fine for a few pets.
 function tickPets() {
