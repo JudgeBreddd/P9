@@ -8898,3 +8898,19 @@ test('live store Asks: a not-sent note survives the delivering and open pushes t
   b.push(ev(22, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
   await until(store, s => !s.openAsks.length);
 });
+
+test('live store Asks: another window\'s answer that fails says so when the Ask opens again', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k3', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
+    if (a === 'answerAsk') return { status: 409, body: { error: 'ask-delivering' } };
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  store.answerAsk('k3', 'Yes', 'chat');
+  await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(30, A, 'ask', ASK1));
+  await b.polled(30);
+  assert.equal(store.getState().openAsks[0]?.error, 'The other answer was not sent. Try again.');
+});
