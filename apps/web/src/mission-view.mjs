@@ -698,7 +698,7 @@ async function saveLive(m, hash) {
   const r = await window.p9.mission('save', { path: m.name, hash: hash || d.hash, content: text }).catch(() => ({ status: 503 }));
   liveSaving.delete(key);
   const at = showing(m.name) ?? m; // the modal that shows this file now: the one that saved, or the same file reopened meanwhile
-  if (r.status === 200) { d.saved = text; d.hash = r.body.hash; at.conflict = null; outer.toast({ kind: 'saved', txt: 'Saved ' + m.name, level: 'ok' }, true); }
+  if (r.status === 200) { d.saved = r.body.content ?? text; if (d.text === text) d.text = d.saved; d.hash = r.body.hash; at.conflict = null; outer.toast({ kind: 'saved', txt: 'Saved ' + m.name, level: 'ok' }, true); }
   else if (r.status === 409) { at.conflict = { diskContent: r.body.diskContent, diskHash: r.body.diskHash }; outer.toast({ kind: 'not saved', txt: m.name + ' changed on disk since you opened it. Your text is still here.', level: 'warn' }, true); }
   else outer.toast({ kind: 'not saved', txt: 'Could not save ' + m.name + ': ' + outer.saveWhy(r) + '. Your text is still here.', level: 'bad', start: 'Your text is still in the editor, so nothing is lost. Fix the reason above (it names the file and why), then press Ctrl S again.' }, true);
   if (showing(m.name)) outer.renderModal();
