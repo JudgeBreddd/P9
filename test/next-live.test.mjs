@@ -405,7 +405,7 @@ test('live store: two running chats emitting output keep their order; a send mov
 
 // A turn end or an ask (question, approval) moves its chat up once, as a send does; output between them never does. The
 // list's raised carries the newest one across a reload. Opening still picks the chat the user wrote in last.
-test('live store: a turn end or a question moves its chat up once, output does not, and opening picks the chat last written in', async (t) => {
+test('live store: a turn end, a question or an open Ask moves its chat up once, output and an answered Ask do not, and opening picks the chat last written in', async (t) => {
   const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
   const list = [{ id: D, provider: 'claude', title: 'Said last', folder: '/w', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'turn' },
     { id: E, provider: 'codex', title: 'Ended last', folder: '/w', created: T0 - 9000, used: T0 - 1000, said: T0 - 3000, raised: T0 - 1000, state: 'turn' }];
@@ -427,6 +427,13 @@ test('live store: a turn end or a question moves its chat up once, output does n
   assert.deepEqual(ids(), [E, D], 'an error that ended the turn moves its chat to the top');
   b.push(ev(18, D, 'error', { message: 'A warning mid-turn' })); await b.polled(18);
   assert.deepEqual(ids(), [E, D], 'an error the turn goes on after moves nothing');
+  const ask = (state) => ({ id: 'k1', chat: D, from: E, question: 'Which branch?', state });
+  b.push(ev(19, D, 'ask', ask('open'))); await b.polled(19);
+  assert.deepEqual(ids(), [D, E], 'an open Ask moves its chat to the top');
+  b.push(ev(20, E, 'turn-end', { stopReason: 'end_turn' }), ev(21, D, 'ask', ask('answered'))); await b.polled(21);
+  assert.deepEqual(ids(), [E, D], 'its answer does not move it back up');
+  b.push(ev(22, D, 'ask', ask('withdrawn'))); await b.polled(22);
+  assert.deepEqual(ids(), [E, D], 'nor does its withdrawal');
 });
 
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
@@ -1678,8 +1685,11 @@ test('/next: a running chat\'s row counts its turn up from the prompt, and a Cla
     if (phone) await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
     const row = page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).first();
     const first = (await row.getByText(/^Working/).textContent()).trim();
-    assert.match(first, /^Working 21m \d+s$/, 'the row counts from the prompt, not a fixed 12s: ' + first);
-    await page.waitForFunction(was => [...document.querySelectorAll('[data-slot="sidebar-thread-card"]')].some(r => /Working 21m \d+s/.test(r.textContent) && !r.textContent.includes(was)), first, { timeout: 4000 });
+    // Whole minutes past the first one: a short time whose width changes once a minute, so the title keeps its room.
+    assert.match(first, /^Working 2[12]m$/, 'the row counts from the prompt in whole minutes, not a fixed 12s: ' + first);
+    const title = row.locator('[data-slot="thread-title"]');
+    assert.equal((await title.textContent()).trim(), 'Deploy check');
+    assert.ok(await title.evaluate(el => el.scrollWidth <= el.clientWidth), 'the title beside the time is drawn whole, not cut');
     if (phone) {
       if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-phone-rows ' + (await page.screenshot()).toString('base64'));
       await page.keyboard.press('Escape');
@@ -1699,6 +1709,42 @@ test('/next: a running chat\'s row counts its turn up from the prompt, and a Cla
     }
     await page.close();
   }
+  assert.deepEqual(errors, []);
+});
+
+// The list says a prompted turn is running ('turn') and its prompt is past the page read: the turn's later events (an error
+// the turn goes on after, then more output, then a costed usage line) leave the row Working, counted from the list's start.
+test('/next: a chat listed mid-turn, its prompt past the page, stays Working through an error the turn goes on after', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, A }) => {
+    const now = Date.now(), up = (n, at, data) => ({ cursor: n, conversation: A, type: 'update', at: now - at * 60000, data });
+    const HISTORY = [up(1, 4, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Reading the logs.' }, messageId: 'm1' }),
+      { cursor: 2, conversation: A, type: 'error', at: now - 3 * 60000, data: { message: 'API Error: 529 Overloaded' } },
+      up(3, 2, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Still on it.' }, messageId: 'm2' }),
+      up(4, 1.5, { sessionUpdate: 'usage_update', used: 2, size: 200000, cost: { amount: 0.1, currency: 'USD' } })];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST.map(c => c.id === A ? { ...c, state: 'turn', turnAt: now - 5 * 60000 } : c), lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, A });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Still on it.').first().waitFor({ timeout: 15000 });
+  const row = page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).first();
+  await row.getByText(/^Working/).waitFor({ timeout: 5000 });
+  assert.match((await row.getByText(/^Working/).textContent()).trim(), /^Working [56]m$/, 'counted from the list\'s turn start');
   assert.deepEqual(errors, []);
 });
 
@@ -8120,7 +8166,8 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await ed.waitFor();
   await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
   assert.equal(await panel.locator('[data-file="proj/README.md"]').getAttribute('aria-current'), 'true', 'the open file is marked in the tree');
-  await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
+  // The first save's answer carries the text the daemon wrote (another than the one sent): the editor shows it, saved.
+  await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2', content: '# Hi\nmine, as written\n' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
     { status: 409, body: { diskContent: 'disk again', diskHash: 'h4' } }, { status: 200, body: { hash: 'h5' } }, { status: 500, body: { error: 'EACCES' } }));
   await text.fill('# Hi\nmine\n');
   await foot.getByText('draft', { exact: true }).waitFor();
@@ -8128,6 +8175,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await text.press('Control+s');
   await toast('Saved proj/README.md');
   await foot.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await text.inputValue(), '# Hi\nmine, as written\n', 'the editor shows the text the file holds');
   // Changed on disk: the bar says so; Load disk version takes the disk's text and hash.
   await text.fill('second');
   await text.press('Control+s');
@@ -8380,12 +8428,12 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
   const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
     syncthing: { laptop: [], server: ['docs'] }, summary: { laptopNewer: 1, serverNewer: 1 }, list: [{ path: 'a.txt', text: 'newer here' }], deleteList: ['gone.txt'] };
-  const open = async (xfer) => {
+  const open = async (xfer, status = null) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ list, history, P3, plan, xfer }) => {
+    await page.addInitScript(({ list, history, P3, plan, xfer, status }) => {
       window.__calls = []; window.__plan = plan; window.__run = 'hold'; window.__xfer = null;
       const keep = (name, answer) => async (...args) => { window.__calls.push([name, ...args]); return answer(...args); };
       window.p9 = {
@@ -8400,12 +8448,14 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
         server: keep('server', (...a) => a.length ? { ok: true } : { host: null, last: 'box' }),
         sendToServer: keep('sendToServer', () => ({ status: 200, body: {} })), cancelMove: async () => ({ ok: true }), onMove: () => {},
       };
+      if (status) window.p9.getStatus = async () => status;
       if (xfer) Object.assign(window.p9, {
-        xferPlan: keep('xferPlan', () => window.__plan),
+        xferPlan: keep('xferPlan', (...a) => typeof window.__plan === 'function' ? window.__plan(...a) : window.__plan),
+        xferFolders: keep('xferFolders', async (kind) => kind === 'folders' ? { status: 403, body: { error: 'unrestricted-only' } } : { status: 200, body: { entries: [{ name: 'app', dir: true }] } }),
         xferRun: keep('xferRun', () => window.__run === 'hold' ? new Promise(r => { window.__done = r; }) : window.__run),
         onXfer: (fn) => { window.__xfer = fn; },
       });
-    }, { list, history: HISTORY, P3, plan, xfer });
+    }, { list, history: HISTORY, P3, plan, xfer, status });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     await page.locator('[data-reply]').first().waitFor({ timeout: 15000 });
     await page.click('[data-slot="workspace-folder-btn"]');
@@ -8467,6 +8517,21 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await btn.click();
   await ask.getByText('No remote yet: add one in Settings > Remote Connect first.', { exact: true }).waitFor();
   await ask.getByRole('button', { name: 'Close' }).click();
+  // While main plans, a dialog says so. A folder the remote lacks: the server folder picker, then the plan again to the folder picked.
+  await page.evaluate(p => { window.__plan = (folder, to) => new Promise(r => { window.__planned = () => r(to !== undefined ? { ...p, asked: 0, deletes: 0, send: 0, syncthing: { laptop: [], server: [] } }
+    : { error: 'pick-folder', message: 'The remote has no folder proj.' }); }); }, plan);
+  await btn.click();
+  await ask.getByText('Checking proj…', { exact: true }).waitFor();
+  await page.evaluate(() => window.__planned());
+  const pick = page.locator('[data-slot="remote-folders"]');
+  await pick.getByText('Choose where the files go on the remote', { exact: true }).waitFor();
+  await pick.getByText('The remote has no folder proj.', { exact: true }).waitFor();
+  await pick.getByRole('button', { name: 'Select' }).click();
+  await ask.getByText('Checking proj…', { exact: true }).waitFor(); // the plan again, with the folder picked, says so too
+  await page.evaluate(() => window.__planned());
+  await ask.getByText('Nothing to send', { exact: true }).waitFor();
+  assert.equal((await calls(page, 'xferPlan')).at(-1).length, 2, 'the plan again, with the folder picked');
+  await ask.getByRole('button', { name: 'Close' }).click();
   // A P9 project's own files: no Send files.
   await page.getByText('Old chat', { exact: true }).click();
   await panel.locator('[data-slot="files-where"]').getByText('Plans / files', { exact: true }).waitFor();
@@ -8485,6 +8550,11 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await other.page.locator('[data-slot="files-panel"] [data-slot="file-tree"]').waitFor();
   assert.equal(await other.page.locator('[data-slot="files-send"]').count(), 0);
   await other.page.close();
+  // A window on the remote (Remote mode): its files are the remote's own, so no Send files.
+  const there = await open(true, { status: 'ok', mode: 'server', host: 'box' });
+  await there.page.locator('[data-slot="files-panel"] [data-slot="file-tree"]').waitFor();
+  await there.page.locator('[data-slot="files-send"]').waitFor({ state: 'detached', timeout: 5000 }); // gone once the status says Remote mode
+  await there.page.close();
   assert.deepEqual(errors, []);
 });
 
@@ -8586,8 +8656,8 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
 
 // A folder in a reply opens the Files panel on Workspace with every folder down to it open; a pdf or another kind goes to
 // main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
-// browser) a pdf or another kind opens Files at its folder.
-test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and opens its folder without main', { timeout: 60000 }, async (t) => {
+// browser) a pdf or another kind comes over in pieces and is shared, opened or downloaded there.
+test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and opens on the phone without main', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -8596,13 +8666,14 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip` and `far.zip`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip`, `far.zip`, `big.pdf` and `slow.pdf`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
   const open = async (main, host = 'far-host') => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
     await page.addInitScript(({ list, history, main, host }) => {
-      window.__opened = []; localStorage.setItem('eh-file-scope', 'project');
-      const found = { 'docs/deep/sub': { type: 'dir', rel: 'docs/deep/sub' }, 'doc.pdf': { type: 'pdf', rel: 'doc.pdf' }, 'pack.zip': { type: 'other', rel: 'pack.zip' }, 'far.zip': { type: 'other', rel: 'far.zip' } };
+      window.__opened = []; localStorage.setItem('eh-file-scope', 'project'); sessionStorage.setItem('p9-csrf', 'token');
+      const found = { 'docs/deep/sub': { type: 'dir', rel: 'docs/deep/sub' }, 'doc.pdf': { type: 'pdf', rel: 'doc.pdf' }, 'pack.zip': { type: 'other', rel: 'pack.zip' }, 'far.zip': { type: 'other', rel: 'far.zip' },
+        'big.pdf': { type: 'pdf', rel: 'big.pdf' }, 'slow.pdf': { type: 'pdf', rel: 'slow.pdf' } };
       const tree = { '': ['docs/', 'top.txt'], docs: ['deep/'], 'docs/deep': ['sub/'], 'docs/deep/sub': ['in.txt'] };
       window.p9 = {
         chat: async (action, body) => {
@@ -8645,17 +8716,64 @@ test('/next: a folder in a reply opens Files at it; a pdf or another kind goes t
   await here.page.waitForFunction(() => window.__answered === 1, null, { timeout: 5000 });
   assert.equal(await here.page.locator('[data-slot="toast-title"]', { hasText: 'is opening' }).count(), 0, 'no "copied here first" toast for a chat on this computer');
   assert.deepEqual(here.errors, []);
-  // No main (a browser): a pdf and another kind are links too; one opens Files at its folder and says where the file opens.
-  const plain = await open(false);
+  // No main (the phone): a pdf and another kind are links too. The daemon's pieces (two for doc.pdf) are put together here,
+  // typed by the kind; with no file share a pdf opens in a new tab and another kind downloads.
+  const plain = await open(false), pg = plain.page, pdf = '%PDF-1.4 ' + 'x'.repeat(100), pieces = [];
+  await pg.route('**/chat/*/found-piece', async (route) => {
+    const { text, offset } = route.request().postDataJSON(); pieces.push([text, offset, route.request().headers()['x-p9-csrf']]);
+    if (text === 'far.zip') return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'program' }) });
+    if (text === 'slow.pdf') await new Promise(r => setTimeout(r, 1300));
+    const all = text === 'pack.zip' ? 'PK zip' : pdf, part = offset ? all.slice(offset) : text === 'doc.pdf' ? all.slice(0, 40) : all;
+    const size = text === 'big.pdf' ? 70 * 1024 * 1024 : all.length;
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 200, bytes: part.length, data: Buffer.from(part).toString('base64'), size, mtimeMs: 1, ctimeMs: 1, ino: 1, type: text.endsWith('.zip') ? 'other' : 'pdf', name: text }) });
+  });
+  await pg.evaluate(() => {
+    window.__got = [];
+    const keep = (how, url, name) => fetch(url).then(r => r.blob()).then(async b => window.__got.push([how, name, b.type, await b.text()]));
+    HTMLAnchorElement.prototype.click = function () { if (this.href.startsWith('blob:')) keep(this.download ? 'download' : 'tab ' + this.target + ' ' + this.rel, this.href, this.download); };
+  });
+  const got = (n) => pg.waitForFunction((n) => window.__got.length === n, n, { timeout: 10000 }).then(() => pg.evaluate(() => window.__got.splice(0)));
+  const toastSays = (words) => pg.locator('[data-slot="toast-title"]', { hasText: words }).first().waitFor({ timeout: 10000 });
   await plain.link('pack.zip').waitFor({ timeout: 15000 });
-  await plain.link('docs/deep/sub').waitFor({ timeout: 5000 });
   await plain.link('doc.pdf').click();
-  const box = plain.page.locator('[data-slot="files-panel"]');
-  await box.locator('[data-file="top.txt"]').waitFor({ timeout: 10000 });
-  assert.equal(await box.locator('[data-slot="files-where"]').innerText(), 'Workspace', 'on the Workspace scope');
-  await plain.page.locator('[data-slot="toast-title"]', { hasText: 'doc.pdf opens in the P9 desktop app; its folder is open in Files.' }).first().waitFor();
+  assert.deepEqual(await got(1), [['tab _blank noopener', '', 'application/pdf', pdf]], 'the pdf, from its two pieces, opens in a new tab');
+  assert.deepEqual(pieces.splice(0), [['doc.pdf', 0, 'token'], ['doc.pdf', 40, 'token']], 'asked in pieces, with the CSRF token');
+  await plain.link('pack.zip').click();
+  assert.deepEqual(await got(1), [['download', 'pack.zip', 'application/octet-stream', 'PK zip']], 'another kind downloads, never typed by its name');
+  // A slow pdf has spent the tap, so a new tab would be blocked: the toast's button opens it.
+  await plain.link('slow.pdf').click();
+  // dispatchEvent: the toast stack is still moving in as the new toast lands, so a pointer click waits on it.
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open slow.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
+  assert.deepEqual(await got(1), [['tab _blank noopener', '', 'application/pdf', pdf]], 'a slow pdf opens from the button');
+  pieces.splice(0);
+  await plain.link('far.zip').click(); await toastSays('far.zip did not open: P9 never runs a program from a link.');
+  await plain.link('big.pdf').click(); await toastSays('big.pdf is over 64 MiB, so it opens in the P9 desktop app.');
   assert.equal(await plain.page.locator('[data-slot="file-editor"]').count(), 0, 'no editor for a pdf');
-  assert.deepEqual(plain.errors, []);
+  // Where files can be shared, the share sheet gets the file. A share refused for want of a fresh tap, or a fetch that took
+  // over a second, puts the share on a toast's button; a closed sheet says nothing.
+  await pg.evaluate(() => {
+    window.__shared = []; window.__deny = [];
+    navigator.canShare = (d) => d?.files?.length === 1;
+    navigator.share = async ({ files: [f] }) => { const no = window.__deny.shift(); if (no) throw new DOMException('no', no); window.__shared.push([f.name, f.type, await f.text()]); };
+  });
+  const shared = (n) => pg.waitForFunction((n) => window.__shared.length === n, n, { timeout: 10000 }).then(() => pg.evaluate(() => window.__shared.splice(0)));
+  await plain.link('doc.pdf').click();
+  assert.deepEqual(await shared(1), [['doc.pdf', 'application/pdf', pdf]]);
+  await pg.evaluate(() => window.__deny.push('NotAllowedError'));
+  await plain.link('doc.pdf').click();
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open doc.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
+  assert.deepEqual(await shared(1), [['doc.pdf', 'application/pdf', pdf]], 'the toast button shares it');
+  await plain.link('slow.pdf').click();
+  await pg.locator('[data-slot="toast-action"]', { hasText: 'Open slow.pdf' }).first().dispatchEvent('click', null, { timeout: 10000 });
+  assert.deepEqual(await shared(1), [['slow.pdf', 'application/pdf', pdf]], 'a slow fetch shares from the button');
+  await pg.evaluate(() => window.__deny.push('AbortError'));
+  await plain.link('doc.pdf').click();
+  await pg.waitForFunction(() => !window.__deny.length);
+  await pg.waitForTimeout(300);
+  assert.equal(await pg.locator('[data-slot="toast-title"]', { hasText: 'doc.pdf did not open' }).count(), 0, 'a closed sheet says nothing');
+  assert.deepEqual(await pg.evaluate(() => window.__got.length), 0, 'and nothing opens instead');
+  // The browser logs far.zip's refusal (403) as a failed load; nothing else.
+  assert.deepEqual(plain.errors.filter(e => !e.includes('status of 403')), []);
 });
 
 // The first start after an update says so on /next too, as the old screen does: the version, one line per change and the
@@ -9113,9 +9231,10 @@ test('live store Asks: a failed list read is tried again, and a failed answer ke
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.openAsks.length === 1);
   assert.equal(reads, 2, 'read again after the failure');
-  reply = () => { b.push(ev(20, A, 'ask', ASK1)); return { status: 409, body: { error: 'not-delivered' } }; };
+  reply = () => ({ status: 409, body: { error: 'not-delivered' } });
   store.answerAsk('k1', 'Yes', 'chat');
   await until(store, s => /Your answer was not sent \(not-delivered\)/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(20, A, 'ask', ASK1));
   await b.polled(20);
   assert.match(store.getState().openAsks[0].error, /not sent/, 'the reopen push does not wipe it');
   reply = () => ({ status: 404, body: { error: 'unknown-conversation' } });
@@ -9125,4 +9244,47 @@ test('live store Asks: a failed list read is tried again, and a failed answer ke
   // outcome-unknown is not faked here: liveCall asks again under the same ID until its 60 s deadline, so only then does the store see it.
   b.push(ev(21, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
   await until(store, s => !s.openAsks.length);
+});
+
+test('live store Asks: a not-sent note survives the delivering and open pushes that land after the reply', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k2', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
+    if (a === 'answerAsk') return { status: 409, body: { error: 'not-delivered' } };
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  store.answerAsk('k2', 'Yes', 'chat');
+  await until(store, s => /Your answer was not sent \(not-delivered\)/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(20, A, 'ask', { ...ASK1, state: 'delivering' }), ev(21, A, 'ask', ASK1));
+  await b.polled(21);
+  const ask = store.getState().openAsks[0];
+  assert.equal(ask.state, 'open');
+  assert.match(ask.error ?? '', /Your answer was not sent \(not-delivered\)/, 'the delivering push does not wipe it');
+  b.push(ev(22, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
+  await until(store, s => !s.openAsks.length);
+});
+
+test('live store Asks: another window\'s answer that fails opens the Ask again with its note gone', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k3', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
+    if (a === 'answerAsk') return { status: 409, body: { error: 'ask-delivering' } };
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  store.answerAsk('k3', 'Yes', 'chat');
+  await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(30, A, 'ask', ASK1));
+  await b.polled(30);
+  assert.equal(store.getState().openAsks[0]?.error, undefined, 'the reopen took the waiting note with it');
+  store.answerAsk('k3', 'Yes', 'chat');
+  await until(store, s => /Another answer to this Ask is being sent/.test(s.openAsks[0]?.error ?? ''));
+  b.push(ev(31, A, 'ask', { ...ASK1, state: 'answered', answer: 'Yes' }));
+  await until(store, s => !s.openAsks.length);
+  b.push(ev(32, A, 'ask', ASK1));
+  await b.polled(32);
+  assert.equal(store.getState().openAsks[0]?.error, undefined, 'the answered push took the note with it');
 });

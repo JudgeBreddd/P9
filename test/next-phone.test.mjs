@@ -576,13 +576,17 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
   assert.equal(await editor.count(), 0, 'nothing opened');
   await shot(page, 'phone-next-reply-path-outside');
-  // A pdf has no app to go to on a phone: its link opens the Files tab at its folder and says where the file itself opens.
+  // A pdf comes over from the daemon in pieces and opens on the phone itself (this browser shares no files: a new tab).
+  await page.evaluate(() => {
+    // The page's CSP lets no fetch read a blob: URL, so the file is kept as it is made.
+    window.__got = []; const made = new Map(), make = URL.createObjectURL;
+    URL.createObjectURL = (b) => { const url = make(b); made.set(url, b); return url; };
+    HTMLAnchorElement.prototype.click = function () { const b = made.get(this.href); if (b) b.text().then(text => window.__got.push([this.target, this.rel, b.type, text])); };
+  });
   await link('notes/doc.pdf').click();
-  await page.locator('[data-page="files"] [data-file="notes/doc.pdf"]').waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('[data-page="files"] [data-dir="notes"]').getAttribute('aria-expanded'), 'true');
-  await page.locator('[data-slot="toast-title"]', { hasText: 'notes/doc.pdf opens in the P9 desktop app; its folder is open in Files.' }).first().waitFor();
+  await page.waitForFunction(() => window.__got.length === 1, null, { timeout: 10000 });
+  assert.deepEqual(await page.evaluate(() => window.__got), [['_blank', 'noopener', 'application/pdf', '%PDF-1.4\n']], 'the pdf, from the daemon, in a new tab');
   assert.equal(await editor.count(), 0, 'no editor for a pdf');
-  await shot(page, 'phone-next-reply-pdf');
   // A folder opens the Files tab, open down to it.
   await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Chat', exact: true }).click();
   await link('notes/sub').click();

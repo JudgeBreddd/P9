@@ -12,6 +12,7 @@ const WEEK = 7 * 24 * 3600 * 1000;
 // Rows are kept forever, so a remote device gets a rate: 600 new operation IDs an hour (10 a minute sustained).
 // ponytail: an hourly cap per device bounds growth to ~0.8 GB a device a year at worst; add pruning if that ever matters.
 const REMOTE_OPS_PER_HOUR = 600;
+const READ_POST = /^\/chat\/[^/]+\/found-piece$/;
 
 // Schema versions: MIGRATIONS[n] takes the ledger from version n to n + 1 (version 0 is every pre-release file, which
 // has the same tables). Append a step; never edit a shipped one.
@@ -149,7 +150,9 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // opens the file unchanged and SQLite keeps the index up to date for it, so it stays outside MIGRATIONS.
   db.exec('CREATE INDEX IF NOT EXISTS events_conversation ON events (conversation, cursor)');
   db.exec("CREATE INDEX IF NOT EXISTS events_user ON events (conversation, cursor) WHERE type = 'user'"); // O304: the list's sent and said read only these
-  db.exec(`CREATE INDEX IF NOT EXISTS events_raise ON events (conversation, cursor) WHERE type IN (${RAISE.map((t) => `'${t}'`).join(', ')})`); // the list's raised reads only these
+  // The list's raised reads only these. A new name for each change of RAISE (an older build makes its own again on open).
+  db.exec('DROP INDEX IF EXISTS events_raise');
+  db.exec(`CREATE INDEX IF NOT EXISTS events_raise2 ON events (conversation, cursor) WHERE type IN (${RAISE.map((t) => `'${t}'`).join(', ')})`);
   db.exec("CREATE INDEX IF NOT EXISTS events_held ON events (conversation, cursor) WHERE type = 'held'"); // O304: said counts a held message from its send
 
   // A2: the few updates that carry a goal, for chat.mjs goalNow (its WHERE must keep these two terms, word for word, so
@@ -375,7 +378,9 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
 // Hono middleware for every route that is not a read.
 export function operations(ledger, login) {
   return async (c, next) => {
-    if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) return next();
+    // A file's pieces are a read sent as a POST (its offset in the body): nothing to replay, and up to 4 MiB of base64 each
+    // that would otherwise sit in the ledger for a week.
+    if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) || READ_POST.test(c.req.path)) return next();
     const id = c.req.header('x-p9-op') ?? '';
     if (!UUID.test(id)) return c.json({ error: 'operation-id-required' }, 428);
     const fingerprint = createHash('sha256').update(c.req.method + ' ' + c.req.path + '\n' + await c.req.text()).digest('hex');

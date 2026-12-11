@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile, symlink, realpath, readdir } from 'node:fs/
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { chromium } from '@playwright/test';
-import { daemon, http, authenticated, remoteDaemon, passkeyDevice, enrollDevice, ledgerPath } from './helpers.mjs';
+import { daemon, http, authenticated, remoteDaemon, passkeyDevice, enrollDevice, loginDevice, ledgerPath } from './helpers.mjs';
 import { desktopFolders } from '../packages/files/index.mjs';
 
 // Dev Focus's second root (threat model row 41): a folder outside the workspace that only the desktop sets, after the native
@@ -160,6 +160,42 @@ test('P15: the phone opens its own outside folder (checked as Dev Focus\'s), rea
   const own = await server.remote('/files', { method: 'PUT', session, body: { path: 'note.txt', hash: hash('original'), content: 'phone\n' }, headers: op() });
   assert.equal(own.body.kind, 'saved', own.text);
   console.log('PASS P15: the phone opened its own folder (home, workspace, inside-workspace and relative refused), listed, read and saved there; Dev Focus\'s folder untouched; Back to workspace unset it');
+});
+
+test('P15: each paired phone has its own outside folder; another phone can neither see nor act in it, and a lock or revoke drops only that phone\'s', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
+  const server = await remoteDaemon(t), mine = path.join(server.directory, 'phone-a'), theirs = path.join(server.directory, 'phone-b');
+  await mkdir(mine); await mkdir(theirs);
+  await writeFile(path.join(mine, 'a.txt'), 'one\n');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const a = await enrollDevice(server, await passkeyDevice(browser, server, 'phone-a'));
+  const phoneB = await passkeyDevice(browser, server, 'phone-b'), b = await enrollDevice(server, phoneB);
+  const op = () => ({ 'x-p9-op': crypto.randomUUID() });
+  const send = (session, method, route, body) => server.remote(route, { method, session, body, headers: op() });
+  const root = (await send(a, 'POST', '/files/root', { path: mine })).body.root;
+  assert.equal(root, await realpath(mine));
+  assert.deepEqual([(await server.remote('/files/root', { session: a })).body, (await server.remote('/files/root', { session: b })).body], [{ root }, { root: null }], 'A sees its folder, B none');
+  // B naming A's folder is refused for a list, a read, a save, create, rename and delete, and A's file is untouched.
+  assert.deepEqual([(await server.remote('/files/list?' + new URLSearchParams({ path: '', root }), { session: b })).status, (await server.remote('/files?' + new URLSearchParams({ path: 'a.txt', root }), { session: b })).status], [409, 409], 'B lists and reads nothing in A\'s folder');
+  const asB = [['PUT', '/files', { path: 'a.txt', hash: hash('one\n'), content: 'b\n', root }], ['POST', '/files', { path: 'b.txt', content: 'b', root }], ['PATCH', '/files', { path: 'a.txt', to: 'moved.txt', root }], ['POST', '/files/remove', { path: 'a.txt', hash: hash('one\n'), root }]];
+  for (const [method, route, body] of asB) assert.equal((await send(b, method, route, body)).status, 409, method + ' ' + route + ' by B in A\'s folder');
+  assert.deepEqual((await readdir(mine)).sort(), ['a.txt']);
+  assert.equal(await readFile(path.join(mine, 'a.txt'), 'utf8'), 'one\n');
+  // B opening its own folder leaves A's as it was; A still saves there.
+  assert.equal((await send(b, 'POST', '/files/root', { path: theirs })).status, 200);
+  assert.deepEqual((await server.remote('/files/root', { session: a })).body, { root });
+  assert.equal((await send(a, 'POST', '/files', { path: 'mine.txt', content: 'a', root })).status, 201);
+  // Locking B drops its folder (it reads none once signed in again) and leaves A's.
+  assert.equal((await server.desk('/devices/' + b.device + '/lock', 'POST')).status, 200);
+  assert.deepEqual((await server.remote('/files/root', { session: a })).body, { root });
+  const again = await loginDevice(server, phoneB);
+  assert.equal(again.result.status, 200, again.result.text);
+  assert.deepEqual((await server.remote('/files/root', { session: again })).body, { root: null });
+  assert.equal((await send(again, 'POST', '/files/root', { path: theirs })).status, 200);
+  // Revoking A drops its folder: B's is still there.
+  assert.equal((await server.desk('/devices/' + a.device + '/revoke', 'POST')).status, 200);
+  assert.deepEqual((await server.remote('/files/root', { session: again })).body, { root: await realpath(theirs) });
+  console.log('PASS P15: two phones, two outside folders; B refused (409) for list, read, save, create, rename and delete in A\'s; A\'s kept when B opened its own; a lock drops only B\'s, a revoke only A\'s');
 });
 
 // A workspace change sending Dev Focus back to the new workspace: test/workspace-change.test.mjs runs both successes.

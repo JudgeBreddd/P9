@@ -1117,6 +1117,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     clearTimeout(session.quiet);
     const ms = () => (session.marked ? UNPROMPTED_MARK_MS : UNPROMPTED_QUIET_MS);
     session.quiet = setTimeout(function end() {
+      if (live.get(id) !== session) { session.quiet = null; return; } // a closed or replaced session's run ended with it
       if (session.tools.size) { session.quiet = setTimeout(end, ms()); session.quiet.unref?.(); return; }
       unpromptedEnd(session, id, true);
     }, ms());
@@ -1145,7 +1146,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     else if (update?.sessionUpdate === 'async_task_state_update' && ['completed', 'failed', 'stopped'].includes(update.state)) session.tasks?.delete(update.asyncTaskId);
     if (update?.sessionUpdate === 'async_task_spawned' && update.taskType === 'turn') {
       if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
-      session.marked = update.asyncTaskId;
+      // A marked run is a new run, not the stopped one's last words: its tool results count again (afterStop, above).
+      session.marked = update.asyncTaskId; session.afterStop = false;
       quiet(session, id);
     } else if (update?.sessionUpdate === 'async_task_state_update' && update.asyncTaskId === session.marked && ['completed', 'failed', 'stopped'].includes(update.state)) {
       unpromptedEnd(session, id, true);
@@ -2173,7 +2175,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // ended after 10 s with no update from the agent and no tool call open.
     if (result.outcome === 'startedNewTurn' && !session.ghost) session.ghost = setTimeout(function ended() {
       // O253: during a Stop's pending cancel the run stays open; the cancel sends its one end, or a failed cancel leaves
-      // it open for a retry. An open tool call (a silent command) holds it like the quiet time. Checked again in 1 s.
+      // it open for a retry. An open tool call (a silent command) holds it like the quiet time. Checked again in 1 s,
+      // while this session is still the chat's: one that closed or was replaced meanwhile ends nothing and checks no more.
+      if (live.get(id) !== session) { session.ghost = null; return; }
       if (session.unstop || session.tools.size) { session.ghost = setTimeout(ended, 1000); return; }
       unpromptedEnd(session, id, true);
     }, 10000);
@@ -2467,7 +2471,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // of its delivery: a message held for a running turn counts from its held event (which says who sent it; again: a restart's
     // second hold of one already counted), and the user event that later carries it (held: [ids]) does not. Not counted: what an
     // agent or P9 sent (from), a note (info), a command (the goal buttons). It reads the events_user and events_held indexes.
-    // raised: when the chat last ended a turn or asked the user something (RAISE, protocol), or null; the list moves a chat
+    // raised: when the chat last ended a turn or asked the user something (RAISE and raises, protocol: an Ask only while open), or null; the list moves a chat
     // up by the later of it and said, so a chat that needs a look comes up once while its output never moves it.
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     writeOnce, ownWriter,
@@ -2484,7 +2488,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
           COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
-        (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) ORDER BY cursor DESC LIMIT 1) AS raised,
+        (SELECT at FROM events WHERE conversation = c.id AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) AND (type <> 'ask' OR (json_valid(data) AND data ->> '$.state' = 'open')) ORDER BY cursor DESC LIMIT 1) AS raised,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
         EXISTS (SELECT 1 FROM events a WHERE ${openAsk('c.id')}) AS waiting,
         (SELECT COALESCE(
@@ -2504,8 +2508,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // turnAt: when the open turn started, by the client's rule (chat-events.mjs, case 'update'): the first prompt after the
       // last end (an error ends a turn only with ends, as the client's case 'error'; a retried 529 does not); with none, the
       // first agent output after the later of the last end and the last costed usage_update (an unprompted run ends there).
-      // One difference: a prompt sent into a running unprompted run counts here from the prompt, while a window that saw
-      // the run keeps the run's start. For a running chat only; /next's row counts from it before
+      // A prompt sent into a running unprompted run counts from the prompt, here and in the client. For a running chat only; /next's row counts from it before
       // the chat is read, and after, when its prompt is past the page read. The costed-usage lookup reads only the open
       // segment, so the list stays quick.
       .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
@@ -2541,12 +2544,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
     // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back).
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
-    async foundPiece(id, body) {
+    // device: a phone's ask, which gets workspace files only, as its links and Files panel do (no project file, nothing outside).
+    async foundPiece(id, body, device = false) {
       const { text, offset } = body ?? {};
       if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
       const r = await api.paths(id, [text]), f = r.found?.[0];
       if (r.status !== 200) return r;
-      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type)) return refused(404, 'gone');
+      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type) || device && (typeof f.rel !== 'string' || f.project)) return refused(404, 'gone');
       const file = await open(f.real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => null);
       if (!file) return refused(404, 'gone');
       try {

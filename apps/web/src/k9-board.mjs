@@ -6,14 +6,17 @@ import 'gridstack/dist/gridstack.min.css';
 import { mountK9 } from './k9/k9.mjs';
 import { openFilesAt } from './chat-paths.mjs';
 import './k9/k9.css';
+import BUILT_IN from '../../../community/widgets/built-in.json';
 
-// Community widgets bundled with P9 (community/widgets/<slug>/widget.json + card.html), read at build time; newer ones on
-// main come from the Add panel's catalog (k9/catalog.mjs).
-const files = import.meta.glob('../../../community/widgets/*/{widget.json,card.html}', { query: '?raw', import: 'default', eager: true });
-const community = Object.entries(files).filter(([p]) => p.endsWith('/widget.json')).map(([p, json]) => {
-  const from = p.split('/').at(-2);
-  return { from, json, html: files[p.replace(/widget\.json$/, 'card.html')] ?? '', group: 'ekiben' };
-});
+// Community widgets that come with P9: only those on the built-in list (community/widgets/built-in.json), each folder's
+// widget.json + card.html as text. The glob makes every folder a chunk of its own, loaded only when listed, so a folder on
+// main that is not on the list is never loaded or used; it installs from GitHub through the Add panel's catalog (k9/catalog.mjs).
+const files = import.meta.glob('../../../community/widgets/*/{widget.json,card.html}', { query: '?raw', import: 'default' });
+const file = (slug, name) => files[`../../../community/widgets/${slug}/${name}`];
+// Read on each start: a chunk that did not load (the daemon rebuilt under an open page) gets Try again, as K9's own
+// load failure does, and the 5 s retries below.
+const community = () => Promise.all(BUILT_IN.filter((from) => file(from, 'widget.json') && file(from, 'card.html'))
+  .map(async (from) => ({ from, json: await file(from, 'widget.json')(), html: await file(from, 'card.html')(), group: 'ekiben' })));
 
 // Test hooks (window.k9, data-k9-ready, data-k9) only when localStorage k9.test is '1' (dropin/run.mjs sets it).
 const testing = () => { try { return localStorage.getItem('k9.test') === '1'; } catch { return false; } };
@@ -55,7 +58,14 @@ export function startBoard(outer, pane, opts = {}) {
   let retryT = 0; // a retry waiting to run, cleared when Bento is turned off
   const start = async (n = 0) => {
     try {
-      const k9 = await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets: community, openChat, startChat, openFolder, openFile, openSetup: () => (outer.focusOn('mission') ? (document.getElementById('rMission').click(), true) : 'The setup is in ' + outer.focusNames.mission + ', which is turned off. Turn it on in Settings, Focus modes, to set up this space.'),
+      const widgets = await community().catch((e) => {
+        console.error('Bento\'s built-in widgets did not load', e);
+        root.innerHTML = '<div class="k9-error" role="alert"><p>Bento could not load its built-in widgets. Check that P9 is running, then try again.</p>'
+          + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
+        root.querySelector('[data-k9="retry"]').onclick = () => { clearTimeout(retryT); void start(); };
+        return null;
+      });
+      const k9 = widgets && await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets, openChat, startChat, openFolder, openFile, openSetup: () => (outer.focusOn('mission') ? (document.getElementById('rMission').click(), true) : 'The setup is in ' + outer.focusNames.mission + ', which is turned off. Turn it on in Settings, Focus modes, to set up this space.'),
         shown: () => !document.hidden && pane.classList.contains('on'), ...opts });
       if (!root.isConnected) return void root.dispatchEvent(new Event('k9:stop')); // Bento was turned off meanwhile
       if (!k9) {

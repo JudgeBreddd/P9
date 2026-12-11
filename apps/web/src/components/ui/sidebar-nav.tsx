@@ -60,10 +60,11 @@ function AgentIcon({ agent }: { agent?: string }) {
   return <BotIcon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
 }
 
-// "Working" and for how long, on the shared 1 s clock; the time is left out until it is known.
+// "Working" and for how long, on the shared 1 s clock; the time is left out until it is known. Past a minute the row says
+// whole minutes, so the time is short and its width changes once a minute: the chat's title beside it keeps its room.
 function WorkingFor({ since, fixed }: { since?: number; fixed?: string }) {
   const s = useElapsed(since)
-  const time = since === undefined ? fixed : s >= 1 ? formatDuration(s) : ""
+  const time = since === undefined ? fixed : s >= 3600 ? formatDuration(s) : s >= 60 ? Math.floor(s / 60) + "m" : s >= 1 ? formatDuration(s) : ""
   return <span>Working{time ? " " + time : ""}</span>
 }
 

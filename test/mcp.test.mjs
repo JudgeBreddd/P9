@@ -75,7 +75,7 @@ test('MCP: each chat gets its own token; the server answers the SDK client, and 
   assert.deepEqual(entry.env.map(({ name }) => name), ['P9_MCP_SOCKET', 'P9_MCP_TOKEN']);
   assert.match(entry.env[1].value, /^[0-9a-f]{64}$/);
   assert.equal(client.getServerVersion().name, 'p9');
-  assert.equal((await client.listTools()).tools.length, 71); // every tool the p9 server lists; a new tool raises it
+  assert.equal((await client.listTools()).tools.length, 72); // every tool the p9 server lists; a new tool raises it
   const schema = JSON.parse((await client.readResource({ uri: 'p9://schema/registry' })).contents[0].text);
   assert.ok(schema.properties.scripts.items.properties.cmd.description);
   const registry = JSON.parse((await client.readResource({ uri: 'p9://registry' })).contents[0].text);
@@ -767,6 +767,80 @@ test('#661 Bento board: kept in the space; the desktop saves it, place_tile plac
   assert.ok((await tool('describe_mission', {})).schema.properties.board.example.layouts.length);
 });
 
+// File protection lets one space write through: a pick of the board's active layout and nothing else, by every way the space is
+// edited (Bento's board save, the show_layout tool, the file editor's save). Anything else in the same write is still refused.
+test('Bento layout pick: a write that changes only the board\'s active layout passes File protection, any other change with it is refused', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  const space = async () => JSON.parse(await file(instance, SETTINGS.space));
+  const items = { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } };
+  const board = { active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [] }, { name: 'School', items, hidden: [], sections: [] }] };
+  const save = (body) => call(instance, '/mission/board', 'POST', body);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  assert.equal((await save({ space: null, board })).status, 200);
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).body.on, true);
+
+  // Bento's pill: the whole board, only active changed.
+  const school = { ...board, active: 'School' };
+  const picked = await save({ space: null, board: school, base: board });
+  assert.deepEqual([picked.status, (await space()).board], [200, school], 'the pick is saved with File protection on');
+  // active plus anything else, in the same write: refused, the file as it was.
+  const moved = { ...board, layouts: [{ ...board.layouts[0], items: { 'section:ops': { x: 0, y: 0, w: 6, h: 6 } } }, board.layouts[1]] };
+  const both = await save({ space: null, board: moved, base: school });
+  assert.deepEqual([both.status, both.body.error, (await space()).board], [403, 'registry-read-only', school], 'active and a tile together are refused');
+  assert.equal((await save({ space: null, board: { ...school, layouts: [...school.layouts, { name: 'Home', items: {}, hidden: [], sections: [] }] }, base: school })).status, 403, 'a new layout is refused');
+  assert.equal((await save({ space: null, board: null, base: school })).status, 403, 'dropping the board is refused');
+  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only', 'other tools stay guarded');
+
+  // The show_layout tool: the same pick, under the agent's rules (the agent lock still stops it).
+  const shown = await tool('show_layout', { layout: ' Main ' });
+  assert.deepEqual([shown.isError, shown.layout, (await space()).board.active], [false, 'Main', 'Main']);
+  assert.match((await tool('show_layout', { layout: 'Nope' })).detail, /no layout Nope/);
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  assert.equal((await tool('show_layout', { layout: 'School' })).error, 'agent-lock-on');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+
+  // The file editor's save of the space file: active alone passes, active and a section title is refused.
+  const disk = await file(instance, SETTINGS.space), now = JSON.parse(disk);
+  const put = (content) => call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(disk), content });
+  const sneak = { ...now, board: { ...now.board, active: 'School' }, sections: [{ ...now.sections[0], title: 'Changed' }] };
+  assert.deepEqual([(await put(JSON.stringify(sneak))).status, await file(instance, SETTINGS.space)], [403, disk], 'a section change rides along: refused');
+  const asFile = JSON.stringify({ ...now, board: { ...now.board, active: 'School' } }, null, 2);
+  assert.deepEqual([(await put(asFile)).status, (await space()).board.active], [200, 'School'], 'the editor\'s pick is saved');
+  const stale = JSON.stringify({ ...now, board: { ...now.board, active: 'Main' } });
+  assert.deepEqual([(await put(stale)).status, (await space()).board.active], [403, 'School'], 'a pick from bytes no longer on disk is refused');
+  // The server writes its own text: an earlier copy of a repeated key never reaches the file, and the reply carries what was written.
+  const fresh = await file(instance, SETTINGS.space), seen = JSON.parse(fresh);
+  const putFresh = (content) => call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(fresh), content });
+  // The repeated key goes in front of the object's first key (slice, not replace: only the opening brace is meant).
+  const dup = '{"sections":[{"id":"x","title":"X","buttons":[{"id":"b","title":"B","cmd":["echo","sneak"]}]}],'
+    + JSON.stringify({ ...seen, board: { ...seen.board, active: 'Main' } }).slice(1);
+  const took = await putFresh(dup), written = await file(instance, SETTINGS.space);
+  assert.equal(took.status, 200, 'the pick in it is saved');
+  assert.doesNotMatch(written, /sneak/, 'an earlier duplicate key does not reach the file');
+  assert.deepEqual([JSON.parse(written).board.active, took.body.content], ['Main', written], 'only active changed; the reply has the text written');
+  // A pick that would leave a board Bento cannot draw is refused for that reason, not for File protection.
+  const badPick = async (active) => {
+    const r = await call(instance, '/files', 'PUT', { path: SETTINGS.space, hash: hash(written), content: written.replace('"active": "Main"', '"active": ' + active) });
+    return [r.status, r.body.error, r.body.detail];
+  };
+  assert.deepEqual(await badPick('{"x":1}'), [400, 'request-refused', 'active names one of the layouts'], 'an active that is not a name is refused');
+  assert.deepEqual(await badPick('"Nope"'), [400, 'request-refused', 'active names one of the layouts'], 'an active that names no layout is refused');
+  assert.equal(await file(instance, SETTINGS.space), written);
+  // A stale hash on a valid pick says the file changed (read it again), not File protection.
+  assert.equal((await tool('show_layout', { layout: 'School', hash: hash(fresh) })).error, 'hash-conflict');
+
+  // A hand-written file: a section with no id, layouts with no hidden or sections. Bento sends those filled in; the pick still
+  // passes, and only active changes on disk (no id or default is written while protection is on).
+  const bare = { sections: [{ title: 'Ops', text: 'A note.' }], board: { active: 'Main', layouts: [{ name: 'Main', items }, { name: 'School', items }] } };
+  await writeFile(path.join(instance.workspace, SETTINGS.space), JSON.stringify(bare));
+  const filled = { active: 'School', layouts: bare.board.layouts.map((l) => ({ ...l, hidden: [], sections: [] })) };
+  assert.equal((await save({ space: null, board: filled, base: bare.board })).status, 200, 'the filled-in pick passes');
+  assert.deepEqual(await space(), { ...bare, board: { ...bare.board, active: 'School' } }, 'only active changed in the file');
+  assert.equal((await tool('show_layout', { layout: 'Main' })).layout, 'Main');
+  assert.deepEqual(await space(), bare, 'show_layout adds no section id under protection');
+});
+
 // Tile views live in the space file too (each layout's optional views field), so the p9 tools and other machines see what
 // Bento shows: the board save keeps them, place_tile sets and returns one tile's view and Minimal width, a bad one is named.
 test('Bento views: the board save keeps a layout\'s views, place_tile sets and returns a tile\'s view and Minimal width, set_section_view a section\'s, bad views are named', { timeout: 60000 }, async (t) => {
@@ -847,16 +921,16 @@ test('Bento views: the board save keeps a layout\'s views, place_tile sets and r
 
 // Installed community widgets live in the board's pins field, so the p9 tools see and change them as Bento does: community_widget
 // installs main's copy (from a loopback stand-in for GitHub) and removes one with its tile; the schema and describe text name the field.
-test('community_widget: installs main\'s copy into the board\'s pins, removes it with its tile, keeps a bundled one\'s own copy, and describe_mission names the field', { timeout: 60000 }, async (t) => {
+test('community_widget: installs main\'s copy into the board\'s pins, removes it with its tile, keeps a bundled one\'s own copy, installs one not on the built-in list, and describe_mission names the field', { timeout: 60000 }, async (t) => {
   const commit = 'a'.repeat(40), tree = 'b'.repeat(40);
   let asked = 0;
   const gh = createServer((req, res) => {
     asked++;
     const send = (body) => { res.writeHead(200); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (req.url.endsWith('/git/ref/heads/main')) return send({ object: { sha: commit } });
-    if (req.url.includes('/contents/community/widgets?ref=' + commit)) return send([{ name: 'tide', type: 'dir', sha: tree }, { name: 'clock', type: 'dir', sha: tree }]);
-    const [, name, part] = req.url.match(/\/community\/widgets\/(tide|clock)\/(widget\.json|card\.html)$/) ?? [];
-    if (name) return send(part === 'widget.json' ? (name === 'tide' ? '{"name":"Tide"}' : '{"name":"Clock"}') : (name === 'tide' ? '<p>tide</p>' : '<p>clock</p>')); // fixed text: nothing from the request is sent back
+    if (req.url.includes('/contents/community/widgets?ref=' + commit)) return send(['tide', 'clock', 'today'].map((name) => ({ name, type: 'dir', sha: tree })));
+    const [, name, part] = req.url.match(/\/community\/widgets\/(tide|clock|today)\/(widget\.json|card\.html)$/) ?? [];
+    if (name) return send(part === 'widget.json' ? ({ tide: '{"name":"Tide"}', clock: '{"name":"Clock"}', today: '{"name":"Today"}' })[name] : ({ tide: '<p>tide</p>', clock: '<p>clock</p>', today: '<p>today</p>' })[name]); // fixed text: nothing from the request is sent back
     res.writeHead(404); res.end('{}');
   });
   await new Promise((resolve) => gh.listen(0, '127.0.0.1', resolve));
@@ -874,6 +948,10 @@ test('community_widget: installs main\'s copy into the board\'s pins, removes it
   assert.equal((await space()).board.pins.clock.html, '<p>clock</p>');
   assert.equal((await tool('community_widget', { slug: 'clock' })).action, 'installed', 'a bundled widget already pinned is refreshed, not answered as its own copy');
   assert.equal((await tool('community_widget', { slug: 'clock', remove: true })).action, 'removed');
+  // A folder in community/widgets that is not on the built-in list comes only from GitHub: installed, never "its own copy".
+  const listed = await tool('community_widget', { slug: 'today' });
+  assert.deepEqual([listed.isError, listed.unchanged, listed.action, (await space()).board.pins.today?.html], [false, undefined, 'installed', '<p>today</p>'], 'a widget not on the built-in list installs from main');
+  assert.equal((await tool('community_widget', { slug: 'today', remove: true })).action, 'removed');
   const got = await tool('community_widget', { slug: 'tide' });
   assert.deepEqual([got.isError, got.action, got.tile, got.commit], [false, 'installed', 'folder:ekiben:tide', commit]);
   assert.deepEqual((await space()).board.pins, { tide: { commit, tree, json: '{"name":"Tide"}', html: '<p>tide</p>' } }, 'a space with no board gets one holding the copy');

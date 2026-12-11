@@ -223,29 +223,116 @@ test('O127 review: a reader scrolled up inside a tall pending approval, with no 
   assert.deepEqual(errors, [], 'the paint threw');
 });
 
-// The folded card's room above the text shrinks outside a paint (the window widened past where the card covers the column):
-// a reader at the bottom stays at the bottom and keeps following new steps.
-test('O127 card room: a reader at the bottom stays there when the window widens past the folded card', { timeout: 120000 }, async (t) => {
-  const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-o127r-'));
+// The card room tests: a desktop window at the given width with the chat open on n plain steps. The folded macro card
+// covers the text column at 1400 wide (a room above the text) and not at 1900 (no room).
+async function roomChat(t, tag, width, n = 260) {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-o127' + tag + '-'));
   const env = { ...process.env, P9_SAMPLE_DATA: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--user-data-dir=' + profile], env, timeout: 15000 });
   t.after(() => app.close());
   const page = await app.firstWindow({ timeout: 15000 });
+  const errors = []; page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERROR ' + e.message); });
   await shellReady(page, { timeout: 15000 });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
+  const size = w => app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 900), w);
+  await size(width);
   const id = 's-claude-2';
   await page.evaluate(id => document.querySelector('#navList .row[data-chat="' + id + '"]')?.click(), id);
   const pane = page.locator(`#chats .pane[data-id="${id}"]`), h = pane.locator('.hist');
   await h.waitFor({ timeout: 5000 });
-  await page.evaluate(id => { const ev = []; for (let i = 0; i < 120; i++) ev.push(i % 2 ? { t: 'agent', text: `reply ${i}.` } : { t: 'user', text: `msg ${i}.` }); window.__o127r = ev; window.__sprint.set(id, { events: ev }); }, id);
+  await page.evaluate(([id, n]) => { const ev = []; for (let i = 0; i < n; i++) ev.push(i % 2 ? { t: 'agent', text: `reply ${i}.` } : { t: 'user', text: `msg ${i}.` }); window.__room = ev; window.__sprint.set(id, { events: ev }); }, [id, n]);
   const room = () => pane.evaluate(p => p.style.getPropertyValue('--pc-room'));
-  await page.waitForFunction(id => document.querySelector(`#chats .pane[data-id="${id}"]`)?.style.getPropertyValue('--pc-room') === '42px', id, { timeout: 5000 }).catch(() => {});
-  assert.notEqual(await room(), '0px', 'the folded card covers the text column at 1400 wide (else this test proves nothing)');
-  await h.evaluate(h => h.scrollTo({ top: h.scrollHeight, behavior: 'instant' }));
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1900, 900));
-  await page.waitForFunction(id => document.querySelector(`#chats .pane[data-id="${id}"]`)?.style.getPropertyValue('--pc-room') === '0px', id, { timeout: 5000 });
-  await page.evaluate(id => { window.__o127r.push({ t: 'agent', text: 'reply after.' }); window.__sprint.set(id, { events: window.__o127r }); }, id);
-  await pane.locator('.hist .col > [data-at]', { hasText: 'reply after.' }).waitFor({ timeout: 5000 });
-  const gap = await h.evaluate(h => h.scrollHeight - h.scrollTop - h.clientHeight);
+  // Waits until the pane has a room (any) or none; no catch, so a room that never comes fails here.
+  const roomIs = has => page.waitForFunction(([id, has]) => { const r = document.querySelector(`#chats .pane[data-id="${id}"]`)?.style.getPropertyValue('--pc-room');
+    return has ? !!r && r !== '0px' : r === '0px'; }, [id, has], { timeout: 5000 });
+  const push = js => page.evaluate(([id, js]) => { new Function('ev', js)(window.__room); window.__sprint.set(id, { events: window.__room }); }, [id, js]);
+  const offset = text => h.evaluate((h, text) => { const el = [...h.querySelectorAll(':scope > .col > *')].find(c => c.textContent.includes(text));
+    return el ? Math.round(el.getBoundingClientRect().top - h.getBoundingClientRect().top) : null; }, text);
+  const putAt = (text, y) => h.evaluate((h, [text, y]) => { const el = [...h.querySelectorAll(':scope > .col > *')].find(c => c.textContent.includes(text));
+    h.scrollTo({ top: h.scrollTop + el.getBoundingClientRect().top - h.getBoundingClientRect().top - y, behavior: 'instant' }); }, [text, y]);
+  // Resolves once the history has not scrolled for 10 frames in a row.
+  const settle = () => h.evaluate(h => new Promise(r => { let last = -1, same = 0;
+    const tick = () => { if (h.scrollTop === last) { if (++same >= 10) return r(); } else { same = 0; last = h.scrollTop; } requestAnimationFrame(tick); }; tick(); }));
+  return { page, errors, pane, h, size, room, roomIs, push, offset, putAt, settle };
+}
+
+// The folded card's room above the text shrinks outside a paint (the window widened past where the card covers the column):
+// a reader at the bottom stays at the bottom and keeps following new steps.
+test('O127 card room: a reader at the bottom stays there when the window widens past the folded card', { timeout: 120000 }, async (t) => {
+  const c = await roomChat(t, 'r', 1400, 120);
+  await c.roomIs(true);
+  assert.notEqual(await c.room(), '0px', 'the folded card covers the text column at 1400 wide (else this test proves nothing)');
+  await c.h.evaluate(h => h.scrollTo({ top: h.scrollHeight, behavior: 'instant' }));
+  await c.size(1900);
+  await c.roomIs(false);
+  await c.push(`ev.push({ t: 'agent', text: 'reply after.' })`);
+  await c.pane.locator('.hist .col > [data-at]', { hasText: 'reply after.' }).waitFor({ timeout: 5000 });
+  const gap = await c.h.evaluate(h => h.scrollHeight - h.scrollTop - h.clientHeight);
   assert.ok(gap < 24, `a reader at the bottom still follows after the room went: ${gap} px short`);
+  assert.deepEqual(c.errors, [], 'the page threw');
+});
+
+// A hand scroll up made since the last paint, then the room grows outside a paint (the window narrowed): the reader still
+// counts as reading up, so 250 new steps keep their block drawn where it was.
+test('O127 card room grows: a hand scroll up since the last paint still holds the reader through 250 new steps', { timeout: 120000 }, async (t) => {
+  const c = await roomChat(t, 'a', 1900);
+  await c.roomIs(false);
+  await c.push(`ev.push({ t: 'agent', text: 'reply at the bottom.' })`); // a paint with the reader at the bottom
+  await c.putAt('reply 201.', 100);
+  assert.equal(await c.offset('reply 201.'), 100, 'the reader starts at 100 px');
+  await c.size(1400);
+  await c.roomIs(true);
+  await c.settle();
+  assert.ok(Math.abs(await c.offset('reply 201.') - 100) <= 1, 'the room grew and the reader kept their text');
+  await c.push(`for (let i = 0; i < 250; i++) ev.push({ t: 'tool', title: 'Glob ' + i, status: 'completed', output: 'hit' })`);
+  const o = await c.offset('reply 201.');
+  assert.ok(o !== null && Math.abs(o - 100) <= 1, `the reader's block moved or left the drawn window: ${o} px, was 100`);
+  assert.deepEqual(c.errors, [], 'the page threw');
+});
+
+// A smooth scroll in the history (as a needs-you item does) still arrives when the room changes on its way.
+test('O127 card room smooth: a smooth scroll on its way still arrives when the room grows', { timeout: 120000 }, async (t) => {
+  const c = await roomChat(t, 'c', 1900);
+  await c.roomIs(false);
+  const to = await c.h.evaluate(h => { const el = [...h.querySelectorAll(':scope > .col > *')].find(c => c.textContent.includes('reply 101.'));
+    const top = h.scrollTop + el.getBoundingClientRect().top - h.getBoundingClientRect().top - 100; h.scrollTo({ top, behavior: 'smooth' }); return top; });
+  await c.size(1400);
+  const left = await c.h.evaluate((h, to) => Math.abs(h.scrollTop - to), to);
+  assert.ok(left > 200, `the scroll had already arrived when the window narrowed, so this test proves nothing: ${left} px left`);
+  await c.roomIs(true);
+  await c.settle();
+  // It arrives at the place it set out for: the text there sits lower by at most the room that grew on the way.
+  const o = await c.offset('reply 101.'), r = parseFloat(await c.room());
+  assert.ok(o !== null && o >= 98 && o <= 100 + r + 2, `the smooth scroll stopped short: its target is at ${o} px, wanted 100 to ${100 + r}`);
+  assert.deepEqual(c.errors, [], 'the page threw');
+});
+
+// A reader scrolled down less than the room when it grows: the chat's first lines end up clear of the card.
+test('O127 card room near the top: the first lines are not left under the card when the room grows', { timeout: 120000 }, async (t) => {
+  const c = await roomChat(t, 'd', 1900);
+  await c.roomIs(false);
+  await c.h.evaluate(h => h.scrollTo({ top: 20, behavior: 'instant' }));
+  await c.size(1400);
+  await c.roomIs(true);
+  await c.settle();
+  const gap = await c.pane.evaluate(p => Math.round(p.querySelector('.hist > .col > *').getBoundingClientRect().top - p.querySelector(':scope > .pcard').getBoundingClientRect().bottom));
+  assert.ok(gap >= 0, `the chat's first lines are under the card: ${gap} px`);
+  assert.deepEqual(c.errors, [], 'the page threw');
+});
+
+// Back to Chat Focus from Dev Focus: the chat pane has its Chat Focus width from the first frame, so the folded card
+// never shows open on the way.
+test('O127 card room focus: back in Chat Focus the pane never shows at the strip width and the card stays folded', { timeout: 120000 }, async (t) => {
+  const c = await roomChat(t, 'e', 1400, 40);
+  await c.roomIs(true);
+  const chatW = await c.pane.evaluate(p => Math.round(p.getBoundingClientRect().width));
+  await c.page.click('#rDev');
+  await c.page.waitForFunction(() => document.querySelector('.lpanel').getBoundingClientRect().width < 60, null, { timeout: 5000 });
+  // Each sample is taken after the frame's resize observers ran, so it is what that frame painted.
+  const seen = await c.pane.evaluate(p => new Promise(r => { const out = [], ch = new MessageChannel();
+    ch.port1.onmessage = () => { out.push({ w: Math.round(p.getBoundingClientRect().width), folded: p.querySelector(':scope > .pcard').dataset.folded });
+      if (out.length >= 20) r(out); else requestAnimationFrame(() => ch.port2.postMessage(0)); };
+    document.querySelector('#rChat').click(); requestAnimationFrame(() => ch.port2.postMessage(0)); }));
+  const bad = seen.filter(s => Math.abs(s.w - chatW) > 1 || s.folded !== 'true');
+  assert.deepEqual(bad, [], `frames back in Chat Focus at another width (Chat Focus is ${chatW} px) or with the card open`);
+  assert.deepEqual(c.errors, [], 'the page threw');
 });

@@ -680,7 +680,7 @@ export default function NextApp() {
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
-  // kind opens Files at its folder instead.
+  // kind comes over and opens, shares or downloads there (files.tsx openHere).
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
   // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
@@ -1203,8 +1203,14 @@ export default function NextApp() {
   const followRef = React.useRef(true)
   // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
   const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
+  // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
+  // made here is never read later as the reader's own. movedUp: the reader scrolled up since then, and its scroll event has
+  // not come yet (a new line drawn in the same frame as the wheel); a view at the bottom (a shorter page clamped it) did not.
+  const readTopRef = React.useRef(0)
+  const movedUp = (el: HTMLElement) => el.scrollTop < readTopRef.current - 1 && el.scrollHeight - el.scrollTop - el.clientHeight > 2
   React.useLayoutEffect(() => {
     followRef.current = true
+    readTopRef.current = 0 // the chat left behind's place stops nothing here
     earlierRef.current = null // a page still loading for the chat left behind does not move this one
   }, [activeChat?.id, snap.focus, devChat]) // the chat beside the editor shown again: at its newest line, as a focus change
   React.useLayoutEffect(() => {
@@ -1212,15 +1218,17 @@ export default function NextApp() {
     // Show earlier's page went in above (the store counted one more page): the reader stays where they were (the old screen's
     // rule), not at the top. A live event or a failed read meanwhile leaves it waiting for the page.
     const pressed = earlierRef.current
-    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null }
-    else if (el && followRef.current && !page && !projectPage) el.scrollTop = el.scrollHeight // a page drawn in this scroller keeps its own place
+    if (el && pressed && activeChat?.pages !== pressed.pages) { el.scrollTop = el.scrollHeight - pressed.below; earlierRef.current = null; readTopRef.current = el.scrollTop }
+    else if (el && followRef.current && !page && !projectPage) { // a page drawn in this scroller keeps its own place
+      if (movedUp(el)) followRef.current = false
+      else { el.scrollTop = el.scrollHeight; readTopRef.current = el.scrollTop }
+    }
   }, [activeChat?.id, activeChat?.messages, messageCount, snap.focus, devChat])
   // A footer page (Usage, Terminal, Split view) draws in the thread's own scroller, so its short body clamps the scroll to
   // the top; closing it puts the reader back where they were, or at the bottom when they were following (row 187).
-  const readTopRef = React.useRef(0)
   React.useLayoutEffect(() => {
     const el = threadScrollRef.current
-    if (el && !page && !projectPage) el.scrollTop = followRef.current ? el.scrollHeight : readTopRef.current
+    if (el && !page && !projectPage) { el.scrollTop = followRef.current ? el.scrollHeight : readTopRef.current; readTopRef.current = el.scrollTop }
   }, [page, projectPage])
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
@@ -1989,9 +1997,8 @@ export default function NextApp() {
               if (page || projectPage) return // the page's own scroll is not where the chat was read
               // The reader wins over the follow: any move up stops it, even inside the 48 px band (else the next line pulls the
               // view back down mid-scroll and it jumps). A move up that only shrinking content made sits at the bottom, so it does not count.
-              const below = el.scrollHeight - el.scrollTop - el.clientHeight
-              if (el.scrollTop < readTopRef.current - 1 && below > 2) followRef.current = false
-              else if (below < 48) followRef.current = true
+              if (movedUp(el)) followRef.current = false
+              else if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) followRef.current = true
               readTopRef.current = el.scrollTop
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"

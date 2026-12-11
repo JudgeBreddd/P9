@@ -16,6 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords } from "../helpers.mjs"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
+import { toast } from "@/components/ui/toast"
 
 export type Entry = { name: string; dir: boolean }
 type Failed = { error: string }
@@ -24,7 +25,7 @@ export type Files = {
   read: (name: string) => Promise<{ content: string; hash: string } | Failed>
   image: (name: string) => Promise<{ src: string } | Failed>
   // error: the reason in words; conflict: the file changed on disk (diskHash undefined: it is gone).
-  save: (name: string, hash: string, content: string) => Promise<{ hash: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
+  save: (name: string, hash: string, content: string) => Promise<{ hash: string; content?: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
   // Which folder the names are in, when it can change under the same names (the phone's outside folder): drafts are kept per place.
   place?: string
   // New file or folder, rename and delete of one file, through the daemon's guarded routes (error: the refusal in words); move gives a file a new name in its folder.
@@ -42,6 +43,8 @@ type Mission = (action: string, body: Record<string, unknown>) => Promise<Answer
 // A project's own files are named ':project-files/<id>/<path>' and read by its id; they open read-only.
 const PROJECT = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/
 const why = (r: Answer) => r.body?.error || String(r.status)
+// A save's hash, and the text the daemon wrote when it wrote another than the one sent.
+const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
 // A guarded route's answer: a refusal by its error, or a delete's by its kind (changed, gone, too-big).
 const done = (r: Answer): Done => r.status < 300 ? { ok: true } : { error: explorerWords(r.body?.error || (typeof r.body?.kind === "string" ? r.body.kind : String(r.status))) }
 
@@ -59,7 +62,7 @@ export function desktopFiles(mission: Mission, host?: string): Files {
     },
     save: async (path, hash, content) => {
       const r = await ask("save", { path, hash, content })
-      return r.status === 200 ? { hash: r.body?.hash as string } : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
+      return r.status === 200 ? saved(r) : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
     },
     edit: {
       make: async (path, folder) => done(await ask("fileMake", { path, folder })),
@@ -86,10 +89,12 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     void files.list(dir).then((r) => setDirs((d) => ({ ...d, [dir]: r })))
   }
   React.useEffect(() => { [root, ...down].forEach(want) }, [root]) // eslint-disable-line react-hooks/exhaustive-deps
-  React.useEffect(() => { if (!reread) return; asked.current.clear(); for (const d of [root, ...open]) want(d) }, [reread]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The linked folder scrolled into the tree's view once its row is drawn.
+  // Only a reread asked after this tree was drawn: a tree drawn again (a scope switch) has just read its folders.
+  const readAt = React.useRef(reread)
+  React.useEffect(() => { if (!reread || reread === readAt.current) return; readAt.current = reread; asked.current.clear(); for (const d of [root, ...open]) want(d) }, [reread]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The linked folder scrolled into the tree's view once its row is drawn: every folder above it read.
   const box = React.useRef<HTMLDivElement>(null), at = down[down.length - 1]
-  const drawn = !!at && !!dirs[at.split("/").slice(0, -1).join("/")]
+  const drawn = !!at && [root, ...down.slice(0, -1)].every((d) => !!dirs[d])
   React.useEffect(() => { if (drawn) box.current?.querySelector(`[data-dir="${CSS.escape(at)}"]`)?.scrollIntoView({ block: "nearest" }) }, [drawn]) // eslint-disable-line react-hooks/exhaustive-deps
   const q = query.trim().toLowerCase()
   // New file or folder, rename and delete: only where files can change them, never on a project's own files.
@@ -312,7 +317,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
     saving.add(key); redraw()
     const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
     saving.delete(key)
-    if ("hash" in r) { d.saved = text; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
+    if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
     else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + " changed on disk since you opened it. Your text is still here.", level: "warn" }, true) }
     else say({ kind: "not saved", txt: "Could not save " + name + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
     redraw()
@@ -404,19 +409,78 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
 // file by its project, a file outside the workspace (Unrestricted mode) by its real path; the daemon checks each read and save
 // again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. line: a `file:line`
 // path's line, where the editor opens. dir: a workspace folder, for the Files panel. A pdf or any other kind goes to main, as
-// on the old screen; without main (the phone, a browser) a workspace one gives its folder. null: nothing for NextApp to open.
+// on the old screen; without main (the phone, a browser) a workspace one opens here (openHere). null: nothing for NextApp to open.
 type Found = { type: string; rel?: string; real?: string; project?: boolean; line?: number }
+
+// A pdf or listed document linked in a reply, opened on a device with no main (the phone): its pieces from the daemon
+// (found-piece, workspace files only for a phone), put together into one file whose type comes from its kind, never from
+// its bytes or name. Where the device can share files (the share sheet shows a pdf) it is shared; else a pdf opens in a new
+// tab and anything else downloads. A share needs a fresh tap, which a slow fetch has spent: then a toast's button shares it.
+// Null once it opened (or the sheet was closed), else the toast's words.
+const OPEN_HERE_MAX = 64 * 1024 * 1024 // ponytail: the whole file sits in the phone's memory; a bigger one opens in the desktop app
+type Piece = { data?: unknown; size?: unknown; mtimeMs?: unknown; ctimeMs?: unknown; ino?: unknown; name?: unknown; error?: unknown }
+async function openHere(chat: string, text: string, pdf: boolean): Promise<string | null> {
+  const began = Date.now(), parts: Uint8Array[] = []
+  let size = 0, offset = 0, was = "", name = ""
+  const slow = setTimeout(() => say({ kind: "chat", txt: text + " is opening.", level: "ok" }, true), 1500)
+  try {
+    do {
+      const r = await phoneRequest("POST", "/chat/" + chat + "/found-piece", { text, offset }), b = (r.body ?? {}) as Piece
+      if (r.status === 403 && b.error === "program") return text + " did not open: P9 never runs a program from a link."
+      if (r.status !== 200 || typeof b.data !== "string" || typeof b.size !== "number" || !Number.isSafeInteger(b.size) || b.size < 0)
+        return r.status === 404 ? text + " is not there any more." : text + " did not open."
+      // Size, times and inode come with each piece, so a file swapped between two pieces is never opened half old, half new.
+      const now = [b.size, b.mtimeMs, b.ctimeMs, b.ino].join()
+      if (!was) {
+        if (b.size > OPEN_HERE_MAX) return text + " is over 64 MiB, so it opens in the P9 desktop app."
+        was = now; size = b.size; name = String(b.name ?? "").split(/[\\/]/).pop() || (pdf ? "file.pdf" : "file")
+      }
+      const bytes = Uint8Array.from(atob(b.data), (ch) => ch.charCodeAt(0))
+      if (now !== was || (!bytes.length && offset < size)) return text + " changed while it came; tap it again."
+      parts.push(bytes); offset += bytes.length
+    } while (offset < size)
+  } finally { clearTimeout(slow) }
+  const file = new File(parts as BlobPart[], name, { type: pdf ? "application/pdf" : "application/octet-stream" })
+  // A fetch over a second has used up the tap (a share, or a pdf's new tab, which a browser blocks then): the toast's
+  // button is the fresh one.
+  const ready = () => void toast.add({ title: name + " is ready.", type: "success", timeout: 20000,
+    actionProps: { children: "Open " + name, onClick: () => void hand(file, pdf).then((again) => again && say({ kind: "chat", txt: text + " did not open.", level: "warn" }, true)) } })
+  if (Date.now() - began > 1000 && (pdf || navigator.canShare?.({ files: [file] }))) return ready(), null
+  if (await hand(file, pdf)) ready()
+  return null
+}
+// Shares the file, or opens it (pdf) or downloads it. True when the share needs a fresh tap.
+async function hand(file: File, pdf: boolean): Promise<boolean> {
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return false } catch (error) {
+      const why = (error as { name?: string }).name
+      if (why === "AbortError") return false // the sheet was closed
+      if (why === "NotAllowedError") return true
+    }
+  }
+  const a = document.createElement("a")
+  a.href = URL.createObjectURL(file)
+  if (pdf) { a.target = "_blank"; a.rel = "noopener" } else a.download = file.name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+  return false
+}
 export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<{ name: string; line?: number } | { dir: string } | null> {
   const { askAgain, missWords, openFound } = await import("../chat-paths.mjs")
   const f = await askAgain(chat, text) as Found | "gone" | null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
   if (f.type === "dir") return { dir: f.rel! }
-  // No main (the phone, a browser): nothing here can show it, so its folder opens in Files and a toast says where it opens.
-  if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound)
-    return say({ kind: "chat", txt: text + " opens in the P9 desktop app; its folder is open in Files.", level: "ok" }, true), { dir: f.rel!.split("/").slice(0, -1).join("/") }
+  // The phone reads only the workspace: a project's own file or an outside one says where it opens.
+  const away = () => say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true)
+  // No main (the phone, a browser): a workspace file comes here in pieces and opens here.
+  if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound) {
+    if (f.rel === undefined || f.project) return away(), null
+    const why = await openHere(chat, text, f.type === "pdf")
+    if (why) say({ kind: "chat", txt: why, level: "warn" }, true)
+    return null
+  }
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
-  if (phone && (f.rel === undefined || f.project))
-    return say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true), null
+  if (phone && (f.rel === undefined || f.project)) return away(), null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
   return name ? { name, line: f.line } : null
@@ -484,7 +548,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt }: 
 
 // The phone's Files: this origin's /files routes, behind the phone's cookie and CSRF token (phoneRequest; the daemon checks
 // every one, as for the old phone page). place: the outside folder the daemon checked (POST /files/root), else the workspace.
-// onLost: the daemon no longer has the outside folder (it restarted), so the view goes back to the workspace.
+// onLost: the daemon no longer has the outside folder (it restarted, or this phone was locked), so the view goes back to the workspace.
 type Net = Parameters<typeof phoneRequest>[3]
 const LOST = /^dev-root-(unset|changed)$/
 
@@ -511,8 +575,8 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
       if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
-      if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed when P9 restarted; open it again with Change folder, then save" }
-      return r.status === 200 ? { hash: r.body?.hash as string } : { error: saveWords(r) }
+      if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
+      return r.status === 200 ? saved(r) : { error: saveWords(r) }
     },
     edit: {
       make: (path, folder) => change("POST", "/files", folder ? { path, folder } : { path, content: "" }),

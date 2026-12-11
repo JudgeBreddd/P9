@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, systemLines, setupLines, databaseLines, VERSION } from '../scripts/doctor.mjs';
+import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, systemLines, setupLines, databaseLines, sliceEvidence, memoryEvidence, folderSize, writeWhole, sameInstall, issue, VERSION } from '../scripts/doctor.mjs';
 import { writeCommand, COMMAND_MARK } from '../scripts/teh.mjs';
 import { NEW_ISSUE } from '../apps/server/anymouse.mjs';
 import { root } from './helpers.mjs';
@@ -16,7 +16,8 @@ const run = promisify(execFile);
 // A fake computer: every answer diagnose() reads, every fix it can make recorded in done.
 // units: the P9 daemons installed here (default: this one, when service says installed). logs: { name: mtime } in the update folder.
 async function fake({ platform = 'linux', service = { installed: true, running: true }, health = { version: VERSION }, files = {}, state, watch = null, appRunning = false, fix = {},
-  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null, memory = null, system = null, journal = '', setup = null, probe, database = null } = {}) {
+  unitState = '/run/user/1/p9-foundation', from = 'the default', units, workspace = null, installer = true, logs = {}, job = null, memory = null, system = null, journal = '', setup = null, probe, database = null,
+  root, after = {} } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-doctor-')), share = path.join(home, 'share'), profile = path.join(home, 'profile');
   await mkdir(share, { recursive: true }); await mkdir(profile, { recursive: true });
   if (state) await writeFile(path.join(profile, 'update-state.json'), JSON.stringify(state));
@@ -24,18 +25,22 @@ async function fake({ platform = 'linux', service = { installed: true, running: 
   const all = Object.fromEntries(Object.entries(files).map(([name, text]) => [at(name), text]));
   const unit = platform === 'win32' ? 'P9 Foundation' : path.basename(unitState) + '.service';
   const done = [];
+  // What the checks read now; after[act](now) changes it when that fix runs (a fix that works, or one that does not).
+  const now = { health, memory, service };
   const c = {
     platform, share, home, state: unitState, from, unit, profiles: [path.join(home, 'none'), profile], version: VERSION, daemonLog: 'the daemon log',
+    root, nodeVersion: 'v26.14.0', write: (file, text) => writeFile(file, text),
     units: async () => units ?? (service.installed === false ? [] : [{ unit }]), workspace: async () => workspace,
     node: '/opt/p9/node', installer: '/opt/p9/scripts/install-service.mjs',
     list: async (dir) => Object.entries(logs).filter(() => dir === at('$home/.local/state/p9-foundation/update')).map(([name, mtime]) => ({ name, mtime })),
     read: async (file) => all[file] ?? (await readFile(file, 'utf8').catch(() => '')),
     exists: async (file) => (file.endsWith('install-service.mjs') ? installer : file in all || (await readFile(file).then(() => true, () => false))),
-    service: async () => ({ name: 'the service', detail: 'failed', ...service }),
-    health: async () => { if (health instanceof Error) throw health; return health; }, updateJob: async () => job, memory: async () => memory, system: async () => system, journal: async () => journal,
+    service: async () => ({ name: 'the service', detail: 'failed', ...now.service }),
+    health: async () => { if (now.health instanceof Error) throw now.health; return now.health; }, updateJob: async () => job,
+    memory: async () => { if (now.memory instanceof Error) throw now.memory; return now.memory; }, system: async () => system, journal: async () => journal,
     setup: async () => setup, probe: async () => probe, database: async (deep) => (database ? { ...database, deep } : null),
     watch: async () => watch, appRunning: async () => appRunning,
-    fixes: Object.fromEntries(['restart', 'repair', 'rollback', 'end'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); return fix[act] ?? {}; }])),
+    fixes: Object.fromEntries(['restart', 'repair', 'rollback', 'end'].map((act) => [act, async (arg) => { done.push(arg ? [act, arg] : act); after[act]?.(now); return fix[act] ?? {}; }])),
   };
   return { c, done, share, profile };
 }
@@ -95,14 +100,14 @@ test('doctor lines: a failed update names the failed start reason; going back is
 });
 
 test('doctor fixes: asked one by one at a terminal, all with --yes, none when nobody can answer', async () => {
-  let f = await fake({ service: { installed: true, running: false }, health: new Error('timeout'), fix: { repair: {} } });
+  let f = await fake({ service: { installed: true, running: false }, health: new Error('timeout'), fix: { repair: {} }, after: { repair: (now) => { now.service = { installed: true, running: true }; } } });
   let out = '';
   const asked = [];
   let exit = await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async (q) => { asked.push(q); return 'y'; } });
   assert.deepEqual(asked, ['Fix "P9\'s background service is installed but not running (failed)."? y/n ']);
   assert.deepEqual(f.done, ['repair']); assert.match(out, /Done\./);
   assert.equal(exit, 1, 'the server line has no fix of its own while the service was down; it goes in the issue');
-  f = await fake({ health: { version: '0.0.1' } }); out = '';
+  f = await fake({ health: { version: '0.0.1' }, after: { restart: (now) => { now.health = { version: VERSION }; } } }); out = '';
   exit = await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true });
   assert.deepEqual(f.done, ['restart']); assert.equal(exit, 1); assert.match(out, /Run p9 doctor again to check\./);
   f = await fake({ health: { version: '0.0.1' } }); out = '';
@@ -342,4 +347,146 @@ test('connections and setup: the setup answer, sign-ins with their commands, Ser
   const log = (tail) => fake({ state: { healthy: ['0.1.9'], failed: {} }, files: { '$profile/p9-update.log': ['t state checking', 't Error: Cannot find latest-linux.yml in the latest release artifacts: HttpError: 404', ...tail].join('\n') } });
   assert.ok((await diagnose((await log(['t state error'])).c)).some((l) => /broken on GitHub's side/.test(l.text)));
   assert.ok(!(await diagnose((await log(['t state error', 't state idle'])).c)).some((l) => /GitHub's side/.test(l.text)), 'a later check that worked clears it');
+});
+
+const G = 2 ** 30;
+const atCap = { current: 7.5 * G, high: 7.5 * G, max: null, some: 2, full: 1, swap: { total: 2 * G, used: 0.5 * G }, ram: 12 * G, tmp: null, chatTmp: 0, chatTmpDir: '/s/tmp', outside: [], idle: 61,
+  slice: { stat: { anon: 6.9 * G, file: 0.6 * G, inactive_file: 0, shmem: 0 }, events: { high: 5120, max: 0, oom_kill: 0 }, swap: 0.4 * G,
+    pressure: 'some avg10=31.00 avg60=20.00 | full avg10=12.00 avg60=8.00', groups: [{ name: 'p9-foundation.service', bytes: 2.6 * G }], procs: [{ name: 'node', group: 'p9-foundation.service', bytes: 2.4 * G }] } };
+const filed = (out) => new URL(/https:\S+/.exec(out)[0]).searchParams.get('doctor');
+
+// A reported case, three runs: a second copy (~/p9, beta.32) runs the doctor while the service runs the installed copy
+// (beta.34), and P9 sits at its 7.5 GB cap. Then three restarts in 38 s each said "Done." and the issue showed neither path.
+test('#1068 replayed: both copies named, no restart for a copy mismatch, the restart checked again, the memory from before it kept in the issue', async () => {
+  const home = os.homedir(), stale = path.join(home, 'p9'), installed = path.join(home, '.local', 'share', 'p9', 'source');
+  const f = await fake({ root: stale, health: { version: '0.1.9-beta.34', from: installed }, memory: atCap,
+    after: { restart: (now) => { now.memory = { ...atCap, current: 5.9 * G, slice: null }; } } });
+  f.c.version = '0.1.9-beta.32';
+  const runs = [];
+  for (const answer of ['y', 'y', 'n']) {
+    const run = { out: '', asked: [] };
+    await runDoctor({ c: f.c, out: (t) => { run.out += t; }, ask: async (q) => { run.asked.push(q); return answer; } });
+    runs.push(run);
+  }
+  assert.deepEqual(f.done, ['restart'], 'one restart in three runs, for the memory; the copy mismatch is never "fixed" with one');
+  assert.deepEqual(runs.map((r) => r.asked.length), [1, 0, 0]); assert.match(runs[0].asked[0], /uses 7\.5 GB of its 7\.5 GB cap/);
+  assert.equal(runs[0].out.match(/Done\./g)?.length, 1, 'the restart cleared the memory line when checked again');
+  for (const run of runs) {
+    assert.ok(run.out.includes(`Two copies of P9 here: this doctor runs P9 0.1.9-beta.32 from ${stale}, the server runs P9 0.1.9-beta.34 from ${installed}.`), run.out);
+    assert.doesNotMatch(run.out, /Restart it, so it runs the installed version/);
+    const body = filed(run.out);
+    assert.ok(body.includes('from ~/p9, the server runs P9 0.1.9-beta.34 from ~/.local/share/p9/source'), body);
+    assert.ok(!body.includes(home), 'paths scrubbed to ~');
+    assert.match(body, /uses 7\.5 GB of its 7\.5 GB cap/, 'the cap reading from before the restart survives');
+    assert.match(body, /anon 6\.9 GB/);
+  }
+  assert.match(filed(runs[0].out), /restart for "P9 \(its service and chats\) uses 7\.5 GB[^\n]*": done, checked again/);
+  assert.match(filed(runs[2].out), /Earlier run \d{4}-\d\d-\d\dT[\d:.]+Z/, 'run 3 carries run 1\'s evidence');
+});
+
+test('a repair is checked again: no "Done." while its check still fails, and the same repair is not offered again that run or within the hour', async () => {
+  const f = await fake({ root: '/opt/p9', health: { version: '0.0.1', from: '/opt/p9' }, memory: atCap });
+  let out = '';
+  const asked = [];
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, ask: async (q) => { asked.push(q); return 'y'; } });
+  assert.deepEqual(f.done, ['restart']); assert.equal(asked.length, 1, out);
+  assert.doesNotMatch(out, /Done\./);
+  assert.match(out, /Not fixed: after the restart the check still shows "The server runs P9 0\.0\.1/);
+  assert.match(out, /Not offered again: the restart already ran in this run/);
+  assert.match(out, /This doctor and the server run the same copy of P9: \/opt\/p9/);
+  out = '';
+  await runDoctor({ c: f.c, out: (t) => { out += t; }, yes: true });
+  assert.deepEqual(f.done, ['restart'], 'the next run does not restart again');
+  assert.match(out, /Not offered: the restart at \S+ did not clear this/);
+  assert.match(filed(out), /restart for "The server runs P9 0\.0\.1[^\n]*": not fixed/);
+});
+
+test('memory evidence: the slice\'s own figures, its largest groups and processes (bounded), unreadable figures and a check that throws both said', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-slice-')), proc = await mkdtemp(path.join(os.tmpdir(), 'p9-proc-'));
+  await writeFile(path.join(dir, 'memory.stat'), `anon ${3 * G}\nfile ${2 * G}\ninactive_file 104857600\nshmem 1048576\n`);
+  await writeFile(path.join(dir, 'memory.events'), 'low 0\nhigh 281145\nmax 3\noom 1\noom_kill 2\n');
+  await writeFile(path.join(dir, 'memory.swap.current'), String(G));
+  await writeFile(path.join(dir, 'memory.pressure'), 'some avg10=31.00 avg60=20.00 avg300=1.00 total=9\nfull avg10=12.00 avg60=8.00 avg300=0.00 total=9\n');
+  await writeFile(path.join(dir, 'cgroup.procs'), '');
+  for (let i = 0; i < 7; i++) {
+    await mkdir(path.join(dir, `g${i}.scope`));
+    await writeFile(path.join(dir, `g${i}.scope`, 'memory.current'), String((i + 1) * G));
+    await writeFile(path.join(dir, `g${i}.scope`, 'cgroup.procs'), `${100 + i}\n`);
+    await mkdir(path.join(proc, String(100 + i)));
+    await writeFile(path.join(proc, String(100 + i), 'status'), `Name:\t${i === 6 ? 'claude' : 'bash'}\nVmRSS:\t ${(i + 1) * 100000} kB\n`);
+  }
+  const chat = path.join(dir, 'p9-chat-cd3b823e-a864e114-f5b3-4891-ad09-9c3e72b90ed3.scope');
+  await mkdir(chat); await writeFile(path.join(chat, 'memory.current'), String(10 * G)); await writeFile(path.join(chat, 'cgroup.procs'), '');
+  const s = await sliceEvidence(dir, { proc });
+  assert.deepEqual(s.groups.map((g) => g.name), ['chat a864e114', 'g6.scope', 'g5.scope', 'g4.scope', 'g3.scope'], 'the 5 largest; a chat by its id, short enough that sanitize() keeps it');
+  assert.deepEqual(s.procs.map((p) => [p.name, p.group]).slice(0, 2), [['claude', 'g6.scope'], ['bash', 'g5.scope']]); assert.equal(s.procs.length, 5);
+  assert.deepEqual([s.stat.anon, s.events.oom_kill, s.swap], [3 * G, 2, G]);
+  const text = format(memoryLines({ ...atCap, slice: s }, false));
+  for (const want of [/anon 3\.0 GB \(real use\), file 2\.0 GB/, /MemoryHigh/, /throttled at the cap 281145 times, at the hard limit 3, killed 2/, /some avg10=31\.00 avg60=20\.00 \| full avg10=12\.00/,
+    /Largest groups: chat a864e114 10\.0 GB, g6\.scope 7\.0 GB/, /Largest processes: claude \(g6\.scope\) 0\.7 GB/, /\/tmp is on disk/, /Swap: 0\.5 GB of 2\.0 GB/]) assert.match(text, want);
+  assert.equal(format(memoryLines({ ...atCap, current: null, some: NaN }, false)), "– Memory could not be read: neither the pressure nor P9's use was readable.\n");
+  assert.equal(format(memoryLines({ ...atCap, current: 2 * G }, false)), '✓ Memory is fine (pressure 2%, P9 uses 2.0 GB of 7.5 GB).\n');
+  assert.match(format(memoryLines({ ...atCap, current: 2 * G, chatTmp: null }, false)), /^✓ Memory is fine/, 'an unmeasured chat temp is no ✗');
+  const lines = await diagnose((await fake({ memory: new Error('boom') })).c);
+  assert.ok(lines.some((l) => l.mark === '–' && l.text === 'Could not check memory: boom.'), format(lines));
+});
+
+test('one install: two versions side by side in its daemon folder get the version line and its restart, not "Two copies"; the app\'s bug note compares no copies', async () => {
+  const daemon = '/u/.local/share/p9/daemon';
+  const f = await fake({ root: `${daemon}/0.2.0`, health: { version: '0.1.9', from: `${daemon}/0.1.9` } });
+  f.c.version = '0.2.0';
+  const lines = await diagnose(f.c);
+  const version = lines.find((l) => l.key === 'version');
+  assert.equal(version?.act, 'restart', format(lines)); assert.match(version.text, /The server runs P9 0\.1\.9, but P9 0\.2\.0 is installed here/);
+  assert.ok(!lines.some((l) => l.key === 'copies'), format(lines));
+  assert.match(format(lines), /same install of P9: the doctor from \/u\/\.local\/share\/p9\/daemon\/0\.2\.0, the server from \S+daemon\/0\.1\.9/);
+  assert.equal(sameInstall('C:\\Users\\u\\AppData\\Local\\P9\\daemon\\0.2.0', 'c:\\users\\u\\appdata\\local\\p9\\daemon\\0.1.9', 'win32'), true);
+  assert.equal(sameInstall('/u/p9', '/u/.local/share/p9/source', 'linux'), false);
+  assert.equal(sameInstall('/u/a/0.2.0', '/u/a/0.1.9', 'linux'), false, 'side by side counts only in a daemon folder');
+  // The app's bug note runs this file from the app's own resources: it passes no root, so no copies line and no identity line.
+  const main = await readFile(path.join(root, 'apps', 'desktop', 'main.mjs'), 'utf8');
+  assert.match(main, /diagnose\(\{ \.\.\.doctorComputer\([^)]*\), root: null \}\)/);
+  const note = await diagnose((await fake({ root: null, health: { version: VERSION, from: '/elsewhere' } })).c);
+  assert.ok(!note.some((l) => l.key === 'copies' || /copy of P9|install of P9/.test(l.text)), format(note));
+});
+
+test('the cap line judges the working set: cache the kernel can drop does not count once the slice was read', () => {
+  const m = { current: 7 * G, high: 7.5 * G, max: null, some: 1, full: 0, swap: { total: 2 * G, used: 0 }, ram: 12 * G, tmp: null, chatTmp: 0, chatTmpDir: '/s/tmp', outside: [], idle: 61 };
+  const cached = memoryLines({ ...m, slice: { stat: { anon: 2 * G, file: 5 * G, inactive_file: 4.5 * G, shmem: 0 } } }, false);
+  assert.ok(!cached.some((l) => l.key === 'memory-cap'), format(cached));
+  assert.match(format(cached), /^✓ Memory is fine/);
+  const busy = memoryLines({ ...m, slice: { stat: { anon: 6.5 * G, file: 0.5 * G, inactive_file: 0.2 * G, shmem: 0 } } }, false);
+  assert.match(busy.find((l) => l.key === 'memory-cap')?.text ?? '', /uses 6\.8 GB \(cache it can drop left out\) of its 7\.5 GB cap/, format(busy));
+  assert.equal(memoryLines({ ...m, slice: null }, false).find((l) => l.key === 'memory-cap')?.act, 'restart', 'unread slice: the whole current counts');
+});
+
+test('bounded and private: every group sized before the top is taken, a failed du said as failed, the repairs record written whole and owner-only', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-slice-'));
+  for (let i = 0; i < 60; i++) {
+    await mkdir(path.join(dir, `g${i}.scope`));
+    await writeFile(path.join(dir, `g${i}.scope`, 'memory.current'), String((i + 1) * 2 ** 20));
+  }
+  const s = await sliceEvidence(dir, { proc: dir });
+  assert.deepEqual(s.groups.map((g) => g.name), ['g59.scope', 'g58.scope', 'g57.scope', 'g56.scope', 'g55.scope']);
+  assert.deepEqual(await folderSize(path.join(dir, 'none')), { bytes: 0 }, 'a folder that is not there holds 0');
+  assert.ok((await folderSize(path.join(dir, 'g0.scope'))).bytes > 0);
+  assert.deepEqual(await folderSize(dir, { du: path.join(dir, 'no-du') }), { bytes: null, why: 'not measured (du failed)' });
+  assert.match(memoryEvidence({ current: G, high: 2 * G, swap: { total: 0, used: 0 }, chatTmp: null, chatTmpWhy: 'not measured (du failed)' }).join('\n'), /Chats' temp folders: not measured \(du failed\)\./);
+  const file = path.join(dir, 'share', 'doctor-repairs.json');
+  await writeWhole(file, 'old'); await writeWhole(file, '[1]');
+  assert.equal(await readFile(file, 'utf8'), '[1]');
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.ok(!(await readdir(path.dirname(file))).includes('doctor-repairs.json.tmp'));
+});
+
+test('the issue fits a link: ✓ lines go first, the ✗ line and its evidence stay whole, the title and body are scrubbed', () => {
+  const home = os.homedir();
+  const text = Array.from({ length: 300 }, (_, i) => `✓ Check ${i} is fine at ${home}/x.`).join('\n') + `\n✗ P9 uses 7.5 GB of its 7.5 GB cap at ${home}/p9.\n      anon 6.9 GB (real use)\n`;
+  const link = issue([{ ok: false, text: `P9 at ${home}/p9 is stuck` }], text, 'linux');
+  assert.ok(link.length <= 7000, String(link.length));
+  const q = new URL(link).searchParams;
+  assert.match(q.get('doctor'), /✗ P9 uses 7\.5 GB of its 7\.5 GB cap at ~\/p9\.\n {6}anon 6\.9 GB \(real use\)/);
+  assert.match(q.get('doctor'), /\[300 ✓ lines left out to fit a link\]/);
+  assert.equal(q.get('title'), 'p9 doctor: P9 at ~/p9 is stuck');
+  assert.ok(![...q.values()].some((v) => v.includes(home)));
 });

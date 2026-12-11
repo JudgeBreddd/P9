@@ -1,6 +1,7 @@
 // What Mission Control's files may hold, field by field. mission.mjs's parsers check every record against these tables,
 // and the P9 MCP server publishes them as JSON Schema with the docs, so what an agent reads is what the parser accepts.
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import icm from './templates/icm.json' with { type: 'json' };
 import obsidian from './templates/obsidian.json' with { type: 'json' };
 import homelab from './templates/homelab.json' with { type: 'json' };
@@ -369,6 +370,27 @@ export function boardProblem(board) {
   if (board.pins !== undefined) return pinsProblem(board.pins);
   return undefined;
 }
+// Two parsed space files that differ in nothing but the board's active layout. Picking the layout shown changes no button,
+// command or tile, so File protection lets that one write through: a guard that stops every layout pick gets turned off.
+// A layout's hidden and sections left out mean empty, and Bento sends them written out, so filling them in is no change.
+export function activeOnly(before, after) {
+  const rest = (space) => {
+    if (!object(space) || !object(space.board)) return null;
+    const { active, ...board } = space.board;
+    if (Array.isArray(board.layouts)) board.layouts = board.layouts.map((l) => (object(l) ? { hidden: [], sections: [], ...l } : l));
+    return { ...space, board };
+  };
+  const a = rest(before), b = rest(after);
+  return a !== null && b !== null && isDeepStrictEqual(a, b);
+}
+// What a pick (activeOnly) writes under File protection: the file as read with only the board's active from now, so nothing
+// else the new text holds (a repeated key, an added id) lands; or the board's problem when that active makes it one Bento cannot draw.
+// ponytail: written back as 2-space JSON, so hand formatting in the space file is lost; a text-level splice if that matters.
+export function pickedText(was, now) {
+  const board = { ...was.board, active: now.board.active };
+  const problem = boardProblem(board);
+  return problem ? { problem } : { text: JSON.stringify({ ...was, board }, null, 2) + '\n' };
+}
 // The file P9 makes for the space when settings names none, next to settings.json (threat model row 69).
 export const SPACE_FILE = 'mission-space.json';
 // A scratch space's name (threat model row 71) becomes <settings folder>/spaces/<name>.json, so it is checked before any
@@ -450,7 +472,7 @@ const PLACE_SCHEMA = { type: 'object', required: ['x', 'y', 'w', 'h'], propertie
 const BOARD_SCHEMA = { type: 'object', required: ['layouts'], description: 'Optional. The Bento board\'s layouts, so the board follows the space to another machine (#661). '
   + 'The board is ' + BOARD.columns + ' columns wide (x + w at most ' + BOARD.columns + '). A tile is named by its key: ' + BOARD_KEYS + '. A tile with no place takes a free one. '
   + 'A bad board is named by validate_space and left out; Bento then keeps the layout it has. place_tile moves one tile.',
-  properties: { active: { type: 'string', description: 'The name of the layout shown.' },
+  properties: { active: { type: 'string', description: 'The name of the layout shown. Bento\'s layout pills and show_layout set it; a write that changes only this field goes through with File protection on.' },
     layouts: { type: 'array', minItems: 1, maxItems: BOARD.layouts, items: { type: 'object', required: ['name', 'items'], properties: {
       name: { type: 'string', minLength: 1, maxLength: BOARD.name },
       items: { type: 'object', description: 'Tile key to place.', additionalProperties: PLACE_SCHEMA },
@@ -503,7 +525,7 @@ export function describeMission() {
       + 'and make the tile\'s script print that file (MC-8). A button with terminal true opens konsole on Linux and a console window on Windows; without konsole the button says it did not start (MC-10). '
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
       + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
-      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile, and fold, open or size a whole board section (its sections[].folded and its tiles\' view) with set_section_view; the user\'s own drags and views save there too. community_widget installs a community widget into the board\'s pins field (or removes it); place_tile then puts it on a layout. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
+      + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile, and fold, open or size a whole board section (its sections[].folded and its tiles\' view) with set_section_view, and pick the layout shown (the board\'s active field) with show_layout; the user\'s own drags and views save there too. community_widget installs a community widget into the board\'s pins field (or removes it); place_tile then puts it on a layout. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
     file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };
