@@ -169,7 +169,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // the list's badges and every block read them, so a change seen anywhere shows everywhere. askSending: an answer on its
   // way from here; askError: why the last one was refused, under its block. An Ask being delivered (state 'delivering',
   // answered by any window) stays in the chat's list, its buttons off, but is no longer counted as open.
-  const asks = new Map(), askSending = new Set(), askError = new Map(), askTouched = new Set(), NOT_SENT = 'Your answer was not sent';
+  const asks = new Map(), askSending = new Set(), askError = new Map(), askTouched = new Set(), NOT_SENT = 'Your answer was not sent', ON_ITS_WAY = 'Your answer is still on its way. This updates when it lands.',
+    OTHER_SENDING = 'Another answer to this Ask is being sent. If it fails, the Ask opens again.';
   const openAsks = id => [...asks.values()].filter(a => a.chat === id && (a.state === 'open' || a.state === 'delivering')).sort((a, b) => a.at < b.at ? -1 : 1);
   const askOf = a => ({ ...(asks.get(a.id) ?? a), ...(askSending.has(a.id) && { sending: true }), ...(askError.has(a.id) && { error: askError.get(a.id) }) });
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
@@ -420,8 +421,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const take = ev => {
     // An Ask's change comes on the asking chat, or on a chat its answer opened: it is kept by its ID either way.
     if (ev.type === 'ask' && typeof ev.data?.id === 'string') { asks.set(ev.data.id, ev.data); askTouched.add(ev.data.id);
-      // An own answer that was not sent keeps its note when the Ask opens again (the reopen push can land before or after the reply).
-      if (!(ev.data.state === 'open' && askError.get(ev.data.id)?.startsWith(NOT_SENT))) askError.delete(ev.data.id); }
+      // A note goes when the Ask ends (answered, withdrawn), never on 'delivering': that push and the reopen can both land
+      // after the reply. On 'open' an own answer still on its way did not land; a note about another window's answer goes with
+      // it (the buttons are back); an own not-sent note stays.
+      const st = ev.data.state, note = askError.get(ev.data.id);
+      if (st === 'open') { if (note === ON_ITS_WAY) askError.set(ev.data.id, `${NOT_SENT}. Try again.`); else if (!note?.startsWith(NOT_SENT)) askError.delete(ev.data.id); }
+      else if (st !== 'delivering') askError.delete(ev.data.id); }
     if (ev.type === 'project' || ev.type === 'deleted' || (ev.type === 'created' && ev.data?.project)) loadProjects();
     if (ev.type === 'created') {
       const d = ev.data ?? {}, c = chats.get(ev.conversation), st = stubOf({ id: ev.conversation, ...d, created: ev.at });
@@ -614,7 +619,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const q = await call('asks', {});
       if (mine !== era || stopped) return;
       if (q?.status === 200 && Array.isArray(q.body?.asks)) {
-        for (const id of asks.keys()) if (!askTouched.has(id)) asks.delete(id);
+        for (const id of asks.keys()) if (!askTouched.has(id)) { asks.delete(id); askError.delete(id); }
         for (const a of q.body.asks) if (!askTouched.has(a.id)) asks.set(a.id, a);
         return emit();
       }
@@ -788,9 +793,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         // Answered or withdrawn meanwhile (another window, the agent): shown as the daemon has it. Another window's answer
         // still being delivered may yet fail and open the Ask again (its event says so): this one says why it waits.
         else if (r?.status === 409 && r.body?.error === 'ask-closed' && r.body.state) asks.set(id, { ...was, state: r.body.state });
-        else if (r?.status === 409 && r.body?.error === 'ask-delivering') { asks.set(id, { ...was, state: 'delivering' }); askError.set(id, 'Another answer to this Ask is being sent. If it fails, the Ask opens again.'); }
+        else if (r?.status === 409 && r.body?.error === 'ask-delivering') { asks.set(id, { ...was, state: 'delivering' }); askError.set(id, OTHER_SENDING); }
         // Still on its way at the call's deadline (a stopped chat slow to resume): its 'ask' event says how it ends.
-        else if (r?.body?.error === 'outcome-unknown') askError.set(id, 'Your answer is still on its way. This updates when it lands.');
+        else if (r?.body?.error === 'outcome-unknown') askError.set(id, ON_ITS_WAY);
         else if (r?.status === 404 && r.body?.error === 'ask-not-found') { asks.set(id, { ...was, state: 'withdrawn' }); askError.set(id, 'This Ask is no longer there: the agent or P9 removed it.'); }
         else askError.set(id, `${NOT_SENT} (${r?.body?.error || 'no answer from P9'}). Try again.`);
         if (!stopped) emit();
