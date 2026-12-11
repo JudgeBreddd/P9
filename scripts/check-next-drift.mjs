@@ -16,12 +16,13 @@ function scan(file, source) {
   if (file.endsWith('.astro')) {
     // A bundled <script> is a module the page loads. The markup's own parse finds the tags (not a string or comment that
     // looks like one). Astro bundles a script whose only attributes are src and type="module"; any other leaves it
-    // inline. Its src is imported; its body is read as TS on its own lines (astro() keeps every line and column).
-    const out = scan(file + '.tsx', astro(source)), starts = [0, ...[...source.matchAll(/\n/g)].map((m) => m.index + 1)];
+    // inline. Its src is imported; its body is read as TS, everything before it blanked so it keeps the page's lines and
+    // columns. astro() keeps every offset after its prefix, so a parse offset less the prefix is a page offset.
+    const { text, shift } = astro(source), out = scan(file + '.tsx', text);
     for (const { attrs, from, to } of out.scripts) {
       if (Object.entries(attrs).some(([k, v]) => k !== 'src' && !(k === 'type' && v === 'module'))) continue;
       if (attrs.src) { out.imports.push(attrs.src); continue; }
-      const at = (p) => starts[p.line] + p.character, s2 = scan(file + '.ts', '\n'.repeat(from.line) + ' '.repeat(from.character) + source.slice(at(from), at(to)));
+      const s2 = scan(file + '.ts', blank(source.slice(0, from - shift)) + source.slice(from - shift, to - shift));
       out.findings.push(...s2.findings); out.imports.push(...s2.imports);
     }
     return out;
@@ -29,40 +30,71 @@ function scan(file, source) {
   const kind = /\.(tsx|jsx|astro)$/.test(file) ? ts.ScriptKind.TSX : file.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JSX;
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
   const findings = [], imports = [], scripts = [];
-  // What a name holds where it is used, by TypeScript's own scope lookup: a const, or a let/var nothing assigns again,
-  // read through `as`, `satisfies` and parentheses. A parameter, import, loop or catch binding holds something unknown.
+  // What a name holds where it is used, by TypeScript's own scope lookup: a const, or a let/var whose every later write
+  // is that same string, read through `as`, `satisfies` and parentheses. A parameter, import, loop or catch binding holds
+  // something unknown.
   const host = { getSourceFile: (n) => (n === file ? sf : undefined), fileExists: (n) => n === file, readFile: () => undefined, writeFile() {},
     getDefaultLibFileName: () => 'lib.d.ts', useCaseSensitiveFileNames: () => true, getCanonicalFileName: (f) => f, getCurrentDirectory: () => '', getNewLine: () => '\n' };
   const checker = ts.createProgram([file], { noLib: true, noResolve: true, allowJs: true, jsx: ts.JsxEmit.Preserve }, host).getTypeChecker();
-  const decl = (id) => checker.getSymbolAtLocation(id)?.valueDeclaration, assigned = new Set();
+  // `{ x }` names the variable x, not the property.
+  const decl = (id) => (ts.isShorthandPropertyAssignment(id.parent) && id.parent.name === id
+    ? checker.getShorthandAssignmentValueSymbol(id.parent) : checker.getSymbolAtLocation(id))?.valueDeclaration;
+  const unwrap = (e) => {
+    while (e && (ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isParenthesizedExpression(e) || ts.isTypeAssertionExpression(e)
+      || ts.isNonNullExpression(e) || ts.isJsxExpression(e))) e = e.expression;
+    return e;
+  };
+  const lit = (n) => n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) ? n.text : undefined;
+  // Every write to a variable after its declaration: the value of a plain `name = value`, null for any other write (a
+  // compound operator, ++, a destructuring, a loop target, or a write to one of its properties).
+  const written = new Map();
+  const target = (t, value) => {
+    t = unwrap(t);
+    if (!t) return;
+    if (ts.isIdentifier(t)) { const d = decl(t); if (d) written.set(d, [...written.get(d) ?? [], value]); }
+    else if (ts.isPropertyAccessExpression(t) || ts.isElementAccessExpression(t)) target(t.expression, null);
+    else if (ts.isArrayLiteralExpression(t)) for (const e of t.elements) target(ts.isSpreadElement(e) ? e.expression : e, null);
+    else if (ts.isObjectLiteralExpression(t)) for (const p of t.properties) {
+      target(ts.isShorthandPropertyAssignment(p) ? p.name : ts.isPropertyAssignment(p) ? p.initializer : ts.isSpreadAssignment(p) ? p.expression : undefined, null);
+    } else if (ts.isBinaryExpression(t) && t.operatorToken.kind === ts.SyntaxKind.EqualsToken) target(t.left, null); // a default in a destructuring
+  };
   const writes = (n) => {
-    const left = ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? n.left
-      : (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator) ? n.operand : undefined;
-    if (left && ts.isIdentifier(left)) assigned.add(decl(left)); // ponytail: a destructuring assignment ([T] = ...) is not seen
+    const op = ts.isBinaryExpression(n) ? n.operatorToken.kind : undefined;
+    if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment) target(n.left, op === ts.SyntaxKind.EqualsToken ? n.right : null);
+    else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator)) target(n.operand, null);
+    else if (ts.isDeleteExpression(n)) target(n.expression, null);
+    else if ((ts.isForOfStatement(n) || ts.isForInStatement(n)) && !ts.isVariableDeclarationList(n.initializer)) target(n.initializer, null);
     ts.forEachChild(n, writes);
   };
   writes(sf);
   const bound = (id) => {
     const d = decl(id);
-    if (!d || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || assigned.has(d)) return undefined;
-    let e = d.initializer;
-    while (e && (ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isParenthesizedExpression(e) || ts.isTypeAssertionExpression(e))) e = e.expression;
-    return e;
+    if (!d || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name)) return undefined;
+    const e = unwrap(d.initializer), v = lit(e);
+    return (written.get(d) ?? []).every((w) => v !== undefined && lit(unwrap(w)) === v) ? e : undefined;
   };
   const add = (node, rule) => {
     const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
     findings.push({ line: line + 1, rule, snippet: node.getText(sf).replace(/\s+/g, ' ').slice(0, 100) });
   };
-  const str = (n) => n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) ? n.text
-    : n && ts.isJsxExpression(n) ? str(n.expression) : n && ts.isParenthesizedExpression(n) ? str(n.expression) : undefined;
+  // A string, or a name bound to one.
+  const str = (n) => { n = unwrap(n); return lit(n) ?? (n && ts.isIdentifier(n) ? lit(bound(n)) : undefined); };
   const attr = (node, name, value) => {
     if (name === 'role' && OVERLAY_ROLES.has(value)) add(node, 'hand-rolled-overlay-role');
     else if (name === 'popover') add(node, 'hand-rolled-popover');
     else if (name === 'aria-haspopup') add(node, 'hand-rolled-haspopup');
   };
-  const props = (o) => {
+  // An object literal's attributes, or a name bound to one; a spread inside it is read too (a few levels deep, so a
+  // spread of itself ends).
+  const props = (o, depth = 0) => {
+    o = unwrap(o);
     if (o && ts.isIdentifier(o)) o = bound(o);
-    if (o && ts.isObjectLiteralExpression(o)) for (const p of o.properties) if (ts.isPropertyAssignment(p)) attr(p, str(p.name) ?? p.name.getText(sf), str(p.initializer));
+    if (!o || !ts.isObjectLiteralExpression(o) || depth > 4) return;
+    for (const p of o.properties) {
+      if (ts.isPropertyAssignment(p)) attr(p, lit(p.name) ?? p.name.getText(sf), str(p.initializer));
+      else if (ts.isShorthandPropertyAssignment(p)) attr(p, p.name.text, str(p.name));
+      else if (ts.isSpreadAssignment(p)) props(p.expression, depth + 1);
+    }
   };
   const tag = (node, name) => { if (RAW.has(name)) add(node, `raw-${name}`); };
   const visit = (node) => {
@@ -70,7 +102,7 @@ function scan(file, source) {
     if (el?.tagName.getText(sf) === 'script') {
       const attrs = {}, end = ts.isJsxElement(node) ? node.closingElement.getStart(sf) : el.end;
       for (const a of el.attributes.properties) attrs[ts.isJsxAttribute(a) ? a.name.getText(sf) : '...'] = ts.isJsxAttribute(a) ? str(a.initializer) ?? true : true;
-      scripts.push({ attrs, from: sf.getLineAndCharacterOfPosition(el.end), to: sf.getLineAndCharacterOfPosition(end) });
+      scripts.push({ attrs, from: el.end, to: end });
     }
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const t = node.tagName;
@@ -104,15 +136,20 @@ function typeOnly(node) {
   return ts.isExportDeclaration(node) ? node.isTypeOnly : !!node.importClause?.isTypeOnly;
 }
 
-// An .astro file as TSX, line for line: its frontmatter as code, then its markup as one fragment, with the doctype,
-// HTML comments and style/script bodies blanked (they are not markup the rules read).
+const blank = (t) => t.replace(/[^\r\n]/g, ' ');
+
+// An .astro file as TSX, offset for offset after a prefix of `shift` characters: its frontmatter as code, then its
+// markup as one fragment, with the doctype, HTML comments and style/script bodies blanked (they are not markup the rules
+// read). One pass, so whichever starts first wins: a `<!--` inside a script is script, a `<script>` inside a comment is
+// comment. An opening tag reads quoted attribute values whole, and a self-closing `<script … />` has no body.
 function astro(source) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(source);
-  const blank = (t) => t.replace(/[^\n]/g, ' ');
-  const markup = (m ? source.slice(m[0].length) : source)
-    .replace(/<!--[\s\S]*?-->|<!doctype[^>]*>/gi, blank)
-    .replace(/(<(style|script)\b[^>]*>)([\s\S]*?)(<\/\2>)/gi, (_, open, _t, body, close) => open + blank(body) + close);
-  return (m ? `//\n${m[1]}\n;<>\n` : ';<>') + markup + '\n</>';
+  const markup = (m ? source.slice(m[0].length) : source).replace(
+    /<!--[\s\S]*?-->|<!doctype[^>]*>|(<(style|script)\b(?:[^>"']|"[^"]*"|'[^']*')*?(?<!\/)>)([\s\S]*?)(<\/\2\s*>)/gi,
+    (all, open, _t, body, close) => (open ? open + blank(body) + close : blank(all)));
+  // The fences become `// ` and `;<>`, the same lengths, so the frontmatter adds no shift.
+  const head = m ? m[0].replace(/^---/, '// ').replace(/---(\r?\n?)$/, ';<>$1') : ';<>';
+  return { text: head + markup + '\n</>', shift: m ? 0 : 3 };
 }
 
 async function isFile(p) { try { return (await stat(p)).isFile(); } catch { return false; } }
