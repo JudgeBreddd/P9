@@ -22,18 +22,10 @@ export function installProjects(o, api) {
   // A reply carrying the project (a read, a rename's answer) that was asked before an Instructions save was confirmed holds
   // the instructions as they were then: the shown ones are kept, so a late reply never puts older text back.
   let instrGen = 0;
-  const send = async (action, body, opts) => {
+  const call = async (action, body, opts) => {
     const g = instrGen, r = await o.liveChat.call(action, body, opts), p = r?.body?.project;
     if (p && g !== instrGen && cur?.id === p.id && !(body && 'instructions' in body)) p.instructions = cur.instructions;
     return r;
-  };
-  // The daemon refuses a project write while another runs (409 locating), so this page's own updates go one after another:
-  // Done pressed while the typing save is still out waits for it instead of being refused and keeping the box open.
-  let writing = Promise.resolve();
-  const call = (action, body, opts) => {
-    if (action !== 'updateProject') return send(action, body, opts);
-    const go = () => send(action, body, opts);
-    return (writing = writing.then(go, go));
   };
   const find = id => o.S.sessions.find(s => s.id === id);
   // cur: the shown project as GET /projects/<id> gives it (instructions, files, agentFiles, sharedWith).
@@ -456,9 +448,18 @@ export function installProjects(o, api) {
   page.addEventListener('change', e => { const x = e.target; if (!x.matches?.('[data-sp-owns]')) return;
     const { lead, role } = x.dataset, value = x.value.trim();
     saveRoles(lead, rs => { const r = rs.find(y => y.key === role); if (!r || (r.owns ?? '') === value) return false; if (value) r.owns = value; else delete r.owns; }); });
-  const saveInstr = async () => { const box = $('#pjInstr'); if (!box || !cur) return;
-    const id = cur.id, text = box.value; if (text === (cur.instructions ?? '')) { instrDrafts.delete(id); return; }
-    instrDrafts.set(id, text); const r = await call('updateProject', { id, instructions: text }); if (r.status !== 200) { failed(r); return false; }
+  // The daemon refuses a project write while another runs (409 locating), so Instructions saves go one after another: Done
+  // pressed while the typing save is still out waits for it instead of being refused and keeping the box open. The text is
+  // read now, while the box is there.
+  let instrSaving = Promise.resolve();
+  const saveInstr = () => { const box = $('#pjInstr'); if (!box || !cur) return;
+    const id = cur.id, text = box.value, go = () => sendInstr(id, text);
+    return (instrSaving = instrSaving.then(go, go)); };
+  const sendInstr = async (id, text) => {
+    if (cur?.id === id && text === (cur.instructions ?? '')) { if (instrDrafts.get(id) === text) instrDrafts.delete(id); return; }
+    // typed on since: that newer draft stays
+    if (!instrDrafts.has(id)) instrDrafts.set(id, text);
+    const r = await call('updateProject', { id, instructions: text }); if (r.status !== 200) { failed(r); return false; }
     if (instrDrafts.get(id) === text) instrDrafts.delete(id); /* typed on meanwhile: that newer text stays a draft */
     instrGen++;
     if (cur?.id === id) { cur = { ...cur, instructions: r.body.project.instructions }; if (!instrDrafts.has(id)) $('[data-pj-draft]')?.remove(); } /* the page may have moved on meanwhile */ const s = $('#pjSaved'); s?.classList.add('on'); setTimeout(() => s?.classList.remove('on'), 1200); };
