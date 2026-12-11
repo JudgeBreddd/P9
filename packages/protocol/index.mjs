@@ -48,11 +48,13 @@ export const TAIL_MAX = 200;
 // restart write, its created event, and the bookkeeping the user does to it (move to a project, rename, archive; Builder,
 // nightly 3: "moving a chat to a project changes the edited last timer").
 // What moves a chat up the list once, beside the user's send (said): the agent ending its turn (a run it started on its
-// own included), an error that ended the turn (ends), or asking the user something. Its output, and an error the turn goes
-// on after, never do. The daemon's list reads the newest as raised; applyEvent keeps it current with raises.
-// The ledger's partial index events_raise is built from this list once per ledger: a change here needs a new index name there.
-export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error']);
-export const raises = (type, data) => type === 'error' ? data?.ends === true : RAISE.includes(type);
+// own included), an error that ended the turn (ends), or asking the user something: a question, an approval, or an Ask
+// in state open: asked, or open again after its answer could not be delivered; its answer or withdrawal does not. Its
+// output, and an error the turn goes on after, never do. The daemon's list reads the newest as raised; applyEvent and
+// /next's Ask block keep it current with raises.
+// The ledger's partial index events_raise2 is built from this list once per ledger: a change here needs a new index name there.
+export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error', 'ask']);
+export const raises = (type, data) => type === 'error' ? data?.ends === true : type === 'ask' ? data?.state === 'open' : RAISE.includes(type);
 export const NOT_USE = Object.freeze(['created', 'stopped', 'closed', 'exited', 'interrupted', 'project', 'renamed', 'archived', 'askable', 'pinned', 'folder', 'ask']);
 // CAT-2: Mission's built-in widgets, the one list the space check (mission-fields.mjs), both pages and the shipped guide read.
 // tile: one of P9's own top-row tiles (W-D), not a panel; label: its name on the page and in the guide.

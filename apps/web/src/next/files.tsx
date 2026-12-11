@@ -86,10 +86,12 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     void files.list(dir).then((r) => setDirs((d) => ({ ...d, [dir]: r })))
   }
   React.useEffect(() => { [root, ...down].forEach(want) }, [root]) // eslint-disable-line react-hooks/exhaustive-deps
-  React.useEffect(() => { if (!reread) return; asked.current.clear(); for (const d of [root, ...open]) want(d) }, [reread]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The linked folder scrolled into the tree's view once its row is drawn.
+  // Only a reread asked after this tree was drawn: a tree drawn again (a scope switch) has just read its folders.
+  const readAt = React.useRef(reread)
+  React.useEffect(() => { if (!reread || reread === readAt.current) return; readAt.current = reread; asked.current.clear(); for (const d of [root, ...open]) want(d) }, [reread]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The linked folder scrolled into the tree's view once its row is drawn: every folder above it read.
   const box = React.useRef<HTMLDivElement>(null), at = down[down.length - 1]
-  const drawn = !!at && !!dirs[at.split("/").slice(0, -1).join("/")]
+  const drawn = !!at && [root, ...down.slice(0, -1)].every((d) => !!dirs[d])
   React.useEffect(() => { if (drawn) box.current?.querySelector(`[data-dir="${CSS.escape(at)}"]`)?.scrollIntoView({ block: "nearest" }) }, [drawn]) // eslint-disable-line react-hooks/exhaustive-deps
   const q = query.trim().toLowerCase()
   // New file or folder, rename and delete: only where files can change them, never on a project's own files.

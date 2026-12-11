@@ -130,7 +130,7 @@ export function applyEvent(s, ev, into, on = {}) {
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
   const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   switch (ev.type) {
-    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.turnAt ??= ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
+    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; if (s.prompted) s.turnAt ??= ev.at; else s.turnAt = ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
     // A message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
@@ -168,8 +168,8 @@ export function applyEvent(s, ev, into, on = {}) {
       // usage_update (the one with a cost) marks it done.
       // turnAt: when the turn started (the /next row counts from it), set by its first prompt or output, or for a run
       // already going when the list came by the list's turnAt; only a real end clears it (settle, this costed usage, a no-turn Stop).
-      // The list's server turnAt (chat.mjs, list) follows this same rule, except for a prompt sent into a running unprompted run:
-      // this keeps the run's start, the list counts from the prompt. Change both together.
+      // A prompt sent into a running unprompted run starts the count again from the prompt (case 'user').
+      // The list's server turnAt (chat.mjs, list) follows this same rule. Change both together.
       if (s.state === 'running' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)) { s.turnAt ??= ev.at; s.working = true; }
       else if (d.sessionUpdate === 'usage_update' && d.cost && !s.prompted) s.working = false, s.turnAt = null;
       // Every agent request reads and re-warms the prompt cache, so the cache clock starts again from any agent output: a
