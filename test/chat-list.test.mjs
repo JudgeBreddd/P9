@@ -43,7 +43,24 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   // The newest chats end in the cases a list has to tell apart.
   say(id(1), 'Warning: something the agent program printed\n\n'); // a warning is not the reply (agentWarning)
   tool(id(2)); // a tool call after the reply: the reply stays the last thing said
+  // Claude writes usage and session updates after a turn ends, before the next prompt; they start no turn.
+  event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'usage_update', used: 1 }), Date.now() - 3600e3);
+  event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'session_info_update', title: 'x' }), Date.now() - 1800e3);
+  // An unprompted run (a background task's report) between the last end and the prompt: its output starts nothing once a prompt follows.
+  event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Task done' } }), Date.now() - 1200e3);
+  event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'usage_update', used: 2, cost: { amount: 0.1, currency: 'USD' } }), Date.now() - 1100e3);
   add(id(3), 'user', { text: 'A prompt with no reply yet\nand a second line' }); // the prompt is the last thing said
+  db.prepare("UPDATE conversations SET state = 'turn' WHERE id = ?").run(id(3)); // #978: its turn is running
+  // An error with no ends (a retried 529) does not end the turn, as the client's rule: the agent works on, the prompt stays its start.
+  event.run(id(3), 'error', JSON.stringify({ message: 'API Error: 529 Overloaded' }), Date.now() + 60e3);
+  event.run(id(3), 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'r3', title: 'Read' }), Date.now() + 61e3);
+  // Two unprompted runs and no prompt: the open run counts from its own first output, not the first run's.
+  event.run(id(9), 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Run one' } }), Date.now() - 1200e3);
+  event.run(id(9), 'update', JSON.stringify({ sessionUpdate: 'usage_update', used: 2, cost: { amount: 0.1, currency: 'USD' } }), Date.now() - 1100e3);
+  const secondRun = Date.now() - 60e3;
+  event.run(id(9), 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'r2', title: 'Read' }), secondRun);
+  say(id(9), 'Run two');
+  db.prepare("UPDATE conversations SET state = 'turn' WHERE id = ?").run(id(9));
   add(id(4), 'approval', { request: 'r4', toolCall: { title: 'Write' }, options: [] }); // open: waiting
   add(id(5), 'approval', { request: 'r5', toolCall: { title: 'Write' }, options: [] });
   add(id(5), 'answered', { request: 'r5', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } }); // answered
@@ -70,5 +87,9 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   assert.equal(rows.get(id(7)).preview, 'x'.repeat(99) + '…');
   assert.equal(rows.get(id(37)).preview, '');
   assert.deepEqual([4, 5, 6, 8].map((n) => rows.get(id(n)).waiting), [true, false, false, false]);
+  // #978: a running chat carries its open turn's start (its prompt, past any page a window reads); an idle one none.
+  assert.equal(rows.get(id(3)).turnAt, db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id(3)).at);
+  assert.equal(rows.get(id(9)).turnAt, secondRun);
+  assert.equal(rows.get(id(2)).turnAt, null);
 
 });

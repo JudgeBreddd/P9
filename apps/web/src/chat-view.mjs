@@ -1,6 +1,6 @@
 // Chat Focus: artifacts and chat files, chat tabs and the new-chat folder, panes, meters, turns, and the live chat's history from the daemon. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
 import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from './artifact.mjs';
-import { shownInput, pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused } from './helpers.mjs';
+import { shownInput, pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused, cacheClock, cacheFrom, CACHE_WHY } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
 import { strip, chip, turnKey } from './composer.mjs';
@@ -268,11 +268,7 @@ const usageRows = () => { const now = Date.now(), lims = outer.usage.limits; ret
   ? `<section class="uagent" data-agent="${esc(l.id)}" data-stale data-not-reported><h5>${esc(l.name)}</h5><p class="sm muted">${esc(l.text)}${esc(l.spent)}</p></section>`
   : `<section class="uagent" data-agent="${esc(l.id)}"${l.stale ? ' data-stale' : ''}><h5>${esc(l.name)}<small>${esc((l.shared ? 'shared plan with ' + l.shared + ' · ' : '') + l.text.split(' · ').at(-1))}${esc(l.spent)}</small></h5>${planWindows(lims[l.id]).map(([label, w, mins]) => paceRow(label, w, mins, now)).join('')}</section>`).join(''); };
 // The cache clock: text and state, so the 15 s tick can move it without rebuilding the pane.
-const cacheOf = s => {
-  const cacheMin = !s.live ? s.cacheMin : s.agent === 'claude' && s.lastEnd ? Math.floor((Date.now() - s.lastEnd) / 60000) : null;
-  const left = cacheMin == null ? null : 60 - cacheMin;
-  return left == null ? ['—', ''] : left <= 0 ? ['cold', 'cold'] : [left + ' min', left < 20 ? 'cooling' : 'warm'];
-};
+const cacheOf = s => cacheClock(!s.live ? s.cacheMin : cacheFrom(s) ? Math.floor((Date.now() - s.lastEnd) / 60000) : null);
 function meters(s) {
   const ctx = s.context ? Math.round(s.context.used / s.context.size * 100) : null;
   const lim = s.live ? outer.usage.limits?.[s.agent] : { fiveHour: { usedPercent: s.limits.h5 * 100 }, sevenDay: { usedPercent: s.limits.d7 * 100 }, asOf: Date.now() };
@@ -282,7 +278,7 @@ function meters(s) {
   return `<div class="meters">
     <div class="meter" title="${esc(ctx == null ? 'No context size reported by this agent yet' : s.context.used.toLocaleString() + ' of ' + s.context.size.toLocaleString() + ' tokens')}"><div class="l"><span>Context</span><b>${ctx == null ? '—' : ctx + '%'}</b></div><div class="fx-meter" ${ctx >= HOT ? 'data-hot' : ''}><span style="width:${ctx || 0}%"></span></div></div>
     ${s.profile ? '' : bar('5 h', lim?.fiveHour, 300) + bar('7 d', lim?.sevenDay, 10080)}
-    <div class="cache" data-s="${cache[1]}" title="How long the agent keeps this chat saved for a cheaper next message (the 1-hour prompt cache, from its last output)">${svg.clock}${cache[0]}</div>
+    <div class="cache" data-s="${cache[1]}" title="${CACHE_WHY}">${svg.clock}${cache[0]}</div>
   </div>`;
 }
 const loadImg = (s, hash) => { if (outer.chatImgs.has(hash) || !s.live) return; outer.chatImgs.set(hash, '');

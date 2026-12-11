@@ -1,3 +1,5 @@
+import type * as React from "react"
+
 import { cn } from "@/lib/utils"
 
 export type PaceWindow = {
@@ -11,18 +13,24 @@ export type PaceWindow = {
 export function UsagePace({
   contextPercent,
   windows,
+  cache,
   className,
 }: {
   /** Left out when the card hides its Context section. */
   contextPercent?: number
   windows: PaceWindow[]
+  /** Drawn beside Context in the header: the chat's cache clock, where the screen has one. */
+  cache?: React.ReactNode
   className?: string
 }) {
   return (
     <div data-slot="usage-pace" className={cn("flex flex-col gap-2.5", className)}>
       <div className="flex items-center justify-between text-[11px] tracking-[0.06em]">
         <span className="font-medium uppercase text-muted-foreground">Usage &amp; Pace</span>
-        {contextPercent !== undefined && <span className="font-medium text-ring tabular-nums">Context {contextPercent}%</span>}
+        <span className="flex items-center gap-2.5">
+          {cache}
+          {contextPercent !== undefined && <span className="font-medium text-ring tabular-nums">Context {contextPercent}%</span>}
+        </span>
       </div>
       <div className="flex flex-col gap-2">
         {windows.map((w) => {
