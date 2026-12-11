@@ -4,6 +4,7 @@
 // beside #chats; o.S.view says which shows ({ kind: 'project', id }, { kind: 'archived' } or null for the chats).
 // Every change goes through the daemon's project routes (p9:chat); nothing here reads or writes a folder.
 import { svg, esc, profileModel } from './helpers.mjs';
+import { scriptsOf, scriptLine } from './sprint-scripts-rules.mjs';
 import { PANEL_ICONS, LABEL, listedChats, stateOf } from './panel.mjs';
 
 // #607 r1 #6: daemon-outdated is a remote P9 older than this app (scripts/teh.mjs failedReply: its plain-text 404), e.g. Pin.
@@ -48,10 +49,7 @@ export function installProjects(o, api) {
     : 'Not started: ' + (r.body?.detail || r.body?.error || r.status) + (r.body?.chats?.length ? ' Made so far: ' + r.body.chats.map(c => c.key).join(', ') + '.' : '');
   const startedHtml = sp => sp.started ? `<p class="hint" data-sp-started>Started ${esc(new Date(sp.started.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} by ${sp.started.by === 'owner' ? 'you' : esc(find(sp.started.by)?.title ?? 'a chat\'s agent, on your yes')}: your approval of its plan, sha256 <span class="mono" title="${esc(sp.started.plan)}">${esc(sp.started.plan.slice(0, 12))}</span>.</p>` : '';
   // The sprint's scripts (SECURITY.md § Sprint scripts): what Start approves, command by command, and what P9 runs now.
-  // The server parses hooks.json for real and refuses a file it cannot read; this only shows it.
-  const scriptsOf = sp => { const text = sp.files.find(f => f.name === 'hooks.json')?.text ?? ''; if (!text.trim()) return [];
-    try { const rows = JSON.parse(text)?.scripts; return Array.isArray(rows) && rows.every(r => r && typeof r.name === 'string' && typeof r.command === 'string' && typeof r.point === 'string') ? rows : null; } catch { return null; } };
-  const scriptLine = s => `${s.name} (${s.point === 'every' ? `repeats every ${s.every} minutes` : s.point}${s.blocking === true ? ', blocking' : ''}): ${s.command}`;
+  // scriptsOf and scriptLine are sprint-scripts-rules.mjs's, shared with /next's Sprint scripts window.
   const scriptsHtml = sp => { const file = scriptsOf(sp), ok = sp.started?.scripts ?? [], same = file && JSON.stringify(file.map(scriptLine)) === JSON.stringify(ok.map(scriptLine));
     const list = rows => `<ul class="sp-scripts">${rows.map(s => `<li class="mono">${esc(scriptLine(s))}</li>`).join('')}</ul>`;
     return (ok.length ? `<div class="hint" data-sp-scripts="approved">Scripts you approved at Start. P9 runs these as you, outside every agent's mode, and only these:${list(ok)}</div>` : '')
