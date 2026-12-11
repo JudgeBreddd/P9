@@ -18,6 +18,14 @@ test('chatFailed: a send nobody answered, in words', () => {
   assert.equal(chatFailed('create', { error: 'project-archived' }, 10), 'This project is archived. Unarchive it before starting a chat.');
 });
 
+test('chatFailed: a big file the daemon refused to save shows the daemon\'s own words, on the desktop and on next', () => {
+  const full = { error: 'file-not-saved', message: 'big.bin could not be saved on the computer P9 runs on; nothing was sent.' }, taken = { error: 'file-name-taken', message: 'big.bin and 8 names like it are taken' };
+  for (const action of ['upload', 'prompt']) {
+    assert.equal(chatFailed(action, full, 10), full.message);
+    assert.equal(chatFailed(action, taken, 10), taken.message);
+  }
+});
+
 test('#645 r6 4: an unsure prompt macro send does not say its text is back in the box (the box was never used)', () => {
   assert.doesNotMatch(chatFailed('prompt', { error: 'outcome-unknown' }, 5000, true), /back in the box/);
 });

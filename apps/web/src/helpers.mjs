@@ -92,8 +92,9 @@ export function chatFailed(action, body, ms, macro) {
   if (action === 'create' && body?.error === 'project-archived') return 'This project is archived. Unarchive it before starting a chat.';
   // The daemon refuses a new chat's folder only (chat.mjs create): say what a folder needs.
   if (action === 'create' && body?.error === 'folder-unavailable') return 'Could not start the chat in that folder (folder-unavailable). It must exist on the server; a full path works only in Unrestricted mode.';
-  // A send over the size limits (chat.mjs file-too-large, server.mjs body-too-large): the daemon's message says which.
-  if ((action === 'prompt' || action === 'upload') && /too-large$|-unreadable$/.test(body?.error)) return body.message ?? null;
+  // A send over the size limits (chat.mjs file-too-large, server.mjs body-too-large) or a big file not saved (file-not-saved,
+  // file-name-taken; next sends a failed upload's reply as its prompt's): the daemon's message says which.
+  if ((action === 'prompt' || action === 'upload') && /-(too-large|unreadable|taken|not-saved)$/.test(body?.error)) return body.message ?? null;
   // O255: mid-turn sends wait in the daemon, so this refusal is a run nobody prompted (its end sends nothing waiting) or a Stop.
   if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? '. Check the chat before running the macro again.' : '. It is back in the box; check the chat before sending it again.');
   if (action === 'prompt' && (body?.error === 'macro-changed' || body?.error === 'unknown-macro')) return 'Not sent: this macro changed or is gone since the card read it. The menu shows it as it is now.'; // U11 (#645 B5)
