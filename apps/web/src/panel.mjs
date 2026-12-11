@@ -141,7 +141,7 @@ export function installPanel(o, { focus, stopChat, busy }) {
     if (P.q.length >= 2 && o.S.sessions.some(s => when(s) > searched)) research();
     const shut = stripped();
     // A focus switch sets the width at once: animated, the chats beside it resize every frame and the macro card folds late.
-    nav.toggleAttribute('data-snap', o.S.focus !== P.focus); P.focus = o.S.focus;
+    nav.toggleAttribute('data-snap', P.focus !== (P.focus = o.S.focus));
     nav.toggleAttribute('data-collapsed', shut);
     nav.toggleAttribute('data-overlay', P.narrow && P.overlay && o.S.focus === 'chat');
     body.toggleAttribute('data-narrow', P.narrow);
