@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, systemLines, setupLines, databaseLines, sliceEvidence, issue, VERSION } from '../scripts/doctor.mjs';
+import { diagnose, format, runDoctor, agentsOnPath, FIRST_PROMPT, memoryLines, systemLines, setupLines, databaseLines, sliceEvidence, memoryEvidence, folderSize, writeWhole, sameInstall, issue, VERSION } from '../scripts/doctor.mjs';
 import { writeCommand, COMMAND_MARK } from '../scripts/teh.mjs';
 import { NEW_ISSUE } from '../apps/server/anymouse.mjs';
 import { root } from './helpers.mjs';
@@ -351,7 +351,7 @@ test('connections and setup: the setup answer, sign-ins with their commands, Ser
 
 const G = 2 ** 30;
 const atCap = { current: 7.5 * G, high: 7.5 * G, max: null, some: 2, full: 1, swap: { total: 2 * G, used: 0.5 * G }, ram: 12 * G, tmp: null, chatTmp: 0, chatTmpDir: '/s/tmp', outside: [], idle: 61,
-  slice: { stat: { anon: 6.9 * G, file: 0.6 * G, inactive_file: 0.1 * G, shmem: 0 }, events: { high: 5120, max: 0, oom_kill: 0 }, swap: 0.4 * G,
+  slice: { stat: { anon: 6.9 * G, file: 0.6 * G, inactive_file: 0, shmem: 0 }, events: { high: 5120, max: 0, oom_kill: 0 }, swap: 0.4 * G,
     pressure: 'some avg10=31.00 avg60=20.00 | full avg10=12.00 avg60=8.00', groups: [{ name: 'p9-foundation.service', bytes: 2.6 * G }], procs: [{ name: 'node', group: 'p9-foundation.service', bytes: 2.4 * G }] } };
 const filed = (out) => new URL(/https:\S+/.exec(out)[0]).searchParams.get('doctor');
 
@@ -403,7 +403,7 @@ test('a repair is checked again: no "Done." while its check still fails, and the
 
 test('memory evidence: the slice\'s own figures, its largest groups and processes (bounded), unreadable figures and a check that throws both said', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-slice-')), proc = await mkdtemp(path.join(os.tmpdir(), 'p9-proc-'));
-  await writeFile(path.join(dir, 'memory.stat'), `anon ${3 * G}\nfile ${2 * G}\ninactive_file ${G}\nshmem 1048576\n`);
+  await writeFile(path.join(dir, 'memory.stat'), `anon ${3 * G}\nfile ${2 * G}\ninactive_file 104857600\nshmem 1048576\n`);
   await writeFile(path.join(dir, 'memory.events'), 'low 0\nhigh 281145\nmax 3\noom 1\noom_kill 2\n');
   await writeFile(path.join(dir, 'memory.swap.current'), String(G));
   await writeFile(path.join(dir, 'memory.pressure'), 'some avg10=31.00 avg60=20.00 avg300=1.00 total=9\nfull avg10=12.00 avg60=8.00 avg300=0.00 total=9\n');
@@ -429,6 +429,54 @@ test('memory evidence: the slice\'s own figures, its largest groups and processe
   assert.match(format(memoryLines({ ...atCap, current: 2 * G, chatTmp: null }, false)), /^✓ Memory is fine/, 'an unmeasured chat temp is no ✗');
   const lines = await diagnose((await fake({ memory: new Error('boom') })).c);
   assert.ok(lines.some((l) => l.mark === '–' && l.text === 'Could not check memory: boom.'), format(lines));
+});
+
+test('one install: two versions side by side in its daemon folder get the version line and its restart, not "Two copies"; the app\'s bug note compares no copies', async () => {
+  const daemon = '/u/.local/share/p9/daemon';
+  const f = await fake({ root: `${daemon}/0.2.0`, health: { version: '0.1.9', from: `${daemon}/0.1.9` } });
+  f.c.version = '0.2.0';
+  const lines = await diagnose(f.c);
+  const version = lines.find((l) => l.key === 'version');
+  assert.equal(version?.act, 'restart', format(lines)); assert.match(version.text, /The server runs P9 0\.1\.9, but P9 0\.2\.0 is installed here/);
+  assert.ok(!lines.some((l) => l.key === 'copies'), format(lines));
+  assert.match(format(lines), /same install of P9: the doctor from \/u\/\.local\/share\/p9\/daemon\/0\.2\.0, the server from \S+daemon\/0\.1\.9/);
+  assert.equal(sameInstall('C:\\Users\\u\\AppData\\Local\\P9\\daemon\\0.2.0', 'c:\\users\\u\\appdata\\local\\p9\\daemon\\0.1.9', 'win32'), true);
+  assert.equal(sameInstall('/u/p9', '/u/.local/share/p9/source', 'linux'), false);
+  assert.equal(sameInstall('/u/a/0.2.0', '/u/a/0.1.9', 'linux'), false, 'side by side counts only in a daemon folder');
+  // The app's bug note runs this file from the app's own resources: it passes no root, so no copies line and no identity line.
+  const main = await readFile(path.join(root, 'apps', 'desktop', 'main.mjs'), 'utf8');
+  assert.match(main, /diagnose\(\{ \.\.\.doctorComputer\([^)]*\), root: null \}\)/);
+  const note = await diagnose((await fake({ root: null, health: { version: VERSION, from: '/elsewhere' } })).c);
+  assert.ok(!note.some((l) => l.key === 'copies' || /copy of P9|install of P9/.test(l.text)), format(note));
+});
+
+test('the cap line judges the working set: cache the kernel can drop does not count once the slice was read', () => {
+  const m = { current: 7 * G, high: 7.5 * G, max: null, some: 1, full: 0, swap: { total: 2 * G, used: 0 }, ram: 12 * G, tmp: null, chatTmp: 0, chatTmpDir: '/s/tmp', outside: [], idle: 61 };
+  const cached = memoryLines({ ...m, slice: { stat: { anon: 2 * G, file: 5 * G, inactive_file: 4.5 * G, shmem: 0 } } }, false);
+  assert.ok(!cached.some((l) => l.key === 'memory-cap'), format(cached));
+  assert.match(format(cached), /^✓ Memory is fine/);
+  const busy = memoryLines({ ...m, slice: { stat: { anon: 6.5 * G, file: 0.5 * G, inactive_file: 0.2 * G, shmem: 0 } } }, false);
+  assert.match(busy.find((l) => l.key === 'memory-cap')?.text ?? '', /uses 6\.8 GB \(cache it can drop left out\) of its 7\.5 GB cap/, format(busy));
+  assert.equal(memoryLines({ ...m, slice: null }, false).find((l) => l.key === 'memory-cap')?.act, 'restart', 'unread slice: the whole current counts');
+});
+
+test('bounded and private: every group sized before the top is taken, a failed du said as failed, the repairs record written whole and owner-only', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-slice-'));
+  for (let i = 0; i < 60; i++) {
+    await mkdir(path.join(dir, `g${i}.scope`));
+    await writeFile(path.join(dir, `g${i}.scope`, 'memory.current'), String((i + 1) * 2 ** 20));
+  }
+  const s = await sliceEvidence(dir, { proc: dir });
+  assert.deepEqual(s.groups.map((g) => g.name), ['g59.scope', 'g58.scope', 'g57.scope', 'g56.scope', 'g55.scope']);
+  assert.deepEqual(await folderSize(path.join(dir, 'none')), { bytes: 0 }, 'a folder that is not there holds 0');
+  assert.ok((await folderSize(path.join(dir, 'g0.scope'))).bytes > 0);
+  assert.deepEqual(await folderSize(dir, { du: path.join(dir, 'no-du') }), { bytes: null, why: 'not measured (du failed)' });
+  assert.match(memoryEvidence({ current: G, high: 2 * G, swap: { total: 0, used: 0 }, chatTmp: null, chatTmpWhy: 'not measured (du failed)' }).join('\n'), /Chats' temp folders: not measured \(du failed\)\./);
+  const file = path.join(dir, 'share', 'doctor-repairs.json');
+  await writeWhole(file, 'old'); await writeWhole(file, '[1]');
+  assert.equal(await readFile(file, 'utf8'), '[1]');
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.ok(!(await readdir(path.dirname(file))).includes('doctor-repairs.json.tmp'));
 });
 
 test('the issue fits a link: ✓ lines go first, the ✗ line and its evidence stay whole, the title and body are scrubbed', () => {

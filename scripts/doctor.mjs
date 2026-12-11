@@ -3,7 +3,7 @@
 // server running. The fixes it can make (restart, repair, go back to the last version that started) it asks about one
 // by one; the rest name the log to read and the issue to file. The app's bug reports carry the same text.
 import { execFile, spawn } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, readdir, readlink, stat, statfs, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, readlink, rename, stat, statfs, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,7 +67,7 @@ export function computer({ state, from = 'the default', platform = process.platf
     platform, state, from, share, home, profiles: profiles(platform, env), version: VERSION, read,
     // The copy of P9 this doctor runs from, and its node: the server's /health names the copy it runs (from), so the two compare.
     root: fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, ''), nodeVersion: process.version,
-    write: (file, text) => mkdir(path.dirname(file), { recursive: true }).then(() => writeFile(file, text)),
+    write: (file, text) => writeWhole(file, text),
     unit: platform === 'win32' ? windowsTaskName(unitOf(state)) : unitFor(state),
     units: () => installedUnits(platform, env),
     // What the install fix runs: this node and the install-service.mjs beside this file (P9's copy ships both).
@@ -153,9 +153,7 @@ export function computer({ state, from = 'the default', platform = process.platf
       const tmpfs = (await read('/proc/mounts')).split('\n').some((line) => /^\S+ \/tmp tmpfs /.test(line));
       const disk = tmpfs ? await statfs('/tmp').catch(() => null) : null;
       const ownership = path.join(home, '.local', 'state', unitOf(state));
-      // Bounded: 5 s of du at most, one file system; null when it ran out of time (a folder that is not there holds 0).
-      const chatTmpDir = path.join(ownership, 'tmp'), du = await new Promise((resolve) => execFile('du', ['-sxb', chatTmpDir], { timeout: 5000 }, (error, stdout) => resolve(error ? '' : stdout)));
-      const chatTmp = du ? Number(du.split('\t')[0]) || 0 : (await access(chatTmpDir).then(() => null, () => 0));
+      const chatTmpDir = path.join(ownership, 'tmp'), { bytes: chatTmp, why: chatTmpWhy } = await folderSize(chatTmpDir);
       // The service's own group: every process but the daemon is something P9 started outside a chat's capped space.
       const main = Number(unit.MainPID), procs = unit.ControlGroup ? (await read(path.join('/sys/fs/cgroup', unit.ControlGroup, 'cgroup.procs'))).split('\n').map(Number).filter((pid) => pid && pid !== main) : [];
       const outside = (await Promise.all(procs.map(async (pid) => {
@@ -165,7 +163,7 @@ export function computer({ state, from = 'the default', platform = process.platf
       const idle = await daemonRequest(state, 'GET', '/idle-stop', undefined, undefined, 5000).then((r) => r.body?.minutes ?? null, () => null);
       return { current: bytes(capped.MemoryCurrent), high: bytes(capped.MemoryHigh), max: bytes(capped.MemoryMax), some: avg('some'), full: avg('full'),
         swap: { total: kb('SwapTotal'), used: kb('SwapTotal') - kb('SwapFree') }, ram: kb('MemTotal'),
-        tmp: disk && { used: (disk.blocks - disk.bfree) * disk.bsize, size: disk.blocks * disk.bsize }, chatTmp, chatTmpDir, outside, idle,
+        tmp: disk && { used: (disk.blocks - disk.bfree) * disk.bsize, size: disk.blocks * disk.bsize }, chatTmp, chatTmpWhy, chatTmpDir, outside, idle,
         slice: await sliceEvidence(slice.ControlGroup ? path.join('/sys/fs/cgroup', slice.ControlGroup) : null) };
     },
     // The daemon's own log: daemon.log beside the state folder on Windows (install-windows.ps1), the journal on Linux.
@@ -273,18 +271,37 @@ export function databaseLines(d) {
   return lines;
 }
 
+// A file written whole or not at all (a kill mid-write leaves the old one), readable by its owner only: the repairs
+// record holds the doctor's text before it is scrubbed.
+export async function writeWhole(file, text) {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file + '.tmp', text, { mode: 0o600 });
+  await rename(file + '.tmp', file);
+}
+
+// A folder's size by du, bounded: 5 s at most, one file system. A folder that is not there holds 0; one not measured is
+// null, with why (out of time, or du failed).
+export async function folderSize(dir, { du = 'du', timeout = 5000 } = {}) {
+  const run = await new Promise((resolve) => execFile(du, ['-sxb', dir], { timeout }, (error, stdout) => resolve({ out: error ? '' : stdout, killed: !!error?.killed })));
+  if (run.out) return { bytes: Number(run.out.split('\t')[0]) || 0 };
+  if (!(await access(dir).then(() => true, () => false))) return { bytes: 0 };
+  return { bytes: null, why: run.killed ? 'not measured within 5 s' : 'not measured (du failed)' };
+}
+
 // What the kernel says p9.slice holds (its cgroup folder dir) and who holds it: real use against cache, swap, the cap's
 // events, the slice's own pressure, its 5 largest groups (the service, each chat's scope) and processes. Bounded: the
-// slice's direct groups only, 50 groups and 400 processes at most. null without a folder.
+// slice's direct groups only, the processes of the 50 largest, 400 processes at most. null without a folder.
 export async function sliceEvidence(dir, { proc = '/proc' } = {}) {
   if (!dir) return null;
   const at = (...parts) => read(path.join(dir, ...parts));
   const numbers = (text) => Object.fromEntries(text.split('\n').map((line) => line.split(' ')).filter(([k, v]) => k && /^\d+$/.test(v ?? '')).map(([k, v]) => [k, Number(v)]));
-  const names = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory()).map((e) => e.name).slice(0, 50);
+  const names = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory()).map((e) => e.name);
   // A chat's scope by its chat id's first 8 characters: the full name is long, and sanitize() would read it as a key.
   const short = (name) => name.replace(/^p9-chat-[0-9a-f]+-([0-9a-f]{8})[0-9a-f-]*\.scope$/, 'chat $1');
-  const groups = await Promise.all(names.map(async (name) => ({ name: short(name), bytes: Number(await at(name, 'memory.current')) || 0,
-    pids: (await at(name, 'cgroup.procs')).split('\n').filter(Boolean) })));
+  // Every direct group's size (one small file each), largest first; only the 50 largest have their processes read.
+  const sized = (await Promise.all(names.map(async (name) => ({ dir: name, name: short(name), bytes: Number(await at(name, 'memory.current')) || 0 }))))
+    .sort((a, b) => b.bytes - a.bytes);
+  const groups = await Promise.all(sized.slice(0, 50).map(async (g) => ({ ...g, pids: (await at(g.dir, 'cgroup.procs')).split('\n').filter(Boolean) })));
   const pids = groups.flatMap((g) => g.pids.map((pid) => [pid, g.name])).slice(0, 400);
   const procs = (await Promise.all(pids.map(async ([pid, group]) => {
     const st = await read(path.join(proc, pid, 'status'));
@@ -294,7 +311,7 @@ export async function sliceEvidence(dir, { proc = '/proc' } = {}) {
   const swap = await at('memory.swap.current');
   return { stat: numbers(await at('memory.stat')), events: numbers(await at('memory.events')), swap: /^\d+/.test(swap) ? Number(swap) : null,
     pressure: (await at('memory.pressure')).split('\n').filter(Boolean).map((line) => line.split(' ').slice(0, 3).join(' ')).join(' | '),
-    groups: top(groups.map(({ name, bytes }) => ({ name, bytes }))), procs: top(procs) };
+    groups: sized.slice(0, 5).map(({ name, bytes }) => ({ name, bytes })), procs: top(procs) };
 }
 
 // The figures behind every memory ✗, shown under the first one: the issue reader cannot ask the machine afterwards.
@@ -308,7 +325,7 @@ export function memoryEvidence(m) {
   if (s?.groups?.length) out.push('Largest groups: ' + s.groups.map((g) => `${g.name} ${GB(g.bytes)}`).join(', ') + '.');
   if (s?.procs?.length) out.push('Largest processes: ' + s.procs.map((p) => `${p.name} (${p.group}) ${GB(p.bytes)}`).join(', ') + '.');
   out.push(`Swap: ${GB(m.swap.used)} of ${GB(m.swap.total)}${m.ram ? `; RAM ${GB(m.ram)}` : ''}. ` + (m.tmp ? `/tmp is in RAM: ${GB(m.tmp.used)} of ${GB(m.tmp.size)}.` : '/tmp is on disk.')
-    + ` Chats' temp folders: ${m.chatTmp == null ? 'not measured within 5 s' : GB(m.chatTmp)}.`);
+    + ` Chats' temp folders: ${m.chatTmp == null ? m.chatTmpWhy ?? 'not measured' : GB(m.chatTmp)}.`);
   return out;
 }
 
@@ -318,7 +335,9 @@ export function memoryLines(m, headless) {
   if (!m) return [];
   const lines = [], confirm = 'Confirm: p9 doctor shows "Memory is fine".', cap = m.high ?? m.max;
   const pressure = Number.isFinite(m.some) && m.some >= 10;
-  if (cap && m.current != null && m.current >= cap * 0.9) lines.push({ ok: false, key: 'memory-cap', text: `P9 (its service and chats) uses ${GB(m.current)} of its ${GB(cap)} cap: near it, P9 slows down and stops answering.`,
+  // The working set: the cache the kernel can drop (inactive_file) does not slow P9 down, so it does not count when read.
+  const dropped = Number.isFinite(m.slice?.stat?.inactive_file) ? m.slice.stat.inactive_file : 0, used = m.current == null ? null : m.current - dropped;
+  if (cap && used != null && used >= cap * 0.9) lines.push({ ok: false, key: 'memory-cap', text: `P9 (its service and chats) uses ${GB(used)}${dropped ? ' (cache it can drop left out)' : ''} of its ${GB(cap)} cap: near it, P9 slows down and stops answering.`,
     act: 'restart', fix: `Stop chats you are not using, or restart P9 (chats resume on their next prompt). ${confirm}` });
   if (pressure) lines.push({ ok: false, key: 'memory-pressure', text: `This computer is short of memory: programs waited for it ${m.some.toFixed(0)}% of the last minute${m.full >= 1 ? ` (all of them, ${m.full.toFixed(0)}%)` : ''}.`,
     fix: `Stop chats you are not using, or close other programs; if it keeps coming back, add RAM. Confirm: p9 doctor shows "Memory is fine" (pressure under 10%).` });
@@ -347,10 +366,14 @@ export function memoryLines(m, headless) {
   return lines;
 }
 
-// Two paths are one copy of P9 when they name the same folder (Windows ignores case).
-const sameFolder = (a, b, platform) => {
-  const n = (p) => path.resolve(p).replace(/[\\/]$/, '');
-  return platform === 'win32' ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
+// Two paths are one install of P9 when they name the same folder (Windows ignores case), or two versions side by side in
+// one daemon folder: a packaged install stages each version in <share>/daemon/<version>, and its restart starts the
+// version daemon/current names, so the version line and its restart apply.
+export const sameInstall = (a, b, platform) => {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const n = (x) => { const r = p.resolve(x).replace(/[\\/]$/, ''); return platform === 'win32' ? r.toLowerCase() : r; };
+  const [x, y] = [n(a), n(b)];
+  return x === y || (p.dirname(x) === p.dirname(y) && p.basename(p.dirname(x)) === 'daemon');
 };
 
 // The doctor and the service run different copies (a second copy took over the p9 command). The versions decide
@@ -358,7 +381,7 @@ const sameFolder = (a, b, platform) => {
 function copiesLine(c, answer) {
   const ours = c.root, theirs = answer.from;
   const base = `Two copies of P9 here: this doctor runs P9 ${c.version} from ${ours}, the server runs P9 ${answer.version} from ${theirs}.`;
-  const theirDoctor = `node ${quote(path.join(theirs, 'scripts', 'p9.mjs'))} doctor`, confirm = 'Confirm: p9 doctor shows "This doctor and the server run the same copy of P9".';
+  const theirDoctor = `node ${quote(path.join(theirs, 'scripts', 'p9.mjs'))} doctor`, confirm = 'Confirm: p9 doctor no longer shows "Two copies of P9 here".';
   if (answer.version === c.version) return { ok: true, mark: '!', key: 'copies', text: base, fix: `Nothing to do if you meant to run this copy. The doctor of the copy the service runs: ${theirDoctor}.` };
   if (newer(answer.version, c.version)) return { ok: false, key: 'copies', text: base + ' The p9 command runs an older copy than the service.',
     fix: `A restart does not help: the service already runs the newer copy. Check with it: ${theirDoctor}. To make p9 run it, point the p9 command at ${path.join(theirs, 'scripts', 'p9.mjs')}`
@@ -411,7 +434,7 @@ export async function diagnose(c) {
   if (answer.error) {
     const missing = c.platform === 'linux' && missingLibrary(await c.read(path.join(c.share, 'service-install.log')));
     if (missing) lines.push({ ok: false, text: `A system library P9 needs is missing (${missing}).`, fix: `Install it: sudo apt install ${missing}, then restart P9 (systemctl --user restart ${c.unit}). Confirm: p9 doctor shows "The server answers: P9 ${c.version}."` });
-  } else if (c.root && answer.from && !sameFolder(answer.from, c.root, c.platform)) {
+  } else if (c.root && answer.from && !sameInstall(answer.from, c.root, c.platform)) {
     // The doctor is another copy than the one the service runs. A restart starts the same copy again (and drops
     // every chat), so the fix is which copy runs, never a restart.
     lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` }, copiesLine(c, answer));
@@ -421,7 +444,8 @@ export async function diagnose(c) {
   } else lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` });
   // Which copy of P9 is which: the issue reader needs both folders, and the node, to tell a stale copy from a stale service.
   if (c.root && !lines.some((l) => l.key === 'copies')) lines.push({ ok: true, mark: '', text: answer.from
-    ? `This doctor and the server run the same copy of P9: ${c.root} (doctor's node ${c.nodeVersion}).`
+    ? (path.resolve(answer.from) === path.resolve(c.root) ?`This doctor and the server run the same copy of P9: ${c.root} (doctor's node ${c.nodeVersion}).`
+      : `This doctor and the server run the same install of P9: the doctor from ${c.root}, the server from ${answer.from} (doctor's node ${c.nodeVersion}).`)
     : `This doctor runs P9 ${c.version} from ${c.root} (node ${c.nodeVersion}); the server did not say which copy it runs.` });
 
   // A server older than the apps connecting to it: the last update an app asked for did not finish. The record is the job
