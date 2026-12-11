@@ -323,6 +323,8 @@ async function pull(extra: string, wait = 0, live = false): Promise<boolean> {
   do {
     const sent = jumps, result = await request('/chat/events?shots=1&after=' + state.cursor + '&wait=' + wait + extra); wait = 0;
     if (sent !== jumps) return false;
+    // P9 near its memory cap (server memory-guard.mjs): the feed carries its notice; the banner shows it until it clears.
+    const memory = one<HTMLElement>('#memory'); memory.hidden = !result.memory; memory.textContent = String((result.memory as Json | undefined)?.txt ?? '');
     batch = result.events as Json[] ?? [];
     if (live && batch.length === 500) return true;
     // The live loop and a refresh can overlap; an event already held is skipped.

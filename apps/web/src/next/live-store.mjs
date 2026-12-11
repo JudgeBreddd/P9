@@ -198,7 +198,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000;
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
-  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen;
+  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, memoryAt;
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
@@ -658,6 +658,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // first reply reads once too: a change between the first read and it has no other sign.
       if (r.body.projects !== projectsSeen) loadProjects();
       projectsSeen = r.body.projects;
+      // P9 near its memory cap (server memory-guard.mjs): a new notice is said once; say.ts loads only then.
+      const mem = r.body.memory; if (mem?.at !== memoryAt && (memoryAt = mem?.at)) import('./say').then(({ say }) => say(mem), () => {});
       cursor = r.body.cursor;
       if (r.body.events.length || was) emit();
     }

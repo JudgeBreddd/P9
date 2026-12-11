@@ -1,0 +1,133 @@
+// P9 manages its own memory before its soft limit (apps/server/memory-guard.mjs). The unit tests read a fake slice
+// folder; the daemon test points the guard at one with P9_TEST_SLICE and fills it past the first threshold.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { readSlice, startMemoryGuard, RING, MINUTE } from '../apps/server/memory-guard.mjs';
+import { start, call, pause, events, rows } from './delegate-helpers.mjs';
+
+const GiB = 2 ** 30;
+const slice = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-slice-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+// One reading's files: memory.high is the cap; anon and file are memory.stat's lines.
+const fill = (dir, { anon, file = 0, swap = 0, high = String(4 * GiB), pressure = 12.5 }) => {
+  [anon, file, swap] = [anon, file, swap].map(Math.round); // the kernel writes whole bytes
+  const w = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  w('memory.stat', `anon ${anon}\nfile ${file}\ninactive_file ${file}\n`);
+  w('memory.current', String(anon + file + 4096));
+  w('memory.high', high + '\n'); w('memory.max', 'max\n'); w('memory.swap.current', String(swap));
+  w('memory.pressure', `some avg10=${pressure} avg60=1.00 avg300=0.50 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
+};
+
+test('memory guard: the working set is anon against memory.high; the page cache and swap alone never act; no slice does nothing', async (t) => {
+  const dir = slice(t);
+  fill(dir, { anon: 1 * GiB, swap: 2 * GiB, file: 3 * GiB });
+  const r = await readSlice(dir);
+  assert.deepEqual([r.working, r.swap, r.cap, r.file, r.pressure], [1 * GiB, 2 * GiB, 4 * GiB, 3 * GiB, 12.5]);
+  assert.ok(r.current > 0.95 * r.cap, 'memory.current counts the cache');
+  // memory.current is past the cap but the working set is not: nothing stops, nothing is said.
+  let acted = 0; const lines = [];
+  const guard = startMemoryGuard({ dir, everyMs: 0, act: () => { acted += 1; return {}; }, log: (l) => lines.push(l) });
+  await guard.check();
+  assert.deepEqual([acted, guard.state(), lines.length], [0, null, 0]);
+  // memory.high 'max': memory.max is the cap; both 'max': no cap, never acts.
+  fill(dir, { anon: 3.5 * GiB, high: 'max' });
+  await guard.check();
+  assert.equal(acted, 0, 'no cap acted');
+  // No slice folder, or one without memory.stat: nothing at all.
+  assert.equal(await readSlice(path.join(dir, 'none')), null);
+  const none = startMemoryGuard({ dir: undefined, act: () => { throw new Error('acted'); } });
+  await none.check();
+  assert.deepEqual([none.state(), none.history()], [null, []]);
+  none.close();
+});
+
+test('memory guard: past 80% it acts and says so with the pressure, what ran and the loop delay; at 95% it says it slows; the history is one reading a minute, at most a day', async (t) => {
+  const dir = slice(t);
+  let clock = 1_000_000; const lines = [];
+  const guard = startMemoryGuard({ dir, everyMs: 0, now: () => clock, log: (l) => lines.push(l),
+    act: () => ({ stopped: [{ id: 'a', title: 'Old chat' }], live: [{ id: 'a', state: 'idle' }, { id: 'b', state: 'running' }] }) });
+  fill(dir, { anon: 3.3 * GiB });
+  await guard.check();
+  assert.equal(guard.state().level, 'warn');
+  assert.match(guard.state().txt, /near its memory limit: it uses 3\.3 GB of its 4\.0 GB memory cap\. It stopped an idle chat to free memory \(Old chat\); a message resumes it\./);
+  assert.deepEqual([lines.length, lines[0].event, lines[0].level, lines[0].pressure, lines[0].stopped, lines[0].live.length], [1, 'P9_MEMORY', 'near', 12.5, ['a'], 2]);
+  assert.ok('loopDelayMs' in lines[0], 'the log has the loop delay');
+  fill(dir, { anon: 3.9 * GiB });
+  clock += 1000; await guard.check();
+  assert.deepEqual([guard.state().level, guard.state().kind], ['bad', 'memory']);
+  assert.match(guard.state().txt, /at its memory limit and slows down/);
+  // Back under 80%: the notice clears and the level change is logged.
+  fill(dir, { anon: 1 * GiB });
+  clock += 1000; await guard.check();
+  assert.deepEqual([guard.state(), lines.at(-1).level], [null, 'fine']);
+  // The history: three checks inside one minute are one reading; a check a minute later adds one; never more than RING.
+  assert.equal(guard.history().length, 1);
+  for (let i = 0; i < RING + 5; i += 1) { clock += MINUTE; await guard.check(); }
+  const history = guard.history();
+  assert.equal(history.length, RING);
+  assert.ok(history.every((h, i) => !i || h.at - history[i - 1].at === MINUTE), 'one a minute');
+  assert.deepEqual(Object.keys(history[0]).filter((k) => ['working', 'anon', 'swap', 'pressure', 'loopDelayMs', 'cap'].includes(k)).sort(), ['anon', 'cap', 'loopDelayMs', 'pressure', 'swap', 'working']);
+});
+
+test('memory guard: a daemon past 80% of its slice stops the least recently used idle chat first, logs it, says it on the chat feed and keeps answering', { timeout: 120000 }, async (t) => {
+  const dir = slice(t);
+  fill(dir, { anon: 0.5 * GiB, file: 3.8 * GiB }); // a big page cache: memory.current is near the cap, the working set is not
+  const instance = await start(t, { P9_TEST_SLICE: dir, P9_MEMORY_CHECK_MS: '200' });
+  let log = ''; instance.child.stderr.on('data', (chunk) => { log += chunk; });
+  const memoryLines = () => log.split('\n').filter((l) => l.includes('"P9_MEMORY"')).map((l) => JSON.parse(l.slice(l.indexOf('{'))));
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
+  const said = async (id, text) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), `${text}: no turn-end`); };
+  const age = (id, hours) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, id); };
+  const state = async (id) => { const s = (await rows(instance)).find((c) => c.id === id).state; return ['idle', 'running', 'turn'].includes(s) ? 'live' : s; };
+
+  const older = await make(), newer = await make(), fresh = await make();
+  for (const id of [older, newer, fresh]) await said(id, 'hello');
+  age(older, 2); age(newer, 1);
+  // The page cache alone: a second of checks stops nothing and says nothing.
+  await pause(1000);
+  assert.deepEqual([await state(older), await state(newer), await state(fresh)], ['live', 'live', 'live'], 'the page cache stopped a chat');
+  assert.equal((await call(instance, '/chat/events?after=0&wait=0')).body.memory, undefined);
+  assert.equal(memoryLines().length, 0, 'logged while fine');
+
+  // The working set past 80% of memory.high: the least recently used chat stops first.
+  fill(dir, { anon: 3.4 * GiB, file: 0.2 * GiB });
+  for (let i = 0; i < 100 && !memoryLines().some((l) => l.stopped.length); i += 1) await pause(100);
+  const first = memoryLines().find((l) => l.stopped.length);
+  assert.ok(first, 'no P9_MEMORY line with a stop' + log.slice(-2000));
+  assert.deepEqual([first.level, first.stopped, first.pressure], ['near', [older], 12.5], JSON.stringify(first));
+  assert.ok(first.live.some((c) => c.id === older) && typeof first.loopDelayMs === 'number', JSON.stringify(first));
+  for (let i = 0; i < 50 && (await state(older)) !== 'stopped'; i += 1) await pause(100);
+  assert.equal(await state(older), 'stopped');
+
+  // Every screen's feed carries the notice; the daemon answers meanwhile.
+  const feed = await call(instance, '/chat/events?after=0&wait=0&shots=1');
+  assert.equal(feed.status, 200);
+  assert.equal(feed.body.memory?.level, 'warn', JSON.stringify(feed.body.memory));
+  assert.match(feed.body.memory.txt, /near its memory limit: it uses 3\.4 GB of its 4\.0 GB memory cap\. It stopped an idle chat/);
+  assert.equal((await call(instance, '/health')).status, 200);
+  const memory = (await call(instance, '/memory')).body;
+  assert.equal(memory.state.level, 'warn');
+  assert.ok(memory.history.length >= 1 && memory.history.every((h) => 'working' in h && 'pressure' in h && 'loopDelayMs' in h), JSON.stringify(memory.history));
+
+  // Still near: the next quiet chat stops on a later check, but one used minutes ago never does, and the notice keeps its
+  // time, so no screen toasts it again.
+  const at = feed.body.memory.at;
+  for (let i = 0; i < 50 && (await state(newer)) !== 'stopped'; i += 1) await pause(100);
+  assert.equal(await state(newer), 'stopped');
+  await pause(1000);
+  assert.equal(await state(fresh), 'live', 'memory pressure stopped a chat used just now');
+  const again = (await call(instance, '/chat/events?after=0&wait=0')).body.memory;
+  assert.equal(again?.at, at, JSON.stringify(again));
+  assert.match(again.txt, /It stopped an idle chat/);
+
+  // Back under: the notice leaves the feed.
+  fill(dir, { anon: 0.5 * GiB });
+  for (let i = 0; i < 50 && (await call(instance, '/chat/events?after=0&wait=0')).body.memory; i += 1) await pause(100);
+  assert.equal((await call(instance, '/chat/events?after=0&wait=0')).body.memory, undefined);
+  console.log('PASS memory guard: the older of two idle chats stopped first past 80%, a chat used just now never, logged with pressure, live chats and loop delay; the feed said it; /health answered');
+});

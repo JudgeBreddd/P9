@@ -24,6 +24,8 @@ import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { idleStop as stopUnused } from './idle-stop.mjs';
+import { startMemoryGuard } from './memory-guard.mjs';
+import { findCgroup } from './telemetry.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
@@ -155,6 +157,15 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
+  // Near p9.slice's cap, the oldest quiet chat family stops (memory-guard.mjs). Tests name a fake slice folder.
+  const testing = process.env.P9_TEST_HOME;
+  const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
+    everyMs: testing && Number(process.env.P9_MEMORY_CHECK_MS) > 0 ? Number(process.env.P9_MEMORY_CHECK_MS) : undefined,
+    act: () => {
+      const list = chat.list(), byId = new Map(list.map((c) => [c.id, c]));
+      const live = list.filter((c) => chat.isLive(c.id)).map((c) => ({ id: c.id, state: c.state }));
+      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list }).map((id) => ({ id, title: byId.get(id)?.title })) };
+    } });
   // archived = done with: stop it once idle. Archives in one turn (the unused-chats check's many) share one pass.
   let archivedNow = null;
   chat.archived((id) => {
@@ -698,7 +709,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/profiles/names', (c) => reply(c, chat.profiles.names()));
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
-    return reply(c, await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1')); });
+    const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
+    // Near its memory cap, every screen's feed carries what P9 says about it (memory-guard.mjs).
+    return reply(c, read.status === 200 && memory.state() ? { ...read, memory: memory.state() } : read); });
+  // The slice's memory now and its last 24 h, a reading a minute (memory-guard.mjs), for p9 doctor and a report.
+  api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
   // P8: a signed-out Codex has no plan figure (its old sessions would show one months old) and is named signed out. Claude
   // is left out: on a Mac its login is in the Keychain, so a missing credentials file says nothing.
   // One answer for the page and for a sprint script's input (sprint-hooks.mjs). look = false (the usage history's tick)
@@ -1205,7 +1220,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // #646: the idle-chats stop, every 5 minutes; saving its setting runs it too (/idle-stop).
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   archiveTimers.forEach((timer) => timer.unref());
-  server.on('close', () => { clearTimeout(archiveTimers[0]); clearInterval(archiveTimers[1]); clearInterval(archiveTimers[2]); });
+  server.on('close', () => { clearTimeout(archiveTimers[0]); clearInterval(archiveTimers[1]); clearInterval(archiveTimers[2]); memory.close(); });
   if (auth) server.remote = remoteListener();
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
