@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
 import { phoneChat } from '../apps/web/src/next/phone-chat.mjs';
@@ -497,7 +497,8 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
 });
 
 test('a phone\'s /next folds the pinned cards, asks for a sprint from the project page, and starts an empty chat in a picked folder', { timeout: 120000 }, async (t) => {
-  const server = await remoteDaemon(t, { setup: async (paths) => { await mkdir(path.join(paths.workspace, 'site', 'web'), { recursive: true }); return setup(paths); } });
+  let workspace;
+  const server = await remoteDaemon(t, { setup: async (paths) => { workspace = paths.workspace; await mkdir(path.join(paths.workspace, 'site', 'web'), { recursive: true }); return setup(paths); } });
   const project = (await server.desk('/projects', 'POST', { name: 'Shop', work: { kind: 'new', parent: '', name: 'shop' } })).body.project.id;
   assert.equal((await server.desk('/projects/' + project + '/sprints', 'POST', { title: 'Ship' })).status, 201);
   const lead = (await server.desk('/projects/' + project)).body.project.sprints[0].lead;
@@ -537,25 +538,39 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
   await fold.click();
   await card.getByText('pack the boxes').waitFor();
   await shot(page, 'phone-next-pinned-open');
-  // Project: its page lists the sprint with the old sheet's ask; the ask is typed into the project's own chat.
+  // Project: its page lists the sprint with the old sheet's ask; the ask is added under the project chat's own draft.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('first this');
   await page.getByRole('button', { name: 'Shop', exact: true }).click();
   const ask = page.getByRole('button', { name: 'Ask to start', exact: true });
   await ask.waitFor({ timeout: 10000 });
   await shot(page, 'phone-next-project-sprint');
   await ask.click();
-  const box = page.locator('[data-slot="chat-dock"] textarea').first();
-  await page.waitForFunction((want) => document.querySelector('[data-slot="chat-dock"] textarea')?.value === want, `Start the sprint "Ship" (sprint ${lead}) with start_sprint.`, { timeout: 10000 });
+  await page.waitForFunction((want) => document.querySelector('[data-slot="chat-dock"] textarea')?.value === want, `first this\nStart the sprint "Ship" (sprint ${lead}) with start_sprint.`, { timeout: 10000 });
   assert.equal(await page.locator('[data-slot="pinned-fold"]').count(), 1, 'back in the chat that pinned the card');
   await box.fill('');
+  // With no chat to type into and the new one refused, the page closes so the reason above the box shows.
+  assert.equal((await server.desk('/chat/' + chat + '/archive', 'POST', { archived: true })).status, 200);
+  await rename(path.join(workspace, 'shop'), path.join(workspace, 'shop-away'));
+  await page.getByRole('button', { name: 'Shop', exact: true }).click();
+  await ask.click();
+  await ask.waitFor({ state: 'detached', timeout: 10000 });
+  await page.getByText('This project\'s folder is not there now', { exact: false }).waitFor({ timeout: 10000 });
+  await rename(path.join(workspace, 'shop-away'), path.join(workspace, 'shop'));
   // Start chat in: an empty chat's folder button opens the server folder walk; a pick starts the chat there.
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await page.getByRole('button', { name: 'New chat', exact: true }).click();
   const where = page.locator('[data-slot="chat-folder"] button');
   await where.waitFor({ timeout: 15000 });
+  let empty;
+  for (let i = 0; !empty && i < 50; i++) { empty = (await server.desk('/chat')).body.conversations.find((c) => c.id !== chat && !c.project && !c.folder)?.id; if (!empty) await page.waitForTimeout(200); }
+  assert.ok(empty, 'New chat made an empty chat');
   const before = new Set((await server.desk('/chat')).body.conversations.map((c) => c.id));
   await where.click();
   const dialog = page.locator('[data-slot="remote-folders"]');
   await dialog.getByText('Start chat in', { exact: true }).waitFor({ timeout: 10000 });
+  // Not Unrestricted: the walk stays in the workspace and says why.
+  await dialog.getByText('Only the workspace is shown because', { exact: false }).waitFor({ timeout: 10000 });
   await dialog.locator('[data-fdir="site"]').click();
   await shot(page, 'phone-next-start-chat-in');
   await dialog.getByRole('button', { name: 'Select', exact: true }).click();
@@ -563,5 +578,8 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
   let moved;
   for (let i = 0; !moved && i < 50; i++) { moved = (await server.desk('/chat')).body.conversations.find((c) => !before.has(c.id) && c.folder === 'site'); if (!moved) await page.waitForTimeout(200); }
   assert.ok(moved, 'a chat started in the picked folder');
+  let gone;
+  for (let i = 0; !gone && i < 50; i++) { gone = !(await server.desk('/chat')).body.conversations.some((c) => c.id === empty); if (!gone) await page.waitForTimeout(200); }
+  assert.ok(gone, 'the empty chat it replaced is gone');
   assert.deepEqual(errors, []);
 });

@@ -709,9 +709,10 @@ export default function NextApp() {
   // sprint's (a new one when it has none), as the old phone sheet did; sending it is the ask.
   const askSprint = isPhone && projectPage ? async (text: string, leads: string[]) => {
     const pid = projectPage
+    // The rows carry no time, so askingChat keeps their order: the store's list, newest first.
     const id = askingChat(chats.map((c) => ({ id: c.id, project: c.projectId, archived: c.archived, parent: c.parentId })), pid, leads.map((lead) => ({ lead })))
       ?? await (store.addChat({ projectId: pid }) as unknown as Promise<string | null>)
-    if (!id) return // not made: the live store says why above the box
+    if (!id) return setProjectPage(null) // not made: the live store says why above the box, which the page hides
     setDrafts((all) => { const d = all[id] ?? { text: "", chips: [] }; return { ...all, [id]: { ...d, text: d.text.includes(text) ? d.text : (d.text ? d.text + "\n" : "") + text } } })
     handleSelectThread(id)
   } : undefined
