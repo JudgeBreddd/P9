@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Agent, request } from 'node:http';
 import { connect } from 'node:net';
 import { appendFile, chmod, copyFile, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -242,17 +243,25 @@ export async function writeCommand(home = os.homedir()) {
 
 // A drop-in that resets ExecStart to run P9 (remote.conf on a server, for the phone flags) named a node and a
 // source folder that nothing refreshed when the install moved them. install-service.mjs passes the program and main.mjs it
-// writes into the unit (head, quoted as the unit is); each drop-in line that runs a P9 main.mjs gets that head, its own
-// flags kept. -> the names of the drop-ins rewritten.
-export async function followDropins(directory, unit, head) {
+// writes into the unit (head, quoted as the unit is). A drop-in line that runs this main.mjs, the one the old unit ran (mains),
+// or one that is gone gets that head, its own flags kept; one that runs another P9 that is still there (a dev clone) is left
+// alone. -> [{ name, text }]: each drop-in rewritten with its old text, so a failed install can put it back.
+const RUNS_MAIN = /^ExecStart=(?:"(?:[^"\\]|\\.)*" )*"((?:[^"\\]|\\.)*\/apps\/server\/main\.mjs)"/gm;
+const unitPath = (quoted) => quoted.replace(/\\(.)|%%|\$\$/g, (all, one) => one ?? all[0]);
+// The main.mjs the unit's last P9 ExecStart names, unquoted, or null.
+export const unitMain = (text) => { const all = [...text.matchAll(RUNS_MAIN)]; return all.length ? unitPath(all.at(-1)[1]) : null; };
+export async function followDropins(directory, unit, head, mains = []) {
   const dropins = path.join(directory, unit + '.service.d'), changed = [];
   for (const name of (await readdir(dropins).catch(() => [])).filter((n) => n.endsWith('.conf')).sort()) {
     const file = path.join(dropins, name), text = await readFile(file, 'utf8');
-    const next = text.replace(/^ExecStart=(?:"(?:[^"\\]|\\.)*" )*"(?:[^"\\]|\\.)*\/apps\/server\/main\.mjs"/gm, () => 'ExecStart=' + head);
+    const next = text.replace(RUNS_MAIN, (line, quoted) => {
+      const main = unitPath(quoted);
+      return mains.includes(main) || !existsSync(main) ? 'ExecStart=' + head : line;
+    });
     if (next === text) continue;
     await writeFile(file + '.new', next, { mode: 0o600 });
     await rename(file + '.new', file);
-    changed.push(name);
+    changed.push({ name, text });
   }
   return changed;
 }

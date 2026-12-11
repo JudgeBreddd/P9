@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile, access } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile, access } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -269,9 +270,12 @@ test('U8: the full ~/p9 records its version, refuses an older one unless forced,
 // Server mode on a machine whose service already runs a full P9 (the self-updated
 // ~/.local/share/p9/source, put there by a drop-in that resets ExecStart) unpacked a second one into ~/p9, stopped the service
 // for 10 minutes for its install.sh, and that install.sh pointed ~/.local/bin/p9 at the second copy, which nothing updates.
-test('one install: Server mode on a machine whose service runs P9 from another folder uses that install: no ~/p9, the launcher and the service stay on it, the service never stops', { skip, timeout: 60000 }, async () => {
+// A service that does not stay up is never reported done, and one whose copy is gone owns nothing, so the install goes on.
+test('one install: Server mode on a machine whose service runs P9 from another folder uses that install: no ~/p9, the launcher and the service stay on it, the service never stops', { skip, timeout: 60000 }, async (t) => {
   const s = await stage(), bin = path.dirname(s.ssh);
-  const source = path.join(s.home, '.local', 'share', 'p9', 'source'), units = path.join(s.home, '.config', 'systemd', 'user');
+  t.after(() => rm(s.dir, { recursive: true, force: true }));
+  // The unit holds Node's real path (install-service.mjs writes fileURLToPath of main.mjs).
+  const source = path.join(await realpath(s.home), '.local', 'share', 'p9', 'source'), units = path.join(s.home, '.config', 'systemd', 'user');
   await mkdir(path.join(source, 'apps', 'server'), { recursive: true }); await writeFile(path.join(source, 'apps', 'server', 'main.mjs'), '');
   await mkdir(path.join(units, 'p9-foundation.service.d'), { recursive: true });
   // The unit names ~/p9 (what the old install.sh wrote); the drop-in's reset and ExecStart are what systemd runs.
@@ -279,8 +283,15 @@ test('one install: Server mode on a machine whose service runs P9 from another f
   await writeFile(path.join(units, 'p9-foundation.service.d', 'remote.conf'), '[Service]\nExecStart=\nExecStart="/n/node" "' + source + '/apps/server/main.mjs" --workspace "/w"\n');
   const launcher = path.join(s.home, '.local', 'bin', 'p9'), command = "#!/bin/sh\n# Written by P9's install.sh: p9 doctor.\nexec '/n/node' '" + source + "/scripts/p9.mjs' \"$@\"\n";
   await mkdir(path.dirname(launcher), { recursive: true }); await writeFile(launcher, command);
-  await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\necho "$*" >> "$HOME/systemctl.txt"\ncase "$*" in *is-active*) exit 0;; esac\nexit 0\n');
+  // systemctl --user needs XDG_RUNTIME_DIR, and a non-tty ssh session can come without it: this ssh drops it.
+  const systemctl = (active) => writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\necho "$*" >> "$HOME/systemctl.txt"\n'
+    + '[ "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)" ] || exit 1\ncase "$*" in *is-active*) exit ' + active + ';; esac\nexit 0\n');
+  await systemctl(0);
   await chmod(path.join(bin, 'systemctl'), 0o755);
+  const sshNoRuntime = path.join(bin, 'ssh-no-runtime');
+  await writeFile(sshNoRuntime, '#!/bin/sh\nunset XDG_RUNTIME_DIR\nexec "' + s.ssh + '" "$@"\n');
+  await chmod(sshNoRuntime, 0o755);
+  s.ssh = sshNoRuntime;
   // The slim Temporary P9 is not put beside it; main.mjs then runs the full install (keep, as Always on does), which uses it.
   assert.equal((await installRemote({ host: 'test-host', ssh: s.ssh, archive: slimArchive(await slimFolder(s.dir, 'v1')), version: '0.1.9', slim: true })).phase, 'full-there');
   const events = [], full = await installRemote({ host: 'test-host', ssh: s.ssh, archive: s.archive(), version: '0.1.9', keep: true, tell: (e) => events.push(e) });
@@ -302,29 +313,70 @@ test('one install: Server mode on a machine whose service runs P9 from another f
     .once('close', (code) => resolve(code === 0)));
   assert.equal(await runsOther(source), false);
   assert.equal(await runsOther(path.join(s.home, 'p9')), true);
+  // A home behind a symlink (/home -> /var/home): the same copy by its logical path is still the one the service runs.
+  const link = path.join(s.dir, 'home-link');
+  await symlink(s.home, link);
+  assert.equal(await runsOther(path.join(link, '.local', 'share', 'p9', 'source')), false, 'the real path matches');
+  assert.equal(await runsOther(path.join(link, 'p9')), true);
   assert.match(await readFile(new URL('../scripts/install.sh', import.meta.url), 'utf8'), /write_command\(\) \{\n[^}]*p9_runs_other "\$PWD"/);
+
+  // The service does not stay up (a node its drop-in names is gone): service-broken, never done, and still no second copy.
+  await systemctl(3);
+  const broken = await installRemote({ host: 'test-host', ssh: s.ssh, archive: s.archive(), version: '0.1.9', keep: true });
+  assert.equal(broken.phase, 'failed', JSON.stringify(broken));
+  assert.equal(broken.error, 'service-broken');
+  assert.equal(await exists(path.join(s.home, 'p9')), false, 'no second copy');
+  // The copy the service names is gone: nothing owns the service any more, so the install goes on into ~/p9.
+  await systemctl(0);
+  await rm(path.join(source, 'apps', 'server', 'main.mjs'));
+  const gone = await installRemote({ host: 'test-host', ssh: s.ssh, archive: s.archive(), version: '0.1.9', keep: true });
+  assert.equal(gone.phase, 'done', JSON.stringify(gone));
+  assert.equal(await readFile(path.join(s.home, 'args.txt'), 'utf8'), 'ARGS --headless\n');
 });
 
 // A drop-in that resets ExecStart (remote.conf adds the phone flags) pinned node-v26.10.0 after install.sh moved
 // to 26.14.0, and nothing refreshed it. install-service.mjs now points each such drop-in at the node and source it installs.
-test('one install: a drop-in naming an old node and source follows the install, keeping its own flags', { skip, timeout: 20000 }, async () => {
+// One that runs another P9 still there (a dev clone) is left alone, and a failed install puts the old text back.
+test('one install: a drop-in naming an old node and source follows the install, keeping its own flags', { skip, timeout: 20000 }, async (t) => {
   const units = await mkdtemp(path.join(os.tmpdir(), 'p9-dropin-')), d = path.join(units, 'p9-foundation.service.d');
+  t.after(() => rm(units, { recursive: true, force: true }));
+  const main = path.join(units, 'source', 'apps', 'server', 'main.mjs'), clone = path.join(units, 'clone', 'apps', 'server', 'main.mjs');
+  for (const file of [main, clone]) { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, ''); }
   await mkdir(d);
   const flags = ' --workspace "/w" --state %t/p9-foundation --remote-port 8743 --remote-origin https://h.example:8445';
-  await writeFile(path.join(d, 'remote.conf'), '[Service]\nExecStart=\nExecStart="/s/node-v26.10.0-linux-x64/bin/node" "/s/source/apps/server/main.mjs"' + flags + '\n');
+  const remote = '[Service]\nExecStart=\nExecStart="/s/node-v26.10.0-linux-x64/bin/node" "' + main + '"' + flags + '\n';
+  const gone = '[Service]\nExecStart=\nExecStart="/s/node" "/gone/apps/server/main.mjs"\n', dev = '[Service]\nExecStart=\nExecStart="/s/node" "' + clone + '"\n';
+  await writeFile(path.join(d, 'remote.conf'), remote);
+  await writeFile(path.join(d, 'gone.conf'), gone);
+  await writeFile(path.join(d, 'dev.conf'), dev);
   await writeFile(path.join(d, 'env.conf'), '[Service]\nEnvironment="A=1"\n');
-  const head = '"/s/node-v26.14.0-linux-x64/bin/node" "/s/source/apps/server/main.mjs"';
-  assert.deepEqual(await followDropins(units, 'p9-foundation', head), ['remote.conf']);
+  const head = '"/s/node-v26.14.0-linux-x64/bin/node" "' + main + '"';
+  assert.deepEqual(await followDropins(units, 'p9-foundation', head, [main]), [{ name: 'gone.conf', text: gone }, { name: 'remote.conf', text: remote }]);
   assert.equal(await readFile(path.join(d, 'remote.conf'), 'utf8'), '[Service]\nExecStart=\nExecStart=' + head + flags + '\n');
+  assert.equal(await readFile(path.join(d, 'gone.conf'), 'utf8'), '[Service]\nExecStart=\nExecStart=' + head + '\n');
+  assert.equal(await readFile(path.join(d, 'dev.conf'), 'utf8'), dev, 'another P9 that is still there is left alone');
   assert.equal(await readFile(path.join(d, 'env.conf'), 'utf8'), '[Service]\nEnvironment="A=1"\n');
-  assert.deepEqual(await followDropins(units, 'p9-foundation', head), [], 'nothing to change the second time');
+  assert.deepEqual(await followDropins(units, 'p9-foundation', head, [main]), [], 'nothing to change the second time');
   assert.deepEqual(await followDropins(path.join(units, 'none'), 'p9-foundation', head), [], 'no drop-ins');
+
+  // install-service.mjs: the drop-in it moved gets its old text back when the install fails (here at daemon-reload).
+  const home = path.join(units, 'home'), bin = path.join(units, 'bin'), dropins = path.join(home, '.config', 'systemd', 'user', 'p9-foundation.service.d');
+  await mkdir(dropins, { recursive: true }); await mkdir(bin);
+  await writeFile(path.join(dropins, 'gone.conf'), gone);
+  for (const name of ['systemctl', 'tmux']) { await writeFile(path.join(bin, name), '#!/bin/sh\n[ "$1" = -V ]\n'); await chmod(path.join(bin, name), 0o755); }
+  const run = spawnSync(process.execPath, [new URL('../scripts/install-service.mjs', import.meta.url).pathname, units],
+    { env: { ...process.env, HOME: home, XDG_RUNTIME_DIR: units, PATH: bin + ':' + process.env.PATH }, encoding: 'utf8' });
+  assert.notEqual(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /the drop-in p9-foundation\.service\.d\/gone\.conf now runs/);
+  assert.equal(await readFile(path.join(dropins, 'gone.conf'), 'utf8'), gone, 'put back after the failed install');
 });
 
 // A machine left with ~/.local/bin/p9 on a second copy heals on its next update: the update points it at the
 // copy the service runs and says so in its log. Another program's p9, and the AppImage's own, are left alone.
-test('one install: an update points install.sh\'s p9 command at the copy it updates, once, and leaves other p9 files alone', { skip, timeout: 20000 }, async () => {
-  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-repoint-')), file = path.join(home, '.local', 'bin', 'p9'), root = path.join(home, "it's source");
+test('one install: an update points install.sh\'s p9 command at the copy it updates, once, and leaves other p9 files alone', { skip, timeout: 20000 }, async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-repoint-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, '.local', 'bin', 'p9'), root = path.join(home, "it's source");
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, "#!/bin/sh\n# Written by P9's install.sh: p9 doctor.\nexec '/n/node' '" + home + "/p9/scripts/p9.mjs' \"$@\"\n");
   assert.match(await repointCommand(root, '/n/node-new', home), /now runs the one this service runs/);
