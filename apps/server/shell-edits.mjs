@@ -3,6 +3,9 @@
 // and again at its end, each through a spare index (the repo's own index, files and objects are not touched: the new
 // blobs and trees go to a private object store kept from the start to the end of the turn). The files that differ, less those the agent's own finished edit calls named, come back
 // as diffs (acp-v2.mjs diffs: hunks, added, deleted, from, binary), for one completed edit call "Shell edits" (chat.mjs).
+// A turn claims only what changed while one of its own tool calls ran (runs: each call's start and end): a file's ctime
+// (which a write, a move or a chmod sets, and no program can set back), or for a deleted file its nearest folder's, must
+// fall in one of those windows, give or take SLACK_MS. Another session writing between this turn's calls is left out.
 // A folder outside git, git missing, or a step past its time gives null: nothing is added and the turn ends as before.
 // Only the chat's folder is read and listed (add -- ., diff --relative), never the rest of a larger repo it sits in.
 // No program the repo configures runs, and nothing the repo's config or files say reaches git's arguments or environment.
@@ -13,7 +16,9 @@
 // as ignore patterns). So no filter, hook, fsmonitor, textconv or diff driver is configured where git reads config,
 // whatever the repo's config says, even while a snapshot runs. On top: hooks and fsmonitor off, diffs with no textconv or
 // external diff, no missing object fetched. File names git lists reach the diff's pathspec only after "--", literal.
-// ponytail: a file another chat or the user changed in the same repo during the turn is counted as this turn's too.
+// ponytail: a file another session changed while one of this turn's calls ran is still counted as this turn's; one this
+// turn's command changed and another session changed again after it is left out; a write after its call ended (a
+// background job, an end-of-turn hook) is left out too.
 // ponytail: a file the agent's edit call named and the shell then changed again is left to that call's own diff.
 // ponytail: .gitignore'd files are not seen (build output, mostly what a user would not want listed either).
 // ponytail: files are stored as they are on disk, never through a filter (git-lfs's pointer files show as the real content).
@@ -37,7 +42,8 @@ const run = promisify(execFile);
 // FILES: the most files one turn lists. EVENT_BYTES: what the call's content and locations come to in all (each file's
 // whole item: its path twice, a move's old path, its hunks), so the event stays under chat.mjs's MAX_EVENT (64 KB); a file
 // past it is listed with no line rows if that fits, else left out.
-export const LIMIT_MS = 3000, FILES = 40, EVENT_BYTES = 60 * 1024;
+// SLACK_MS: how far outside a call's window a change still counts (file times' granularity, the call's events' lag).
+export const LIMIT_MS = 3000, FILES = 40, EVENT_BYTES = 60 * 1024, SLACK_MS = 1000;
 
 // p: the box's paths, built here (the private folder, the repo folder, the turn's private object store, the repo's objects
 // folder); every name below is fixed. O241 review: git writes objects only to the private store; the repo's objects are
@@ -146,9 +152,18 @@ async function snap(cwd, deadline) {
 // The turn's start: its tree, or null (not a repo, or too slow).
 export const shellStart = (cwd) => (cwd ? snap(cwd, Date.now() + LIMIT_MS).catch(() => null) : Promise.resolve(null));
 
+// Whether the change at file (absolute) happened inside one of the windows: its ctime, or a deleted file's nearest
+// remaining folder's (removing an entry changes its folder's).
+async function during(file, windows, now) {
+  let st;
+  for (let at = file; !(st = await lstat(at).catch(() => null)); at = path.dirname(at)) if (path.dirname(at) === at) return false;
+  return windows.some(([start, end]) => st.ctimeMs >= start - SLACK_MS && st.ctimeMs <= (end ?? now) + SLACK_MS);
+}
+
 // The turn's end: the diffs of files changed since from, or null. named: paths the agent's finished edit calls gave
-// (absolute, or relative to the chat's folder).
-export async function shellEnd(from, cwd, named = []) {
+// (absolute, or relative to the chat's folder). runs: [start, end] (ms; end null while still running) of each of the
+// turn's tool calls; only files changed during one are listed. Left out, every changed file is.
+export async function shellEnd(from, cwd, named = [], runs) {
   if (!from) return null;
   let b;
   try {
@@ -160,11 +175,11 @@ export async function shellEnd(from, cwd, named = []) {
     // -z name-status: "M\0path\0", "R100\0old\0new\0". A rename keeps its old path in the pathspec, so the patch still pairs them.
     // --relative: paths under the chat's folder only, relative to it.
     const parts = (await b.git(['diff', '--relative', '-M', '--name-status', '-z', from.tree, to.tree])).split('\0');
-    const picked = [];
+    const picked = [], now = Date.now();
     for (let i = 0; i < parts.length - 1 && picked.length < FILES;) {
-      const two = /^[RC]/.test(parts[i]), files = parts.slice(i + 1, i + (two ? 3 : 2));
+      const two = /^[RC]/.test(parts[i]), files = parts.slice(i + 1, i + (two ? 3 : 2)), last = path.join(here, files.at(-1));
       i += two ? 3 : 2;
-      if (!own.has(path.join(here, files.at(-1)))) picked.push(...files);
+      if (!own.has(last) && (!runs || await during(last, runs, now))) picked.push(...files);
     }
     if (!picked.length) return null;
     const patch = await b.git(['diff', '--relative', '-M', '--no-prefix', '--no-color', '--no-ext-diff', '--no-textconv', '-U3', from.tree, to.tree, '--', ...picked]);

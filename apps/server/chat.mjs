@@ -2242,6 +2242,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O188: each chat's count of turns and tool calls started (delegate.mjs: a worker's late wake is cancelled by either).
   const acts = new Map(), act = (id) => acts.set(id, (acts.get(id) ?? 0) + 1);
   function toolStep(id, session, update) {
+    // MC-15: when each of the turn's tool calls ran, so its Shell edits claim only what changed while one did.
+    const runs = session.turnEdits?.runs;
+    if (runs && update.toolCallId) {
+      const run = runs.get(update.toolCallId) ?? [Date.now(), null];
+      runs.set(update.toolCallId, run);
+      if (update.status === 'completed' || update.status === 'failed') run[1] ??= Date.now();
+    }
     // MC-15: the files the agent's own edit calls named, kept per call and counted at its finish (a failed write changed nothing),
     // so the turn's Shell edits leave them to those calls' own diffs.
     if (session.turnEdits && (update.kind === 'edit' || session.turnEdits.calls.has(update.toolCallId))) {
@@ -2872,7 +2879,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       decline(id, session, body);
       const turn = session.turn = randomUUID();
       // MC-15: the folder's state as the turn starts; Shell edits at its end are what changed since (shell-edits.mjs).
-      const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set() };
+      const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
       session.starting = shellFrom; // O252: the prompt goes when this settles; a steer meanwhile waits for it (steer)
       act(id);
       // O176: a prompted turn ends the unprompted run; the agent's next one has a new ID (ownRun), never the old one back.
@@ -2901,7 +2908,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(result.usage && { usage: result.usage }), ...(all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
-      const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named)).then((content) => {
+      const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
         if (content?.length && session.turn === turn && live.get(id) === session) emit(id, 'update', { sessionUpdate: 'tool_call', toolCallId: 'p9-shell-' + turn, title: 'Shell edits', kind: 'edit', status: 'completed', content, locations: content.map((c) => ({ path: c.path })) });
       });
       // The snapshot is taken before the prompt goes, so the agent's first write is never in it.
