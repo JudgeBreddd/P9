@@ -491,6 +491,8 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
   const change = async (method: string, route: string, body: Record<string, unknown>) => {
     const r = await phoneRequest(method, route, { ...body, ...(place && { root: place }) }, net)
     if (place && LOST.test(r.body?.error ?? "")) onLost()
+    // Refused in front of the route (the session or its CSRF token ended): the route itself answers a locked name with a 400.
+    if (r.status === 401 || (r.status === 403 && r.body?.error === "request-refused")) return { error: "this phone's sign-in ended; reload the page to sign in again" }
     return done(r)
   }
   return {

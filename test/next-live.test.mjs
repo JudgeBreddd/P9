@@ -8151,7 +8151,8 @@ test('/next Files panel: New file, New folder, rename and delete go through the 
   await panel.locator('[data-file="proj/README.md"]').waitFor();
   // New file in the shown folder: a slash or .. is refused before anything is sent; a good name is made and listed.
   await panel.getByRole('button', { name: 'New file' }).click();
-  for (const bad of ['a/b.md', '..', 'a\\b']) {
+  // A name over 255 bytes (100 three-byte characters) is refused too: file systems count bytes, not characters.
+  for (const bad of ['a/b.md', '..', 'a\\b', '語'.repeat(100)]) {
     await name.fill(bad);
     await ask.getByRole('button', { name: 'Create' }).click();
     await note.getByText(/one name, with no \/ or \\/).waitFor();

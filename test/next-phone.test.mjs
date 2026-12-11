@@ -511,7 +511,15 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await view.locator('[data-file="away.txt"]').waitFor();
   assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), '');
   assert.equal(await on('away.txt'), null);
-  assert.deepEqual(refused, ['400 POST /files', '409 PATCH /files'], 'only the locked name and the taken name are refused');
+  // A refusal in front of the route (a CSRF token that no longer matches) says to sign in again, not that the name is locked.
+  await page.evaluate(() => sessionStorage.setItem('p9-csrf', 'stale'));
+  await view.getByRole('button', { name: 'New file' }).click();
+  await name.fill('late.txt');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await note.getByText(/^Not made: .*sign in again/).waitFor();
+  assert.doesNotMatch(await note.innerText(), /locked/);
+  assert.equal(await readFile(path.join(outside, 'late.txt'), 'utf8').catch(() => null), null);
+  assert.deepEqual(refused, ['400 POST /files', '409 PATCH /files', '403 POST /files'], 'only the locked name, the taken name and the stale token are refused');
   assert.deepEqual(errors, []);
 });
 

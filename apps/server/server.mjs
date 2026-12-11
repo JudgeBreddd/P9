@@ -404,6 +404,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
     const body = await c.req.json(), target = await fileTarget(c, body), input = withoutRoot(body);
+    stillAuthorized(); // a phone signed out during the folder check writes nothing
     // { path, folder: true }: New Folder, createDirectory's no-link walk; never replaces a name.
     const folder = Object.keys(input ?? {}).sort().join() === 'folder,path' && input.folder === true;
     if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
@@ -417,6 +418,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // a delete needs the bytes the page read (hash) and keeps a copy in the recovery folder first.
   const explorer = async (c, keys) => {
     const body = await json(c), target = await fileTarget(c, body), input = withoutRoot(body);
+    stillAuthorized(); // a phone signed out during the folder check writes nothing
     if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== keys || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
     if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };

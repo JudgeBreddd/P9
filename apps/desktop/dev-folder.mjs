@@ -34,9 +34,10 @@ const EXPLORER_WORDS = { 'request-refused': 'a locked name, a link, or a folder 
 export const explorerWords = (code) => EXPLORER_WORDS[code] ?? code;
 
 // A name typed for a new file or folder or a rename: one name in the shown folder, as the routes take each part of a path.
-// null when it may be sent; the routes check it again (locked names, links, the folder).
-export const explorerName = (typed) => typeof typed !== 'string' || !typed || typed === '.' || typed === '..' || /[\\/\0]/.test(typed) || typed.length > 255
-  ? 'Type one name, with no / or \\ (not . or ..).' : null;
+// null when it may be sent; the routes check it again (locked names, links, the folder). The limit is in bytes, as file
+// systems count it.
+export const explorerName = (typed) => typeof typed !== 'string' || !typed || typed === '.' || typed === '..' || /[\\/\0]/.test(typed)
+  || new TextEncoder().encode(typed).length > 255 ? 'Type one name, with no / or \\ (not . or ..), at most 255 bytes long.' : null;
 
 // "Don't ask again" on Trust this folder? (U2; review 2 L4): kept per place, 'local' or the server's host, in p9-trust.json's
 // text. A check that finds the mode off drops that place's flag, so turning the mode on again asks again. An older file with
