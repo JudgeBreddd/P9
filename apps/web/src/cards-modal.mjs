@@ -19,7 +19,8 @@ async function loadPetLook() {
   for (const name of new Set(Object.values(outer.settings.pet).filter(f => f.on).flatMap(Object.values).filter(v => typeof v == 'string'))) if (!outer.IND.looks.has(name)) outer.IND.looks.set(name, await petLook(name));
   renderIndicator();
 }
-const petOf = (f, agent) => { const name = f.on && (f[agent] || f.system); return name && outer.IND.looks.get(name) ? name : null; };
+// A pick whose pet could not be loaded (its folder gone) counts as no pick, as Settings shows it: "Same as System".
+const petOf = (f, agent) => { const name = f.on && [f[agent], f.system].find(n => n && outer.IND.looks.get(n) !== null); return outer.IND.looks.get(name) ? name : null; };
 // The top bar shows the spinner and its words while an agent works or waits on you. Pets left the top bar (O123);
 // each chat's state shows on its row in the left panel (panel.mjs).
 function renderIndicator() {

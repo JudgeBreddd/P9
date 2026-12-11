@@ -45,6 +45,10 @@ editor through `@codingame/monaco-vscode-api`.
   reads and writes, never code that special-cases one section or id.
 - **Packages before hand-rolling** for solved problems. When a package is upgraded, adopt its new features; never
   wrap them back into the old shape.
+- **Redrawn lists keep their nodes.** Every row of a list that redraws on events carries a stable `data-key` (the
+  item's id, never its index), and a redraw with no change touches no node (`setHTML` skips an unchanged string).
+  The key goes on the list's direct child (morph pairs those). Known unkeyed exceptions: Mission tiles, Mission folder
+  and log rows (until Bento replaces Mission), and the git card's commit dialog (drawn once, never redrawn). `test/o152-patch.test.mjs` holds the checks.
 - **Time new reads on the hot path** (startup, a list, a per-item lookup) against real-sized data, and fix a slow one
   before review.
 - **Names** say what the thing is for: `camelCase` for functions and variables, `PascalCase` for classes and

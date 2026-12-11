@@ -31,7 +31,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { NOT_USE, PROGRAM, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { readPiece } from './pieces.mjs';
-import { counted, eachImage, placed } from './ledger.mjs';
+import { counted, eachImage, openAsk, placed } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
@@ -1292,12 +1292,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // that tool (Monitor). An ask with a reason (a hook's, most safety checks', as on writes to .git or .claude) still reaches
   // the user. Only an agent whose catalog entry says bypassAsks (Claude): Codex's Full access asks nothing itself, so an MCP
   // server's question there still shows. Never with the lock on, in a solo turn (ask() refuses those) or while a mode set is
-  // in flight (session.mode may be about to drop).
-  // ponytail: a user's own ask rule, and a safety check that could not finish, give no reason either (the adapter drops the
-  // ask's type), so they are answered Yes here too; the chat shows a note line for each.
+  // in flight (session.mode may be about to drop). Only Monitor's kind of ask is answered: _meta.claudeCode (patches/ on
+  // claude-agent-acp) says why Claude Code asked, and only a 'safetyCheck' with no matched ask rule goes; a user's own ask
+  // rule, a hook's ask and any other type, or an ask with no _meta (the patch gone), reach the user.
+  // ponytail: a safety check that could not finish has the same shape as Monitor's real ask (captured from a live chat), so
+  // it is answered Yes too; the chat shows a note line for each.
   const bypassed = (id, session, request) => {
-    const allow = request?.options?.find((o) => o?.kind === 'allow_once');
-    if (locked || session.solo || session.setWaits || !BYPASS_ASKS[session.provider] || tierOf(session.provider, session.mode) !== 4 || askReason(request) || typeof allow?.optionId !== 'string') return null;
+    const allow = request?.options?.find((o) => o?.kind === 'allow_once'), why = request?._meta?.claudeCode;
+    if (locked || session.solo || session.setWaits || !BYPASS_ASKS[session.provider] || tierOf(session.provider, session.mode) !== 4 || askReason(request)
+      || why?.decisionReasonType !== 'safetyCheck' || why.matchedAskRule || typeof allow?.optionId !== 'string') return null;
     emit(id, 'auto-allowed', { toolCall: trim(request.toolCall), by: 'bypass' });
     return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   };
@@ -1775,7 +1778,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (kind === 'approval' && (locked || session.solo)) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
-      session.pending.set(id, { kind, request, form, resolve: (answer) => {
+      session.pending.set(id, { kind, request, form, withdraw, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
@@ -1826,7 +1829,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update') toolStep(conversation.id, session, update);
         unprompted(session, conversation.id, update);
       },
-      // Never the SDK's second argument as a signal: only P9's own MCP approvals can be withdrawn.
+      // Never the SDK's second argument as a signal: an ask is withdrawn by P9's own MCP approvals' signal or by its tool call ending (toolStep).
       asyncTask: ({ update }) => marked(session, conversation.id, update),
       // O214: an ACP v2 agent took this turn's message (v1 has no such answer): it reached the agent even if P9 stops
       // before the turn ends. A failed turn undoes it (the prompt's failure handler).
@@ -2164,6 +2167,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     if (update.status === 'completed' || update.status === 'failed') {
       session.tools.delete(update.toolCallId);
+      // An approval or question whose tool call ended unanswered (a subagent's, while the parent works on) is withdrawn, on
+      // every agent. An approval names its call in toolCall, a question (AskUserQuestion's elicitation) in toolCallId.
+      for (const p of [...session.pending.values()]) if ((p.kind === 'approval' ? p.request.toolCall?.toolCallId : p.request.toolCallId) === update.toolCallId) p.withdraw();
       for (const item of session.held.splice(0)) steerHeld(id, session, item);
     } else if (update.status === 'pending' || update.status === 'in_progress') { if (!session.tools.has(update.toolCallId)) act(id); session.tools.add(update.toolCallId); }
   }
@@ -2392,10 +2398,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
           COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'renamed') AS named,
-        EXISTS (SELECT 1 FROM events a WHERE a.conversation = c.id AND a.type IN ('approval', 'question')
-          AND a.cursor > COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error') ORDER BY cursor DESC LIMIT 1), 0)
-          AND NOT EXISTS (SELECT 1 FROM events b WHERE b.conversation = c.id AND b.type = 'answered' AND b.cursor > a.cursor
-            AND json_extract(b.data, '$.request') = json_extract(a.data, '$.request'))) AS waiting
+        EXISTS (SELECT 1 FROM events a WHERE ${openAsk('c.id')}) AS waiting
       FROM conversations c ORDER BY used DESC, created DESC`).all()
       // named: the title stays over the agent's (the user's rename, or O172 a sprint chat's role name, as the title update above).
       // unprompted (O253): a run nobody prompted is open (its state stays 'idle'), so a list row not loaded yet says Working.
@@ -2432,7 +2435,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
-    // following a link. Size, mtime and inode come with each piece, so main sees a file swapped between two pieces.
+    // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back).
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
     async foundPiece(id, body) {
       const { text, offset } = body ?? {};
@@ -2446,7 +2449,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const info = await file.stat();
         if (!info.isFile()) return refused(404, 'gone');
         if (PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return refused(403, 'program');
-        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
+        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
       } finally { await file.close(); }
     },
     // Delegate lineage is supplied internally.

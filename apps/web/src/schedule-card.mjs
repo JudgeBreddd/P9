@@ -30,7 +30,7 @@ export function installSchedules(outer, { renderChats }) {
     const meta = schedMeta(x, s.id);
     const last = x.last ? `<span class="sp-item quiet" title="${esc(x.last)}">Last: ${esc(x.last.replace(/^\S+ /, ''))}</span>` : '';
     const ref = `data-sch="${esc(x.id)}" data-by="${x.by}"`;
-    return `<li class="pc-run pc-sch" data-paused="${x.paused}"><span class="sp-main"><b class="truncate" title="${esc(x.text)}">${esc(x.text)}</b><span class="sp-item">${meta}</span>${last}</span><span class="pc-sch-acts">`
+    return `<li class="pc-run pc-sch" data-key="${esc(x.id)}" data-paused="${x.paused}"><span class="sp-main"><b class="truncate" title="${esc(x.text)}">${esc(x.text)}</b><span class="sp-item">${meta}</span>${last}</span><span class="pc-sch-acts">`
       + (x.by === 'you' ? `<button type="button" class="pc-act" data-sch-edit ${ref}>Edit</button>` : '')
       + `<button type="button" class="pc-act" data-sch-pause="${!x.paused}" ${ref}>${x.paused ? 'Resume' : 'Pause'}</button>`
       + `<button type="button" class="pc-act" data-sch-remove ${ref}>Remove</button></span></li>`;

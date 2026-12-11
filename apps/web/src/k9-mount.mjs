@@ -41,7 +41,7 @@ export function bentoShown() {
     if (board !== mine || !pane.classList.contains('on')) { if (board === mine) board = null; return; }
     import('./k9-board.mjs').then((m) => { if (board === mine) Object.assign(mine, m.startBoard(shell, pane)); }, (e) => {
       console.error('Bento did not load', e);
-      if (board === mine) pane.textContent = 'The widget board did not load. Mission Control has everything it shows.';
+      if (board === mine) pane.textContent = 'The widget board did not load. ' + shell.focusNames.mission + ' has everything it shows.';
     });
   }, 0);
 }

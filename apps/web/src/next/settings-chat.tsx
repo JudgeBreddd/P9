@@ -116,6 +116,9 @@ function Chats() {
 // the model and effort are the daemon's (newChatDefaults), which the live store reads at each New chat.
 type Opt = { value: string; name: string }
 type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
+// One save out at a time, in the order picked: the daemon could apply two sent at once in the other order (controller.mjs
+// saveStarts). Module scope, so closing and reopening Settings keeps one queue; it never stays rejected.
+let startsQueue: Promise<unknown> = Promise.resolve()
 function StartsIn() {
   const [starts, setStarts] = React.useState<Starts | null>(null)
   const [mode, setMode] = React.useState<Record<string, string>>(() => Object.fromEntries(Object.keys(modes).map((a) => [a, defaultMode(a) || ""])))
@@ -127,11 +130,16 @@ function StartsIn() {
   // The daemon counts up rev with each save it applies: the highest answer is what it kept, whatever order they arrive in.
   const rev = React.useRef(-1)
   const take = (b: Starts) => { if (Number.isSafeInteger(b?.rev) ? b.rev! >= rev.current : true) { rev.current = b.rev ?? rev.current; setStarts(b) } }
-  React.useEffect(() => { p9().chat("newChatDefaults", {}).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }, () => {}) }, [])
-  const save = async (a: string, kind: string, v: string) => {
+  // Read behind any save still out from before Settings was closed, so it shows what that save kept.
+  React.useEffect(() => { startsQueue = startsQueue.then(() => p9().chat("newChatDefaults", {})).then((r: any) => { if (r?.status === 200 && r.body) take(r.body) }).catch(() => {}) }, [])
+  const save = (a: string, kind: string, v: string) => {
     setNote("")
-    const r = await p9().chat("newChatDefaults", { set: { [a]: { [kind]: v } } }).catch(() => null)
-    if (r?.status === 200 && r.body) take(r.body); else setNote(CHATS.notSaved)
+    const run = startsQueue.then(async () => {
+      const r = await p9().chat("newChatDefaults", { set: { [a]: { [kind]: v } } }).catch(() => null)
+      if (r?.status === 200 && r.body) take(r.body); else setNote(CHATS.notSaved)
+    })
+    startsQueue = run.catch(() => {})
+    return run
   }
   const setStart = (a: string, m: string) => {
     m ? localStorage.setItem("p9-mode-default:" + a, m) : localStorage.removeItem("p9-mode-default:" + a)
