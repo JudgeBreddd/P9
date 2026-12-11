@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import fs from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { daemon, restart, http, authenticated, root } from './helpers.mjs';
@@ -664,32 +665,36 @@ test('Default saves: two held and released in reverse order, the later pick wins
   assert.deepEqual(errors, []);
 });
 
-// A save the window gave up on (main answers 503 unsure after 10 s, failedReply) frees the queue, so the next pick goes out,
-// but the given-up request can still reach the daemon after it. Here main answers the High save as a timeout would, at once,
-// and sends it to the daemon only after the Low save was applied: the daemon must keep Low, and the window must show Low.
+// A save the window gave up on (main's 10 s timeout, failedReply's 503) frees the queue, so the next pick goes out, but the
+// given-up request can still reach the daemon after it. Here the window talks to the daemon through a socket in between
+// (desktop.json's socketPath), which holds the High save's request as main sent it, lets main time out, and hands the
+// request to the daemon only after the Low save was applied: the daemon must keep Low, and the window must show Low.
 test('Default saves: a save that timed out and reaches the daemon after the next one does not undo it', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
-  const { app, instance, page } = await setup(t, 'save-late');
-  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Chat Focus"]');
-  await page.locator('[data-default-effort="claude"] option[value="low"]').waitFor({ state: 'attached', timeout: 15000 });
-  await app.evaluate(({ ipcMain }) => {
-    const h = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat'); globalThis.late = null;
-    ipcMain.handle('p9:chat', async (e, ...args) => {
-      if (args[0] === 'newChatDefaults' && args[1]?.set?.claude?.effort === 'high' && !globalThis.late) {
-        globalThis.late = () => h(e, ...args).then((r) => { globalThis.lateReply = r; });
-        return { status: 503, body: { error: 'daemon-unavailable', unsure: true } };
-      }
-      return h(e, ...args);
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-late-')), sock = path.join(dir, 'd.sock'), upstream = instance.credentials.socketPath;
+  const px = { hold: false, held: null };
+  const server = net.createServer((client) => {
+    client.on('error', () => {});
+    client.once('data', (first) => {
+      if (px.hold && first.toString('latin1').startsWith('POST /start-defaults')) { px.hold = false; px.held = [first]; client.on('data', (c) => px.held.push(c)); return; }
+      const up = net.connect(upstream); up.on('error', () => client.destroy()); client.on('close', () => up.destroy());
+      up.write(first); client.pipe(up); up.pipe(client);
     });
   });
+  await new Promise((resolve) => server.listen(sock, resolve)); t.after(() => server.close());
+  const file = path.join(instance.state, 'desktop.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), socketPath: sock }));
+  const { page } = await launch(t, instance, path.join(dir, 'profile'));
+  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Chat Focus"]');
+  await page.locator('[data-default-effort="claude"] option[value="low"]').waitFor({ state: 'attached', timeout: 15000 });
+  px.hold = true;
   await page.selectOption('[data-default-effort="claude"]', 'high');
-  await until(async () => app.evaluate(() => !!globalThis.late), 'the High save given up on');
-  await page.selectOption('[data-default-effort="claude"]', 'low');
-  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'low', 'Low applied');
-  await app.evaluate(() => globalThis.late());
-  await until(async () => app.evaluate(() => !!globalThis.lateReply), 'the late High save answered');
-  const late = await app.evaluate(() => globalThis.lateReply);
-  assert.equal((await call(instance, '/start-defaults')).claude.effort, 'low', 'the later pick wins: ' + JSON.stringify(late));
-  assert.deepEqual([late.status, late.body.stale, late.body.claude.effort], [200, true, 'low'], 'not applied, answered with what is kept, not an error');
+  await until(async () => px.held, 'the High save held on its way');
+  await page.selectOption('[data-default-effort="claude"]', 'low'); // sent once main gives up on High
+  await until(async () => (await call(instance, '/start-defaults')).claude.effort === 'low', 'Low applied', 30000);
+  const reply = await new Promise((resolve) => { const up = net.connect(upstream); let text = ''; up.on('data', (c) => { text += c; }); up.on('close', () => resolve(text)); up.write(Buffer.concat(px.held)); });
+  assert.equal((await call(instance, '/start-defaults')).claude.effort, 'low', 'the later pick wins: ' + reply.slice(-300));
+  assert.match(reply, /^HTTP\/1\.1 200[\s\S]*"stale":true/, 'not applied, answered with what is kept, not an error');
   await until(async () => await page.locator('[data-default-effort="claude"]').inputValue() === 'low', 'the Settings select shows the daemon\'s Low');
   console.log('PASS late Default save: the daemon keeps the later pick');
 });

@@ -813,15 +813,20 @@ export async function createDesktop({ state, open } = {}) {
     return { data: (await readFile(pick.filePaths[0])).toString('base64'), mime };
   });
   // Chat: the same pattern. The renderer may name its own operation ID so a retry after a lost reply is not run twice.
-  const chatRoutes = makeChatRoutes(AGENT_IDS);
+  const chatRoutes = makeChatRoutes(AGENT_IDS), startsId = randomUUID();
+  let startsN = 0;
   const SPRINT_START_MS = 10 * 60_000; // ponytail: room for the lead's minute and about 20 workers' starts, not measured
   ipcMain.handle('p9:chat', async (event, ...args) => {
     const [action, payload = {}] = args;
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || (PAGE_URL === NEXT_URL && (!NEXT_ACTIONS.includes(action) || action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op' && k !== 'set' && k !== 'order'))) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+        || args.length > 2 || !Object.hasOwn(chatRoutes, action) || (PAGE_URL === NEXT_URL && (!NEXT_ACTIONS.includes(action) || action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op' && k !== 'set'))) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const { op, ...rest } = payload;
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
+    // A Default save given up on (no answer in time) frees the page's queue, but may still reach the daemon after the next
+    // one: each carries this process's id and send count, and the daemon applies none older than the last it applied
+    // from here. Here, not in the page, so a reload or a switch between screens keeps the count.
+    if (action === 'newChatDefaults' && route[0] === 'POST') route[1] += '?window=' + startsId + '&n=' + ++startsN;
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };

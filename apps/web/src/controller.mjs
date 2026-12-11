@@ -177,10 +177,8 @@ const takeStarts = (n, body) => { const rev = Number.isSafeInteger(body?.rev) ? 
   if (rev !== null ? rev < startsRev : n < startsTook) return false; if (rev !== null) startsRev = rev; startsTook = Math.max(startsTook, n); starts = body; return true; };
 // One save out at a time, in the order picked: two sent at once go on sockets of their own and the daemon reads each body on its
 // own time, so it could apply them in the other order and keep the older pick. The queue never stays rejected: a throw loses only its own save.
-// order: a save given up on (no answer in 10 s) frees the queue but may still reach the daemon after the next one, so each
-// carries this window's id and n, and the daemon applies none older than the last it applied from here.
-let startsQueue; const startsWin = crypto.randomUUID();
-function saveStarts(a, kind, v) { const n = ++startsSeq; startsOut++; return startsQueue = (async () => { await startsQueue; const r = await window.p9?.chat?.('newChatDefaults', { set: { [a]: { [kind]: v } }, order: { window: startsWin, n } }).catch(none).finally(() => startsOut--), ok = r?.status === 200; if (ok && takeStarts(n, r.body)) renderChats(); return ok; })().catch(none); } // the open chats' "(Default)" pills follow at once
+let startsQueue;
+function saveStarts(a, kind, v) { const n = ++startsSeq; startsOut++; return startsQueue = (async () => { await startsQueue; const r = await window.p9?.chat?.('newChatDefaults', { set: { [a]: { [kind]: v } } }).catch(none).finally(() => startsOut--), ok = r?.status === 200; if (ok && takeStarts(n, r.body)) renderChats(); return ok; })().catch(none); } // the open chats' "(Default)" pills follow at once
 const fresh = [];
 // O48 provider profiles (threat model "Provider profiles"): what the daemon lists, never a key: { id, name, baseUrl, models,
 // secret: 'key' | 'command' | 'none' }. Read at the first chat list and after each Settings change.
