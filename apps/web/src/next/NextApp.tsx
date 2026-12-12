@@ -9,6 +9,7 @@ import {
   ChartNoAxesColumnIcon,
   FileTextIcon,
   FolderIcon,
+  LayoutGridIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -24,6 +25,7 @@ import {
   SearchIcon,
   SlidersHorizontalIcon,
   SquareIcon,
+  SquareTerminalIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react"
@@ -127,6 +129,8 @@ const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default
 const DevFocus = React.lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
 const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
 const PhoneFiles = React.lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
+const PhoneTerminal = React.lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
+const PhoneBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
 const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
@@ -471,10 +475,12 @@ const CARD_SOON: CardSection[] = ["tasks", "scripts", "session"]
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
 const PHONE_OFF: CardSection[] = ["git", "usage"]
 // The phone's bottom nav, in order; a tab other than Chat is a footer page.
-const PHONE_TABS: { id: "chat" | "usage" | "files"; label: string; Icon: React.ComponentType }[] = [
+const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquareIcon },
   { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
   { id: "files", label: "Files", Icon: FolderIcon },
+  { id: "terminal", label: "Terminal", Icon: SquareTerminalIcon },
+  { id: "bento", label: "Bento", Icon: LayoutGridIcon },
 ]
 
 function readCardHidden(): CardSection[] {
@@ -538,8 +544,9 @@ function OldScreen() {
   )
 }
 
-type FooterPage = Exclude<SidebarFooterAction, "settings"> | "files" // Settings is its own window (settings.tsx); Files is the phone's tab
-const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
+// Settings is its own window (settings.tsx); Files and Bento are the phone's tabs, and a phone's Terminal is its real one.
+type FooterPage = Exclude<SidebarFooterAction, "settings"> | "files" | "bento"
+const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
   terminal: { title: "Terminal", body: "The terminal opens here once real sessions wire in Phase 3 Part 2." },
   split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
 }
@@ -1576,6 +1583,19 @@ export default function NextApp() {
   // Where New chat starts: the picked project; for All projects none when live (as the old New button), else the first.
   const picked = snap.projects.find((p: { id: string }) => p.id === snap.selectedProjectId)
   const newChatIn: { id: string; name: string } | undefined = picked ?? (isLive ? undefined : snap.projects[0])
+  // The status bar's line: under the window on a desktop, at the foot of the Chats drawer on a phone.
+  const statusLine = (
+    <>
+      <span data-slot="chat-feed">{!isLive ? "Sample data" : liveOffline ? "Chat offline" : liveReady ? "Chat live" : "Connecting…"}</span>
+      <span data-slot="run-count">{chats.filter((c) => c.state === "running").length} running</span>
+      <span className="flex-1" />
+      {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
+      {daemon?.remote && (
+        <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
+          title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
+      )}
+    </>
+  )
   const renderSidebarContent = () => (
     <div
       ref={sidebarElRef}
@@ -1648,13 +1668,14 @@ export default function NextApp() {
       )}
 
       <SidebarFooter
-        active={settingsOpen ? "settings" : page === "files" ? null : page}
+        active={settingsOpen ? "settings" : page === "files" || page === "bento" ? null : page}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
         }}
       />
+      {isPhone && <div data-slot="status-bar" className="next-status px-1">{statusLine}</div>}
     </div>
   )
 
@@ -1969,7 +1990,7 @@ export default function NextApp() {
           <React.Suspense fallback={null}><ChatPet chat={activeChat} f={petFocus as React.ComponentProps<typeof ChatPet>["f"]} main={chatMainRef} /></React.Suspense>
         )}
         {/* Breadcrumb row: clean title + Resume only when stopped */}
-        <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-4 md:px-8">
+        <div className="flex h-11 shrink-0 items-center justify-between gap-3 px-3 max-md:h-10 md:px-8">
           <div
             data-slot="breadcrumb-column"
             className="flex w-full min-w-0 items-center justify-between gap-3"
@@ -2072,7 +2093,7 @@ export default function NextApp() {
               else if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) followRef.current = true
               readTopRef.current = el.scrollTop
             }}
-            className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"
+            className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
           <div
             ref={threadColMount}
@@ -2127,6 +2148,10 @@ export default function NextApp() {
               <UsagePage names={usageNames} onClose={() => setPage(null)} />
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} /></React.Suspense>
+            ) : page === "terminal" && isPhone ? (
+              <React.Suspense fallback={null}><PhoneTerminal /></React.Suspense>
+            ) : page === "bento" ? (
+              <React.Suspense fallback={null}><PhoneBento /></React.Suspense>
             ) : page ? (
               <div data-slot="footer-page" className="mt-6 rounded-2xl border border-border bg-panel p-5">
                 <div className="flex items-center justify-between">
@@ -2360,7 +2385,7 @@ export default function NextApp() {
             onKeyDownCapture={onBoxKeyCapture}
             onKeyUp={onDockKey}
             onBlur={() => { plainPaste.current = false }}
-            className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
+            className="shrink-0 bg-background px-3 pt-1.5 pb-3 md:px-8 md:pt-2 md:pb-4"
           >
             <div
               ref={dockColMount}
@@ -2605,7 +2630,7 @@ export default function NextApp() {
       className="fixed inset-x-0 top-[var(--vvtop,0px)] flex h-[var(--vvh,100dvh)] w-screen flex-col overflow-hidden bg-background text-foreground"
     >
       {/* Calm 48px borderless top bar */}
-      <header className="next-topbar flex h-12 shrink-0 items-center justify-between gap-2 px-3">
+      <header className="next-topbar flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-primary-foreground">
@@ -2855,16 +2880,10 @@ export default function NextApp() {
           </DialogContent>
         </Dialog>
       </div>
-      {/* The status bar: what feeds the chats, how many run, and the daemon or remote's state. */}
-      <footer data-slot="status-bar" className="next-status">
-        <span data-slot="chat-feed">{!isLive ? "Sample data" : liveOffline ? "Chat offline" : liveReady ? "Chat live" : "Connecting…"}</span>
-        <span data-slot="run-count">{chats.filter((c) => c.state === "running").length} running</span>
-        <span className="flex-1" />
-        {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
-        {daemon?.remote && (
-          <Button type="button" variant="ghost" size="xs" disabled={leaving} onClick={disconnect}
-            title={"Back to this computer, and turns P9 off on " + daemon.remote + (daemon.background ? "." : " until you connect again or it restarts.")}>Disconnect</Button>
-        )}
+      {/* The status bar: what feeds the chats, how many run, and the daemon or remote's state. A phone shows it at the
+          foot of its Chats drawer instead, so the chat screen keeps the room; the footer still holds the dialogs below. */}
+      <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
+        {!isPhone && statusLine}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {newProject && (

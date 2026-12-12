@@ -204,6 +204,11 @@ export async function pickShell(ask) {
   return { id: made.body.terminal };
 }
 
+// A phone's socket: the daemon's own WebSocket for that terminal, on the page's origin and cookie.
+export const phoneSocket = (id) => new WebSocket(location.origin.replace(/^http/, 'ws') + '/terminals/' + encodeURIComponent(id) + '/socket');
+// The keys a phone's keyboard lacks, as its key row sends them.
+export const KEYS = { esc: '\x1b', tab: '\t', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C' };
+
 // The desktop dock's socket: main holds the real one and relays its frames (p9.terminalOpen, terminalSend, terminalClose,
 // onTerminal); this stand-in has a WebSocket's readyState, send, close and on* handlers, for createTerminal's connect.
 // One dock socket at a time, as main keeps one. The bridge's onTerminal has no off, so it is heard once per bridge.

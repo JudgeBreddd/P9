@@ -2146,7 +2146,7 @@ one<HTMLSelectElement>('#mode').onchange = async (event) => {
   if (pick && agent) localStorage.setItem('p9-mode:' + agent, pick);
 };
 // Phase 17 rows 4-5: the phone's terminal; terminal.mjs holds the part the desktop dock shares (leases, size, output).
-const KEYS: Record<string, string> = { esc: '\x1b', tab: '\t', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C' };
+let KEYS: Record<string, string> = {}; // terminal.mjs's, once it has loaded (the key buttons do nothing before)
 function termView(text: string, live: boolean) {
   const waiting = text === 'Connecting' || text === LOADING_TERMINAL;
   // The bar is one short line; the full words (where to install tmux) are across the screen below.
@@ -2163,8 +2163,8 @@ type Term = ReturnType<typeof import('./terminal.mjs').createTerminal>;
 const LOADING_TERMINAL = 'Loading terminal…';
 let term = { open: false, show: (text: string) => termView(text, false), close: () => false, attach() {}, sendKeys() {}, paste() {}, focus() {}, text: () => '', fit() {} } as unknown as Term;
 let termLoad: Promise<Term> | undefined;
-const loadTerm = () => termLoad ??= import('./terminal.mjs').then(({ createTerminal }) => term = createTerminal({ screen: one('#screen'),
-  connect: (id: string) => new WebSocket(location.origin.replace(/^http/, 'ws') + '/terminals/' + encodeURIComponent(id) + '/socket'), state: termView }),
+const loadTerm = () => termLoad ??= import('./terminal.mjs').then(({ createTerminal, phoneSocket, KEYS: keys }) => { KEYS = keys; return term = createTerminal({ screen: one('#screen'),
+  connect: phoneSocket, state: termView }); },
   (error) => { termLoad = undefined; throw error; }); // a failed load (offline) is tried again on the next tap
 const termState = (text: string, live?: boolean) => term.show(text, live);
 function attach() {
@@ -2404,22 +2404,7 @@ const nameMission = () => {
   const files = document.getElementById('missionFilesHead'); if (files) files.textContent = missionName(bentoOn()) + ' files';
 };
 nameMission();
-// The board's reads, on the routes the desktop maps them to; every other action (a save, a run, an answer) is refused here.
-const BOARD_READS: Record<string, (p: Record<string, string>) => string> = {
-  overview: () => '/mission', data: (p) => '/mission/data?' + new URLSearchParams({ id: p.id }), card: (p) => '/mission/card?' + new URLSearchParams({ id: p.id }),
-  folder: (p) => '/mission/folder?' + new URLSearchParams({ id: p.id }), folderFile: (p) => '/mission/folder/file?' + new URLSearchParams({ id: p.id, path: p.path }),
-  checklist: (p) => '/mission/checklist?' + new URLSearchParams({ id: p.id }),
-};
 const boardRead = (path: string) => request(path, deadline(20000)).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
-const boardBridge = {
-  mission: (action: string, p: Record<string, string> = {}) => BOARD_READS[action] ? boardRead(BOARD_READS[action](p)) : Promise.resolve({ status: 403, body: { error: 'read-only' } }),
-  usage: () => boardRead('/usage'),
-  openLink: (url: string) => { // web links only, as on the desktop; a throw makes the board say the link did not open
-    const u = String(url ?? '').trim();
-    if (!/^https?:\/\//i.test(u)) throw new Error('only web links open');
-    open(u, '_blank', 'noopener'); return { status: 200, body: {} };
-  },
-};
 let board: { stop(): void } | null = null;
 async function showBoard() {
   let box = document.getElementById('missionBoard');
@@ -2428,8 +2413,7 @@ async function showBoard() {
   const mine = board = { stop() {} };
   try {
     const m = await import('./k9-board.mjs');
-    if (board === mine) Object.assign(mine, m.startBoard({}, box, { bridge: boardBridge, framePage: '/frame/', readOnly: true, openChat: null, startChat: null, openFolder: null, openFile: null,
-      shown: () => awake('mission') }));
+    if (board === mine) Object.assign(mine, m.phoneBoard(box, boardRead, () => awake('mission')));
   } catch (e) { console.error('the board did not load', e); if (board === mine) box.textContent = 'The widget board did not load. Open Mission again to try again, or turn Bento off in Settings for the Mission list.'; }
 }
 function boardOff() {

@@ -21,6 +21,27 @@ const community = () => Promise.all(BUILT_IN.filter((from) => file(from, 'widget
 // Test hooks (window.k9, data-k9-ready, data-k9) only when localStorage k9.test is '1' (dropin/run.mjs sets it).
 const testing = () => { try { return localStorage.getItem('k9.test') === '1'; } catch { return false; } };
 
+// The board's reads on a phone, on the routes the desktop maps them to; every other action (a save, a run, an answer) is refused.
+const PHONE_READS = {
+  overview: () => '/mission', data: (p) => '/mission/data?' + new URLSearchParams({ id: p.id }), card: (p) => '/mission/card?' + new URLSearchParams({ id: p.id }),
+  folder: (p) => '/mission/folder?' + new URLSearchParams({ id: p.id }), folderFile: (p) => '/mission/folder/file?' + new URLSearchParams({ id: p.id, path: p.path }),
+  checklist: (p) => '/mission/checklist?' + new URLSearchParams({ id: p.id }),
+};
+// A phone's board, read-only, for the phone page and the phone's /next. read(path): the daemon's { status, body } for a GET.
+// shown(): whether the board is on screen, so it reads only then.
+export function phoneBoard(pane, read, shown) {
+  const bridge = {
+    mission: (action, p = {}) => PHONE_READS[action] ? read(PHONE_READS[action](p)) : Promise.resolve({ status: 403, body: { error: 'read-only' } }),
+    usage: () => read('/usage'),
+    openLink: (url) => { // web links only, as on the desktop; a throw makes the board say the link did not open
+      const u = String(url ?? '').trim();
+      if (!/^https?:\/\//i.test(u)) throw new Error('only web links open');
+      Object.assign(document.createElement('a'), { href: u, target: '_blank', rel: 'noopener' }).click(); return { status: 200, body: {} };
+    },
+  };
+  return startBoard({}, pane, { bridge, framePage: '/frame/', readOnly: true, openChat: null, startChat: null, openFolder: null, openFile: null, shown });
+}
+
 // opts: mountK9 options that replace the desktop's (the phone passes its own bridge, frame page and readOnly).
 export function startBoard(outer, pane, opts = {}) {
   pane.style.cssText = 'display:block;overflow:auto';
