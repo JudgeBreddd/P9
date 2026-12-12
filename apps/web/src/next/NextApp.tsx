@@ -639,9 +639,10 @@ export default function NextApp() {
   // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
   // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
   const showChat = () => { if (store.getState().focus === "dev") setDevChat(true) }
-  // The chats sidebar in Dev: open by default, closed and opened by its header button or Ctrl B, kept as Chat beside is.
-  const [devSidebar, setDevSidebarNow] = React.useState(() => { try { return localStorage.getItem("p9-next-sidebar:dev") !== "off" } catch { return true } })
-  const flipDevSidebar = () => setDevSidebarNow((on) => { try { localStorage.setItem("p9-next-sidebar:dev", on ? "off" : "on") } catch {} return !on })
+  // The chats sidebar in Chat and Dev: one state for both, open by default, closed and opened by its header button or
+  // Ctrl B, kept over reloads. A choice saved under Dev's own key before both shared it still counts.
+  const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })
+  const flipSidebar = () => setSidebarOn((on) => { try { localStorage.setItem("p9-next-sidebar", on ? "off" : "on") } catch {} return !on })
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
@@ -649,9 +650,10 @@ export default function NextApp() {
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
-      // Ctrl B in Dev, as the old screen's panel; the terminal keeps its own Ctrl B (tmux's prefix).
-      ["Chats sidebar", flipDevSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
-        when: (e?: KeyboardEvent) => store.getState().focus === "dev" && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
+      // Ctrl B in Chat and Dev, as the old screen's panel; the terminal keeps its own Ctrl B (tmux's prefix). The message
+      // box has no Ctrl B of its own, so the key works from it too. The phone keeps its drawer, so neither the key nor the row is there.
+      ["Chats sidebar", flipSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
+        when: (e?: KeyboardEvent) => ["chat", "dev"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
     return c
   }, [])
@@ -1947,6 +1949,8 @@ export default function NextApp() {
 
   // A phone has no editor view: its Dev stays the placeholder with the way back to the old screen (Terminal is there).
   const dev = snap.focus === "dev" && !isPhone
+  // Whether Chat or Dev on a desktop-width window has its chats sidebar closed; null where it cannot close (Mission, the phone).
+  const sidebarShut = isDesktop && (dev || snap.focus === "chat") ? !sidebarOn : null
   // Pets: off until turned on in Settings; a window without pets (a phone) never loads the chunk.
   const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
   const petFocus = (saved?.pet as Record<string, { on?: boolean }> | undefined)?.[dev ? "dev" : "chat"]
@@ -2619,9 +2623,9 @@ export default function NextApp() {
             value={snap.focus as FocusMode}
             onValueChange={(next) => store.setFocus(next)}
           />
-          {dev && isDesktop && (
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={devSidebar} title="Chats sidebar (Ctrl B)"
-              onClick={flipDevSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
+          {sidebarShut !== null && (
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title="Chats sidebar (Ctrl B)"
+              onClick={flipSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
               <PanelLeftIcon className="size-4" />
             </Button>
           )}
@@ -2683,7 +2687,7 @@ export default function NextApp() {
             }}
             className="h-full w-full"
           >
-            {(!dev || devSidebar) && (
+            {!sidebarShut && (
               <ResizablePanel
                 id="next-sidebar"
                 defaultSize={sidebarWidth}
@@ -2694,7 +2698,7 @@ export default function NextApp() {
                 {renderSidebarContent()}
               </ResizablePanel>
             )}
-            {(!dev || devSidebar) && (
+            {!sidebarShut && (
               <ResizableHandle
                 withHandle
                 aria-label="Resize sidebar"
