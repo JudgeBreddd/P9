@@ -286,6 +286,18 @@ body.kbd .next-phone-nav { display: none; }
 .next-col:has(> [data-slot="dev-terminal"]) { height: 100%; }
 @media (width < 48rem) { [data-slot="thread-column"] { gap: calc(var(--spacing) * 4); } }
 
+/* The dock under the thread (goal bar, pinned cards, worker report, the box) is solid and sits above the reading column,
+   so no reply line ever shows through a bar: a phone browser can paint a scrolled layer past its clip. The bars get the
+   panel colour laid over the page colour, so a see-through panel token still reads solid. Above the thread's fades
+   (10), below a pet (20) and the side cards (30). */
+[data-slot="chat-dock"] {
+  position: relative;
+  z-index: 15;
+}
+[data-slot="chat-dock"] :is([data-slot="goal-bar"], [data-slot="pinned-card"], [data-slot="pinned-fold"] > summary, [data-slot="worker-report"]) {
+  background: linear-gradient(var(--panel), var(--panel)), var(--background);
+}
+
 /* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later). */
 [data-slot="toast-viewport"] {
   z-index: 60;
