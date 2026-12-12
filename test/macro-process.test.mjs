@@ -9,7 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createMacros } from '../apps/server/macros.mjs';
-import { createProcessRunner } from '../apps/server/macro-process.mjs';
+import { createProcessRunner, windowsInterpreter } from '../apps/server/macro-process.mjs';
+import { shebang } from '../apps/server/macros.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { endTree } from '../apps/server/process-tree.mjs';
 
@@ -99,6 +100,21 @@ test('macro process: inputs arrive as separate arguments with a ; kept as text; 
   const plain = await save();
   const b = await macros.run(s.chat, plain.id, 'click', plain.rev);
   assert.match((await ended(s, macros, b.run.id)).tail, /n=0/);
+});
+
+test('macro process: a #!/usr/bin/env python3 script runs with python (mapped on Windows); other #! lines keep the shell there', async (t) => {
+  const s = await setup(), proc = (s.proc = createProcessRunner()), macros = make(s, proc);
+  ender(t, proc);
+  const m = await macros.save(s.project, randomUUID(), { name: 'Py', kind: 'command', command: '#!/usr/bin/env python3\nimport sys\nprint("py-says", sys.argv[1:])', args: ['Word'] }).then((r) => r.macro);
+  const a = await macros.run(s.chat, m.id, 'click', m.rev, undefined, undefined, ['a b;']);
+  assert.equal(a.status, 201, JSON.stringify(a));
+  const got = await ended(s, macros, a.run.id);
+  assert.equal(got.state, 'exited', await said(s, a.run.id));
+  assert.match(got.tail, /py-says \['a b;'\]/);
+  assert.deepEqual(shebang('#! /bin/bash -e\r\necho'), ['/bin/bash', '-e']);
+  assert.equal(shebang('echo #!/bin/sh'), null);
+  assert.deepEqual([['/usr/bin/env', 'python3'], ['/usr/bin/env', '-S python3 -u'], ['C:\\Python\\python.exe'], ['/bin/bash'], ['/usr/bin/node'], ['/usr/bin/perl'], null].map(windowsInterpreter),
+    ['python', 'python', 'python', 'bash', 'node', null, null]);
 });
 
 test('macro process: Stop ends the run and what it started, keeping its output; the daemon stop ends runs; a restart finds a run lost', async (t) => {

@@ -126,6 +126,7 @@ const SprintScripts = React.lazy(() => import("./sprint-scripts"))
 const SprintPage = React.lazy(() => import("./sprint-page"))
 const SprintSetup = React.lazy(() => import("./sprint-setup"))
 const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
+const MacroOutput = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
 const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
 const DevFocus = React.lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
@@ -811,6 +812,8 @@ export default function NextApp() {
   const [remote, setRemote] = React.useState<Status | null>(null)
   // The macro form open on a project (macro null: a new one).
   const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
+  // A macro row's Output (live-store macroOutput): an ended run's kept end, a running one's terminal, or why not.
+  const [macroOut, setMacroOut] = React.useState<import("./macro-form").MacroOut | null>(null)
   // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
   const [sched, setSched] = React.useState<{ id: string; start: string } | null>(null)
   const openMacro = (id: string | null) => {
@@ -1866,6 +1869,7 @@ export default function NextApp() {
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
                     onEdit={live && !isPhone ? (id) => openMacro(id) : undefined}
+                    onOutput={live ? (id) => void (store as any).macroOutput(id).then((r: import("./macro-form").MacroOut | null) => { if (r) setMacroOut(r) }) : undefined}
                     onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ url: m.url, name: m.title }) }}
                     // A phone has no macro editor: the daemon saves macros only for the desktop. Macros belong to a
                     // project, so a live chat outside one has no New (it would open nothing).
@@ -2921,6 +2925,7 @@ export default function NextApp() {
           </React.Suspense>
         )}
         {inputsAsk && <React.Suspense fallback={null}><MacroInputs macro={inputsAsk.macro} done={inputsAsk.done} /></React.Suspense>}
+        {macroOut && <React.Suspense fallback={null}><MacroOutput out={macroOut} phone={isPhone} close={() => setMacroOut(null)} /></React.Suspense>}
         {macroEdit && (
           <React.Suspense fallback={null}>
             <MacroForm

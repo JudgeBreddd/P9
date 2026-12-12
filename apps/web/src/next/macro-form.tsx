@@ -12,8 +12,9 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { canonKey } from "../../../../packages/protocol/index.mjs"
-import { ICONS, SWITCHES, argsText, FORM_WHY, macroWhy, macroFields } from "../macro-rules.mjs"
+import { ICONS, SWITCHES, argsText, FORM_WHY, macroWhy, macroFields, TEXT_MAX, tooLong } from "../macro-rules.mjs"
 import { say } from "./say"
+import { RUN_LABEL } from "../macro-words.mjs"
 
 export type Macro = { id: string; rev: string; name: string; kind: "command" | "prompt"; command?: string; text?: string; icon?: string; key?: string; url?: string; args?: unknown[]; settle?: boolean; openPreview?: boolean }
 export type MacroProject = { id: string; name: string; macros: Macro[] }
@@ -54,6 +55,8 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
   const takes = switches.settle ? others.filter((x) => x.settle).map((x) => `“${x.name}” ${SAYS.settle}.`) : []
   const edit = <T,>(set: (v: T) => void) => (v: T) => { setErr(""); set(v) }
   const Ico = ICON[icon] ?? (kind === "prompt" ? SendIcon : PlayIcon)
+  // A paste over the limit is kept whole, never cut, and says so; Save stays off until it fits.
+  const over = body.length > TEXT_MAX
 
   const send = async (go: () => Promise<MacroAnswer>, fail: string) => {
     setBusy(true)
@@ -63,7 +66,7 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
     return null
   }
   const doSave = async () => {
-    if (busy) return null
+    if (busy || over) return null
     // ponytail: P9's own keys and other macros' are checked; /next has no command registry yet, so its commands' keys are not.
     const x = macroFields({ name, kind, body, icon, key, url, switches, inputs }), no = macroWhy(x, others)
     if (no) { setErr(no); return null }
@@ -98,7 +101,7 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
                 <Ico className="size-4" />
               </Button>
               <Input name="name" maxLength={60} placeholder="Name" aria-label="Name" autoComplete="off" autoFocus value={name} onChange={(e) => edit(setName)(e.target.value)} />
-              <Button type="button" variant="outline" size="sm" data-slot="macro-save-run" title="Save and run it in this chat"
+              <Button type="button" variant="outline" size="sm" data-slot="macro-save-run" title="Save and run it in this chat" disabled={over}
                 onClick={async () => { const s = await doSave(); if (s) run(s) }}>
                 <PlayIcon className="size-3.5" />Save and run
               </Button>
@@ -124,7 +127,9 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
               <span className="text-xs text-muted-foreground">Ctrl, Alt or Meta with a letter or digit, or an F key. Backspace clears it. It works in this project's chats.</span>
             </label>
             <label className="flex flex-col gap-1 text-sm">{kind === "prompt" ? "Prompt" : "Command"}
-              <Textarea name="body" maxLength={4000} rows={3} spellCheck={false} className="max-h-48" value={body} onChange={(e) => edit(setBody)(e.target.value)} />
+              <Textarea name="body" rows={3} spellCheck={false} className="max-h-48" aria-invalid={over || undefined} value={body} onChange={(e) => edit(setBody)(e.target.value)} />
+              {over ? <span data-slot="macro-too-long" className="text-xs text-destructive">{tooLong(body.length)}</span>
+                : kind === "command" && <span className="text-xs text-muted-foreground">A first line like #!/usr/bin/env python3 runs it with that program, so a pasted script works as it is.</span>}
             </label>
             <label className="flex flex-col gap-1 text-sm">Preview URL
               <Input name="url" placeholder="http://localhost:5173" autoComplete="off" value={url} onChange={(e) => edit(setUrl)(e.target.value)} />
@@ -158,12 +163,38 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
                 <>
                   {macro && <Button type="button" variant="ghost" size="sm" className="mr-auto text-destructive" onClick={() => setAsking(true)}>Delete</Button>}
                   <Button type="button" variant="ghost" size="sm" onClick={close}>Cancel</Button>
-                  <Button type="submit" size="sm">Save</Button>
+                  <Button type="submit" size="sm" disabled={over}>Save</Button>
                 </>
               )}
             </DialogFooter>
           </fieldset>
         </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// A row's Output (live-store macroOutput): an ended run shows the end of its output the daemon kept (its last 40 lines);
+// a running one its own terminal, live; else why it cannot show. phone: the terminal in its phone form.
+export type MacroOut = { name: string; run?: { state: string; code?: number | null; why?: string; tail?: string | null }; terminal?: string; say?: string }
+const Terminal = React.lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
+export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boolean; close: () => void }) {
+  const r = out.run
+  const line = r && (RUN_LABEL[r.state as keyof typeof RUN_LABEL] ?? r.state) + (r.code != null ? " · exit " + r.code : "")
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) close() }}>
+      <DialogContent data-slot="macro-output-view" className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-2xl">
+        <DialogTitle>{out.name}</DialogTitle>
+        <DialogDescription>{r ? `${line}. The last lines of its output:` : out.terminal ? "Running. Its own terminal, live:" : out.say}</DialogDescription>
+        {r && (r.tail
+          ? <pre data-slot="macro-output-tail" tabIndex={0} ref={(el) => { if (el) el.scrollTop = el.scrollHeight }}
+              className="min-h-0 flex-1 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-xs whitespace-pre select-text">{r.tail}</pre>
+          : <p className="text-sm text-muted-foreground">It left no output.</p>)}
+        {out.terminal && (
+          <div className="flex h-[60dvh] min-h-0 flex-col">
+            <React.Suspense fallback={null}><Terminal target={out.terminal} onHide={phone ? undefined : close} /></React.Suspense>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )

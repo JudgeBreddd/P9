@@ -131,6 +131,24 @@ test('inputs: two arrive as separate words with a ; kept as text; a macro withou
     assert.equal((await macros.save(s.project, randomUUID(), { name: 'Bad', kind: 'command', command: 'x', args })).error, 'request-refused', JSON.stringify(args));
 });
 
+test('a pasted #!/usr/bin/env python3 script runs with python, its output is in the run tail, and its private file is gone', async (t) => {
+  const s = await setup(t), macros = make(s);
+  // Long enough that tmux could never take it as one argument: it runs from its file.
+  const script = '#!/usr/bin/env python3\nimport os, sys\n' + '# padding\n'.repeat(3000) + 'print("from python", sys.argv[1:])\nprint(oct(os.stat(__file__).st_mode & 0o777), oct(os.stat(os.path.dirname(__file__)).st_mode & 0o777))\n';
+  const m = await saved(s, macros, { name: 'Py', command: script, args: ['Word'] });
+  const started = await macros.run(s.chat, m.id, 'click', m.rev, undefined, undefined, ['a b;']);
+  assert.equal(started.status, 201, JSON.stringify(started));
+  const row = await ended(s, macros, started.run.id);
+  assert.equal(row.state, 'exited', row.tail);
+  assert.match(row.tail, /from python \['a b;'\]/);
+  assert.match(row.tail, /0o600 0o700/, 'the file and its folder are private');
+  const left = async () => { for (let i = 0; i < 20 && readdirSync(path.join(s.dir, 'tmp', 'macro-scripts')).length; i++) await wait(50); return readdirSync(path.join(s.dir, 'tmp', 'macro-scripts')); };
+  assert.deepEqual(await left(), [], 'the script file is removed after the run');
+  const sh = await saved(s, macros, { name: 'Sh', command: 'echo "plain $0"' });
+  const plain = await ended(s, macros, (await go(s, macros, sh)).run.id);
+  assert.match(plain.tail, /plain .*macro-scripts/, 'a command with no #! runs with the shell, from its file');
+});
+
 test('test 1: a Locate while the run looks up its folders refuses it (chat-changed), no session', async (t) => {
   const s = await setup(t), { gate, free } = held(), asked = held();
   const macros = make(s, { link: { ...s.link, cwd: async () => { asked.free(); await gate; return s.dir; } } });

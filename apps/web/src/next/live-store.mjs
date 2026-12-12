@@ -936,6 +936,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const s = chats.get(id), c = s && reportOf(s);
       if (c) { SHUT.add(reportKey(s, c)); emit(); }
     },
+    // A row's Output: an ended run is its kept end ({ run }); a running one is a P9 terminal on its own session ({ terminal }),
+    // made by the daemon; else why not ({ say }). name: the row's title.
+    async macroOutput(macroId) {
+      const s = chats.get(active), run = s?.loaded ? card.lastRun(s, macroId) : null;
+      if (!run) return null;
+      const name = card.macro(s, macroId)?.name ?? run.name ?? 'Removed macro';
+      if (!['starting', 'running', 'ending'].includes(run.state)) return { name, run };
+      const r = await call('macroOutput', { id: s.id, macro: run.macro, run: run.id }).catch(() => null);
+      return r?.body?.terminal ? { name, terminal: r.body.terminal }
+        : { name, say: MACRO_WHY[r?.body?.error] ?? `Output did not show: ${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}.` };
+    },
     toggleMacro(macroId, want) {
       const s = chats.get(active), m = s?.loaded && card.macro(s, macroId), key = s?.id + ':' + macroId;
       const run = s?.loaded ? card.run(s, macroId) : null;

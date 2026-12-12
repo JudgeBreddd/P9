@@ -1,4 +1,4 @@
-import { ExternalLinkIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon } from "lucide-react"
+import { ExternalLinkIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon, TerminalIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -17,6 +17,8 @@ export type MacroItem = {
   warn?: boolean
   /** Its preview address: the row gets an Open preview button when onPreview is given. */
   url?: string
+  /** It has a run: the row gets an Output button when onOutput is given. */
+  output?: boolean
 }
 
 export function MacroCard({
@@ -26,6 +28,7 @@ export function MacroCard({
   onNew,
   onEdit,
   onPreview,
+  onOutput,
   sessionLabel,
   artifactCount,
   onOpenSession,
@@ -43,6 +46,8 @@ export function MacroCard({
   onEdit?: (id: string) => void
   /** A row with a preview address: its Open preview button opens the Preview panel on it. */
   onPreview?: (id: string) => void
+  /** A row with a run: its Output button shows the running run's terminal, or the end of the last run's output. */
+  onOutput?: (id: string) => void
   sessionLabel?: string
   artifactCount?: number
   onOpenSession?: () => void
@@ -126,6 +131,20 @@ export function MacroCard({
                 className="size-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
               >
                 <ExternalLinkIcon className="size-3" />
+              </Button>
+            )}
+            {onOutput && macro.output && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Output of ${macro.title}`}
+                title={macro.running ? "Watch it run" : "Its last run's output"}
+                data-slot="macro-output"
+                onClick={() => onOutput(macro.id)}
+                className="size-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+              >
+                <TerminalIcon className="size-3" />
               </Button>
             )}
             {onEdit && (

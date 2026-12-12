@@ -170,6 +170,8 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
+    // A row's Output, as the live store's: the fake keeps no runs, so there is none to show.
+    async macroOutput() { return null; },
     addMacro({ title = 'Custom check', shortcut = '' } = {}) {
       const macro = { id: `macro-${seq++}`, title, shortcut, running: false };
       state.macros.push(macro);

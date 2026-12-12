@@ -3,7 +3,7 @@
 // session in P9's own tmux server (terminals.mjs), so a run outlives a daemon restart. A failed run parks the end of its
 // output in the chat once. Prompt macros are stored here; sending them is the ordinary send path.
 import { createHash, randomUUID } from 'node:crypto';
-import { open, readdir } from 'node:fs/promises';
+import { mkdir, lstat, open, readdir, rm, writeFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
@@ -14,7 +14,13 @@ import { hasUserManager } from './process-tree.mjs';
 import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export const LIMITS = { macros: 50, text: 4000, live: 8, lines: 40, tail: 4000 };
+export const LIMITS = { macros: 50, text: 100000, live: 8, lines: 40, tail: 4000 };
+// A command's first line "#!<interpreter> [one argument]", as the kernel reads it: the run starts that interpreter on the
+// saved script, so a pasted Python or Bash script runs as it is. null when the command has none.
+export const shebang = (command) => {
+  const m = /^#![ \t]*(\S+)(?:[ \t]+([^\r\n]*?))?[ \t]*\r?(?:\n|$)/.exec(command);
+  return m ? [m[1], ...(m[2] ? [m[2]] : [])] : null;
+};
 const refused = (status, error) => ({ status, error });
 // Output's line (server.mjs): a P9 terminal attached to one run's own session, by its exact name (=), never another's.
 export const attachLine = (socket, session) => `exec env -u TMUX tmux -L ${socket} attach -t =${session}`;
@@ -90,6 +96,23 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
   const revOf = (macro) => createHash('sha256').update(JSON.stringify(macro)).digest('hex');
   const fileOf = (project) => path.join(home, project, 'macros.json');
+  // Each command run's text as a file, <ownership>/tmp/macro-scripts/<run id>, private to the user: tmux's argv cannot
+  // carry a long command, and a "#!" script needs a file to run. finish() removes it; boot removes any a crash left.
+  const scripts = home && path.join(path.dirname(home), 'tmp', 'macro-scripts');
+  async function writeScript(id, text) {
+    for (const dir of [path.dirname(scripts), scripts]) {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      if (!(await lstat(dir)).isDirectory()) throw new Error('tmp-not-a-folder');
+    }
+    const file = path.join(scripts, id);
+    await writeFile(file, text, { mode: 0o600, flag: 'wx' });
+    return file;
+  }
+  const sweepScripts = async () => {
+    if (!scripts) return;
+    const live = new Set(liveRows().map((r) => r.id));
+    for (const name of await readdir(scripts).catch(() => [])) if (ID.test(name) && !live.has(name)) await rm(path.join(scripts, name), { force: true }).catch(() => {});
+  };
 
   // The entries P9 can use, and whether that is the whole file. An entry that would be refused on save (a hand edit) is
   // left out of the list, and then the file is never written over: a save or delete would lose what P9 could not read.
@@ -288,6 +311,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       db.exec('COMMIT');
     } catch (error) { try { db.exec('ROLLBACK'); } catch {} throw error; }
     misses.delete(id);
+    if (scripts) rm(path.join(scripts, id), { force: true }).catch(() => {});
     if (!run.deleted) { link.publish(run.chat, 'macro'); parked?.(); }
     return get(id);
   }
@@ -354,7 +378,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   const watch = () => { if (!timer && liveRows().length) { timer = setInterval(() => tick().catch(() => {}), 2000); timer.unref(); } };
   // Boot: the poll is installed first, so a first poll that fails is tried again in 2 s. No launch survives a restart:
   // its starting rows are lost (step, above), and the sweep runs once now.
-  const boot = () => { watch(); sweep(); return tick(); };
+  const boot = () => { watch(); sweep(); sweepScripts(); return tick(); };
   if (tmux || proc) setInterval(sweep, 60000).unref();
   let recovered = tmux || proc ? boot() : Promise.resolve();
   recovered.catch(() => {});
@@ -421,19 +445,20 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       const live = db.prepare("SELECT state FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
       if (live) return { status: 409, error: live.state, ...(trigger === 'key' && { quiet: true }) };
       if (liveRows().length >= LIMITS.live) return refused(429, 'too-many-runs');
-      // The command is the pane's own process ($SHELL -c), never typed; remain-on-exit is set in the same tmux call (R2),
-      // so a command that ends at once still leaves its pane and code. tmux ends a command at an argument ending in ';'.
-      // tmux starts a pane in the home folder when -c is gone (removed meanwhile), so /bin/sh enters the chat's folder
-      // first, or exits 1, then execs $SHELL: the command never runs elsewhere, whatever the user's shell is. -N (tmux 3.2+):
-      // a unit's server that exited since the check above is not replaced by one tmux starts outside the unit.
+      // The command runs from its script file (writeScript), as the pane's own process, never typed: "$SHELL <file>", or the
+      // interpreter its "#!" line names. remain-on-exit is set in the same tmux call (R2), so a command that ends at once
+      // still leaves its pane and code. tmux ends a command at an argument ending in ';'. tmux starts a pane in the home
+      // folder when -c is gone (removed meanwhile), so /bin/sh enters the chat's folder first, or exits 1, then execs the
+      // program: the command never runs elsewhere, whatever the user's shell is. -N (tmux 3.2+): a unit's server that
+      // exited since the check above is not replaced by one tmux starts outside the unit.
       const id = randomUUID(), session = 'p9m-' + id; // not p9-: the terminals list only their own
       const env = { PATH: childEnv().PATH, P9_PROJECT_FOLDER: folder ?? cwd, P9_CHAT_FOLDER: cwd };
-      // Inputs reach the command as its own arguments ($1.. and "$@"; fish's $argv), never as shell text: each is an
-      // octal-escaped tmux argument the /bin/sh step decodes into its own word. fish takes them without a $0 before them.
-      const sh = values.length ? 'cd "$P9_CHAT_FOLDER" || exit 1\nc=$1; shift; n=$#\nwhile [ "$n" -gt 0 ]; do v=$(printf \'%bx\' "$1"); set -- "$@" "${v%x}"; shift; n=$((n-1)); done\n'
-        + 'case "${0##*/}" in fish) exec "$0" -c "$c" "$@";; esac\nexec "$0" -c "$c" "$0" "$@"' : 'cd "$P9_CHAT_FOLDER" || exit 1\nexec "$0" -c "$1"';
+      const bang = shebang(macro.command), file = path.join(scripts, id);
+      // The program, its file and the inputs ($1.. and "$@"; fish's $argv; Python's sys.argv[1:]) are each an octal-escaped
+      // tmux argument the /bin/sh step decodes into its own word: no input is ever shell text.
+      const sh = 'cd "$P9_CHAT_FOLDER" || exit 1\nn=$#\nwhile [ "$n" -gt 0 ]; do v=$(printf \'%bx\' "$1"); set -- "$@" "${v%x}"; shift; n=$((n-1)); done\nexec "$@"';
       const args = proc ? null : ['-N', 'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', session, '-c', tmuxPath(cwd), ...Object.entries(env).flatMap(([k, v]) => ['-e', k + '=' + v]),
-        '--', '/bin/sh', '-c', sh, childEnv().SHELL || '/bin/sh', macro.command + '\n', ...values.map(octal), ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
+        '--', '/bin/sh', '-c', sh, 'p9-macro', ...[...(bang ?? [childEnv().SHELL || '/bin/sh']), file, ...values].map(octal), ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
       if (args?.some((arg) => arg !== ';' && arg.endsWith(';'))) return refused(409, 'unsafe-folder');
       try {
         db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, started, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?)")
@@ -444,7 +469,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       watch();
       let pane = null;
       try {
-        try { pane = proc ? await proc.launch({ session, cwd, env, command: macro.command, inputs: values }) : (await tmux(args)).stdout.trim(); } catch {}
+        try {
+          await writeScript(id, macro.command + '\n');
+          pane = proc ? await proc.launch({ session, cwd, env, command: macro.command, inputs: values, file, shebang: bang }) : (await tmux(args)).stdout.trim();
+        } catch {}
         if (!/^%\d+$/.test(pane ?? '')) {
           // tmux may have made the session before its reply failed: it is killed, or the row stays ending for the next try.
           toEnding(id, 'starting', 'launch');

@@ -165,11 +165,11 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
         macros: [...defs.map(m => {
           const run = newest(s, m.id), on = LIVE.includes(run?.state);
           // ponytail: no key is shown, as /next does not run macros by key yet (the shared binding is its own row).
-          return { id: m.id, title: m.name, shortcut: '', running: on, ...(m.url && { url: m.url }), ...(on ? runRow(run) : noteOf(m, run)) };
+          return { id: m.id, title: m.name, shortcut: '', running: on, ...(run && { output: true }), ...(m.url && { url: m.url }), ...(on ? runRow(run) : noteOf(m, run)) };
         }),
         // A run whose macro was removed keeps running on the daemon: its row stays, with its Stop, until it ends.
         ...(s.mruns || []).filter(r => LIVE.includes(r.state) && !defs.some(m => m.id === r.macro))
-          .map(r => ({ id: r.macro, title: r.name || 'Removed macro', shortcut: '', running: true, ...runRow(r) }))],
+          .map(r => ({ id: r.macro, title: r.name || 'Removed macro', shortcut: '', running: true, output: true, ...runRow(r) }))],
         // The git actions' input (next/git-actions.tsx): the status as the daemon gave it, and the action out.
         git: { st: st ?? null, run: gitRun.get(s.id) ?? null, pr: prShown(s.id) },
         // cacheFrom: the cache clock's start (helpers.mjs cacheFrom, shared with the old screen); absent = no clock.
@@ -246,5 +246,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       listStale.add(pid);
     },
     run: (s, mid) => { const r = newest(s, mid); return LIVE.includes(r?.state) ? r : null; },
+    // The newest run of a macro (live or ended), for its Output.
+    lastRun: (s, mid) => newest(s, mid) ?? null,
   };
 }

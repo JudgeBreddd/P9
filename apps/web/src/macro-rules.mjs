@@ -7,6 +7,9 @@ export const keyHint = k => canonKey(k).replaceAll('+', ' ');
 export const OWN = [['Save (the editor, and a chat box\'s drafts)', k => /(Ctrl|Meta)\+/.test(k) && k.endsWith('+S')],
   ['Paste as plain text', k => /(Ctrl|Meta)\+/.test(k) && k.includes('Shift+') && k.endsWith('+V')],
   ['Select, copy, cut, paste, undo or redo in a text box', k => /^(Ctrl|Meta)\+(Shift\+)?[ACVXYZ]$/.test(k)]];
+// The most characters a command or prompt holds (the daemon's LIMITS.text). The box keeps a longer paste and says so.
+export const TEXT_MAX = 100000;
+export const tooLong = n => `too long, ${TEXT_MAX} max (${n} now)`;
 export const ICONS = ['play', 'bolt', 'term', 'send', 'check', 'files', 'search', 'history', 'edit', 'copy', 'ext', 'gear'];
 export const SWITCHES = [['settle', 'Run when the chat settles', 'When you stop, archive or delete the chat. One macro per project has this.'],
   ['openPreview', 'Open preview on run', 'Opens the preview URL when it runs. Needs a preview URL.']];
@@ -18,7 +21,7 @@ export const argsOf = t => t.split('\n').map(l => l.trim()).filter(Boolean).map(
   return rest.includes('|') ? { label: l.slice(0, i).trim(), choices: rest.split('|').map(c => c.trim()).filter(Boolean) } : l; });
 export const FORM_WHY = { 'args-trigger': ARGS_NO, 'bad-input': 'An input is not one line, or not one of its choices.', 'inputs-needed': 'This macro asks for inputs: run it again to give them.', 'key-taken': 'Another macro in this project uses that key.', 'prompt-trigger': PROMPT_NO,
   'bad-url': 'The preview URL must be http or https on localhost, 127.0.0.1 or [::1].',
-  'bad-key': 'A key needs Ctrl, Alt or Meta with a letter or digit, or an F key.', 'too-long': 'The command or prompt is over 4,000 characters.',
+  'bad-key': 'A key needs Ctrl, Alt or Meta with a letter or digit, or an F key.', 'too-long': 'The command or prompt is over 100,000 characters.',
   'too-many-macros': 'This project has 50 macros, the most it keeps.', 'macros-file-invalid': 'This project\'s macros file has entries P9 cannot read, so P9 does not write to it. Fix the file first.',
   'macros-file-changed': 'This project\'s macros file changed on disk while P9 wrote it, so nothing changed. Try again, or Cancel and open the form again to see the file as it is now.',
   'macro-changed': 'This macro changed since the form opened. Cancel and open it again to see the change.', 'unknown-macro': 'This macro is gone from the project.',
