@@ -58,7 +58,13 @@ public static class P9WindowsHost {
     const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     const uint TOKEN_QUERY = 0x0008;
     const uint TOKEN_ADJUST_DEFAULT = 0x0080;
+    const uint JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200;
+    const int JobObjectBasicAccountingInformation = 1;
     const int JobObjectExtendedLimitInformation = 9;
+    const uint WAIT_TIMEOUT = 0x00000102;
+    const int JobObjectAssociateCompletionPortInformation = 7;
+    const int JobObjectMemoryUsageInformation = 28;
+    const uint JOB_OBJECT_MSG_JOB_MEMORY_LIMIT = 10;
     const int TokenDefaultDacl = 6;
     const uint INFINITE = 0xffffffff;
     const uint READ_CONTROL = 0x00020000;
@@ -102,6 +108,15 @@ public static class P9WindowsHost {
         public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation; public IO_COUNTERS IoInfo;
         public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION {
+        public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_ASSOCIATE_COMPLETION_PORT { public IntPtr CompletionKey, CompletionPort; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_MEMORY_USAGE_INFORMATION { public ulong JobMemory, PeakJobMemoryUsed; }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes,
@@ -109,6 +124,9 @@ public static class P9WindowsHost {
         ref STARTUPINFOEX startup, out PROCESS_INFORMATION information);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint length);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint length, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateIoCompletionPort(IntPtr file, IntPtr existing, UIntPtr key, uint threads);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetQueuedCompletionStatus(IntPtr port, out uint bytes, out UIntPtr key, out IntPtr overlapped, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, uint flags, ref IntPtr size);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -157,12 +175,14 @@ public static class P9WindowsHost {
     }
     // breakaway: BREAKAWAY_OK on the daemon's job lets a process created with CREATE_BREAKAWAY_FROM_JOB (an app, a page, a
     // terminal, a detach script; W1, W2) leave it; nothing else does. SILENT_BREAKAWAY_OK on a detach script's job: every
-    // process the script starts leaves it.
-    static IntPtr CreateKillJob(uint breakaway) {
+    // process the script starts leaves it. cap: the whole job's committed memory cap in bytes (0 none); past it an
+    // allocation in the job fails.
+    static IntPtr CreateKillJob(uint breakaway, ulong cap) {
         IntPtr job = CreateJobObject(IntPtr.Zero, null);
         if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateJobObject");
         var limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | breakaway;
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | breakaway | (cap > 0 ? JOB_OBJECT_LIMIT_JOB_MEMORY : 0);
+        limits.JobMemoryLimit = new UIntPtr(cap);
         int size = Marshal.SizeOf(limits); IntPtr memory = Marshal.AllocHGlobal(size);
         try { Marshal.StructureToPtr(limits, memory, false); Check(SetInformationJobObject(job, JobObjectExtendedLimitInformation, memory, (uint)size), "SetInformationJobObject"); }
         catch { CloseHandle(job); throw; }
@@ -263,11 +283,54 @@ public static class P9WindowsHost {
         CloseHandle(parent);
         return IntPtr.Zero;
     }
+    static bool Query<T>(IntPtr job, int infoClass, out T value) where T : struct {
+        int size = Marshal.SizeOf(typeof(T)); IntPtr memory = Marshal.AllocHGlobal(size);
+        value = default(T);
+        try {
+            if (!QueryInformationJobObject(job, infoClass, memory, (uint)size, IntPtr.Zero)) return false;
+            value = (T)Marshal.PtrToStructure(memory, typeof(T)); return true;
+        } finally { Marshal.FreeHGlobal(memory); }
+    }
+    // The job tells this port when a process in it fails to allocate past the cap. Zero when it cannot: no hit times then.
+    static IntPtr WatchJob(IntPtr job) {
+        IntPtr port = CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
+        if (port == IntPtr.Zero) return port;
+        var link = new JOBOBJECT_ASSOCIATE_COMPLETION_PORT { CompletionKey = job, CompletionPort = port };
+        int size = Marshal.SizeOf(link); IntPtr memory = Marshal.AllocHGlobal(size);
+        try {
+            Marshal.StructureToPtr(link, memory, false);
+            if (SetInformationJobObject(job, JobObjectAssociateCompletionPortInformation, memory, (uint)size)) return port;
+        } finally { Marshal.FreeHGlobal(memory); }
+        CloseHandle(port);
+        return IntPtr.Zero;
+    }
+    static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    static long hitAt = -1;
+    // The job's committed memory now and at its peak, its cap, how many ms ago a process in it last failed to allocate past
+    // the cap (null: never), and its CPU time so far (100 ns units), as JSON the daemon reads. Written to a copy that then
+    // replaces the file, so a reader never sees half of one. A query or write that fails leaves the last copy.
+    static void WriteStatus(IntPtr job, IntPtr port, string status) {
+        uint message; UIntPtr key; IntPtr overlapped;
+        while (port != IntPtr.Zero && GetQueuedCompletionStatus(port, out message, out key, out overlapped, 0))
+            if (message == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT) hitAt = clock.ElapsedMilliseconds;
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits; JOBOBJECT_BASIC_ACCOUNTING_INFORMATION times; JOBOBJECT_MEMORY_USAGE_INFORMATION usage;
+        if (!Query(job, JobObjectExtendedLimitInformation, out limits) || !Query(job, JobObjectBasicAccountingInformation, out times)) return;
+        string now = Query(job, JobObjectMemoryUsageInformation, out usage) ? usage.JobMemory.ToString() : "null";
+        string hit = hitAt < 0 ? "null" : (clock.ElapsedMilliseconds - hitAt).ToString();
+        try {
+            string copy = status + ".tmp";
+            System.IO.File.WriteAllText(copy, "{\"mem\":" + now + ",\"peak\":" + limits.PeakJobMemoryUsed.ToUInt64() + ",\"limit\":" + limits.JobMemoryLimit.ToUInt64()
+                + ",\"hit\":" + hit + ",\"cpu100ns\":" + (times.TotalUserTime + times.TotalKernelTime) + "}");
+            if (System.IO.File.Exists(status)) System.IO.File.Replace(copy, status, null); else System.IO.File.Move(copy, status);
+        } catch (Exception) { }
+    }
     // detach (a script record's "detach": true, W1): the script leaves the daemon's job into its own, and whatever it starts
-    // leaves that one too, so Stop ends the script process and nothing it started.
-    public static int Run(string mode, string[] command, IDictionary environment, string log, bool verbatim, bool detach) {
+    // leaves that one too, so Stop ends the script process and nothing it started. memory: the job's cap (CreateKillJob).
+    // status: a file rewritten every statusMs while the child runs, and once when it exits (WriteStatus).
+    public static int Run(string mode, string[] command, IDictionary environment, string log, bool verbatim, bool detach, ulong memory, string status, uint statusMs) {
         string line = Line(command, verbatim);
-        IntPtr job = CreateKillJob(mode == "Daemon" ? JOB_OBJECT_LIMIT_BREAKAWAY_OK : detach ? JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK : 0), parent = IntPtr.Zero, attributes = IntPtr.Zero, jobPointer = IntPtr.Zero, environmentBlock = IntPtr.Zero, logHandle = IntPtr.Zero;
+        IntPtr job = CreateKillJob(mode == "Daemon" ? JOB_OBJECT_LIMIT_BREAKAWAY_OK : detach ? JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK : 0, mode == "Daemon" ? 0 : memory),
+            port = String.IsNullOrEmpty(status) ? IntPtr.Zero : WatchJob(job), parent = IntPtr.Zero, attributes = IntPtr.Zero, jobPointer = IntPtr.Zero, environmentBlock = IntPtr.Zero, logHandle = IntPtr.Zero;
         PROCESS_INFORMATION process = new PROCESS_INFORMATION();
         try {
             IntPtr size = IntPtr.Zero;
@@ -294,7 +357,11 @@ public static class P9WindowsHost {
             if (mode == "Daemon") { RestrictDefaultDacl(process.hProcess); parent = Parent(); }
             if (ResumeThread(process.hThread) == 0xffffffff) throw new Win32Exception(Marshal.GetLastWin32Error(), "ResumeThread");
             if (parent != IntPtr.Zero && WaitForMultipleObjects(2, new [] { process.hProcess, parent }, false, INFINITE) == 1) return 1;
-            WaitForSingleObject(process.hProcess, INFINITE);
+            if (String.IsNullOrEmpty(status)) WaitForSingleObject(process.hProcess, INFINITE);
+            else {
+                while (WaitForSingleObject(process.hProcess, statusMs) == WAIT_TIMEOUT) WriteStatus(job, port, status);
+                WriteStatus(job, port, status);
+            }
             uint code; Check(GetExitCodeProcess(process.hProcess, out code), "GetExitCodeProcess");
             return unchecked((int)code);
         } catch {
@@ -309,6 +376,7 @@ public static class P9WindowsHost {
             if (environmentBlock != IntPtr.Zero) Marshal.FreeHGlobal(environmentBlock);
             if (logHandle != IntPtr.Zero) CloseHandle(logHandle);
             if (job != IntPtr.Zero) CloseHandle(job);
+            if (port != IntPtr.Zero) CloseHandle(port);
         }
     }
 }
@@ -345,7 +413,8 @@ if ($Log) {
 }
 $verbatim = [bool]$decoded.verbatim
 if ($Mode -eq 'Console' -or $Mode -eq 'Launch') { exit [P9WindowsHost]::Start($command, $environment, $verbatim, $Mode -eq 'Console') }
-$code = [P9WindowsHost]::Run($Mode, $command, $environment, $Log, $verbatim, [bool]$decoded.detach)
+$code = [P9WindowsHost]::Run($Mode, $command, $environment, $Log, $verbatim, [bool]$decoded.detach, [uint64]$decoded.mem, [string]$decoded.status,
+  [uint32]$(if ($decoded.statusMs) { $decoded.statusMs } else { 5000 }))
 # A daemon that ended badly (killed, or dead before it could write) leaves no line of its own: the host writes gone with
 # the exit code it read, through events.cjs, to the file main.mjs uses (beside p9.db: --ownership, else LOCALAPPDATA\P9).
 # It also does when this host's own parent died first (Run returns 1).
