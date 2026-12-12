@@ -266,6 +266,23 @@ export async function followDropins(directory, unit, head, mains = []) {
   return changed;
 }
 
+// install-service.mjs's ExecStopPost (the daemon's gone line) names one version's node, which stageDaemon deletes two updates
+// later, and a unit written before it has none. This drop-in replaces it with one that runs the version daemon/current names
+// when the service stops. Not through the launcher: an older launcher would start a daemon with these arguments.
+// -> true when the file changed (systemd needs a daemon-reload).
+export async function goneDropin(home = os.homedir()) {
+  const share = path.join(home, '.local', 'share', 'p9'), events = path.join(home, '.local', 'state', 'p9-foundation', 'p9-events.jsonl');
+  const quote = (value) => '"' + value.replace(/[\\"]/g, '\\$&').replaceAll('%', '%%').replaceAll('$', () => '$$') + '"';
+  const dir = path.join(home, '.config', 'systemd', 'user', 'p9-foundation.service.d'), file = path.join(dir, 'p9-gone.conf');
+  const text = '# Written by P9: the gone line runs the daemon version daemon/current names.\n[Service]\nExecStopPost=\n'
+    + `ExecStopPost=-/bin/sh -c 'v=$$(cat "$$0/daemon/current") && exec "$$0/daemon/$$v/node" "$$0/daemon/$$v/apps/server/events.cjs" gone "$$1"' ${quote(share)} ${quote(events)}\n`;
+  if (await readFile(file, 'utf8').catch(() => null) === text) return false;
+  await mkdir(dir, { recursive: true });
+  await writeFile(file + '.new', text, { mode: 0o600 });
+  await rename(file + '.new', file);
+  return true;
+}
+
 export async function appImageService(resources, image = process.env.APPIMAGE) {
   const share = path.join(os.homedir(), '.local', 'share', 'p9'), log = path.join(share, 'service-install.log');
   const say = (text) => appendFile(log, new Date().toISOString() + ' ' + text + '\n').catch(() => {});
@@ -304,6 +321,8 @@ export async function appImageService(resources, image = process.env.APPIMAGE) {
     if (unit === null) {
       const workspace = path.join(os.homedir(), 'P9');
       await mkdir(workspace, { recursive: true });
+      // Before install-service, whose daemon-reload reads it.
+      await say('gone drop-in: ' + await goneDropin().then(() => 'written', (error) => 'not written: ' + error.message));
       return await run(path.join(dir, 'node'), [path.join(dir, 'scripts', 'install-service.mjs'), workspace]);
     }
     // O135: a drop-in can point the service somewhere else (override.conf on the laptop, 2026-11-16, kept the source copy under
@@ -318,6 +337,7 @@ export async function appImageService(resources, image = process.env.APPIMAGE) {
       await say(checkout ? "a source checkout's unit; left as it is: " + checkout : 'what the service runs could not be read; left as it is');
       return { checkout, ...(checkout && { seen: runs }) };
     }
+    if (await goneDropin().catch((error) => say('gone drop-in not written: ' + error.message).then(() => false))) await run('systemctl', ['--user', 'daemon-reload']);
     if (previous !== version) return await run('systemctl', ['--user', 'restart', 'p9-foundation.service']);
   } catch (error) { await say('failed: ' + error.message); }
 }

@@ -2262,6 +2262,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     if (update.status === 'completed' || update.status === 'failed') {
       session.tools.delete(update.toolCallId);
+      session.toolKinds?.delete(update.toolCallId);
       // An approval or question whose tool call ended unanswered (a subagent's, while the parent works on) is withdrawn, on
       // every agent. An approval names its call in toolCall, a question (AskUserQuestion's elicitation) in toolCallId.
       for (const p of [...session.pending.values()]) if ((p.kind === 'approval' ? p.request.toolCall?.toolCallId : p.request.toolCallId) === update.toolCallId) p.withdraw();
@@ -2269,8 +2270,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } else if (update.status === 'pending' || update.status === 'in_progress') {
       if (!session.tools.has(update.toolCallId)) act(id);
       session.tools.add(update.toolCallId);
-      // The black box's heartbeat names the newest open call's kind (running() below), never its title or input.
-      if (update.kind) session.toolNow = { id: update.toolCallId, kind: toolKind(update.kind) };
+      // The black box's heartbeat names the newest open call's kind (running() below), never its title or input. Kept per
+      // call, so a newer call that ends first (parallel calls, a subagent's) leaves the older one still named.
+      if (update.kind) (session.toolKinds ??= new Map()).set(update.toolCallId, toolKind(update.kind));
     }
   }
   async function steerHeld(id, session, item) {
@@ -2408,7 +2410,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     scopeOf: (id) => scopeUnit(live.get(id)),
     // The chats with a turn running, for the black box's heartbeat: ids, the open tool call's kind and the scope to read.
     running: () => [...live].filter(([, s]) => s.turn).map(([chat, s]) => ({ chat, turn: s.turn,
-      tool: s.toolNow && s.tools.has(s.toolNow.id) ? s.toolNow.kind : null, unit: scopeUnit(s) })),
+      tool: [...(s.toolKinds ?? [])].reverse().find(([call]) => s.tools.has(call))?.[1] ?? null, unit: scopeUnit(s) })),
     // With a chat's id: also on while that chat's turn answers another chat's question (peer help), for P9's own tools.
     lock: (id) => ({ status: 200, on: locked || Boolean(live.get(id)?.solo), rev: lockRev }),
     // Unrestricted mode (v0.1.6 U1-U5): the agent lock off and File protection off, the two switches the mode turns off and the
@@ -2990,7 +2992,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (session.turn !== turn) return;
         session.turn = null; session.turnEdits = null;
         if (!solo && sprintOf(id).task && !sprintOf(id).ready) setSprint(id, { idleSince: Date.now() });
-        session.tools.clear();
+        session.tools.clear(); session.toolKinds?.clear();
         if (live.get(id) === session) setState(id, 'running');
         // A7: not when more work waits (drain sends it next), nor on a cancel or a stop: someone ended it on purpose.
         const more = session.held.length + session.queued.length > 0;

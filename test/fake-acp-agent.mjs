@@ -1093,6 +1093,17 @@ const connection = acp.connectAgent(stream, {
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'echo-1', status: 'completed' } });
       return { stopReason: 'end_turn' };
     }
+    // Two calls at once (parallel calls, a subagent's): the newer, a read, ends first; the older execute stays open 20 s.
+    if (text === 'tool-pair') {
+      cancelled.delete(sessionId);
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'pair-1', title: 'Run', kind: 'execute', status: 'in_progress' } });
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'pair-2', title: 'Read', kind: 'read', status: 'in_progress' } });
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'pair-2', status: 'completed' } });
+      for (const end = Date.now() + 20000; Date.now() < end && !cancelled.has(sessionId);) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (cancelled.has(sessionId)) return { stopReason: 'cancelled' };
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'pair-1', status: 'completed' } });
+      return { stopReason: 'end_turn' };
+    }
     if (text.startsWith('tools ') || text === 'tool-open' || text === 'tool-last') {
       const n = text.startsWith('tools ') ? Number(text.slice(6)) : 1, ms = existsSync('slow-tools') ? (existsSync('slower-tools') ? 40000 : 10000) : 3000;
       cancelled.delete(sessionId);

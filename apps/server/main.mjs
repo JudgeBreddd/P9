@@ -295,6 +295,7 @@ process.on('uncaughtException', (error) => {
 });
 process.on('unhandledRejection', (reason) => console.error('P9_UNHANDLED_REJECTION ' + String(reason?.stack ?? reason).slice(0, 1000)));
 if (idleSeconds) watchIdle({ seconds: idleSeconds, servers: [server, server.remote].filter(Boolean), turns: () => server.chat.turning() > 0, stop });
-events.open(blackBox, { proc: 'daemon', version: pkg.version });
+// On Windows the task's host waits on the daemon and writes gone; ending the task (restart, update, logoff) ends both.
+events.open(blackBox, { proc: 'daemon', version: pkg.version, hosted: windows });
 startHeartbeat({ record: (event) => events.record(blackBox, event), sample: serviceSample({ running: () => server.chat.running(), slice: findCgroup().slice ?? null }) });
 console.log('P9_READY');

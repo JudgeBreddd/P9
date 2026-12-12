@@ -127,20 +127,21 @@ test('O22: a staged node missing libatomic names libatomic1 and installs no unit
 test('O135: a drop-in that runs a source copy is not restarted; its path is logged and returned', { skip: process.platform === 'win32', timeout: 30_000 }, async () => {
   const source = await daemon('5.0.0');
   const teh = new URL('../scripts/teh.mjs', import.meta.url).href;
-  const once = async (shows, fails = false) => {
+  const once = async (shows, fails = false, unit = true) => {
     const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-home-')));
     const resources = await mkdtemp(path.join(os.tmpdir(), 'p9-resources-')), bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-'));
     await execFileAsync('cp', ['-r', source, path.join(resources, 'daemon')]);
     const launcher = path.join(home, '.local', 'share', 'p9', 'launcher', 'p9-launch.sh'), units = path.join(home, '.config', 'systemd', 'user');
     await mkdir(units, { recursive: true });
-    await writeFile(path.join(units, 'p9-foundation.service'), `[Service]\nExecStart=${launcher}\n`);
+    if (unit) await writeFile(path.join(units, 'p9-foundation.service'), `[Service]\nExecStart=${launcher}\n`);
     await writeFile(path.join(bin, 'shows'), shows(launcher));
     await writeFile(path.join(bin, 'systemctl'), `#!/bin/sh\necho "$@" >> "${bin}/calls"\n[ "$2" = show ] && ${fails ? 'exit 1' : `cat "${bin}/shows"`}\nexit 0\n`, { mode: 0o755 });
     const { stdout } = await execFileAsync(process.execPath, ['--input-type=module', '-e',
       `const m = await import(${JSON.stringify(teh)}); console.log(JSON.stringify(await m.appImageService(process.argv[1], '/nonexistent.AppImage') ?? null))`, resources],
     { env: { ...process.env, HOME: home, PATH: bin + ':' + process.env.PATH }, timeout: 20_000 });
-    return { result: JSON.parse(stdout.trim().split('\n').pop()), calls: (await readFile(path.join(bin, 'calls'), 'utf8')).trim().split('\n'),
-      log: await readFile(path.join(home, '.local', 'share', 'p9', 'service-install.log'), 'utf8') };
+    return { home, result: JSON.parse(stdout.trim().split('\n').pop()), calls: (await readFile(path.join(bin, 'calls'), 'utf8').catch(() => '')).trim().split('\n'),
+      log: await readFile(path.join(home, '.local', 'share', 'p9', 'service-install.log'), 'utf8'),
+      gone: await readFile(path.join(units, 'p9-foundation.service.d', 'p9-gone.conf'), 'utf8').catch(() => null) };
   };
   const checkout = '/srv/src/p9/apps/server/main.mjs';
   const dropIn = await once(() => `{ path=/usr/bin/node ; argv[]=/usr/bin/node ${checkout} ; ignore_errors=no ; start_time=[n/a] ; pid=0 }\n`);
@@ -161,4 +162,25 @@ test('O135: a drop-in that runs a source copy is not restarted; its path is logg
   const own = await once((launcher) => `{ path=${launcher} ; argv[]=${launcher} ; ignore_errors=no ; pid=0 }\n`);
   assert.ok(own.calls.includes('--user restart p9-foundation.service'), 'a launcher service is still restarted onto the new version: ' + JSON.stringify(own.calls));
   console.log('PASS O135: a drop-in running a source copy is left, logged and returned; a launcher service is restarted');
+  // The gone line: a launcher unit (one written before it had any, or whose line names a version since deleted) gets a drop-in
+  // that runs the events.cjs of the version daemon/current names, read when it stops, and systemd reloads before the restart.
+  assert.ok(own.gone, 'no gone drop-in for a launcher unit');
+  assert.deepEqual(own.calls.filter((c) => !c.includes(' show ')), ['--user daemon-reload', '--user restart p9-foundation.service']);
+  const goneRuns = async ({ home, gone }) => {
+    const [, script, ...args] = gone.match(/^ExecStopPost=-\/bin\/sh -c '(.*)' "(.*)" "(.*)"$/m);
+    assert.match(gone, /^ExecStopPost=$/m, 'the unit\'s own gone line is reset');
+    const share = path.join(home, '.local', 'share', 'p9'), events = path.join(home, '.local', 'state', 'p9-foundation', 'p9-events.jsonl');
+    assert.deepEqual(args, [share, events]);
+    // systemd turns $$ into $; the staged node prints what it was started with.
+    const { stdout } = await execFileAsync('/bin/sh', ['-c', script.replaceAll('$$', '$'), ...args]);
+    const dir = path.join(share, 'daemon', '5.0.0');
+    assert.equal(stdout, `${path.join(dir, 'node')} ${path.join(dir, 'apps', 'server', 'events.cjs')} gone ${events}\n`);
+  };
+  await goneRuns(own);
+  assert.equal(dropIn.gone, null, 'a source checkout\'s unit got the gone drop-in');
+  // A fresh install: written before install-service runs (its daemon-reload reads it).
+  const fresh = await once(() => '', false, false);
+  assert.ok(fresh.gone, 'no gone drop-in on a fresh install: ' + fresh.log);
+  await goneRuns(fresh);
+  console.log('PASS O135: a launcher unit, new or old, gets the gone drop-in that runs the current version');
 });

@@ -104,3 +104,19 @@ test('heartbeat: a running chat is named by ids and its tool\'s kind; the prompt
   const paths = [instance.directory, os.homedir()].flatMap((p) => [p, p.replaceAll('\\', '/'), JSON.stringify(p).slice(1, -1)]);
   for (const secret of [marker, ...paths]) assert.ok(!text.includes(secret), 'leaked: ' + secret);
 });
+
+test('heartbeat: an older call still open is named after a newer one ends first', { timeout: 60000 }, async (t) => {
+  const fake = path.join(root, 'test/fake-acp-agent.mjs');
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], env: { P9_HEARTBEAT_MS: '1000' } }));
+  const file = blackBox(instance);
+  const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const created = await call('/chat', 'POST', { provider: 'claude' });
+  assert.equal(created.status, 201, created.text);
+  const chat = JSON.parse(created.text).conversation;
+  assert.equal((await call(`/chat/${chat}/prompt`, 'POST', { text: 'tool-pair' }).then((r) => r.status)), 202);
+  const beats = async () => (await read(file)).filter((event) => event.proc === 'agent' && event.chat === chat);
+  // Three beats a second apart: the read ended at once, so the last ones come after it.
+  assert.ok(await until(async () => (await beats()).length >= 3, 20000), await shown(file));
+  assert.equal((await beats()).at(-1).tool, 'execute', await shown(file));
+});
