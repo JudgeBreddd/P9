@@ -2244,7 +2244,7 @@ export default function NextApp() {
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
                       {msg.divider && (
-                        <div className="text-center text-[11.5px] text-muted-foreground/80">
+                        <div className="text-center text-[11.5px] text-muted-foreground/80 wrap-anywhere">
                           {msg.divider}
                         </div>
                       )}
@@ -2257,7 +2257,7 @@ export default function NextApp() {
                 if (msg.role === "user") {
                   return (
                     <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
+                      <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground wrap-anywhere">
                         <div className="mb-1 text-[11px] text-muted-foreground">
                           <div className="flex items-center gap-1">
                           <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}</span>
@@ -2312,7 +2312,7 @@ export default function NextApp() {
                         />
                       )}
                     </div>
-                    <div data-reply={msg.ask ? undefined : msg.id} className={cn("text-[14px] leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
+                    <div data-reply={msg.ask ? undefined : msg.id} className={cn("text-[14px] leading-relaxed text-foreground wrap-anywhere", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <Markdown key={k} text={p.text} chat={activeChat?.id} />)) : <Markdown text={msg.text ?? ""} chat={activeChat?.id} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}

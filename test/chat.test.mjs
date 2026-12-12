@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { daemon, restart, http, authenticated, root } from './helpers.mjs';
-import { formSpec } from '../apps/server/chat.mjs';
+import { formSpec, PATH_NOTE } from '../apps/server/chat.mjs';
 import { linkOrCopy } from '../apps/server/pieces.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
@@ -1952,6 +1952,26 @@ test('#633 each chat gets its own temp folder, told through systemPrompt or its 
   for (let i = 0; i < 50 && (existsSync(otherDir) || existsSync(stray) || existsSync(half)); i += 1) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual([existsSync(otherDir), existsSync(stray), existsSync(half), await readFile(path.join(dir, 'work.txt'), 'utf8')], [false, false, false, 'in progress'], 'archived, gone and half-removed folders removed at start; open kept');
   console.log('PASS #633 temp folder per chat: TMPDIR, systemPrompt or first-prompt note, kept across a stop, freed on archive and fresh after, removed on delete, archived and leftover folders removed at the next start');
+});
+
+// Clickable paths: the one-time note asks every agent to write a path whole, so P9 can link it. Told once per start, with
+// the temp folder: through systemPrompt, or in the first prompt for an agent that takes none; never again in a later turn.
+test('the once-per-chat note asks the agent for whole paths, once, in the first prompt only', async (t) => {
+  const instance = await start(t);
+  const probe = async (id, after = 0) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' }); const r = await until(instance, said(id, 'tmp:'), after); return { ...JSON.parse(r.hit.data.content.text.slice(4)), cursor: r.cursor }; };
+  const count = (text) => text.split(PATH_NOTE).length - 1;
+  const claude = await create(instance, 'claude');
+  const viaSystem = await probe(claude);
+  assert.equal(count(viaSystem.system), 1, viaSystem.system);
+  assert.equal(viaSystem.note, 'none');
+  await writeFile(path.join(instance.workspace, 'no-system-prompt'), '');
+  const codex = await create(instance, 'codex');
+  const first = await probe(codex, viaSystem.cursor);
+  assert.equal(first.system, 'none');
+  assert.equal(count(first.note), 1, first.note);
+  const later = await probe(codex, first.cursor);
+  assert.equal(later.note, 'none', 'a later turn does not add it again');
+  console.log('PASS whole-path note: once through systemPrompt, once in the first prompt, not in a later turn');
 });
 
 test('#633 a chat moved to another machine has its temp folder removed at the next sweep', async (t) => {

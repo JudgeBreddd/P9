@@ -258,7 +258,7 @@ body {
 [data-md] pre { position: relative; overflow-x: auto; background: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: .6em .8em; font-size: 12.5px; line-height: 1.5; }
 [data-md] pre code { font-family: var(--font-mono, ui-monospace, monospace); white-space: pre; }
 [data-md] pre [data-copycode] { position: absolute; top: .3em; right: .3em; font-size: 11px; padding: .1em .5em; border-radius: 4px; color: var(--muted-foreground); background: var(--card); border: 1px solid var(--border); cursor: pointer; }
-[data-md] table { border-collapse: collapse; display: block; overflow-x: auto; }
+[data-md] table { border-collapse: collapse; display: block; overflow-x: auto; overflow-wrap: normal; } /* a wide table scrolls; its words are not cut by the reply's wrap-anywhere */
 [data-md] :is(th, td) { border: 1px solid var(--border); padding: .25em .6em; text-align: left; }
 [data-md] th { font-weight: 600; background: var(--muted); }
 [data-md] a.link { color: var(--ring); text-decoration: underline; text-underline-offset: 2px; }

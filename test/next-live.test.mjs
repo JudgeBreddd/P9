@@ -8432,7 +8432,7 @@ test('/next: Settings → Remote Connect lists the remotes with Connect, Remove,
 
 // The Workspace card's machine line: this computer by its hostname (main's p9:server self), a remote by its host, each by
 // the name chosen in Settings → Remote Connect; a click opens the old screen's server menu (controller.mjs renderServerMenu).
-test('/next: the Workspace card names the machine from its hostname, a name set in Remote Connect shows after a reload, and the line opens the server menu', { timeout: 60000 }, async (t) => {
+test('/next: the Workspace card names the machine from its hostname, a name set in Remote Connect shows after a reload, and the line opens the server menu, solid and inside the card', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -8488,7 +8488,16 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
   await line(page).click();
   const menu = page.getByRole('menu');
   await menu.getByRole('menuitem', { name: 'This computer (stub-host)' }).waitFor();
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
   await shot(page, 'server-menu-local');
+  // Solid, so the card's buttons do not show through it, and inside the window and the card at the right edge.
+  const box = await page.locator('[data-slot="dropdown-menu-content"]').evaluate((el) => {
+    const bg = getComputedStyle(el).backgroundColor, r = el.getBoundingClientRect();
+    const alpha = /\/\s*([\d.]+)%?\s*\)$/.exec(bg)?.[1] ?? /^rgba\(.*,\s*([\d.]+)\)$/.exec(bg)?.[1] ?? '1';
+    return { bg, alpha: Number(alpha), right: r.right, width: innerWidth, card: document.querySelector('[data-slot="workspace-panel"]').getBoundingClientRect().right };
+  });
+  assert.equal(box.alpha, 1, 'menu background ' + box.bg);
+  assert.ok(box.right <= box.width && box.right <= box.card, JSON.stringify(box));
   assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['This computer (stub-host)\nIn use', 'box', 'devbox', 'constructor', 'Add a machine…'], 'a host named as an object key is still its own name');
   await menu.getByRole('menuitem', { name: 'devbox' }).click();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1)), [['server', 'devbox']]);

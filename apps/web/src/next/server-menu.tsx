@@ -31,7 +31,9 @@ export default function ServerMenu({ line, machine, reread, addMachine }: { line
         <span className="truncate">{line}</span>
         <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" sideOffset={4} className="w-64">
+      {/* Solid, not the shared see-through glass: it opens over the card's own buttons. Lined up with the line's end so it
+          stays inside the card at the window's right edge. */}
+      <DropdownMenuContent align="end" sideOffset={4} className="w-64 bg-popover before:hidden">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Work on</DropdownMenuLabel>
           <DropdownMenuItem aria-current={!host || undefined} onClick={() => go(null)} className="text-xs">
