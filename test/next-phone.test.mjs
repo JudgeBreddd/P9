@@ -813,7 +813,7 @@ test('a phone\'s /next Add project closes the drawer and opens New project, whic
   const pick = page.locator('[data-slot="remote-folders"]');
   await pick.getByText('Choose a folder on the server', { exact: true }).waitFor({ timeout: 10000 });
   await pick.locator('[data-fdir="site"]').click();
-  assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Start in: site');
+  assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Folder: site', 'New project names the folder, not where a chat starts');
   for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
@@ -944,6 +944,68 @@ test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its vie
   await tab('Chat').click();
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-slot="phone-bento"]').count(), 0, 'Bento left with its tab');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops terminals, at 360 and 390 px', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-terminal-picker');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.origin });
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
+  const term = page.locator('[data-slot="dev-terminal"]'), screen = page.locator('[data-slot="dev-terminal-screen"]');
+  const shows = (text) => page.waitForFunction((x) => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes(x), text, { timeout: 20000 });
+  const connected = () => page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-state"]')?.textContent === 'Connected', null, { timeout: 20000 });
+  await connected();
+  // Paste: the clipboard goes in on the tap, and Enter runs it.
+  await page.evaluate(() => navigator.clipboard.writeText('echo paste-$((6*7))'));
+  await term.getByRole('button', { name: 'Paste', exact: true }).click();
+  await shows('echo paste-$((6*7))');
+  await screen.click();
+  await page.keyboard.press('Enter');
+  await shows('paste-42');
+  // The copy sheet: a double tap opens the terminal's text to select and copy.
+  const cdp = await page.context().newCDPSession(page), box = await screen.boundingBox(), at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  for (let i = 0; i < 2; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(80); }
+  const sheet = page.getByRole('dialog', { name: 'Copy from terminal' });
+  await sheet.waitFor({ timeout: 5000 });
+  assert.match(await sheet.locator('pre').innerText(), /paste-42/);
+  assert.ok(await sheet.getByRole('button', { name: 'Copy all', exact: true }).isVisible());
+  assert.deepEqual(await sticksOut(page, '[data-slot="terminal-copy"]'), [], 'the copy sheet fits at 390');
+  await shot(page, 'phone-next-terminal-copy');
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'detached' });
+  // The picker: New makes a second running terminal, listed in it; Stop ends the open one, which leaves the picker.
+  const picker = page.locator('[data-slot="terminal-picker"]'), choose = term.getByRole('button', { name: 'Choose terminal' });
+  const listed = async () => { await choose.click(); await picker.waitFor(); const n = await picker.getByRole('menuitemradio').count(); await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' }); return n; };
+  assert.equal(await listed(), 1);
+  const first = (await server.desk('/terminals')).body.terminals.filter((x) => x.state === 'running').map((x) => x.id);
+  await term.getByRole('button', { name: 'New terminal' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows') && !/paste-42/.test(document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows').textContent), null, { timeout: 20000 });
+  await connected();
+  const running = () => server.desk('/terminals').then((r) => r.body.terminals.filter((x) => x.state === 'running').map((x) => x.id));
+  const made = (await running()).filter((id) => !first.includes(id));
+  assert.equal(made.length, 1, 'New made one terminal');
+  await choose.click();
+  await picker.waitFor();
+  assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');
+  assert.equal(await picker.getByRole('menuitemradio', { checked: true }).count(), 1);
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+    // Its bar and key row (xterm keeps its own measuring spans off to the side).
+    const out = await term.evaluate((d) => { const r = d.getBoundingClientRect(); return [...d.querySelectorAll('button, [data-slot="dev-terminal-state"]')]
+      .map((e) => [e.textContent.trim() || e.ariaLabel, e.getBoundingClientRect()]).filter(([, b]) => b.left < Math.max(0, r.left) - 1 || b.right > Math.min(innerWidth, r.right) + 1).map(([n]) => n); });
+    assert.deepEqual(out, [], `the terminal's bar and keys fit at ${width}`);
+    for (const name of ['Choose terminal', 'New terminal', 'Stop terminal']) assert.ok(await term.getByRole('button', { name }).isVisible(), name + ' at ' + width);
+  }
+  await shot(page, 'phone-next-terminal-picker');
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'detached' });
+  await term.getByRole('button', { name: 'Stop terminal' }).click();
+  for (let i = 0; i < 100 && (await running()).includes(made[0]); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await running(), first, 'Stop ended the new terminal');
+  await connected();
+  await shows('paste-42'); // the first terminal is open again
+  assert.equal(await listed(), 1, 'the stopped terminal left the picker');
   assert.deepEqual(errors, []);
 });
 

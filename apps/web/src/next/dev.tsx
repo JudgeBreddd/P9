@@ -6,11 +6,13 @@
 // floating one would be drawn under the view. In a browser there is no view, and the pane says where Dev Focus opens.
 // Loaded on first open.
 import * as React from "react"
-import { MessageSquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
+import { ChevronDownIcon, MessageSquareIcon, PlusIcon, SquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
-import { dragBar as drag } from "../helpers.mjs"
+import { copy, dragBar as drag } from "../helpers.mjs"
 import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
 import { reachedOver, shown, underDialog } from "./over-view"
 import { phoneRequest } from "./phone-chat.mjs"
@@ -21,8 +23,8 @@ type Ask = { visible: false } | { visible: true; x: number; y: number; width: nu
 const p9 = () => (window as any).p9
 // helpers.mjs is plain JS: its min and max take a number or a function, which its defaults do not say.
 const dragBar = drag as unknown as (el: HTMLElement, o: Record<string, unknown>) => void
-// The phone's key row: terminal.mjs's KEYS, in the old phone page's order.
-const PHONE_KEYS = [["esc", "Esc", "Esc"], ["tab", "Tab", "Tab"], ["ctrlc", "Ctrl C", "Ctrl C"], ["up", "↑", "Up"], ["down", "↓", "Down"], ["left", "←", "Left"], ["right", "→", "Right"]] as const
+// The phone's key row: terminal.mjs's KEYS, in the old phone page's order, then Paste.
+const PHONE_KEYS = [["esc", "Esc", "Esc"], ["tab", "Tab", "Tab"], ["ctrlc", "Ctrl C", "Ctrl C"], ["up", "↑", "Up"], ["down", "↓", "Down"], ["left", "←", "Left"], ["right", "→", "Right"], ["paste", "Paste", "Paste"]] as const
 const LIST_MIN = 170, LIST_START = 300 // the editor's narrowest file list, and its first width
 // The split beside the chat, kept as the editor's share of the stage so a closed sidebar or a wider window widens both sides.
 const SPLIT_KEY = "eh-dev-split"
@@ -209,41 +211,62 @@ export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; se
 
 // The docked terminal: one of P9's own tmux sessions (the newest running one, or a new one), as the old screen's dock.
 // onHide: the desktop's dock (its height drags, X hides it). Without it, a phone's Terminal tab: it fills its column, talks to
-// the daemon over HTTP and the daemon's socket, and has a row of the keys a phone keyboard lacks.
+// the daemon over HTTP and the daemon's socket, and has the old phone page's terminal: a row of the keys a phone keyboard
+// lacks with Paste, the picker of running terminals with New and Stop, and the copy sheet (a press and hold or double tap).
+type Running = { id: string; short: string; long: string }
 export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
   const phone = !onHide
   const screen = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const [state, setState] = React.useState({ text: "Loading", on: false })
   const [note, setNote] = React.useState("")
   const [height, setHeight] = React.useState(240)
-  const term = React.useRef<{ start: () => void; fit: () => void; key: (k: string) => void } | null>(null)
+  const [running, setRunning] = React.useState<Running[]>([]), [at, setAt] = React.useState("")
+  const [copyText, setCopyText] = React.useState<string | null>(null)
+  const term = React.useRef<{ start: () => void; fit: () => void; key: (k: string, tap: number) => void; attach: (id: string) => void; list: () => void; make: () => void; stop: () => void } | null>(null)
   React.useEffect(() => {
-    let live = true, t: any = null, opening: Promise<void> | null = null
+    let live = true, t: any = null, opening: Promise<void> | null = null, current = "" // current: the terminal shown
     const ro = new ResizeObserver(() => t?.fit())
-    void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
+    void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, makeShell, pasteClipboard, terminalNames, touchScreen, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
       const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals") : phoneRequest("POST", "/terminals", {}) : p9().terminal
       t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: phone ? phoneSocket : desktopSocket(p9()),
         state: (text: string, on: boolean) => setState({ text, on }),
         open: phone ? (url: string) => { Object.assign(document.createElement("a"), { href: url, target: "_blank", rel: "noopener" }).click() } : (url: string) => p9().openLink(url).catch(() => {}) })
       ro.observe(screen.current)
-      // A phone: a tap on the screen brings the keyboard up. A finger's tap on xterm's screen never becomes a click, so it is
-      // read from the touch: lifted within 10 px of where it went down (a drag scrolls).
-      if (phone) {
-        let from: { x: number; y: number } | null = null
-        screen.current.addEventListener("touchstart", (e) => { const p = e.touches[0]; from = e.touches.length === 1 ? { x: p.clientX, y: p.clientY } : null }, { passive: true })
-        screen.current.addEventListener("touchend", (e) => { const p = e.changedTouches[0]; if (from && Math.hypot(p.clientX - from.x, p.clientY - from.y) < 10) t.focus(); from = null }, { passive: true })
+      // A phone: a tap brings the keyboard up; a press and hold or a double tap opens the copy sheet.
+      if (phone) touchScreen(screen.current, { tap: () => t.focus(), copy: () => setCopyText(t.text()) })
+      // A phone's picker: the running terminals, newest first, named as the old phone page names them.
+      const list = async () => {
+        const r = await phoneRequest("GET", "/terminals")
+        const all = r.status === 200 ? (r.body.terminals as { id: string; state: string; created: number }[]).filter((x) => x.state === "running").reverse() : []
+        if (live) setRunning(all.map((x) => ({ id: x.id, ...terminalNames(x.created) })))
+        return all
       }
-      const start = () => opening ??= (async () => {
-        setNote("")
-        const shell = await pickShell(ask)
+      const attach = (id: string) => { t.attach(id); setAt(current = id); if (phone) void list() }
+      const use = (shell: Awaited<ReturnType<typeof pickShell>>) => {
         if (!live) return
         if (shell.tmux) { t.show("tmux not found"); setNote(phone ? TMUX_MISSING : TMUX_MISSING_HERE) }
         else if ("unavailable" in shell) { t.show(unavailableText()); setNote(unavailableText(shell.unavailable)) }
         else if (shell.say) t.show(shell.say)
-        else { t.attach(shell.id); if (!phone) t.focus() } // a phone's keyboard comes up on a tap, not over the screen it opens on
-      })().finally(() => { opening = null })
-      term.current = { start, fit: () => t.fit(), key: (k) => { t.sendKeys((KEYS as Record<string, string>)[k]); t.focus() } }
+        else { attach(shell.id); if (!phone) t.focus() } // a phone's keyboard comes up on a tap, not over the screen it opens on
+      }
+      const start = () => opening ??= (async () => { setNote(""); use(await pickShell(ask)) })().finally(() => { opening = null })
+      // Stop ends the open terminal; the next running one opens, as on the old phone page, or none is left open.
+      const stop = async () => {
+        const id = current
+        if (!id) return
+        const r = await phoneRequest("POST", "/terminals/" + encodeURIComponent(id) + "/stop", {})
+        if (r.status !== 200) return t.show("Stop failed: " + String(r.body.error ?? r.body.result ?? r.status), t.open)
+        const next = (await list())[0]
+        if (!live) return
+        if (next) attach(next.id)
+        else { t.close(); setAt(current = ""); t.show("No terminal open") }
+      }
+      term.current = { start, fit: () => t.fit(), attach, stop, list: () => void list(), make: () => void makeShell(ask).then(use),
+        key: (k, tap) => {
+          if (k !== "paste") { t.sendKeys((KEYS as Record<string, string>)[k]); t.focus(); return }
+          void pasteClipboard(t, tap).then((said: string) => { if (said) t.show(said, t.open) })
+        } }
       start()
     }, () => { if (live) setState({ text: "Terminal did not load. Open it again to retry", on: false }) })
     return () => { live = false; ro.disconnect(); t?.close() }
@@ -261,10 +284,25 @@ export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
       {!phone && <div ref={grip} role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)" tabIndex={0}
         className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />}
       <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-xs">
-        <span className="font-medium text-foreground">Shell</span>
-        <span data-slot="dev-terminal-state" className={cn("truncate", state.on ? "text-muted-foreground" : "text-warning")}>{state.text}</span>
+        {phone ? (
+          <DropdownMenu onOpenChange={(o) => { if (o) term.current?.list() }}>
+            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label="Choose terminal" disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
+              {running.find((x) => x.id === at)?.short ?? "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" data-slot="terminal-picker" className="max-h-72 min-w-44 overflow-y-auto">
+              <DropdownMenuRadioGroup value={at} onValueChange={(v) => { if (v !== at) term.current?.attach(v as string) }}>
+                {running.map((x) => <DropdownMenuRadioItem key={x.id} value={x.id} closeOnClick>{x.long}</DropdownMenuRadioItem>)}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : <span className="font-medium text-foreground">Shell</span>}
+        <span data-slot="dev-terminal-state" className={cn("min-w-0 truncate", state.on ? "text-muted-foreground" : "text-warning")}>{state.text}</span>
         <span className="flex-1" />
         {!state.on && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
+        {phone && <>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
+        </>}
         {onHide && <Button type="button" variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
           <XIcon className="size-3.5" />
         </Button>}
@@ -274,9 +312,21 @@ export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
       {phone && (
         <div data-slot="terminal-keys" className="flex shrink-0 flex-wrap gap-1 border-t border-border p-1.5">
           {PHONE_KEYS.map(([k, label, name]) => (
-            <Button key={k} type="button" variant="outline" size="xs" disabled={!state.on} aria-label={name} onClick={() => term.current?.key(k)}>{label}</Button>
+            <Button key={k} type="button" variant="outline" size="xs" disabled={!state.on} aria-label={name} onClick={(e) => term.current?.key(k, e.nativeEvent.timeStamp)}>{label}</Button>
           ))}
         </div>
+      )}
+      {phone && (
+        <Dialog open={copyText !== null} onOpenChange={(o) => { if (!o) setCopyText(null) }}>
+          <DialogContent data-slot="terminal-copy" className="max-sm:z-[60] sm:max-w-lg">
+            <DialogTitle>Copy from terminal</DialogTitle>
+            {copyText ? <>
+              <pre tabIndex={0} ref={(el) => { if (el) el.scrollTop = el.scrollHeight }}
+                className="max-h-[60dvh] min-w-0 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-xs whitespace-pre select-text">{copyText}</pre>
+              <Button type="button" onClick={(e) => void copy(copyText, e.currentTarget)}>Copy all</Button>
+            </> : <p className="text-sm text-muted-foreground">Nothing on the screen to copy.</p>}
+          </DialogContent>
+        </Dialog>
       )}
     </section>
   )

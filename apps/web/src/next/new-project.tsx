@@ -14,7 +14,7 @@ type Where = "p9" | "linked" | "new"
 export type NewProjectStore = {
   createProject: (body: object) => Promise<Answer>
   startedIn: (folder: string) => Promise<Answer>
-  pickDir: (title?: string) => Promise<string | null | undefined>
+  pickDir: (title?: string, verb?: string) => Promise<string | null | undefined>
   chatAction: (id: string, what: "move", project: string) => Promise<string | null>
 }
 
@@ -50,7 +50,7 @@ export default function NewProject({ store, projects, chats, made, close }: {
   const others = linked === undefined ? [] : projects.filter((p) => p.work?.kind !== "p9" && p.work?.folder === linked)
 
   const pick = async () => {
-    const f = await store.pickDir("Choose a folder on the server") // a phone's walk, too: not its chat's "Start chat in"
+    const f = await store.pickDir("Choose a folder on the server", "Folder") // a phone's walk, too: not its chat's "Start chat in"
     if (f === null) setErr("Pick a folder inside the workspace.")
     return typeof f === "string" ? f : undefined
   }

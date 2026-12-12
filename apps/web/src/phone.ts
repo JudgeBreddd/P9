@@ -2163,8 +2163,9 @@ type Term = ReturnType<typeof import('./terminal.mjs').createTerminal>;
 const LOADING_TERMINAL = 'Loading terminal…';
 let term = { open: false, show: (text: string) => termView(text, false), close: () => false, attach() {}, sendKeys() {}, paste() {}, focus() {}, text: () => '', fit() {} } as unknown as Term;
 let termLoad: Promise<Term> | undefined;
-const loadTerm = () => termLoad ??= import('./terminal.mjs').then(({ createTerminal, phoneSocket, KEYS: keys }) => { KEYS = keys; return term = createTerminal({ screen: one('#screen'),
-  connect: phoneSocket, state: termView }); },
+const loadTerm = () => termLoad ??= import('./terminal.mjs').then(({ createTerminal, phoneSocket, touchScreen, KEYS: keys }) => { KEYS = keys;
+  touchScreen(one('#screen'), { tap: () => term.focus(), copy: copyTerminal });
+  return term = createTerminal({ screen: one('#screen'), connect: phoneSocket, state: termView }); },
   (error) => { termLoad = undefined; throw error; }); // a failed load (offline) is tried again on the next tap
 const termState = (text: string, live?: boolean) => term.show(text, live);
 function attach() {
@@ -2178,14 +2179,12 @@ function attach() {
 async function loadTerminals() {
   if (!termLoad) termState(LOADING_TERMINAL);
   try { await loadTerm(); } catch { return termState('Terminal did not load. Tap Terminal to try again'); }
-  const { TMUX_MISSING, unavailableText } = await import('./terminal.mjs');
+  const { TMUX_MISSING, unavailableText, terminalNames } = await import('./terminal.mjs');
   try {
     const list = ((await request('/terminals')).terminals ?? []) as Json[];
     const select = one<HTMLSelectElement>('#terminal'), was = select.value;
     const running = list.filter((item) => item.state === 'running').reverse();
-    // The bar's title: 24-hour today ("Terminal · 14:35"; with AM/PM it is cut at 390 wide), the date before.
-    const short = (ms: unknown) => new Date(Number(ms)).toDateString() === new Date().toDateString() ? new Date(Number(ms)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : clock(ms);
-    select.innerHTML = running.map((item) => `<option value="${escape(item.id)}" data-short="${escape('Terminal · ' + short(item.created))}">${escape('Terminal · ' + when(item.created))}</option>`).join('') || '<option value="">No terminals yet</option>';
+    select.innerHTML = running.map((item) => { const name = terminalNames(item.created); return `<option value="${escape(item.id)}" data-short="${escape(name.short)}">${escape(name.long)}</option>`; }).join('') || '<option value="">No terminals yet</option>';
     if (running.some((item) => item.id === was)) select.value = was;
     attach();
   } catch (error) {
@@ -2218,46 +2217,18 @@ one<HTMLButtonElement>('#stopTerminal').onclick = async () => {
   await loadTerminals();
 };
 document.querySelectorAll<HTMLButtonElement>('#keys button:not([data-key="paste"])').forEach((button) => { button.onclick = () => { term.sendKeys(KEYS[button.dataset.key!]); term.focus(); }; });
-// T2: Paste reads the clipboard on this tap only (threat model row 19) and sends it under the tap's lease. The browser
-// may ask first; past 4 s the daemon could drop it as late (5 s lease), so the page asks for another tap instead.
 one<HTMLButtonElement>('[data-key="paste"]').onclick = async (event) => {
-  const at = event.timeStamp;
-  let text: string;
-  try { text = await navigator.clipboard.readText(); } catch { return termState('Paste not allowed: the browser did not share the clipboard', term.open); }
-  if (performance.now() - at > 4000) return termState('Paste took too long: tap Paste again', term.open);
-  if (text) term.paste(text, at);
-  term.focus();
+  const said = await (await import('./terminal.mjs')).pasteClipboard(term, event.timeStamp);
+  if (said) termState(said, term.open);
 };
-// T2: a tap on the terminal opens the keyboard. A finger's touchend on xterm's screen never becomes a click (the click this
-// line used to wait for did not come), so a tap is read from the touch itself: lifted within 10 px and 600 ms of going down.
-// Focus has to happen inside that event for a phone to raise its keyboard. The click stays for a mouse.
+// A mouse's click on the terminal opens the keyboard; a finger's tap, hold and double tap are terminal.mjs's touchScreen.
 one('#screen').addEventListener('click', () => term.focus());
-// P13: xterm has no touch selection, so a press and hold (half a second) or a double tap opens the terminal's text in a
-// sheet, where the phone's own selection and Copy work, with Copy all under it.
-let tapFrom: { x: number; y: number; at: number } | null = null, lastTap: { x: number; y: number; at: number } | null = null, hold = 0;
 function copyTerminal() {
-  clearTimeout(hold); tapFrom = lastTap = null;
   const text = term.text();
   openSheet('Copy from terminal', text ? `<pre class="termcopy" tabindex="0">${escape(text)}</pre><button type="button" data-termcopy>Copy all</button>` : '<p class="empty">Nothing on the screen to copy.</p>');
   const pre = document.querySelector<HTMLElement>('#sheetBody .termcopy'); if (pre) pre.scrollTop = pre.scrollHeight;
 }
 one('#sheetBody').addEventListener('click', (event) => { const button = (event.target as Element).closest<HTMLButtonElement>('[data-termcopy]'); if (button) void copy(one('#sheetBody .termcopy').textContent ?? '', button); });
-one('#screen').addEventListener('touchstart', (event) => {
-  const touch = (event as TouchEvent).touches[0]; clearTimeout(hold);
-  tapFrom = (event as TouchEvent).touches.length === 1 ? { x: touch.clientX, y: touch.clientY, at: event.timeStamp } : null;
-  if (tapFrom) hold = window.setTimeout(copyTerminal, 500);
-}, { passive: true });
-one('#screen').addEventListener('touchmove', (event) => { const touch = (event as TouchEvent).touches[0]; if (tapFrom && Math.hypot(touch.clientX - tapFrom.x, touch.clientY - tapFrom.y) >= 10) clearTimeout(hold); }, { passive: true });
-one('#screen').addEventListener('touchend', (event) => {
-  const touch = (event as TouchEvent).changedTouches[0];
-  clearTimeout(hold);
-  if (tapFrom && Math.hypot(touch.clientX - tapFrom.x, touch.clientY - tapFrom.y) < 10 && event.timeStamp - tapFrom.at < 600) {
-    const second = lastTap && event.timeStamp - lastTap.at < 350 && Math.hypot(touch.clientX - lastTap.x, touch.clientY - lastTap.y) < 30;
-    lastTap = second ? null : { x: touch.clientX, y: touch.clientY, at: event.timeStamp };
-    if (second) copyTerminal(); else term.focus();
-  }
-  tapFrom = null;
-}, { passive: true });
 addEventListener('resize', () => term.fit()); window.visualViewport?.addEventListener('resize', () => term.fit()); // the screen fills the column, which follows a keyboard
 addEventListener('offline', () => { if (term.close()) termState('Offline: terminal closed'); });
 termState('No terminal open');
