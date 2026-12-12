@@ -669,8 +669,8 @@ export async function createDesktop({ state, open } = {}) {
     let note = payload;
     if (payload.kind === 'bug' && typeof payload.text === 'string' && payload.text.trim()) {
       // No root: this doctor runs from the app's own files, never the copy the service runs, so the two are not compared.
-      const report = await doctor().then(({ computer, diagnose, format }) => diagnose({ ...computer({ state: localState, from: "the app's own", deep: false }), root: null })
-        .then(lines => sanitize(format(lines)), () => ''), () => '');
+      const report = await doctor().then(({ computer: doctorComputer, diagnose, format: doctorText }) => diagnose({ ...doctorComputer({ state: localState, from: "the app's own", deep: false }), root: null })
+        .then(lines => sanitize(doctorText(lines)), () => ''), () => '');
       const text = payload.text.trim() + '\n\n<details><summary>p9 doctor</summary>\n\n```\n' + report + '\n```\n</details>';
       if (report && text.length <= 50000) note = { ...payload, text };
     }

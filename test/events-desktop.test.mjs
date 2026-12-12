@@ -50,6 +50,8 @@ const relaunch = async (dir) => {
     }
   }
 };
+// The pid main records: on Windows Playwright's process() is not main itself, so the app is asked.
+const mainPid = (app) => app.evaluate(() => process.pid);
 const shown = async (dir) => JSON.stringify(await read(dir)).slice(0, 600);
 
 test('black box desktop: a crash at import records start then crash with its message and stack, and counts a failed start', { timeout: 60000 }, async (t) => {
@@ -84,9 +86,9 @@ test('black box desktop: a crashed window and a killed GPU process record gone w
 });
 
 test('black box desktop: a killed main records crash no-stop at the next start; a quit records stop', { timeout: 90000 }, async (t) => {
-  const dir = await profile(t), first = await launch(dir), pid = first.app.process().pid;
+  const dir = await profile(t), first = await launch(dir), pid = await mainPid(first.app);
   await kill(first.app);
-  const second = await relaunch(dir), again = second.app.process().pid;
+  const second = await relaunch(dir), again = await mainPid(second.app);
   const crash = (await read(dir)).find((event) => event.kind === 'crash');
   assert.deepEqual([crash?.proc, crash?.reason, crash?.pid, crash?.version, crash?.exitCode], ['main', 'no-stop', pid, version, null], await shown(dir));
   assert.ok(Date.parse(crash.lastSeen) > 0);
@@ -97,7 +99,7 @@ test('black box desktop: a killed main records crash no-stop at the next start; 
 
 test('black box desktop: a Windows session end records stop, so the next start finds no crash', { timeout: 90000 }, async (t) => {
   // Windows ends the app at a shutdown, restart or log-off without will-quit: session-end, then the process is gone.
-  const dir = await profile(t), first = await launch(dir), pid = first.app.process().pid;
+  const dir = await profile(t), first = await launch(dir), pid = await mainPid(first.app);
   await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('session-end'));
   await kill(first.app);
   await relaunch(dir);
