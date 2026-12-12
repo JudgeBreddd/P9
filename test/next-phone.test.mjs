@@ -289,7 +289,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   refused.length = 0; // the first load, before the token was set, is not this test's
   const nav = page.locator('[data-slot="phone-nav"]');
   const tab = (name) => nav.getByRole('button', { name, exact: true });
-  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files']);
+  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
   // Mission or Dev on screen: no tab is the one shown.
   await page.locator('[data-slot="focus-switcher"]').getByRole('button', { name: 'Mission', exact: true }).click();
@@ -847,5 +847,96 @@ test('a phone\'s /next drawer lists the chats as one list, pinned first, then by
   assert.ok(list.scroll <= list.client + 1, 'no scrollbar: ' + JSON.stringify(list));
   assert.ok(list.bottom <= 844, 'inside the window: ' + JSON.stringify(list));
   await shot(page, 'phone-next-projects');
+  assert.deepEqual(errors, []);
+});
+
+// A phone with a chat that has replied: the drawer's ready, and what the screens look like (P9_SHOT lines).
+async function phoneWithChat(t, name) {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const { page, errors } = await phonePage(t, server, name);
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  return { server, page, errors };
+}
+
+test('a phone\'s /next keeps the status line off the chat screen and shows it at the foot of the drawer', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-status-drawer');
+  await shot(page, 'phone-next-chat');
+  const onChat = { bar: await page.locator('[data-slot="status-bar"]').count(), words: await page.getByText(/^(Chat live|\d+ running)$/).count() };
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await drawer.waitFor();
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+  await shot(page, 'phone-next-drawer');
+  assert.deepEqual(onChat, { bar: 0, words: 0 }, 'no status line, Chat live or N running on the chat screen');
+  const status = drawer.locator('[data-slot="status-bar"]');
+  await status.locator('[data-slot="chat-feed"]', { hasText: 'Chat live' }).waitFor({ timeout: 15000 });
+  assert.match(await status.locator('[data-slot="run-count"]').innerText(), /^\d+ running$/);
+  // At the foot: the drawer's last row, under everything else in it.
+  const above = await status.evaluate((s) => {
+    const top = s.getBoundingClientRect().top;
+    return [...s.closest('[role="dialog"]').querySelectorAll('button, a, span')].filter((e) => !s.contains(e) && e.getBoundingClientRect().height && e.getBoundingClientRect().bottom > top + 1).map((e) => e.textContent.trim() || e.ariaLabel);
+  });
+  assert.deepEqual(above, [], 'nothing in the drawer below the status line');
+  assert.ok((await status.boundingBox()).y + 24 <= 844, 'the status line is on the screen');
+  assert.deepEqual(await sticksOut(page, '[role="dialog"]'), []);
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its view', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-terminal-bento');
+  const nav = page.locator('[data-slot="phone-nav"]');
+  const tab = (name) => nav.getByRole('button', { name, exact: true });
+  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
+  await tab('Terminal').click();
+  assert.equal(await tab('Terminal').getAttribute('aria-current'), 'page');
+  const term = page.locator('[data-slot="dev-terminal"]');
+  await term.waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="chat-dock"]').count(), 0, 'no message box under the terminal');
+  // A shell on the daemon: what is typed runs there. (A machine without tmux says so instead.)
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-note"]') || document.querySelector('[data-slot="dev-terminal-screen"] .xterm'), null, { timeout: 20000 });
+  if (await page.locator('[data-slot="dev-terminal-note"]').count()) assert.match(await page.locator('[data-slot="dev-terminal-note"]').innerText(), /tmux/);
+  else {
+    await term.locator('[data-slot="terminal-keys"]').getByRole('button', { name: 'Esc', exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-state"]')?.textContent && !document.querySelector('[data-slot="terminal-keys"] button[disabled]'), null, { timeout: 20000 });
+    await page.locator('[data-slot="dev-terminal-screen"]').click();
+    await page.keyboard.type('echo phone-$((6*7))\n');
+    await page.waitForFunction(() => /phone-42/.test(document.querySelector('[data-slot="dev-terminal-screen"]').textContent), null, { timeout: 20000 });
+  }
+  const fill = await term.evaluate((e) => ({ bottom: e.getBoundingClientRect().bottom, nav: document.querySelector('[data-slot="phone-nav"]').getBoundingClientRect().top }));
+  assert.ok(fill.nav - fill.bottom < 64, 'the terminal fills the screen down to the nav: ' + JSON.stringify(fill));
+  await shot(page, 'phone-next-terminal');
+  await tab('Bento').click();
+  assert.equal(await tab('Bento').getAttribute('aria-current'), 'page');
+  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="phone-bento"] .k9-root')?.childElementCount > 0, null, { timeout: 20000 });
+  assert.equal(await term.count(), 0, 'the terminal left with its tab');
+  assert.equal(await page.locator('[data-slot="phone-bento"] [data-k9="edit"], [data-slot="phone-bento"] [data-k9="omakase"]').count(), 0, 'read-only: no Edit layout or Build with an agent');
+  await page.waitForTimeout(1000);
+  await shot(page, 'phone-next-bento');
+  await tab('Chat').click();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-slot="phone-bento"]').count(), 0, 'Bento left with its tab');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next bottom nav fits its five tabs at 360 px, no label clipped or wrapped', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-nav-360');
+  await page.setViewportSize({ width: 360, height: 780 });
+  const nav = page.locator('[data-slot="phone-nav"]');
+  assert.equal(await nav.getByRole('button').count(), 5);
+  const bad = await nav.getByRole('button').evaluateAll((tabs) => tabs.flatMap((b) => {
+    const r = b.getBoundingClientRect(), text = [...b.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+    const range = document.createRange(); range.selectNodeContents(text);
+    const lines = range.getClientRects(), t = range.getBoundingClientRect(), out = [];
+    if (lines.length !== 1) out.push(text.textContent + ' wraps to ' + lines.length + ' lines');
+    if (t.left < r.left - 0.5 || t.right > r.right + 0.5) out.push(text.textContent + ' ' + Math.round(t.left) + '..' + Math.round(t.right) + ' past its tab ' + Math.round(r.left) + '..' + Math.round(r.right));
+    if (b.scrollWidth > b.clientWidth + 1) out.push(text.textContent + ' scrolls inside its tab');
+    if (r.right > innerWidth + 0.5) out.push(text.textContent + ' past the screen');
+    return out;
+  }));
+  assert.deepEqual(bad, []);
+  await shot(page, 'phone-next-nav-360');
   assert.deepEqual(errors, []);
 });

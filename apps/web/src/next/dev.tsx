@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils"
 import { dragBar as drag } from "../helpers.mjs"
 import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
 import { reachedOver, shown, underDialog } from "./over-view"
+import { phoneRequest } from "./phone-chat.mjs"
 
 // What the editor page shows: open tabs, its file list's width (0 hidden) and the rest beside it (the icon strip).
 type Shows = { tabs: number; list: number; rest: number } | null
@@ -20,6 +21,8 @@ type Ask = { visible: false } | { visible: true; x: number; y: number; width: nu
 const p9 = () => (window as any).p9
 // helpers.mjs is plain JS: its min and max take a number or a function, which its defaults do not say.
 const dragBar = drag as unknown as (el: HTMLElement, o: Record<string, unknown>) => void
+// The phone's key row: terminal.mjs's KEYS, in the old phone page's order.
+const PHONE_KEYS = [["esc", "Esc", "Esc"], ["tab", "Tab", "Tab"], ["ctrlc", "Ctrl C", "Ctrl C"], ["up", "↑", "Up"], ["down", "↓", "Down"], ["left", "←", "Left"], ["right", "→", "Right"]] as const
 const LIST_MIN = 170, LIST_START = 300 // the editor's narrowest file list, and its first width
 // The split beside the chat, kept as the editor's share of the stage so a closed sidebar or a wider window widens both sides.
 const SPLIT_KEY = "eh-dev-split"
@@ -205,34 +208,46 @@ export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; se
 }
 
 // The docked terminal: one of P9's own tmux sessions (the newest running one, or a new one), as the old screen's dock.
-function TerminalDrawer({ onHide }: { onHide: () => void }) {
+// onHide: the desktop's dock (its height drags, X hides it). Without it, a phone's Terminal tab: it fills its column, talks to
+// the daemon over HTTP and the daemon's socket, and has a row of the keys a phone keyboard lacks.
+export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
+  const phone = !onHide
   const screen = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const [state, setState] = React.useState({ text: "Loading", on: false })
   const [note, setNote] = React.useState("")
   const [height, setHeight] = React.useState(240)
-  const term = React.useRef<{ start: () => void; fit: () => void } | null>(null)
+  const term = React.useRef<{ start: () => void; fit: () => void; key: (k: string) => void } | null>(null)
   React.useEffect(() => {
     let live = true, t: any = null, opening: Promise<void> | null = null
     const ro = new ResizeObserver(() => t?.fit())
-    void import("../terminal.mjs").then(({ createTerminal, desktopSocket, pickShell, TMUX_MISSING_HERE, unavailableText }) => {
+    void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
-      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: desktopSocket(p9()), state: (text: string, on: boolean) => setState({ text, on }),
-        open: (url: string) => p9().openLink(url).catch(() => {}) })
+      const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals") : phoneRequest("POST", "/terminals", {}) : p9().terminal
+      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: phone ? phoneSocket : desktopSocket(p9()),
+        state: (text: string, on: boolean) => setState({ text, on }),
+        open: phone ? (url: string) => { Object.assign(document.createElement("a"), { href: url, target: "_blank", rel: "noopener" }).click() } : (url: string) => p9().openLink(url).catch(() => {}) })
       ro.observe(screen.current)
+      // A phone: a tap on the screen brings the keyboard up. A finger's tap on xterm's screen never becomes a click, so it is
+      // read from the touch: lifted within 10 px of where it went down (a drag scrolls).
+      if (phone) {
+        let from: { x: number; y: number } | null = null
+        screen.current.addEventListener("touchstart", (e) => { const p = e.touches[0]; from = e.touches.length === 1 ? { x: p.clientX, y: p.clientY } : null }, { passive: true })
+        screen.current.addEventListener("touchend", (e) => { const p = e.changedTouches[0]; if (from && Math.hypot(p.clientX - from.x, p.clientY - from.y) < 10) t.focus(); from = null }, { passive: true })
+      }
       const start = () => opening ??= (async () => {
         setNote("")
-        const shell = await pickShell(p9().terminal)
+        const shell = await pickShell(ask)
         if (!live) return
-        if (shell.tmux) { t.show("tmux not found"); setNote(TMUX_MISSING_HERE) }
+        if (shell.tmux) { t.show("tmux not found"); setNote(phone ? TMUX_MISSING : TMUX_MISSING_HERE) }
         else if ("unavailable" in shell) { t.show(unavailableText()); setNote(unavailableText(shell.unavailable)) }
         else if (shell.say) t.show(shell.say)
-        else { t.attach(shell.id); t.focus() }
+        else { t.attach(shell.id); if (!phone) t.focus() } // a phone's keyboard comes up on a tap, not over the screen it opens on
       })().finally(() => { opening = null })
-      term.current = { start, fit: () => t.fit() }
+      term.current = { start, fit: () => t.fit(), key: (k) => { t.sendKeys((KEYS as Record<string, string>)[k]); t.focus() } }
       start()
     }, () => { if (live) setState({ text: "Terminal did not load. Open it again to retry", on: false }) })
     return () => { live = false; ro.disconnect(); t?.close() }
-  }, [])
+  }, [phone])
   React.useEffect(() => {
     const el = grip.current
     if (!el) return
@@ -241,20 +256,28 @@ function TerminalDrawer({ onHide }: { onHide: () => void }) {
     return () => stop.abort()
   }, [])
   return (
-    <section data-slot="dev-terminal" aria-label="Terminal" className="relative flex shrink-0 flex-col border-t border-border bg-panel" style={{ height }}>
-      <div ref={grip} role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)" tabIndex={0}
-        className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />
+    <section data-slot="dev-terminal" aria-label="Terminal" className={cn("relative flex flex-col bg-panel", phone ? "min-h-0 flex-1 rounded-xl border border-border" : "shrink-0 border-t border-border")}
+      style={phone ? undefined : { height }}>
+      {!phone && <div ref={grip} role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)" tabIndex={0}
+        className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />}
       <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-xs">
         <span className="font-medium text-foreground">Shell</span>
         <span data-slot="dev-terminal-state" className={cn("truncate", state.on ? "text-muted-foreground" : "text-warning")}>{state.text}</span>
         <span className="flex-1" />
         {!state.on && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
+        {onHide && <Button type="button" variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
           <XIcon className="size-3.5" />
-        </Button>
+        </Button>}
       </div>
       {note && <p data-slot="dev-terminal-note" className="px-3 py-2 text-xs text-muted-foreground">{note}</p>}
       <div ref={screen} data-slot="dev-terminal-screen" hidden={!!note} className="min-h-0 flex-1 px-2 pb-2" />
+      {phone && (
+        <div data-slot="terminal-keys" className="flex shrink-0 flex-wrap gap-1 border-t border-border p-1.5">
+          {PHONE_KEYS.map(([k, label, name]) => (
+            <Button key={k} type="button" variant="outline" size="xs" disabled={!state.on} aria-label={name} onClick={() => term.current?.key(k)}>{label}</Button>
+          ))}
+        </div>
+      )}
     </section>
   )
 }
