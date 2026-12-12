@@ -75,7 +75,7 @@ export default function ScheduleDialog({ chatId, start, calls, close }: { chatId
               {(list ?? []).map((x) => (
                 <li key={x.id} data-slot="schedule-row" data-paused={x.paused} className="flex items-start gap-2 rounded-md border border-border px-2 py-1.5 text-sm">
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <b className="truncate font-medium" title={x.text}>{x.text}</b>
+                    <b className="line-clamp-3 font-medium wrap-anywhere" title={x.text}>{x.text}</b>
                     <span className="text-xs text-muted-foreground">{schedMeta(x, chatId)}</span>
                     {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
                   </span>
