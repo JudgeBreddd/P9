@@ -297,7 +297,7 @@ export async function createDesktop({ state, open } = {}) {
   let serverSaving = Promise.resolve();
   const keepServer = () => serverSaving = serverSaving.catch(() => {}).then(() => {
     const wrote = openOn;
-    return writeFile(serverFile + '.tmp', JSON.stringify({ host: serverHost, last: serverLast, remotes, names, keep: keeper.keep, noKey, agents: agentsFor, devPorts, ...(openOn !== null && { openOn }) }), { mode: 0o600 })
+    return writeFile(serverFile + '.tmp', JSON.stringify({ host: serverHost, last: serverLast, remotes, keep: keeper.keep, noKey, agents: agentsFor, devPorts, ...(openOn !== null && { openOn }), ...(Object.keys(names).length && { names }) }), { mode: 0o600 })
       .then(() => rename(serverFile + '.tmp', serverFile)).then(() => { openOnKept = wrote; });
   });
   // The download runs on the remote (POST /setup/agents-fetch); the page shows its phase from p9:get-status.
