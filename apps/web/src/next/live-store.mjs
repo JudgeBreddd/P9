@@ -149,7 +149,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
 const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
-  pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
+  pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0,turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
 // The old screen's words for a read P9 refused or never answered.
@@ -195,7 +195,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // sent or handed back. A send refused turn-stopping left after them (sends go one at a time), so its text waits (later:
   // chat -> put-backs) until they are all sent or handed back, and any of theirs parked has gone back, then goes in the box
   // behind them; STOP_WAIT for one never handed back.
-  const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000;
+  const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000, halts = new Set();
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, memoryAt;
@@ -286,6 +286,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null,
     canStop: !!(s.loaded && (s.working || s.pending)), stopping: stops.has(s.id), // Stop: on a turn the daemon confirmed
+    // The header's Stop all: anything still running (the turn, background tasks past it, a worker it started) ends.
+    canHalt: s.state !== 'stopped' && !!(s.working || s.pending || s.tasks || s.id === active && [...chats.values()].some(c => c.parent === s.id && (busy(c) || c.tasks) && c.state !== 'stopped')), halting: halts.has(s.id),
     // The agent's slash commands (name and what it does), or the last list this agent kind sent before this chat sends its
     // own, as the old screen's lastCommands: the list above the box, and a command goes without the box's quotes.
     commands: s.commands ?? lastCommands[s.agent],
@@ -486,6 +488,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     tailed(f, r?.body ?? { events: [] });
     for (const ev of r?.body.events ?? []) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
+    f.tasks = s.tasks; // likewise the list's count of background tasks: the tail's last one may be from a process now gone
     for (const ev of s.buf) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     settle(f, was);
     if (chats.get(s.id) === s) chats.set(s.id, f);
@@ -883,6 +886,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         if (r?.status === 409 && r.body?.error === 'no-turn') { const c = chats.get(chatId); if (c && !sending.get(chatId)) { c.working = c.prompted = false; c.turnAt = c.pending = null; } }
         else refused.set(chatId, 'Not stopped (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + '). The turn may still be running.');
         st.end();
+      });
+      return true;
+    },
+    // The header's Stop all: the daemon's Stop ends the chat's whole process tree (and the chats it started); its
+    // 'stopped' event says what ended. The next message starts the agent again on the same session.
+    haltChat(chatId) {
+      if (!chats.has(chatId) || halts.has(chatId)) return false;
+      halts.add(chatId); refused.delete(chatId); emit();
+      call('stop', { id: chatId }).then(r => {
+        halts.delete(chatId);
+        if (r?.status !== 200) refused.set(chatId, 'Not stopped (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + ').');
+        if (!stopped) emit();
       });
       return true;
     },

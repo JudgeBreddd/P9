@@ -229,9 +229,13 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'askable': s.askable = !!d.on; break;
     case 'pinned': s.pinned = !!d.on; break;
     case 'deleted': if (!into) on.deleted?.(s); break;
-    case 'exited': settle(); s.state = 'stopped'; notice('The agent process exited' + (d.code != null ? ' (code ' + d.code + ')' : '') + '. Send again to resume.'); break;
-    case 'stopped': settle(); s.state = 'stopped'; notice(d.result === 'stopped' ? 'Stopped. Everything this session started has ended.' : 'Stop could not confirm that everything ended.'); break;
-    case 'interrupted': settle(); s.state = 'stopped'; notice('Interrupted: the P9 daemon restarted mid-turn. Send again to resume.');
+    // Background work still running past the turn (the daemon's count); the header Stop shows while there is any.
+    case 'tasks': s.tasks = d.n; break;
+    case 'exited': settle(); s.state = 'stopped'; s.tasks = 0; notice('The agent process exited' + (d.code != null ? ' (code ' + d.code + ')' : '') + '. Send again to resume.'); break;
+    // ended: what was still running when the Stop came, so the chat says what it ended.
+    case 'stopped': settle(); s.state = 'stopped'; s.tasks = 0; notice(d.result !== 'stopped' ? 'Stop could not confirm that everything ended.'
+      : 'Stopped' + (d.ended ? ' ' + [d.ended.turn && 'the turn', d.ended.tasks && `${d.ended.tasks} background task${d.ended.tasks === 1 ? '' : 's'}`].filter(Boolean).join(' and ') : '') + '. Everything this session started has ended.'); break;
+    case 'interrupted': settle(); s.state = 'stopped'; s.tasks = 0; notice('Interrupted: the P9 daemon restarted mid-turn. Send again to resume.');
       for (const h of s.held?.splice(0) ?? []) notice('Not sent (the daemon restarted): ' + h.text); break; // held only in the daemon's memory
   }
   return null;
