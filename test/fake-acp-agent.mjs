@@ -783,6 +783,12 @@ const connection = acp.connectAgent(stream, {
       await say('bg-hold reply');
       return { stopReason: 'end_turn' };
     }
+    // "bg-release": bg-hold's task ends.
+    if (text === 'bg-release') {
+      if (asyncTasks) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'async_task_state_update', asyncTaskId: 'bash-hold', state: 'completed' } });
+      await say('bg-release reply');
+      return { stopReason: 'end_turn' };
+    }
     // "bg-sleep": as bg-hold, with a real process behind the task ("bg-sleep pid <pid>"); only ending the chat's tree ends it.
     if (text === 'bg-sleep') {
       const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)'], { stdio: 'ignore' });
