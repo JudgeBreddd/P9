@@ -3,7 +3,7 @@
 // main.mjs records a stop at a Windows session end, a gone window or GPU process, a hang with its stack, and the recovery.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -33,10 +33,22 @@ const launch = async (dir) => {
   assert.ok(await until(() => app.evaluate(({ BrowserWindow }) => !BrowserWindow.getAllWindows()[0].webContents.isLoading())));
   return { app, page };
 };
+// On Windows the whole tree goes (taskkill /T): a main killed alone leaves its GPU, window and crash-handler processes
+// running a while, and the next launch on that profile can lose the single-instance lock and exit at once.
 const kill = async (app) => {
   const exited = new Promise((resolve) => app.process().on('exit', resolve));
-  app.process().kill('SIGKILL');
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(app.process().pid), '/T', '/F'], { stdio: 'ignore' });
+  else app.process().kill('SIGKILL');
   await exited;
+};
+// A launch right after a kill: tried again for up to 10 s while the lock is still held, as a person reopening it would.
+const relaunch = async (dir) => {
+  for (let tries = 1; ; tries++) {
+    try { return await launch(dir); } catch (error) {
+      if (tries >= 5 || !/failed to launch/i.test(error.message)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
 };
 const shown = async (dir) => JSON.stringify(await read(dir)).slice(0, 600);
 
@@ -74,7 +86,7 @@ test('black box desktop: a crashed window and a killed GPU process record gone w
 test('black box desktop: a killed main records crash no-stop at the next start; a quit records stop', { timeout: 90000 }, async (t) => {
   const dir = await profile(t), first = await launch(dir), pid = first.app.process().pid;
   await kill(first.app);
-  const second = await launch(dir), again = second.app.process().pid;
+  const second = await relaunch(dir), again = second.app.process().pid;
   const crash = (await read(dir)).find((event) => event.kind === 'crash');
   assert.deepEqual([crash?.proc, crash?.reason, crash?.pid, crash?.version, crash?.exitCode], ['main', 'no-stop', pid, version, null], await shown(dir));
   assert.ok(Date.parse(crash.lastSeen) > 0);
@@ -88,7 +100,7 @@ test('black box desktop: a Windows session end records stop, so the next start f
   const dir = await profile(t), first = await launch(dir), pid = first.app.process().pid;
   await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('session-end'));
   await kill(first.app);
-  await launch(dir);
+  await relaunch(dir);
   const main = (await read(dir)).filter((event) => event.proc === 'main');
   assert.deepEqual(main.map((event) => [event.kind, event.reason, event.pid === pid]),
     [['start', undefined, true], ['stop', 'session-end', true], ['start', undefined, false]], await shown(dir));
