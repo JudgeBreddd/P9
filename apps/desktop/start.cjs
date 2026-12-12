@@ -1,4 +1,6 @@
-const { app, protocol } = require('electron');
+const { app, crashReporter, protocol } = require('electron');
+// Before ready, as Windows needs: dumps stay in this profile's crashDumps folder, and the next start's black box notes them.
+crashReporter.start({ uploadToServer: false });
 // allowServiceWorkers: Dev Focus extension pages (p9://webview) get their files through VS Code's service worker; without it an
 // image preview stays blank (share-ready item 2, A/B). stream: media served from p9:// plays and seeks.
 protocol.registerSchemesAsPrivileged([{ scheme: 'p9', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, allowServiceWorkers: true, stream: true } }]);
@@ -13,9 +15,33 @@ if (index !== -1 && (!state || !path.isAbsolute(state))) throw new Error('state-
 const at = process.argv.indexOf('--p9-open');
 let open = null;
 try { open = at === -1 ? null : JSON.parse(process.argv[at + 1]); } catch {}
+// P9_TEST_MAIN: a test's stand-in for main.mjs (test/events-desktop.test.mjs); a packaged app never reads it.
+const testMain = !app.isPackaged && process.env.P9_TEST_MAIN;
+// A version that dies before main.mjs loads never reaches its rollback watch (begin in main.mjs), so the failed start is
+// counted here, where updates are on (or for the test's stand-in).
+// ponytail: a crash inside rollback.mjs's own imports is recorded but not counted.
+const countFailed = async () => {
+  const [{ offReason }, { readState, writeState, begin, timedOut }] = await Promise.all([import('./updater.mjs'), import('./rollback.mjs')]);
+  if (!testMain && offReason({ packaged: app.isPackaged, resources: process.resourcesPath, platform: process.platform, env: process.env }) !== null) return;
+  const file = path.join(app.getPath('userData'), 'update-state.json'), version = require('../../package.json').version, start = readState(file);
+  begin(start, version);
+  timedOut(start, version);
+  writeState(file, start);
+};
 if (!app.requestSingleInstanceLock(open ?? {})) app.exit(0);
-else import('./main.mjs').then(({ createDesktop }) => createDesktop({ state, open })).catch(error => {
-  console.error(error.message);
-  app.exit(1);
-});
+else {
+  const events = require('../server/events.cjs'), blackBox = path.join(app.getPath('userData'), 'p9-events.jsonl');
+  events.open(blackBox, { proc: 'main', version: require('../../package.json').version, dumps: app.getPath('crashDumps') });
+  app.on('will-quit', () => events.record(blackBox, { proc: 'main', kind: 'stop' }));
+  let loaded = false;
+  import(testMain ? require('node:url').pathToFileURL(testMain).href : './main.mjs').then(({ createDesktop }) => {
+    loaded = true;
+    return createDesktop({ state, open });
+  }).catch(async error => {
+    console.error(error.message);
+    events.record(blackBox, { proc: 'main', kind: 'crash', reason: error.message, stack: error.stack });
+    if (!loaded) await countFailed().catch(() => {});
+    app.exit(1);
+  });
+}
 app.on('window-all-closed', () => app.quit());

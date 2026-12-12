@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
-import { computer as doctorComputer, diagnose, format as doctorText } from '../../scripts/doctor.mjs';
+import events from '../server/events.cjs';
 import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
@@ -47,6 +47,8 @@ export const APP_URL = 'p9://app/';
 // The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
 export const NEXT_URL = 'p9://app/next/index.html';
 const NEXT_MISSION = ['folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove', 'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply'];
+// Loaded only for a bug note: doctor reaches ledger.mjs and node:sqlite, which stay out of the startup graph (test/release-install.test.mjs).
+const doctor = () => import('../../scripts/doctor.mjs');
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
 export const WEBVIEW_URL = 'p9://webview/';
@@ -561,15 +563,29 @@ export async function createDesktop({ state, open } = {}) {
     const text = new Date().toISOString() + ' ' + line + '\n';
     noting = noting.then(() => trimLog(freezeLog)).then(() => appendFile(freezeLog, text)).catch(() => {});
   };
+  // The same moments go to the black box (p9-events.jsonl, apps/server/events.cjs), which start.cjs opened.
+  const blackBox = path.join(app.getPath('userData'), 'p9-events.jsonl');
   let frozeAt = 0;
   window.webContents.on('unresponsive', async () => {
     frozeAt = Date.now(); note('window unresponsive');
     const stack = await Promise.race([window.webContents.mainFrame.collectJavaScriptCallStack().catch(() => null), new Promise(resolve => setTimeout(resolve, 5000))]);
     note(stack ? 'stuck in:' + stack.replace(/\s*\n\s*/g, ' | ') : 'no stack: not stuck in JavaScript');
+    events.record(blackBox, { proc: 'window', kind: 'hang', stack: stack || null, ...!stack && { reason: 'no-stack' } });
   });
-  window.webContents.on('responsive', () => note(`window responsive again after ${Math.round((Date.now() - frozeAt) / 1000)} s`));
-  window.webContents.on('render-process-gone', (_event, details) => note('window process gone: ' + details.reason));
-  app.on('child-process-gone', (_event, details) => note(details.type + ' process gone: ' + details.reason));
+  window.webContents.on('responsive', () => {
+    const after = `after ${Math.round((Date.now() - frozeAt) / 1000)} s`;
+    note('window responsive again ' + after);
+    events.record(blackBox, { proc: 'window', kind: 'recovered', reason: after });
+  });
+  window.webContents.on('render-process-gone', (_event, details) => {
+    note('window process gone: ' + details.reason);
+    events.record(blackBox, { proc: 'window', kind: 'gone', reason: details.reason, exitCode: details.exitCode });
+  });
+  // type GPU or Utility (Electron's names), as gpu or utility.
+  app.on('child-process-gone', (_event, details) => {
+    note(details.type + ' process gone: ' + details.reason);
+    events.record(blackBox, { proc: details.type.toLowerCase(), kind: 'gone', reason: details.reason, exitCode: details.exitCode });
+  });
   let persistent = true, stoppingBeforeQuit = false;
   ipcMain.handle('p9:lifecycle', async (event, action, payload) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
@@ -646,7 +662,8 @@ export async function createDesktop({ state, open } = {}) {
     let note = payload;
     if (payload.kind === 'bug' && typeof payload.text === 'string' && payload.text.trim()) {
       // No root: this doctor runs from the app's own files, never the copy the service runs, so the two are not compared.
-      const report = await diagnose({ ...doctorComputer({ state: localState, from: "the app's own", deep: false }), root: null }).then(lines => sanitize(doctorText(lines)), () => '');
+      const report = await doctor().then(({ computer, diagnose, format }) => diagnose({ ...computer({ state: localState, from: "the app's own", deep: false }), root: null })
+        .then(lines => sanitize(format(lines)), () => ''), () => '');
       const text = payload.text.trim() + '\n\n<details><summary>p9 doctor</summary>\n\n```\n' + report + '\n```\n</details>';
       if (report && text.length <= 50000) note = { ...payload, text };
     }
