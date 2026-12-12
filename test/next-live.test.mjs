@@ -5824,7 +5824,8 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
       // Every bridge call is kept in order; sshKey answers what window.__key holds.
       window.__status = status; window.__calls = []; window.__key = { ok: true }; window.__up = 0; window.__down = false; window.__hold = false; window.__held = [];
       addEventListener('p9:remote-up', () => window.__up++);
-      const call = (name) => async (...args) => { window.__calls.push([name, ...args]); return name === 'sshKey' ? window.__key : { ok: true }; };
+      // server() with no arguments is the Workspace card reading the machine, not a connect: kept out of the calls.
+      const call = (name) => async (...args) => { if (name !== 'server' || args.length) window.__calls.push([name, ...args]); return name === 'sshKey' ? window.__key : { ok: true }; };
       window.p9 = {
         // A fresh object each answer, as over IPC; window.__hold keeps every answer out until the test lets them go.
         getStatus: () => window.__hold ? new Promise(r => window.__held.push(() => r({ ...window.__status }))) : Promise.resolve({ ...window.__status }),
