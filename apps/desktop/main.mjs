@@ -8,6 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 import events from '../server/events.cjs';
+import { startHeartbeat } from '../server/heartbeat.mjs';
 import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
@@ -426,6 +427,10 @@ export async function createDesktop({ state, open } = {}) {
   // The black box (p9-events.jsonl, apps/server/events.cjs), which start.cjs opened. It writes stop at will-quit, which
   // goBack's app.exit and a Windows session end skip, so those two write it here: neither is a crash.
   const blackBox = path.join(app.getPath('userData'), 'p9-events.jsonl');
+  // Every 30 s, one heartbeat line per Electron process, named as the gone lines name them (Browser is main, Tab the window).
+  const PROC = { Browser: 'main', Tab: 'window' };
+  startHeartbeat({ record: (event) => events.record(blackBox, event), sample: () => ({ lines: app.getAppMetrics().map((metric) => ({
+    proc: PROC[metric.type] ?? metric.type.toLowerCase(), pid: metric.pid, mem: metric.memory.workingSetSize * 1024, cpu: Math.round(metric.cpu.percentCPUUsage * 10) / 10 })) }) });
   const goBack = (start, to) => {
     events.record(blackBox, { proc: 'main', kind: 'stop', reason: 'rollback' });
     // Sync lines, and the exit only once the launcher's start is known: app.exit drops pending writes.

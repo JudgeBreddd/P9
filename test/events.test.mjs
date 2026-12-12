@@ -77,6 +77,42 @@ test('black box open: a start with no stop is a crash no-stop at the next start,
     { kind: 'crash', reason: 'dump fresh.dmp', at: later.toISOString() }, { kind: 'start', reason: undefined, at: added[1].at }]);
 });
 
+test('black box open: a hosted run with no stop and no gone ended with its host (a stop, host-ended); one with gone is still a crash no-stop', async (t) => {
+  const file = await scratch(t);
+  const start = (pid) => ({ at: '2026-01-01T00:00:00.000Z', proc: 'daemon', pid, version: '1.0.0', kind: 'start' });
+  const added = async (before, options) => {
+    await writeFile(file, before.map((line) => JSON.stringify(line)).join('\n') + '\n');
+    events.open(file, { proc: 'daemon', version: '2.0.0', ...options });
+    return (await lines(file)).slice(before.length).map(({ kind, reason, pid }) => ({ kind, reason, pid }));
+  };
+  // The Windows task ended (a service restart, an update, a logoff): the host went with the daemon, nobody wrote gone.
+  assert.deepEqual(await added([start(10)], { hosted: true }), [{ kind: 'stop', reason: 'host-ended', pid: 10 }, { kind: 'start', reason: undefined, pid: process.pid }]);
+  // The daemon was killed and its host wrote gone: a crash.
+  assert.deepEqual((await added([start(11), { at: '2026-01-01T00:01:00.000Z', proc: 'daemon', kind: 'gone', exitCode: 1 }], { hosted: true }))[0],
+    { kind: 'crash', reason: 'no-stop', pid: 11 });
+  // A gone for an earlier run is not this one's.
+  assert.equal((await added([start(12), { proc: 'daemon', kind: 'gone', exitCode: 1 }, start(13)], { hosted: true }))[0].kind, 'stop');
+  // Not hosted (Linux, where systemd writes gone after every stop): no stop is a crash.
+  assert.deepEqual((await added([start(14)], {}))[0], { kind: 'crash', reason: 'no-stop', pid: 14 });
+});
+
+test('black box record: a quoted run with a space in it, or a long one, is never kept; a one-word quote is', async (t) => {
+  const file = await scratch(t);
+  events.record(file, { proc: 'daemon', kind: 'crash',
+    reason: `Unexpected token 'h', "here is my secret plan" is not valid JSON; Cannot find package 'node:ffi' imported from 'x'`,
+    stack: `SyntaxError: "${'a'.repeat(81)}" at (\`two words\`)\n    at JSON.parse (<anonymous>)` });
+  events.record(file, { proc: 'daemon', kind: 'crash', reason: "Can't read 'config.json', it isn't there" });
+  // V8's own JSON.parse words, with an apostrophe inside the quote; a path outside home, quoted.
+  events.record(file, { proc: 'daemon', kind: 'crash', reason: `Unexpected token 'M', "Merger's plan" is not valid JSON; Unexpected token 'I', "I'll run t"... is not valid JSON` });
+  events.record(file, { proc: 'daemon', kind: 'crash', reason: "ENOENT: no such file or directory, open '/mnt/work/acme-merger/notes.json'" });
+  const [first, second, third, fourth] = await lines(file);
+  assert.equal(first.reason, `Unexpected token 'h', "…" is not valid JSON; Cannot find package 'node:ffi' imported from 'x'`);
+  assert.equal(first.stack, 'SyntaxError: "…" at (`…`)\n    at JSON.parse (<anonymous>)');
+  assert.equal(second.reason, "Can't read 'config.json', it isn't there");
+  assert.equal(third.reason, `Unexpected token 'M', "…" is not valid JSON; Unexpected token 'I', "…"... is not valid JSON`);
+  assert.equal(fourth.reason, "ENOENT: no such file or directory, open '…'");
+});
+
 test('black box open: a line that is not an event (null, a number, a list, a bad date, garbage) never throws, and the start is written', async (t) => {
   const file = await scratch(t);
   await writeFile(file, ['null', '42', '"text"', '[]', '{"proc":"main","kind":"start","at":"not a date","pid":7}', '\u0000garbage'].join('\n') + '\n');

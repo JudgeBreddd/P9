@@ -37,6 +37,7 @@ import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
+import { toolKind } from './heartbeat.mjs';
 import { AGENT_IDS, ADAPTER, BINARY, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -335,6 +336,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const KEPT = ['sessionId', 'mode', 'models', 'pickers', 'listed', 'mcpToken', 'account', 'keyHash', 'told', 'goalHeld', 'tmpNote'];
   const db = ledger.db;
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
+  // A live chat's systemd scope unit, or null. A shared scope counts only while one chat uses it, so a read is never another chat's.
+  const scopeUnit = (s) => (s?.shared && s.shared.users.size !== 1 ? null : s?.proc.unit) ?? null;
   // A2 step 5 (goal, server half): an agent that keeps a goal (claude-agent-acp: /goal in a prompt or _session/goal) sends
   // it to a client that declares the _meta extension clientCapabilities has, as session_info_update _meta.jetbrains.air.goal:
   // the snapshot, or null once cleared. Codex declares nothing to P9 (ACP 2: acp-v2.mjs passes only elicitation), so it
@@ -2259,11 +2262,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     if (update.status === 'completed' || update.status === 'failed') {
       session.tools.delete(update.toolCallId);
+      session.toolKinds?.delete(update.toolCallId);
       // An approval or question whose tool call ended unanswered (a subagent's, while the parent works on) is withdrawn, on
       // every agent. An approval names its call in toolCall, a question (AskUserQuestion's elicitation) in toolCallId.
       for (const p of [...session.pending.values()]) if ((p.kind === 'approval' ? p.request.toolCall?.toolCallId : p.request.toolCallId) === update.toolCallId) p.withdraw();
       for (const item of session.held.splice(0)) steerHeld(id, session, item);
-    } else if (update.status === 'pending' || update.status === 'in_progress') { if (!session.tools.has(update.toolCallId)) act(id); session.tools.add(update.toolCallId); }
+    } else if (update.status === 'pending' || update.status === 'in_progress') {
+      if (!session.tools.has(update.toolCallId)) act(id);
+      session.tools.add(update.toolCallId);
+      // The black box's heartbeat names the newest open call's kind (running() below), never its title or input. Kept per
+      // call, so a newer call that ends first (parallel calls, a subagent's) leaves the older one still named.
+      if (update.kind) (session.toolKinds ??= new Map()).set(update.toolCallId, toolKind(update.kind));
+    }
   }
   async function steerHeld(id, session, item) {
     if (!item.allowed()) return unheld(id, [item], 'session-ended');
@@ -2397,7 +2407,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     login: loginRoutes,
     // The watcher (telemetry.mjs) reads a live chat's CPU and peak memory from its systemd scope: the unit, or null.
     // A shared scope is read only while one chat uses it, so a turn's numbers are never another chat's.
-    scopeOf: (id) => { const s = live.get(id); return (s?.shared && s.shared.users.size !== 1 ? null : s?.proc.unit) ?? null; },
+    scopeOf: (id) => scopeUnit(live.get(id)),
+    // The chats with a turn running, for the black box's heartbeat: ids, the open tool call's kind and the scope to read.
+    running: () => [...live].filter(([, s]) => s.turn).map(([chat, s]) => ({ chat, turn: s.turn,
+      tool: [...(s.toolKinds ?? [])].reverse().find(([call]) => s.tools.has(call))?.[1] ?? null, unit: scopeUnit(s) })),
     // With a chat's id: also on while that chat's turn answers another chat's question (peer help), for P9's own tools.
     lock: (id) => ({ status: 200, on: locked || Boolean(live.get(id)?.solo), rev: lockRev }),
     // Unrestricted mode (v0.1.6 U1-U5): the agent lock off and File protection off, the two switches the mode turns off and the
@@ -2979,7 +2992,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (session.turn !== turn) return;
         session.turn = null; session.turnEdits = null;
         if (!solo && sprintOf(id).task && !sprintOf(id).ready) setSprint(id, { idleSince: Date.now() });
-        session.tools.clear();
+        session.tools.clear(); session.toolKinds?.clear();
         if (live.get(id) === session) setState(id, 'running');
         // A7: not when more work waits (drain sends it next), nor on a cancel or a stop: someone ended it on purpose.
         const more = session.held.length + session.queued.length > 0;

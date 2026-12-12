@@ -345,4 +345,14 @@ if ($Log) {
 }
 $verbatim = [bool]$decoded.verbatim
 if ($Mode -eq 'Console' -or $Mode -eq 'Launch') { exit [P9WindowsHost]::Start($command, $environment, $verbatim, $Mode -eq 'Console') }
-exit [P9WindowsHost]::Run($Mode, $command, $environment, $Log, $verbatim, [bool]$decoded.detach)
+$code = [P9WindowsHost]::Run($Mode, $command, $environment, $Log, $verbatim, [bool]$decoded.detach)
+# A daemon that ended badly (killed, or dead before it could write) leaves no line of its own: the host writes gone with
+# the exit code it read, through events.cjs, to the file main.mjs uses (beside p9.db: --ownership, else LOCALAPPDATA\P9).
+# It also does when this host's own parent died first (Run returns 1).
+if ($Mode -eq 'Daemon' -and $code -ne 0) {
+  $events = Join-Path $PSScriptRoot '..\apps\server\events.cjs'
+  $at = [Array]::IndexOf([string[]]$command, '--ownership')
+  $folder = if ($at -ge 0 -and $at + 1 -lt $command.Count) { $command[$at + 1] } else { Join-Path $(if ($environment['LOCALAPPDATA']) { $environment['LOCALAPPDATA'] } else { $env:LOCALAPPDATA }) 'P9' }
+  if (Test-Path -LiteralPath $events) { try { & $command[0] $events gone (Join-Path $folder 'p9-events.jsonl') $code 2>$null | Out-Null } catch {} }
+}
+exit $code

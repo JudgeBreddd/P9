@@ -17,6 +17,11 @@ const hide = (text) => {
   } catch {}
   return text;
 };
+// A quoted run with a space or a slash in it, or a long one, becomes '…': an error can quote what it read (JSON.parse
+// quotes its input, so an agent's words, apostrophes and all) or a path in the workspace, never a line here. A short
+// one-word quote (a module name, a code) is kept for the cause; the stack still names P9's own files.
+const unquote = (text) => typeof text !== 'string' ? text
+  : text.replace(/(^|[\s(,:=[])(["'`])((?:(?!\2)[^\n])*)\2/g, (all, before, mark, inner) => /[\s/\\]/.test(inner) || inner.length > 80 ? before + mark + '…' + mark : all);
 let version = null, writes = 0;
 // This process's start lines, by file and proc: a file moved to .1 mid-run gets them again, so the next start still finds the run.
 const starts = new Map();
@@ -32,7 +37,7 @@ function trim(file) {
 function record(file, event) {
   try {
     const line = { at: new Date().toISOString(), pid: process.pid, version };
-    for (const key of FIELDS) if (event[key] !== undefined) line[key] = key === 'stack' || key === 'reason' ? hide(event[key]) : event[key];
+    for (const key of FIELDS) if (event[key] !== undefined) line[key] = key === 'stack' || key === 'reason' ? unquote(hide(event[key])) : event[key];
     let text = JSON.stringify(line) + '\n';
     if (++writes % 100 === 0 && trim(file)) for (const [key, start] of starts) if (key.startsWith(file + '\n')) text = JSON.stringify(start) + '\n' + text;
     if (line.kind === 'start' && line.pid === process.pid) starts.set(file + '\n' + line.proc, line);
@@ -54,19 +59,25 @@ function read(file) {
 
 // This run's start. Before it: a crash for the last run of this proc that never wrote stop (or its own crash), and a
 // crash for each dump file in dumps newer than that run's start. Electron writes a dump for any of its processes.
-function open(file, { proc, version: own = null, dumps = null } = {}) {
+// hosted: a host process waits on this one and writes gone when it dies (the Windows task's windows-host.ps1). A run with
+// no stop and no gone there means the host was ended with it (a service restart, an update, a logoff or a shutdown end
+// the whole task), so it is a stop with reason host-ended, not a crash: a throw writes its own crash, a kill leaves gone.
+function open(file, { proc, version: own = null, dumps = null, hosted = false } = {}) {
   version = own;
   try {
     let last = null, lastSeen = null;
     for (const event of read(file)) {
-      if (event.proc === proc && event.kind === 'start') { last = event; lastSeen = event.at; } else if (last && event.pid === last.pid) {
+      if (event.proc === proc && event.kind === 'start') { last = event; lastSeen = event.at; } else if (last && event.proc === proc && event.kind === 'gone') {
+        last = { ...last, gone: true };
+      } else if (last && event.pid === last.pid) {
         // Any line of that pid dates the run (desktop main writes window, gpu and utility lines too).
         lastSeen = event.at;
         if (event.proc === proc && (event.kind === 'stop' || event.kind === 'crash')) last = { ...last, ended: true };
       }
     }
     trim(file);
-    if (last && !last.ended) record(file, { proc, kind: 'crash', reason: 'no-stop', exitCode: null, pid: last.pid, version: last.version, lastSeen });
+    if (last && !last.ended) record(file, hosted && !last.gone ? { proc, kind: 'stop', reason: 'host-ended', pid: last.pid, version: last.version, lastSeen }
+      : { proc, kind: 'crash', reason: 'no-stop', exitCode: null, pid: last.pid, version: last.version, lastSeen });
     if (last && dumps) {
       let names = [];
       try { names = fs.readdirSync(dumps, { recursive: true }).filter((name) => String(name).endsWith('.dmp')); } catch {}
@@ -82,3 +93,15 @@ function open(file, { proc, version: own = null, dumps = null } = {}) {
 }
 
 module.exports = { record, open, LOG_MAX };
+
+// A service killed outright cannot write: whoever waited on it does, as `node events.cjs gone <file> [exitCode]`. On
+// Linux that is the unit's ExecStopPost, which systemd gives SERVICE_RESULT and EXIT_STATUS (a clean stop is skipped);
+// on Windows the Daemon-mode host (windows-host.ps1), with the exit code it read. Run as a file, by argv, not
+// require.main: the daemon bundle inlines this module into an ES module, where require may not exist.
+if (path.basename(process.argv[1] ?? '') === 'events.cjs' && process.argv[2] === 'gone' && process.argv[3]) {
+  const result = process.env.SERVICE_RESULT, status = process.env.EXIT_STATUS, given = process.argv[4];
+  if (result !== 'success') {
+    const code = given !== undefined && /^-?\d+$/.test(given) ? Number(given) : /^\d+$/.test(status ?? '') ? Number(status) : null;
+    record(process.argv[3], { proc: 'daemon', kind: 'gone', pid: null, exitCode: code, reason: result ? (result + ' ' + (status ?? '')).trim() : 'exit' });
+  }
+}

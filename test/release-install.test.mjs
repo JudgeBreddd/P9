@@ -81,6 +81,9 @@ test('O6: a dev unit has its own name, state, ownership and port, and leaves p9-
   assert.match(result.stderr, /daemon-not-answering: see journalctl --user -u p9-dev /);
   const unit = readFileSync(path.join(home, 'unit.copy'), 'utf8'), owned = path.join(home, '.local', 'state', 'p9-dev');
   assert.match(unit, /\nRuntimeDirectory=p9-dev\n/);
+  // A killed daemon's gone line goes beside p9.db, which outlives the RuntimeDirectory.
+  assert.ok(unit.includes('\nExecStopPost=-"' + process.execPath + '" "' + path.join(root, 'apps', 'server', 'events.cjs') + '" gone "'
+    + path.join(owned, 'p9-events.jsonl') + '"\n'), unit);
   assert.ok(unit.includes(' --state %t/p9-dev --recovery "' + path.join(owned, 'conflicts') + '" --ownership "' + owned
     + '" --remote-port "8744" --remote-origin "https://host.example:8446"\n'), unit);
   const calls = readFileSync(path.join(home, 'systemctl.txt'), 'utf8');

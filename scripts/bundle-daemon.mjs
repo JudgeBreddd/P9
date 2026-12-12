@@ -72,9 +72,10 @@ export async function bundleDaemon(root, out, platform) {
   const modules = await bundle(path.join(root, 'apps', 'server', 'main.mjs'), path.join(out, 'apps', 'server', 'main.mjs'));
   // The P9 MCP relay runs as its own process beside main.mjs (chat.mjs). The daemon's teh.mjs (doctor, and the AppImage's
   // install-service.mjs) imports windows.mjs and child-env.mjs from here, and child-env.mjs imports deps.mjs (run8 caught
-  // its absence: the doctor could not start). telemetry.mjs and memory.mjs are worker threads, loaded by path (memory.mjs imports secret-rules.mjs). All seven import
+  // its absence: the doctor could not start). telemetry.mjs and memory.mjs are worker threads, loaded by path (memory.mjs imports secret-rules.mjs). events.cjs runs on
+  // its own when the daemon is gone (the unit's ExecStopPost, windows-host.ps1). All of them import
   // only Node's standard library and each other.
-  for (const file of ['mcp-relay.mjs', 'windows.mjs', 'child-env.mjs', 'deps.mjs', 'agents.mjs', 'telemetry.mjs', 'memory.mjs', 'secret-rules.mjs', 'anymouse.mjs', 'update.mjs', 'pieces.mjs', 'ledger.mjs', 'process-tree.mjs']) await cp(path.join(root, 'apps', 'server', file), path.join(out, 'apps', 'server', file));
+  for (const file of ['mcp-relay.mjs', 'windows.mjs', 'child-env.mjs', 'deps.mjs', 'agents.mjs', 'telemetry.mjs', 'memory.mjs', 'secret-rules.mjs', 'anymouse.mjs', 'update.mjs', 'pieces.mjs', 'ledger.mjs', 'process-tree.mjs', 'events.cjs']) await cp(path.join(root, 'apps', 'server', file), path.join(out, 'apps', 'server', file));
   // p9 doctor (scripts/doctor.mjs) runs from the daemon copy: it compares versions with update.mjs (which imports pieces.mjs,
   // windows.mjs and child-env.mjs) and reads the update state through rollback.mjs, which links an
   // issue through anymouse.mjs. Both import only Node's standard library and each other. It also reads the chat database's

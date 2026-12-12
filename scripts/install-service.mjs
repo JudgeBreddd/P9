@@ -65,6 +65,8 @@ UMask=0077
 # The installer's PATH, so the service finds the same tmux and agent CLIs it did (release r1 R1-10).
 Environment=${quote('PATH=' + process.env.PATH)}
 ExecStart=${launcher}${quote(process.execPath)} ${quote(main)} --workspace ${quote(workspace)} --state %t/${unit} --recovery ${quote(recovery)}${extra}
+# A killed daemon cannot write its black box: this writes gone with systemd's result (none for a clean stop). - : its failure is ignored.
+ExecStopPost=-${quote(process.execPath)} ${quote(path.join(path.dirname(main), 'events.cjs'))} gone ${quote(path.join(owned, 'p9-events.jsonl'))}
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes

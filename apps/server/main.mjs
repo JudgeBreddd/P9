@@ -9,7 +9,10 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createListener } from './server.mjs';
 import { openLedger } from './ledger.mjs';
-import { startTelemetry } from './telemetry.mjs';
+import { findCgroup, startTelemetry } from './telemetry.mjs';
+import events from './events.cjs';
+import { serviceSample, startHeartbeat } from './heartbeat.mjs';
+import pkg from '../../package.json' with { type: 'json' };
 import { startMemory } from './memory.mjs';
 import { createCommunity } from './community.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -83,6 +86,9 @@ if (values.ownership !== undefined && !path.isAbsolute(values.ownership)) throw 
 const ownershipDirectory = values.ownership ?? (windows ? windowsStateRoot() : path.join(os.homedir(), '.local', 'state', 'p9-foundation'));
 if (inside(workspace, await canonicalDestination(ownershipDirectory))) throw new Error('private-directory-inside-workspace');
 await mkdir(ownershipDirectory, { recursive: true, mode: 0o700 });
+// The black box beside p9.db, not in the state folder: the unit's state folder (RuntimeDirectory) goes at every stop,
+// and the record of a stop must outlive it.
+const blackBox = path.join(ownershipDirectory, 'p9-events.jsonl');
 const ownershipStat = await lstat(ownershipDirectory);
 if (!ownershipStat.isDirectory() || inside(workspace, await realpath(ownershipDirectory))
     || (!windows && (ownershipStat.uid !== process.getuid() || (ownershipStat.mode & 0o777) !== 0o700))) throw new Error('unsafe-ownership-directory');
@@ -244,9 +250,11 @@ setInterval(() => trimLog(path.join(values.state, '..', 'daemon.log')).catch(() 
 // Item 15: an update moved the CLIs P9 ships; the launchers the owner installed are rewritten to point at this version's.
 placeAgents(AGENTS, { refresh: true }).catch((error) => console.error('P9_AGENT_LAUNCHERS_NOT_UPDATED ' + (error.code ?? error.message)));
 let stopping = false;
-function stop() {
+function stop(signal) {
   if (stopping) return;
   stopping = true;
+  // First, so a drain that hangs and is then killed still shows the stop before the gone.
+  events.record(blackBox, { proc: 'daemon', kind: 'stop', reason: typeof signal === 'string' ? signal : 'idle' });
   // O300: desktop.json goes first, so a forced or failed stop does not leave it saying a daemon runs here (the background
   // script's stop waits only for the lock, and the desktop reads it to connect). Async, so a stalled disk cannot hold the exit.
   const gone = unlink(path.join(values.state, 'desktop.json')); gone.catch(() => {});
@@ -279,6 +287,15 @@ process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
 // A rejection nobody awaited (a listener's chain, a sweep) is logged, not fatal: Node's default would end the daemon and every
 // chat and terminal it owns (review 2026-11-03). Thrown exceptions still end it: their state is unknown.
+// A thrown exception is recorded with its stack, then ends the daemon as Node would (stack on stderr, exit 1).
+process.on('uncaughtException', (error) => {
+  events.record(blackBox, { proc: 'daemon', kind: 'crash', reason: String(error?.message ?? error).slice(0, 500), stack: String(error?.stack ?? '').slice(0, 4000), exitCode: 1 });
+  console.error(error);
+  process.exit(1);
+});
 process.on('unhandledRejection', (reason) => console.error('P9_UNHANDLED_REJECTION ' + String(reason?.stack ?? reason).slice(0, 1000)));
 if (idleSeconds) watchIdle({ seconds: idleSeconds, servers: [server, server.remote].filter(Boolean), turns: () => server.chat.turning() > 0, stop });
+// On Windows the task's host waits on the daemon and writes gone; ending the task (restart, update, logoff) ends both.
+events.open(blackBox, { proc: 'daemon', version: pkg.version, hosted: windows });
+startHeartbeat({ record: (event) => events.record(blackBox, event), sample: serviceSample({ running: () => server.chat.running(), slice: findCgroup().slice ?? null }) });
 console.log('P9_READY');
