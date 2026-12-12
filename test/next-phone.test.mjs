@@ -876,6 +876,56 @@ test('a phone\'s /next drawer lists the chats as one list, pinned first, then by
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s /next Chats drawer never scrolls sideways at 375 and 390 wide, with long titles and an Archived count', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const long = 'A chat title that runs on well past the width of any phone drawer, with no break';
+  const project = (await server.desk('/projects', 'POST', { name: 'A-project-name-with-no-spaces-that-is-wider-than-the-drawer', work: { kind: 'p9' } })).body.project.id;
+  const make = async (title, extra = {}) => {
+    const id = (await server.desk('/chat', 'POST', { provider: 'claude', title, ...extra })).body.conversation;
+    assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hi' })).status, 202);
+    for (let i = 0; i < 100 && !(await server.desk('/chat')).body.conversations.find((c) => c.id === id && c.state !== 'turn'); i++) await new Promise((r) => setTimeout(r, 100));
+    return id;
+  };
+  const pinned = await make(long, { project });
+  await make('Unbroken-' + 'x'.repeat(90));
+  await make(long + ' (second)');
+  assert.equal((await server.desk('/chat/' + pinned + '/pin', 'POST', { on: true })).status, 200);
+  for (const n of [1, 2, 3]) assert.equal((await server.desk('/chat/' + (await make('Archived ' + n + ' ' + long)) + '/archive', 'POST', { archived: true })).status, 200);
+  const { page, errors } = await phonePage(t, server, 'next-drawer-width');
+  for (const width of [375, 390]) {
+    await page.setViewportSize({ width, height: 812 });
+    await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
+    const drawer = page.getByRole('dialog', { name: 'Chats' });
+    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"] [data-slot="thread-title"]').length >= 3, null, { timeout: 30000 });
+    await drawer.locator('[data-slot="sidebar-archived-count"]', { hasText: '3' }).waitFor({ timeout: 15000 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+    const check = async (label, rows) => {
+      await shot(page, 'phone-next-drawer-width-' + label);
+      // Neither the drawer nor its scrolling list is wider than itself, and nothing in it reaches past its edges.
+      const wide = await drawer.evaluate((d) => [d, d.querySelector('[data-slot="sidebar-nav"]')].map((e) => [e.scrollWidth, e.clientWidth]));
+      for (const [scroll, client] of wide) assert.equal(scroll, client, `${label}: scrollWidth equals clientWidth ${JSON.stringify(wide)}`);
+      assert.deepEqual(await sticksOut(page, '[role="dialog"]'), [], `${label}: nothing sticks out`);
+      // Every row's card and ⋯ button, the pin and the Archived count sit inside the list, whole.
+      const clipped = await drawer.evaluate((d) => {
+        const nav = d.querySelector('[data-slot="sidebar-nav"]').getBoundingClientRect();
+        const parts = [...d.querySelectorAll('[data-slot="thread-more"], [data-slot="thread-pinned"], [data-slot="sidebar-archived-count"], [data-slot="sidebar-thread-card"]')];
+        return { more: d.querySelectorAll('[data-slot="thread-more"]').length, out: parts.filter((e) => { const b = e.getBoundingClientRect(); return b.left < nav.left - 0.5 || b.right > nav.right + 0.5; }).map((e) => e.dataset.slot + ' ' + Math.round(e.getBoundingClientRect().right) + ' > ' + Math.round(nav.right)) };
+      });
+      assert.equal(clipped.more, rows, `${label}: every row has its ⋯ button`);
+      assert.deepEqual(clipped.out, [], `${label}: inside the list`);
+      // A title too long for the row is cut short with an ellipsis, not pushed past the edge.
+      assert.ok(await drawer.locator('[data-slot="thread-title"]').first().evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis'), `${label}: the long title truncates`);
+    };
+    await check(String(width), 3);
+    await drawer.getByRole('button', { name: /^Archived/ }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"] [data-slot="thread-more"]').length === 6, null, { timeout: 15000 });
+    await check(width + '-archived', 6);
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+  }
+  assert.deepEqual(errors, []);
+});
+
 // A phone with a chat that has replied: the drawer's ready, and what the screens look like (P9_SHOT lines).
 async function phoneWithChat(t, name) {
   const server = await remoteDaemon(t, { setup });
