@@ -4,10 +4,11 @@
 # one per added line) before calling check_extra.
 
 TEST_DIR=test/
-# The body answers each of these: which existing path does almost this, what new kind of thing it adds, its weakest part.
-BODY_ASKS=("existing path" "new kind" "Weakest part:")
-# No dev-space run ids or local paths in a body (the no-local-paths check refuses them).
-BODY_DENY='[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}|/ho''me/|~/'  # split so the source scan does not read it as a path
+# The body answers each of these: which existing path does almost this, what new kind of thing it adds.
+BODY_ASKS=("existing path" "new kind")
+# No dev-space run ids or local paths in a body (the no-local-paths check refuses them). No list of what is left
+# undone either: what can be fixed now is fixed in the PR, and the rest goes to its own row or issue.
+BODY_DENY='[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}|/ho''me/|~/|[Ww]eakest part|[Nn]ot done:'  # split so the source scan does not read it as a path
 # What a body names as its row: a plan row (O123) or a GitHub issue (#123).
 ROW_RX='\bO[0-9]{3}\b|#[0-9]+\b'
 

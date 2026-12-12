@@ -12,7 +12,6 @@ A new pull request opens with a form (`.github/pull_request_template.md`). Each 
 - **The existing path:** which code already does almost this, and why it is not enough.
 - **New kind:** the new kind of thing the PR adds (a file format, a setting, a server route), or "none".
 - **A test** under `test/`, or one line `No test: <why>`.
-- **Weakest part:** what is most likely wrong, and what you did not check.
 - No paths from your machine (your home folder, `~/...`) in the description.
 - In the code: no plan row, issue number or date in a code comment (git keeps the history), and in `apps/web/src/next/`
   theme tokens instead of fixed sizes and colours.
