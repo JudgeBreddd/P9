@@ -82,3 +82,15 @@ function open(file, { proc, version: own = null, dumps = null } = {}) {
 }
 
 module.exports = { record, open, LOG_MAX };
+
+// A service killed outright cannot write: whoever waited on it does, as `node events.cjs gone <file> [exitCode]`. On
+// Linux that is the unit's ExecStopPost, which systemd gives SERVICE_RESULT and EXIT_STATUS (a clean stop is skipped);
+// on Windows the Daemon-mode host (windows-host.ps1), with the exit code it read. Run as a file, by argv, not
+// require.main: the daemon bundle inlines this module into an ES module, where require may not exist.
+if (path.basename(process.argv[1] ?? '') === 'events.cjs' && process.argv[2] === 'gone' && process.argv[3]) {
+  const result = process.env.SERVICE_RESULT, status = process.env.EXIT_STATUS, given = process.argv[4];
+  if (result !== 'success') {
+    const code = given !== undefined && /^-?\d+$/.test(given) ? Number(given) : /^\d+$/.test(status ?? '') ? Number(status) : null;
+    record(process.argv[3], { proc: 'daemon', kind: 'gone', pid: null, exitCode: code, reason: result ? (result + ' ' + (status ?? '')).trim() : 'exit' });
+  }
+}

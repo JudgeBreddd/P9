@@ -1083,6 +1083,16 @@ const connection = acp.connectAgent(stream, {
       await say('v2 edited');
       return { stopReason: 'end_turn' };
     }
+    // A tool call whose title and input are the prompt's own words, open for up to 20 s: the black box's heartbeat may
+    // name its kind and nothing more (events-heartbeat.test.mjs).
+    if (text.startsWith('tool-echo ')) {
+      cancelled.delete(sessionId);
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'echo-1', title: text, kind: 'execute', status: 'in_progress', rawInput: { command: text } } });
+      for (const end = Date.now() + 20000; Date.now() < end && !cancelled.has(sessionId);) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (cancelled.has(sessionId)) return { stopReason: 'cancelled' };
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'echo-1', status: 'completed' } });
+      return { stopReason: 'end_turn' };
+    }
     if (text.startsWith('tools ') || text === 'tool-open' || text === 'tool-last') {
       const n = text.startsWith('tools ') ? Number(text.slice(6)) : 1, ms = existsSync('slow-tools') ? (existsSync('slower-tools') ? 40000 : 10000) : 3000;
       cancelled.delete(sessionId);
