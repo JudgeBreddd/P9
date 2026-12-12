@@ -926,6 +926,34 @@ test('a phone\'s /next Chats drawer never scrolls sideways at 375 and 390 wide, 
   assert.deepEqual(errors, []);
 });
 
+test('a touch phone\'s /next Chats drawer at 390 shows each row\'s ⋯ button beside its time, never on top of it', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const project = (await server.desk('/projects', 'POST', { name: 'A-project-name-with-no-spaces-that-is-wider-than-the-drawer', work: { kind: 'p9' } })).body.project.id;
+  for (const [title, extra] of [['A chat title that runs on well past the width of any phone drawer', { project }], ['Short', {}]]) {
+    const id = (await server.desk('/chat', 'POST', { provider: 'claude', title, ...extra })).body.conversation;
+    assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hi' })).status, 202);
+  }
+  const { page, errors } = await phonePage(t, server, 'next-row-menu-time', { hasTouch: true });
+  assert.ok(await page.evaluate(() => matchMedia('(hover: none)').matches), 'the touch phone has no hover');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await page.waitForFunction(() => document.querySelectorAll('[role="dialog"] [data-slot="thread-updated"]').length >= 2, null, { timeout: 30000 });
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+  await shot(page, 'phone-next-row-menu-time');
+  const rows = await drawer.evaluate((d) => [...d.querySelectorAll('[data-slot="sidebar-thread"]')].map((row) => {
+    const more = row.querySelector('[data-slot="thread-more"]'), time = row.querySelector('[data-slot="thread-updated"]');
+    const m = more.getBoundingClientRect(), r = time.getBoundingClientRect();
+    return { time: time.textContent, shown: getComputedStyle(more).opacity, gap: Math.round(m.left - r.right), overlap: m.left < r.right && r.left < m.right && m.top < r.bottom && r.top < m.bottom };
+  }));
+  assert.ok(rows.length >= 2, 'two rows ' + JSON.stringify(rows));
+  for (const row of rows) {
+    assert.equal(row.shown, '1', 'the ⋯ button shows without a hover ' + JSON.stringify(row));
+    assert.ok(row.time, 'the row shows its time ' + JSON.stringify(row));
+    assert.equal(row.overlap, false, 'the ⋯ button and the time never overlap ' + JSON.stringify(row));
+  }
+  assert.deepEqual(errors, []);
+});
+
 // A phone with a chat that has replied: the drawer's ready, and what the screens look like (P9_SHOT lines).
 async function phoneWithChat(t, name, contextOptions) {
   const server = await remoteDaemon(t, { setup });
