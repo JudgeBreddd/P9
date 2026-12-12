@@ -17,10 +17,11 @@ const hide = (text) => {
   } catch {}
   return text;
 };
-// A quoted run with a space in it, or a long one, becomes '…': an error can quote what it read (JSON.parse quotes its
-// input, so an agent's words), never a line here. A short one-word quote (a module name, a code) is kept for the cause.
+// A quoted run with a space or a slash in it, or a long one, becomes '…': an error can quote what it read (JSON.parse
+// quotes its input, so an agent's words, apostrophes and all) or a path in the workspace, never a line here. A short
+// one-word quote (a module name, a code) is kept for the cause; the stack still names P9's own files.
 const unquote = (text) => typeof text !== 'string' ? text
-  : text.replace(/(^|[\s(,:=[])(["'`])([^"'`\n]*)\2/g, (all, before, mark, inner) => /\s/.test(inner) || inner.length > 80 ? before + mark + '…' + mark : all);
+  : text.replace(/(^|[\s(,:=[])(["'`])((?:(?!\2)[^\n])*)\2/g, (all, before, mark, inner) => /[\s/\\]/.test(inner) || inner.length > 80 ? before + mark + '…' + mark : all);
 let version = null, writes = 0;
 // This process's start lines, by file and proc: a file moved to .1 mid-run gets them again, so the next start still finds the run.
 const starts = new Map();
