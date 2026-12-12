@@ -6758,8 +6758,14 @@ test('/next: a 100001-character paste shows too long and Save stays off; a row\'
     const list = [{ id: 'm-py', rev: 'r1', name: 'Eras', kind: 'command', command: '#!/usr/bin/env python3\nprint("era 1")' }, { id: 'm-watch', rev: 'r1', name: 'Watch', kind: 'command', command: 'sleep 60' }];
     const runs = [{ id: 'r-py', macro: 'm-py', state: 'exited', code: 0, started: Date.now() - 5000, tail: 'era 1: 12 PRs\nera 2: 30 PRs' },
       { id: 'r-watch', macro: 'm-watch', state: 'running', started: Date.now() - 1000 }];
-    window.sent = [];
-    window.p9 = { chat: async (action, body) => {
+    window.sent = []; window.term = [];
+    window.p9 = {
+      // The desktop's terminal relay: the run's terminal opens, gets a lease and one line of output.
+      terminal: async (action) => { window.term.push(action); return { status: 200, body: { terminals: [] } }; },
+      terminalOpen: async (id) => { window.term.push('open ' + id); setTimeout(() => { window.relay('s1', { open: true }); window.relay('s1', { text: '{"lease":"0123456789abcdef"}' }); window.relay('s1', { bytes: new TextEncoder().encode('watching: 3 of 9 done\r\n').buffer }); }, 50); return 's1'; },
+      terminalSend: () => {}, terminalClose: (serial) => window.term.push('close ' + serial),
+      onTerminal: (cb) => { window.relay = cb; },
+      chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -6790,9 +6796,14 @@ test('/next: a 100001-character paste shows too long and Save stays off; a row\'
   await page.getByRole('button', { name: 'Output of Watch', exact: true }).click();
   await view.getByText('Running. Its own terminal, live:').waitFor();
   assert.deepEqual((await sent()).filter(([a]) => a === 'macroOutput'), [['macroOutput', { id: LIST[0].id, macro: 'm-watch', run: 'r-watch' }]]);
+  await view.getByText('watching: 3 of 9 done').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.term), ['open t-watch'], 'the run\'s own terminal opens, no other is picked or made');
   await shot('macro-output-running');
-  await page.keyboard.press('Escape');
+  // Escape goes to the terminal (a program may want it): the terminal's own Hide (the only X) shuts the view and its link.
+  assert.equal(await view.locator('[data-slot="dialog-close"]').count(), 0, 'one X, not two');
+  await view.getByRole('button', { name: 'Hide the terminal', exact: true }).click();
   await view.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.term), ['open t-watch', 'close s1'], 'closing the view lets go of the terminal');
   // A pasted script over the limit is kept whole, the box says so, and neither Save sends anything.
   await page.getByRole('button', { name: 'New', exact: true }).click();
   const dlg = page.locator('[data-slot="macro-form"]');

@@ -183,7 +183,7 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
   const line = r && (RUN_LABEL[r.state as keyof typeof RUN_LABEL] ?? r.state) + (r.code != null ? " · exit " + r.code : "")
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="macro-output-view" className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-2xl">
+      <DialogContent data-slot="macro-output-view" showCloseButton={!(out.terminal && !phone)} className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-2xl">
         <DialogTitle>{out.name}</DialogTitle>
         <DialogDescription>{r ? `${line}. The last lines of its output:` : out.terminal ? "Running. Its own terminal, live:" : out.say}</DialogDescription>
         {r && (r.tail
@@ -191,7 +191,8 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
               className="min-h-0 flex-1 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-xs whitespace-pre select-text">{r.tail}</pre>
           : <p className="text-sm text-muted-foreground">It left no output.</p>)}
         {out.terminal && (
-          <div className="flex h-[60dvh] min-h-0 flex-col">
+          // The desktop terminal keeps its own height (its grip drags it) and its X closes the view; a phone's fills a box.
+          <div className={phone ? "flex h-[60dvh] min-h-0 flex-col" : "flex min-h-0 flex-col"}>
             <React.Suspense fallback={null}><Terminal target={out.terminal} onHide={phone ? undefined : close} /></React.Suspense>
           </div>
         )}
