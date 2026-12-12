@@ -7,7 +7,7 @@
 // pid, "env" replies with its environment's names (never values), "mcp" with the MCP servers P9 handed it, "config" with its model and settings, "probe <port> <host> <script>" runs the phase 10 credential probe, anything else is echoed. A file named slow-init in
 // the working directory stalls initialize for 10 s, hang-init never answers it; slow-close stalls session/close for 2 s.
 // "tools <n>" runs n tool calls of 3 s each (10 s with a slow-tools file, 40 s with slower-tools too; a cancel ends them), "tool-open" one that never completes before the turn ends, "tool-last" one
-// that completes as the turn ends. Each steer is appended to steers.log; as Codex, one past the turn starts a turn of its
+// that completes as the turn ends, "mem-runaway <cap>" one that grows past a memory cap of <cap> bytes. Each steer is appended to steers.log; as Codex, one past the turn starts a turn of its
 // own (startedNewTurn) that answers "got:<text>" and reports no end. "limits <n>" ends the turn, then reports context and plan use at n% a second later.
 import { Readable, Writable } from 'node:stream';
 import { execFileSync, spawn } from 'node:child_process';
@@ -1092,6 +1092,25 @@ const connection = acp.connectAgent(stream, {
       if (cancelled.has(sessionId)) return { stopReason: 'cancelled' };
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'echo-1', status: 'completed' } });
       return { stopReason: 'end_turn' };
+    }
+    // A runaway tool under a memory cap of <cap> bytes: an execute call that fills 70% of the cap at once, then 4 MB a
+    // second, so a 1 s heartbeat sees it near the cap before it hits it. It stops at twice the cap and holds until
+    // cancelled; a failed allocation exits as a real agent would (events-runaway.test.mjs).
+    if (text.startsWith('mem-runaway ')) {
+      cancelled.delete(sessionId);
+      const cap = Number(text.slice(12)), held = [];
+      let total = Math.max(0, Math.floor(cap * 0.7) - process.memoryUsage().rss);
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'runaway-1', title: 'Run', kind: 'execute', status: 'in_progress' } });
+      try {
+        held.push(Buffer.alloc(total, 1));
+        for (; total < cap * 2 && !cancelled.has(sessionId); total += 4 << 20) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          held.push(Buffer.alloc(4 << 20, 1));
+        }
+      } catch { process.exit(3); }
+      while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 50));
+      held.length = 0;
+      return { stopReason: 'cancelled' };
     }
     // Two calls at once (parallel calls, a subagent's): the newer, a read, ends first; the older execute stays open 20 s.
     if (text === 'tool-pair') {

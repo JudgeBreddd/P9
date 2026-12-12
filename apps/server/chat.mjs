@@ -18,7 +18,8 @@ import { childEnv } from './child-env.mjs';
 import { agentDirs, claudeWindow } from './limits.mjs';
 import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
-import { launchTree, endTree, hasUserManager, memoryDelegated } from './process-tree.mjs';
+import { launchTree, endTree, hasUserManager, memoryDelegated, atCap, descendants, stillAlive } from './process-tree.mjs';
+import events from './events.cjs';
 import { createHolders, heldChild } from './holders.mjs';
 export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this user has no systemd user manager P9 can reach '
   + '($XDG_RUNTIME_DIR/systemd/private), or it has no memory controller. A tool that grows very large can make P9 stop answering. '
@@ -338,6 +339,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
   // A live chat's systemd scope unit, or null. A shared scope counts only while one chat uses it, so a read is never another chat's.
   const scopeUnit = (s) => (s?.shared && s.shared.users.size !== 1 ? null : s?.proc.unit) ?? null;
+  // The kind of a chat's newest open tool call, or null. Kept per call, so a newer call that ends first (parallel calls,
+  // a subagent's) leaves the older one still named.
+  const toolNow = (s) => [...(s.toolKinds ?? [])].reverse().find(([call]) => s.tools.has(call))?.[1] ?? null;
+  // The black box (events.cjs, beside p9.db): how a chat's own agent tree ended, never a shared process's (many chats').
+  // capped: it ended at its memory cap. escaped: a process the agent started, listed before the Stop, outlived it; named
+  // by its program only. Only a tree with no scope or job can leave one.
+  const blackBox = ownership ? path.join(ownership, 'p9-events.jsonl') : null;
+  function treeEnded(id, proc, context, result, exitCode, before = []) {
+    if (!blackBox) return;
+    if (atCap(proc.cap)) events.record(blackBox, { proc: 'agent', kind: 'capped', chat: id, ...context, reason: proc.cap.oom ? 'oom-kill' : 'at-cap', mem: proc.cap.peak ?? proc.cap.max, exitCode });
+    if (result === 'stopped') for (const left of stillAlive(before).slice(0, 20)) events.record(blackBox, { proc: 'agent', kind: 'escaped', chat: id, exe: left.name });
+  }
   // A2 step 5 (goal, server half): an agent that keeps a goal (claude-agent-acp: /goal in a prompt or _session/goal) sends
   // it to a client that declares the _meta extension clientCapabilities has, as session_info_update _meta.jetbrains.air.goal:
   // the snapshot, or null once cleared. Codex declares nothing to P9 (ACP 2: acp-v2.mjs passes only elicitation), so it
@@ -1690,7 +1703,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (!conversation || conversation.provider !== held.provider || typeof held.unit !== 'string' || !held.unit.startsWith(`p9-chat-${instance}-`)) throw new Error('changed');
         let proc = procs.get(held.unit);
         if (!proc) {
-          proc = { unit: held.unit, job: false };
+          proc = { unit: held.unit, job: false, watch: true };
           proc.child = heldChild(await holders.attach(held.unit));
           procs.set(held.unit, proc);
         }
@@ -1786,7 +1799,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
     if (held && !!held.pool !== shared) throw new Error('changed');
     const pool = shared ? poolOf(conversation.provider, env, held?.proc) : null;
-    const proc = pool ? pool.proc : held ? held.proc : launchTree(command(conversation.provider), workspace, { instance, scope: true, env, hold: holderArgv });
+    const proc = pool ? pool.proc : held ? held.proc : launchTree(command(conversation.provider), workspace, { instance, scope: true, env, hold: holderArgv, watch: true });
     // On Linux a chat without its scope runs in the daemon's own cgroup, and a scope without the memory controller has no
     // cap either: a runaway tool can freeze P9. Said once per chat per daemon run, to the user only (not parked for the agent).
     if (process.platform === 'linux' && (!proc.unit || !memoryDelegated()) && !uncapped.has(conversation.id)) {
@@ -1812,13 +1825,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         live.delete(conversation.id);
         cancelAsks(session);
         if (session.stopping) return;
+        // The turn a death cut: its own end may run first (the agent's pipe closes before its exit is seen) and clear it.
+        const last = session.lastTurn && Date.now() - session.lastTurn.at < 2000 ? session.lastTurn : null;
+        const context = session.turn ? { turn: session.turn, tool: toolNow(session) } : { turn: last?.turn, tool: last?.tool };
         // A7: died mid-turn. The turn's own end comes after this and sees a stop, so the hooks are told here.
         if (session.turn) for (const hook of settledHooks) { try { hook(conversation.id, false); } catch {} }
         // The adapter died on its own; its scope may still hold children, so end it like a Stop would.
         emit(conversation.id, 'exited', { code, signal });
         session.stopping = true;
         setState(conversation.id, 'stopping');
-        stops.set(conversation.id, (pool ? (pool.users.delete(session), retirePool(pool)) : endTree(proc)).then((result) => settle(conversation.id, proc, result)).finally(() => stops.delete(conversation.id)));
+        stops.set(conversation.id, (pool ? (pool.users.delete(session), retirePool(pool)) : endTree(proc).then((result) => { treeEnded(conversation.id, proc, context, result, code); return result; })).then((result) => settle(conversation.id, proc, result)).finally(() => stops.delete(conversation.id)));
       };
       const onError = () => { if (!proc.child.pid) resolve(); };
       proc.child.once('exit', onExit);
@@ -2053,6 +2069,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
 
   // contracts.md rule 3, timed to finish inside 5 s: close the session, close stdin, then end the whole scope.
   async function stopSession(id, session) {
+    // Before anything ends: the turn and tool a capped line names, and what the agent started, which escaped checks after.
+    const context = { turn: session.turn, tool: toolNow(session) }, before = session.shared ? [] : descendants(session.proc.child.pid);
     session.stopping = true;
     live.delete(id);
     cancelAsks(session);
@@ -2072,7 +2090,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (session.shared) return leavePool(session.shared, session);
     session.proc.child.stdin.end();
     await Promise.race([session.exited, wait(1000)]);
-    return endTree(session.proc);
+    const result = await endTree(session.proc);
+    treeEnded(id, session.proc, context, result, session.proc.child.exitCode, before);
+    return result;
   }
 
   // One Stop per conversation: a second Stop (or shutdown) waits for the same cleanup, and the row stays 'stopping'
@@ -2270,8 +2290,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } else if (update.status === 'pending' || update.status === 'in_progress') {
       if (!session.tools.has(update.toolCallId)) act(id);
       session.tools.add(update.toolCallId);
-      // The black box's heartbeat names the newest open call's kind (running() below), never its title or input. Kept per
-      // call, so a newer call that ends first (parallel calls, a subagent's) leaves the older one still named.
+      // The black box's heartbeat names the newest open call's kind (toolNow), never its title or input.
       if (update.kind) (session.toolKinds ??= new Map()).set(update.toolCallId, toolKind(update.kind));
     }
   }
@@ -2408,9 +2427,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The watcher (telemetry.mjs) reads a live chat's CPU and peak memory from its systemd scope: the unit, or null.
     // A shared scope is read only while one chat uses it, so a turn's numbers are never another chat's.
     scopeOf: (id) => scopeUnit(live.get(id)),
-    // The chats with a turn running, for the black box's heartbeat: ids, the open tool call's kind and the scope to read.
-    running: () => [...live].filter(([, s]) => s.turn).map(([chat, s]) => ({ chat, turn: s.turn,
-      tool: [...(s.toolKinds ?? [])].reverse().find(([call]) => s.tools.has(call))?.[1] ?? null, unit: scopeUnit(s) })),
+    // The chats with a turn running, for the black box's heartbeat: ids, the open tool call's kind and the scope (Linux) or
+    // job status file (Windows) to read. A shared process has no status file.
+    running: () => [...live].filter(([, s]) => s.turn).map(([chat, s]) => ({ chat, turn: s.turn, tool: toolNow(s), unit: scopeUnit(s),
+      status: s.shared ? null : s.proc.status ?? null })),
     // With a chat's id: also on while that chat's turn answers another chat's question (peer help), for P9's own tools.
     lock: (id) => ({ status: 200, on: locked || Boolean(live.get(id)?.solo), rev: lockRev }),
     // Unrestricted mode (v0.1.6 U1-U5): the agent lock off and File protection off, the two switches the mode turns off and the
@@ -2990,6 +3010,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session); emit(id, 'error', { message: profileError(error, session), ends: true }); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
         if (session.turn !== turn) return;
+        session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
         session.turn = null; session.turnEdits = null;
         if (!solo && sprintOf(id).task && !sprintOf(id).ready) setSprint(id, { idleSince: Date.now() });
         session.tools.clear(); session.toolKinds?.clear();

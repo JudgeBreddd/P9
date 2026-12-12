@@ -6,16 +6,18 @@ import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-export const HEAVY = 3 * 1024 ** 3, HOT = 90, HOT_BEATS = 4, LOW_FREE = 0.1;
+export const HEAVY = 3 * 1024 ** 3, HOT = 90, HOT_BEATS = 4, LOW_FREE = 0.1, NEAR_CAP = 0.9, UNDER_CAP = 0.8;
 // ACP's tool kinds: an agent's own string never reaches the file, so a kind cannot carry a prompt's words.
 const KINDS = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']);
 export const toolKind = (kind) => (kind == null ? null : KINDS.has(kind) ? kind : 'other');
 
 // sample() gives { lines: [{ proc, mem, cpu, ...context }], chats: [{ chat, turn, tool }] }: one heartbeat per line, and
-// a pressure line carries each running chat's context (or none). mem in bytes, cpu in % of one core.
+// a pressure line carries each running chat's context (or none). mem in bytes, cpu in % of one core. An agent line with
+// cap (its tree's memory cap) and tree (its scope or job) writes agent-mem pressure once its mem reaches 90% of cap,
+// again only after it has been back under 80%.
 export function startHeartbeat({ record, sample, everyMs = Number(process.env.P9_HEARTBEAT_MS) || 30000,
   heavy = Number(process.env.P9_PRESSURE_PROC_BYTES) || HEAVY }) {
-  const over = new Set();
+  const over = new Set(), near = new Set(); // near: agent trees (chat and tree) at their cap
   let hot = 0, busy = false;
   async function beat() {
     const { lines, chats = [] } = await sample(), freeMem = os.freemem();
@@ -29,6 +31,17 @@ export function startHeartbeat({ record, sample, everyMs = Number(process.env.P9
       over.add(reason);
       for (const context of chats.length ? chats : [{}]) record({ proc: line.proc, kind: 'pressure', reason, mem: line.mem, cpu: line.cpu, freeMem, ...context });
     }
+    for (const { proc, chat, turn, tool, mem, cpu, cap, tree } of lines) {
+      if (proc !== 'agent' || !(cap > 0) || mem == null) continue;
+      const key = chat + ' ' + tree;
+      if (mem < cap * UNDER_CAP) near.delete(key);
+      else if (mem >= cap * NEAR_CAP && !near.has(key)) {
+        near.add(key);
+        record({ proc, kind: 'pressure', reason: 'agent-mem', chat, turn, tool, mem, cpu, freeMem });
+      }
+    }
+    // ponytail: an ended tree's key is dropped only by age; a few hundred short strings at most.
+    for (const key of [...near].slice(0, Math.max(0, near.size - 200))) near.delete(key);
   }
   const timer = setInterval(() => {
     if (busy) return;
@@ -39,11 +52,12 @@ export function startHeartbeat({ record, sample, everyMs = Number(process.env.P9
   return () => clearInterval(timer);
 }
 
-// The daemon itself, then one agent line per chat with a running turn: on Linux its systemd scope's memory and the CPU
-// since the last beat; elsewhere mem null with the reason (Windows reads its job's status file once it has one).
+// The daemon itself, then one agent line per chat with a running turn: on Linux its systemd scope's memory, cap and the
+// CPU since the last beat; on Windows its job's peak memory, cap and CPU from the status file the host writes
+// (process-tree.mjs launchTree watch). Without either, mem null with the reason.
 export function serviceSample({ running, slice = null }) {
   let cpu = process.cpuUsage(), at = performance.now();
-  const scopes = new Map(); // unit -> [usage_usec, at]
+  const scopes = new Map(); // unit or status file -> [usage_usec, at]
   return async () => {
     const now = performance.now(), used = process.cpuUsage(cpu), percent = (usec, ms) => (ms > 0 ? Math.round(usec / ms) / 10 : 0); // usec per ms / 10 = % of one core, one decimal
     const lines = [{ proc: 'daemon', mem: process.memoryUsage.rss(), cpu: percent(used.user + used.system, now - at) }];
@@ -51,17 +65,27 @@ export function serviceSample({ running, slice = null }) {
     let chats = [];
     try { chats = running(); } catch {}
     const seen = new Set();
-    for (const { chat, turn, tool, unit } of chats) {
+    const cpuSince = (tree, usec) => {
+      const last = scopes.get(tree);
+      scopes.set(tree, [usec, now]); seen.add(tree);
+      return last && usec >= last[0] ? percent(usec - last[0], now - last[1]) : null;
+    };
+    for (const { chat, turn, tool, unit, status } of chats) {
       const line = { proc: 'agent', chat, turn, tool, mem: null, cpu: null };
-      if (!slice || !unit) line.reason = process.platform === 'win32' ? 'no-status' : 'no-scope';
+      if (status) {
+        try {
+          const job = JSON.parse(await readFile(status, 'utf8'));
+          Object.assign(line, { mem: job.peak, cap: job.limit, tree: status, cpu: cpuSince(status, job.cpu100ns / 10) });
+        } catch { line.reason = 'no-status'; }
+      } else if (!slice || !unit) line.reason = process.platform === 'win32' ? 'no-status' : 'no-scope';
       else {
         try {
           const dir = path.join(slice, unit + '.scope');
-          const [memory, stat] = await Promise.all([readFile(path.join(dir, 'memory.current'), 'utf8'), readFile(path.join(dir, 'cpu.stat'), 'utf8')]);
-          line.mem = Number(memory.trim());
-          const usec = Number(/^usage_usec (\d+)$/m.exec(stat)?.[1]), last = scopes.get(unit);
-          scopes.set(unit, [usec, now]); seen.add(unit);
-          if (last && usec >= last[0]) line.cpu = percent(usec - last[0], now - last[1]);
+          // memory.max is "max" (or missing) where the scope has no cap: no cap, so no agent-mem pressure.
+          const [memory, max, stat] = await Promise.all(['memory.current', 'memory.max', 'cpu.stat'].map((name) => readFile(path.join(dir, name), 'utf8')
+            .catch((error) => { if (name === 'memory.max') return ''; throw error; })));
+          Object.assign(line, { mem: Number(memory.trim()), cap: Number(max.trim()) || null, tree: unit,
+            cpu: cpuSince(unit, Number(/^usage_usec (\d+)$/m.exec(stat)?.[1])) });
         } catch { line.reason = 'no-scope'; }
       }
       lines.push(line);

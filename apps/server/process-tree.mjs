@@ -1,8 +1,9 @@
 import { spawn, execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
 
@@ -77,34 +78,93 @@ export function windowsArgv(argv, environment = process.env, fileExists = exists
 // Console: it starts the child in a new console window and exits at once (a registry terminal button on Windows, D1).
 // Launch: the same with no window, for an app or a page (W2). Both start the child outside the daemon's job.
 // line: the caller's own command line after the executable, passed unchanged (a shell's /c line).
-export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', detach = false, line = false) {
+// cap: the job's memory limit in bytes (0 none). status: a file the host rewrites every statusMs with the job's peak
+// memory, its limit and its CPU time, and once more when the child exits.
+export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', detach = false, line = false, { cap = 0, status = null, statusMs = 5000 } = {}) {
   const { argv: resolved, verbatim: batch } = windowsArgv(argv, environment), verbatim = batch || line;
-  const payload = Buffer.from(JSON.stringify({ argv: resolved, env: environment, ...(verbatim ? { verbatim } : {}), ...(detach ? { detach } : {}) })).toString('base64');
+  const payload = Buffer.from(JSON.stringify({ argv: resolved, env: environment, ...(verbatim ? { verbatim } : {}), ...(detach ? { detach } : {}),
+    ...(cap ? { mem: cap } : {}), ...(status ? { status, statusMs } : {}) })).toString('base64');
   // PowerShell by its full path: a bare name is looked for in the child's working folder first.
   return [system32('WindowsPowerShell\\v1.0\\powershell.exe', environment), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', host, '-Mode', mode, '-Payload', payload];
 }
 
+// ponytail: each agent tree is capped at 4 GiB; raise it if a real session ever needs more. P9_AGENT_MEM_MAX (bytes) is
+// for tests.
+export const agentCap = () => Number(process.env.P9_AGENT_MEM_MAX) || 4 * 1024 ** 3;
+// A tree's end counts as capped when the kernel killed it for memory or its peak reached 95% of its cap.
+export const atCap = (cap) => !!cap && (cap.oom || (cap.peak > 0 && cap.max > 0 && cap.peak >= cap.max * 0.95));
+
 // Windows owns the process tree through a Job Object. Linux chat uses a systemd scope; other launches use a process group.
 // hold (holders.mjs argv): a chat's agent runs under its holder, so it can outlive the daemon during an update. Scopes only.
-export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', scope = false, stdio = 'pipe', detach = false, env, verbatim = false, shared = false, hold = null } = {}) {
-  let full = argv, unit = null, job = false, detached = true;
+// watch (a chat's agent): its end can be read back. A Linux scope stays listed when it fails (no --collect), so endTree
+// reads how it ended and its peak, then clears it; a Windows job writes a status file the heartbeat reads.
+export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', scope = false, stdio = 'pipe', detach = false, env, verbatim = false, shared = false, hold = null, watch = false } = {}) {
+  let full = argv, unit = null, job = false, status = null, detached = true;
   // env (O48): names added for this one child after the allow list. Never a secret: on Windows it rides the command line.
   if (process.platform === 'win32') {
-    full = windowsJobCommand(argv, { ...childEnv(), ...env }, 'Job', detach, verbatim);
+    // shared: one process holds many chats (chat.mjs pools), so its cap is a share of the machine's memory.
+    const cap = scope ? (shared ? Math.floor(os.totalmem() * 0.6) : agentCap()) : 0;
+    if (watch) status = path.join(os.tmpdir(), `p9-job-${randomUUID()}.json`);
+    full = windowsJobCommand(argv, { ...childEnv(), ...env }, 'Job', detach, verbatim,
+      { cap, status, statusMs: Math.max(1000, Number(process.env.P9_HEARTBEAT_MS) || 5000) });
     job = true;
     detached = false;
   } else if (scope && hasUserManager()) {
     unit = `${prefix}-${instance}-${randomUUID()}`;
-    // ponytail: each chat is capped at 4 GiB; raise MemoryMax if a real session ever needs more.
-    // shared: one process holds many chats (chat.mjs pools), so its cap is a share of the machine's memory, and an OOM kill
-    // of one chat's command leaves the scope (and every other chat in it) running instead of stopping it.
-    const limits = shared ? ['-p', 'MemoryMax=60%', '-p', 'OOMPolicy=continue'] : ['-p', 'MemoryMax=4G'];
-    full = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=' + SLICE, '--unit', unit, ...limits,
+    // shared: an OOM kill of one chat's command leaves the scope (and every other chat in it) running instead of stopping it.
+    const limits = shared ? ['-p', 'MemoryMax=60%', '-p', 'OOMPolicy=continue'] : ['-p', `MemoryMax=${agentCap()}`];
+    full = ['systemd-run', '--user', '--scope', '--quiet', ...(watch ? [] : ['--collect']), '--slice=' + SLICE, '--unit', unit, ...limits,
       '-p', 'TimeoutStopSec=2', '--', ...(hold ? hold(unit, argv) : argv)];
   }
   const child = spawn(full[0], full.slice(1), { cwd, env: { ...childEnv(), ...env }, shell: false, detached, stdio });
-  return { child, unit, job };
+  return { child, unit, job, status, watch };
+}
+
+// How a watched scope is ending, read before it is stopped: a failed scope keeps Result and MemoryPeak until reset-failed.
+// A systemd without MemoryPeak still has the live cgroup's memory.peak.
+async function scopeCap(unit) {
+  try {
+    const { stdout } = await run('systemctl', ['--user', 'show', '-p', 'Result,MemoryPeak,MemoryMax,ControlGroup', unit + '.scope'], { env: childEnv(), timeout: 1000 });
+    const field = Object.fromEntries(stdout.split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1).trim()]));
+    let peak = Number(field.MemoryPeak);
+    if (!Number.isFinite(peak) && field.ControlGroup) {
+      try { peak = Number(readFileSync(path.join('/sys/fs/cgroup', field.ControlGroup, 'memory.peak'), 'utf8')); } catch { peak = NaN; }
+    }
+    const max = Number(field.MemoryMax);
+    return { peak: Number.isFinite(peak) ? peak : null, max: Number.isFinite(max) ? max : null, oom: field.Result === 'oom-kill' };
+  } catch { return null; }
+}
+
+// The status file a watched job's host wrote last: { peak, limit, cpu100ns }, or null when it never wrote one.
+export function jobStatus(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+// The processes under root, each with its start time and program name (/proc/<pid>/stat), so stillAlive can tell a
+// leftover from a new process that reused its pid. Linux only; elsewhere an empty list.
+export function descendants(root) {
+  if (process.platform !== 'linux') return [];
+  const all = new Map();
+  for (const name of (() => { try { return readdirSync('/proc'); } catch { return []; } })()) {
+    if (!/^\d+$/.test(name)) continue;
+    const entry = procStat(Number(name));
+    if (entry) all.set(entry.pid, entry);
+  }
+  const found = [], queue = [root];
+  while (queue.length) {
+    const parent = queue.shift();
+    for (const entry of all.values()) if (entry.ppid === parent && entry.state !== 'Z') { found.push(entry); queue.push(entry.pid); }
+  }
+  return found.map(({ pid, start, name }) => ({ pid, start, name }));
+}
+export const stillAlive = (list) => list.filter(({ pid, start }) => { const now = procStat(pid); return now && now.start === start && now.state !== 'Z'; });
+function procStat(pid) {
+  try {
+    const text = readFileSync(`/proc/${pid}/stat`, 'utf8'), close = text.lastIndexOf(')');
+    const rest = text.slice(close + 2).split(' ');
+    return { pid, name: text.slice(text.indexOf('(') + 1, close), state: rest[0], ppid: Number(rest[1]), start: rest[19] };
+  } catch { return null; }
 }
 
 // A failed query counts as active, so Stop never reports success it could not confirm.
@@ -131,18 +191,31 @@ export async function stopScopes(prefix, instance, owned = new Set()) {
     await run('systemctl', ['--user', 'stop', ...left], { env: childEnv(), timeout: 2000 }).catch(() => {});
     for (let i = 0; i < 20 && (left = await active())?.length; i++) await wait(50);
   }
+  // A watched scope that failed (an OOM kill) stays listed until this; a daemon that died before endTree left it.
+  await run('systemctl', ['--user', 'reset-failed', `${prefix}-${instance}-*.scope`], { env: childEnv(), timeout: 1000 }).catch(() => {});
   return left?.length === 0 ? 'stopped' : 'cleanup-failed';
 }
 
-export async function endTree({ child, unit, job }) {
+// A watched tree gets tree.cap = { peak, max, oom } (bytes; oom when the kernel killed it for memory), or null when
+// nothing could be read; the result is the same 'stopped' or 'cleanup-failed' as for any tree.
+export async function endTree(tree) {
+  const { child, unit, job } = tree;
   if (unit) {
+    if (tree.watch) tree.cap = await scopeCap(unit);
     await run('systemctl', ['--user', 'stop', unit + '.scope'], { env: childEnv(), timeout: 1000 }).catch(() => {});
     for (let i = 0; i < 20 && await scopeActive(unit); i++) await wait(50);
-    return (await scopeActive(unit)) ? 'cleanup-failed' : 'stopped';
+    const result = (await scopeActive(unit)) ? 'cleanup-failed' : 'stopped';
+    if (tree.watch) await run('systemctl', ['--user', 'reset-failed', unit + '.scope'], { env: childEnv(), timeout: 1000 }).catch(() => {});
+    return result;
   }
   if (job) {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     for (let i = 0; i < 40 && child.exitCode === null && child.signalCode === null; i++) await wait(25);
+    if (tree.status) {
+      const last = jobStatus(tree.status);
+      tree.cap = last ? { peak: last.peak, max: last.limit, oom: false } : null;
+      rmSync(tree.status, { force: true });
+    }
     // The PowerShell owner holds the only job handle. Its confirmed exit closes the handle and Windows kills the job.
     return child.exitCode !== null || child.signalCode !== null ? 'stopped' : 'cleanup-failed';
   }

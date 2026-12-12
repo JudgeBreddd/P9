@@ -43,19 +43,34 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   const scope = path.join(slice, 'p9-chat-a.scope');
   await mkdir(scope);
   await writeFile(path.join(scope, 'memory.current'), '1048576\n');
+  await writeFile(path.join(scope, 'memory.max'), '4194304\n');
   await writeFile(path.join(scope, 'cpu.stat'), 'usage_usec 1000\nuser_usec 800\n');
-  const chats = [{ chat: 'c1', turn: 't1', tool: 'read', unit: 'p9-chat-a' }, { chat: 'c2', turn: 't2', tool: null, unit: 'p9-chat-gone' }];
+  const uncapped = path.join(slice, 'p9-chat-b.scope');
+  await mkdir(uncapped);
+  await writeFile(path.join(uncapped, 'memory.current'), '2048\n');
+  await writeFile(path.join(uncapped, 'memory.max'), 'max\n');
+  await writeFile(path.join(uncapped, 'cpu.stat'), 'usage_usec 1\n');
+  // A Windows job's status file (windows-host.ps1 WriteStatus): peak, cap, CPU in 100 ns units.
+  const status = path.join(slice, 'p9-job-a.json');
+  await writeFile(status, JSON.stringify({ peak: 3145728, limit: 4194304, cpu100ns: 10000 }));
+  const chats = [{ chat: 'c1', turn: 't1', tool: 'read', unit: 'p9-chat-a' }, { chat: 'c2', turn: 't2', tool: null, unit: 'p9-chat-gone' },
+    { chat: 'c3', turn: 't3', tool: null, unit: 'p9-chat-b' }, { chat: 'c4', turn: 't4', tool: 'execute', unit: null, status },
+    { chat: 'c5', turn: 't5', tool: null, unit: null, status: path.join(slice, 'p9-job-none.json') }];
   const sample = serviceSample({ running: () => chats, slice });
   const first = await sample();
   assert.equal(first.lines[0].proc, 'daemon');
   assert.ok(first.lines[0].mem > 0 && Number.isFinite(first.lines[0].cpu));
-  assert.deepEqual(first.lines[1], { proc: 'agent', chat: 'c1', turn: 't1', tool: 'read', mem: 1048576, cpu: null });
+  assert.deepEqual(first.lines[1], { proc: 'agent', chat: 'c1', turn: 't1', tool: 'read', mem: 1048576, cap: 4194304, tree: 'p9-chat-a', cpu: null });
   assert.deepEqual(first.lines[2], { proc: 'agent', chat: 'c2', turn: 't2', tool: null, mem: null, cpu: null, reason: 'no-scope' });
-  assert.deepEqual(first.chats, [{ chat: 'c1', turn: 't1', tool: 'read' }, { chat: 'c2', turn: 't2', tool: null }], 'no unit in a pressure line');
+  assert.deepEqual(first.lines[3], { proc: 'agent', chat: 'c3', turn: 't3', tool: null, mem: 2048, cap: null, tree: 'p9-chat-b', cpu: null });
+  assert.deepEqual(first.lines[4], { proc: 'agent', chat: 'c4', turn: 't4', tool: 'execute', mem: 3145728, cap: 4194304, tree: status, cpu: null });
+  assert.deepEqual(first.lines[5], { proc: 'agent', chat: 'c5', turn: 't5', tool: null, mem: null, cpu: null, reason: 'no-status' });
+  assert.deepEqual(first.chats.slice(0, 2), [{ chat: 'c1', turn: 't1', tool: 'read' }, { chat: 'c2', turn: 't2', tool: null }], 'no unit in a pressure line');
   await new Promise((resolve) => setTimeout(resolve, 100));
   await writeFile(path.join(scope, 'cpu.stat'), 'usage_usec 51000\nuser_usec 800\n'); // 50 ms of CPU in about 100 ms
-  const cpu = (await sample()).lines[1].cpu;
-  assert.ok(cpu > 0 && cpu <= 60, String(cpu));
+  await writeFile(status, JSON.stringify({ peak: 3145728, limit: 4194304, cpu100ns: 510000 })); // the same 50 ms
+  const second = await sample();
+  for (const cpu of [second.lines[1].cpu, second.lines[4].cpu]) assert.ok(cpu > 0 && cpu <= 60, String(cpu));
   const broken = await serviceSample({ running: () => { throw new Error('x'); }, slice })();
   assert.equal(broken.lines.length, 1, 'a running() that throws leaves the daemon line');
 });
@@ -73,6 +88,22 @@ test('heartbeat: pressure fires once per crossing, clears under the limit, and c
   const pressure = lines.filter((event) => event.kind === 'pressure' && event.reason === 'proc-mem');
   assert.deepEqual(pressure.map(({ chat, mem }) => [chat, mem]), [['c1', 5], ['c2', 5], ['c1', 5], ['c2', 5]]);
   assert.equal(lines.filter((event) => event.kind === 'heartbeat').length, 4);
+});
+
+test('heartbeat: an agent at 90% of its cap writes agent-mem pressure once, again only after it went under 80%', async () => {
+  const lines = [], mems = [50, 91, 95, 85, 91, 79, 92];
+  let beat = 0;
+  await new Promise((resolve) => {
+    const stop = startHeartbeat({ everyMs: 20, record: (event) => lines.push(event),
+      sample: async () => {
+        if (beat === mems.length) { stop(); resolve(); return { lines: [] }; }
+        const mem = mems[beat++];
+        return { lines: [{ proc: 'daemon', mem: 1, cpu: 0 }, { proc: 'agent', chat: 'c1', turn: 't1', tool: 'execute', mem, cpu: 0, cap: 100, tree: 'u1' },
+          { proc: 'agent', chat: 'c2', turn: 't2', tool: null, mem: 99, cpu: 0, cap: null, tree: 'u2' }], chats: [] };
+      } });
+  });
+  const pressure = lines.filter((event) => event.kind === 'pressure' && event.reason === 'agent-mem');
+  assert.deepEqual(pressure.map(({ proc, chat, turn, tool, mem }) => [proc, chat, turn, tool, mem]), [['agent', 'c1', 't1', 'execute', 91], ['agent', 'c1', 't1', 'execute', 92]]);
 });
 
 test('heartbeat: a process over the limit writes one pressure line, not one per beat', { timeout: 60000 }, async (t) => {
