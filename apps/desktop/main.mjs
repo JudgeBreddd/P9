@@ -262,6 +262,9 @@ export async function createDesktop({ state, open } = {}) {
     daemonRequest, answered, restartServer: host => restartServer(host, sshCommand), ask: options => dialog.showMessageBox(window, options) });
   // D3: the remotes added in Settings, beside the ~/.ssh/config hosts. None is built in.
   let remotes = Array.isArray(saved?.remotes) ? saved.remotes.filter(named) : [];
+  // The names chosen in Settings > Remote Connect: host ('' for this computer) -> a name shown in its place. None: its hostname.
+  const machineName = n => typeof n === 'string' && (n = n.trim()) && n.length <= 64 && !/[\p{Cc}]/u.test(n) ? n : null;
+  let names = Object.fromEntries(Object.entries(saved?.names && typeof saved.names === 'object' ? saved.names : {}).flatMap(([h, n]) => (h === '' || named(h)) && machineName(n) ? [[h, machineName(n)]] : []).slice(0, 51));
   // Row 79: P9's own ssh key, in its data folder; noKey: the remotes whose key offer got Don't ask again.
   const sshKeyFile = path.join(app.getPath('userData'), 'ssh', 'p9_ed25519');
   useKey(sshKeyFile);
@@ -294,7 +297,7 @@ export async function createDesktop({ state, open } = {}) {
   let serverSaving = Promise.resolve();
   const keepServer = () => serverSaving = serverSaving.catch(() => {}).then(() => {
     const wrote = openOn;
-    return writeFile(serverFile + '.tmp', JSON.stringify({ host: serverHost, last: serverLast, remotes, keep: keeper.keep, noKey, agents: agentsFor, devPorts, ...(openOn !== null && { openOn }) }), { mode: 0o600 })
+    return writeFile(serverFile + '.tmp', JSON.stringify({ host: serverHost, last: serverLast, remotes, names, keep: keeper.keep, noKey, agents: agentsFor, devPorts, ...(openOn !== null && { openOn }) }), { mode: 0o600 })
       .then(() => rename(serverFile + '.tmp', serverFile)).then(() => { openOnKept = wrote; });
   });
   // The download runs on the remote (POST /setup/agents-fetch); the page shows its phase from p9:get-status.
@@ -911,7 +914,7 @@ export async function createDesktop({ state, open } = {}) {
   // the window reloads onto that daemon. Neither daemon is stopped.
   ipcMain.handle('p9:server', async (event, ...args) => {
     if (!fromPage(event) || args.length > 1 || (args.length && args[0] !== null && (typeof args[0] !== 'string' || !HOST.test(args[0])))) throw new Error('ipc-sender-refused');
-    if (!args.length) return { host: serverHost, last: serverLast, connected: !!server, slim: !!server?.slim, error: server ? null : serverError, hosts: await sshHosts(), remotes, keep: keeper.keep, noKey, openOn };
+    if (!args.length) return { host: serverHost, last: serverLast, connected: !!server, slim: !!server?.slim, error: server ? null : serverError, hosts: await sshHosts(), remotes, keep: keeper.keep, noKey, openOn, self: os.hostname(), names };
     const mine = ++intent;
     endDock(); outer.closePreview(); // the preview's relay was the old machine's
     // O8: a Connect right after Disconnect waits for that stop, then starts P9 again, unless a newer ask came meanwhile.
@@ -1100,15 +1103,25 @@ export async function createDesktop({ state, open } = {}) {
   });
   // D3: Settings > Remote's Add remote and Remove. A name ssh would read as an option never gets in (HOST, threat model row 50).
   ipcMain.handle('p9:remotes', async (event, ...args) => {
-    const [action, host] = args;
+    const [action, host, name] = args;
     // 0.1.8: 'open-on' keeps Settings > Open P9 on: null (where it was last), '' (this computer) or a host.
-    const okHost = typeof host === 'string' && HOST.test(host), ok = action === 'open-on' ? host === null || host === '' || okHost : ['add', 'remove'].includes(action) && okHost;
-    if (!(fromApp(event) || fromPage(event)) || args.length !== 2 || !ok) throw new Error('ipc-sender-refused');
+    // 'name' keeps a machine's chosen name: host ('' for this computer) and the name, '' to go back to its hostname.
+    const okHost = typeof host === 'string' && HOST.test(host), ok = action === 'open-on' ? host === null || host === '' || okHost
+      : action === 'name' ? (host === '' || okHost) && (name === '' || !!machineName(name)) : ['add', 'remove'].includes(action) && okHost;
+    if (!(fromApp(event) || fromPage(event)) || args.length !== (action === 'name' ? 3 : 2) || !ok) throw new Error('ipc-sender-refused');
+    if (action === 'name') {
+      const { [host]: _, ...rest } = names;
+      const next = name ? { ...rest, [host]: machineName(name) } : rest;
+      if (Object.keys(next).length > 51) throw new Error('too-many-names'); // ponytail: this computer and 50 remotes
+      names = next;
+      await keepServer();
+      return { names };
+    }
     // The answer is what the file holds after this save, not the newest choice still in the queue. A save that fails
     // gives its choice up (unless a newer choice was made since, even the same value), so no later save writes it unasked.
     if (action === 'open-on') { const turn = ++openOnTurn; openOn = host; try { await keepServer(); } catch (error) { if (turn === openOnTurn) openOn = openOnKept; throw error; } return { remotes, openOn: openOnKept }; }
     remotes = action === 'add' ? [...new Set([...remotes, host])].slice(-50) : remotes.filter(h => h !== host); // ponytail: 50 kept, the oldest go
-    if (action === 'remove') noKey = noKey.filter(h => h !== host); // row 79: a removed remote's Don't ask again goes with it
+    if (action === 'remove') { noKey = noKey.filter(h => h !== host); const { [host]: _, ...rest } = names; names = rest; } // row 79: a removed remote's Don't ask again, and its name, go with it
     await keepServer();
     return { remotes };
   });

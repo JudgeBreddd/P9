@@ -120,3 +120,35 @@ test('Open P9 on: Where it was last (as before), This computer or a remote; kept
   assert.equal((await saved()).openOn, 'unreachable-box', 'the choice stays for the next start');
   console.log('PASS Open P9 on: last / this computer / a remote kept and read at the next start; an unreachable remote shows connecting');
 });
+
+// Settings > Remote Connect's machine names: kept in p9-server.json beside the remotes, read back at the next start with
+// this computer's hostname; a name that is not one is refused, an empty one goes back to the hostname, and Remove takes it.
+test('machine names: kept in p9-server.json, read at the next start with the hostname, cleared by an empty name or Remove', { skip, timeout: 120000 }, async (t) => {
+  const local = await daemon(t), directory = await mkdtemp(path.join(os.tmpdir(), 'p9-names-'));
+  const profile = path.join(directory, 'profile'), file = path.join(profile, 'p9-server.json');
+  await mkdir(profile);
+  await writeFile(file, JSON.stringify({ host: null, remotes: ['test-host', 'box'], names: { '': ' Desk ', 'bad host!': 'x', box: 'a\u0007b', 'test-host': 'Garage' } }));
+  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const launch = async () => {
+    const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+    const proc = app.process();
+    t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+    const page = await app.firstWindow();
+    await page.locator('#rChat').waitFor();
+    return { app, page };
+  };
+  const saved = async () => JSON.parse(await readFile(file, 'utf8')).names;
+  let { app, page } = await launch();
+  const info = await page.evaluate(() => window.p9.server());
+  assert.deepEqual([info.self, info.names], [os.hostname(), { '': 'Desk', 'test-host': 'Garage' }], 'trimmed; a bad host or a control character is dropped');
+  const name = (...a) => page.evaluate((a) => window.p9.remotes('name', ...a).then((r) => r.names, (e) => 'refused: ' + e.message), a);
+  assert.deepEqual(await name('box', '  Workshop '), { '': 'Desk', 'test-host': 'Garage', box: 'Workshop' });
+  for (const bad of [['box', 'x'.repeat(65)], ['box', 'a\nb'], ['box', '   '], ['not a host', 'x'], ['box']]) assert.match(String(await name(...bad)), /refused/, JSON.stringify(bad));
+  assert.deepEqual(await name('', ''), { 'test-host': 'Garage', box: 'Workshop' }, 'an empty name goes back to the hostname');
+  assert.deepEqual(await saved(), { 'test-host': 'Garage', box: 'Workshop' });
+  await page.evaluate(() => window.p9.remotes('remove', 'box'));
+  assert.deepEqual(await saved(), { 'test-host': 'Garage' }, 'Remove takes the name too');
+  await app.close();
+  ({ app, page } = await launch());
+  assert.deepEqual((await page.evaluate(() => window.p9.server())).names, { 'test-host': 'Garage' }, 'read again at the next start');
+});
