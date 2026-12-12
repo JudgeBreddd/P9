@@ -621,6 +621,9 @@ export default function NextApp() {
   // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
   // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
   const showChat = () => { if (store.getState().focus === "dev") setDevChat(true) }
+  // The chats sidebar in Dev: open by default, closed and opened by its header button or Ctrl B, kept as Chat beside is.
+  const [devSidebar, setDevSidebarNow] = React.useState(() => { try { return localStorage.getItem("p9-next-sidebar:dev") !== "off" } catch { return true } })
+  const flipDevSidebar = () => setDevSidebarNow((on) => { try { localStorage.setItem("p9-next-sidebar:dev", on ? "off" : "on") } catch {} return !on })
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
@@ -628,6 +631,9 @@ export default function NextApp() {
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
+      // Ctrl B in Dev, as the old screen's panel; the terminal keeps its own Ctrl B (tmux's prefix).
+      ["Chats sidebar", flipDevSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
+        when: (e?: KeyboardEvent) => store.getState().focus === "dev" && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
     return c
   }, [])
@@ -2566,6 +2572,12 @@ export default function NextApp() {
             value={snap.focus as FocusMode}
             onValueChange={(next) => store.setFocus(next)}
           />
+          {dev && isDesktop && (
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={devSidebar} title="Chats sidebar (Ctrl B)"
+              onClick={flipDevSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
+              <PanelLeftIcon className="size-4" />
+            </Button>
+          )}
         </div>
 
         <div className="relative hidden w-full max-w-sm items-center lg:flex">
@@ -2624,20 +2636,24 @@ export default function NextApp() {
             }}
             className="h-full w-full"
           >
-            <ResizablePanel
-              id="next-sidebar"
-              defaultSize={sidebarWidth}
-              minSize={SIDEBAR_MIN}
-              maxSize={SIDEBAR_MAX}
-              className="h-full p-3 pr-1.5"
-            >
-              {renderSidebarContent()}
-            </ResizablePanel>
-            <ResizableHandle
-              withHandle
-              aria-label="Resize sidebar"
-              className="w-1.5 bg-transparent transition-colors hover:bg-ring/30"
-            />
+            {(!dev || devSidebar) && (
+              <ResizablePanel
+                id="next-sidebar"
+                defaultSize={sidebarWidth}
+                minSize={SIDEBAR_MIN}
+                maxSize={SIDEBAR_MAX}
+                className="h-full p-3 pr-1.5"
+              >
+                {renderSidebarContent()}
+              </ResizablePanel>
+            )}
+            {(!dev || devSidebar) && (
+              <ResizableHandle
+                withHandle
+                aria-label="Resize sidebar"
+                className="w-1.5 bg-transparent transition-colors hover:bg-ring/30"
+              />
+            )}
             <ResizablePanel id="next-main" minSize={420} className="h-full min-w-0">
               {renderChatStage()}
             </ResizablePanel>

@@ -6833,6 +6833,100 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   assert.deepEqual(errors, []);
 });
 
+test('/next: Dev closes and opens the chats sidebar (button and Ctrl B), drags the editor/chat divider, keeps both over a reload', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    // The chat beside the editor is on, as a returning user left it: the pane opens with the split on its first render.
+    localStorage.setItem('eh-dan-chat:dev', 'on');
+    window.p9 = {
+      devView: async () => ({ ok: true, files: { tabs: 1, list: 260, rest: 48 } }),
+      devStill: async () => null,
+      onDevFiles: () => {}, onFocus: () => {}, onToChat: () => {},
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: [] } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        return new Promise(() => {});
+      } };
+  }, { LIST, HISTORY });
+  const open = async () => {
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).or(page.locator('[data-slot="dev-focus"]')).first().waitFor({ timeout: 15000 });
+    if (!(await page.locator('[data-slot="dev-focus"]').count())) await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
+    await page.locator('[data-slot="chat-main"]').waitFor();
+    await page.locator('[data-slot="dev-grip"]').waitFor();
+  };
+  await open();
+  const pane = page.locator('[data-slot="dev-focus"]'), chat = page.locator('[data-slot="chat-main"]'), bar = page.locator('[data-slot="next-sidebar-surface"]');
+  const widths = async () => ({ editor: Math.round((await pane.boundingBox()).width), chat: Math.round((await chat.boundingBox()).width) });
+  const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const toggle = page.getByRole('button', { name: 'Chats sidebar' });
+  await bar.waitFor();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  const start = await widths();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-sidebar-open ' + (await page.screenshot()).toString('base64'));
+  // Closed: the sidebar goes and the editor and the chat share its room.
+  await toggle.click();
+  await bar.waitFor({ state: 'detached' });
+  await settle();
+  const shut = await widths();
+  assert.ok(shut.editor > start.editor + 50 && shut.chat > start.chat + 50, 'the editor and the chat widen: ' + JSON.stringify([start, shut]));
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-sidebar-closed ' + (await page.screenshot()).toString('base64'));
+  // Opened again: back as it was.
+  await toggle.click();
+  await bar.waitFor();
+  await settle();
+  assert.deepEqual(await widths(), start, 'reopened, the widths are back');
+  // The divider drags: the editor widens by the drag and the chat narrows by as much.
+  const grip = await page.locator('[data-slot="dev-grip"]').boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 300); await page.mouse.down(); await page.mouse.move(grip.x + grip.width / 2 + 120, grip.y + 300, { steps: 4 }); await page.mouse.up();
+  await settle();
+  const dragged = await widths();
+  assert.ok(Math.abs(dragged.editor - start.editor - 120) <= 4 && Math.abs(start.chat - dragged.chat - 120) <= 4, 'dragged 120 right: ' + JSON.stringify([start, dragged]));
+  // By keyboard: an arrow on the focused divider steps it.
+  await page.locator('[data-slot="dev-grip"]').focus();
+  await page.keyboard.press('ArrowLeft');
+  await settle();
+  assert.ok(Math.abs((await widths()).editor - (dragged.editor - 24)) <= 2, 'ArrowLeft steps it back 24');
+  // Never under the chat's narrowest: a drag far right stops short of the stage's edge.
+  const grip2 = await page.locator('[data-slot="dev-grip"]').boundingBox();
+  await page.mouse.move(grip2.x + grip2.width / 2, grip2.y + 300); await page.mouse.down(); await page.mouse.move(1430, grip2.y + 300, { steps: 4 }); await page.mouse.up();
+  await settle();
+  assert.ok((await widths()).chat >= 270, 'the chat keeps its narrowest: ' + JSON.stringify(await widths()));
+  await page.locator('[data-slot="dev-grip"]').focus();
+  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowLeft');
+  // Ctrl B closes it too (from the page, not the terminal).
+  await page.locator('[data-slot="dev-tab"]').click();
+  await page.keyboard.press('Control+b');
+  await bar.waitFor({ state: 'detached' });
+  await settle();
+  const before = await widths();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-sidebar-dragged ' + (await page.screenshot()).toString('base64'));
+  // A reload keeps both: the sidebar closed and the editor's share of the stage.
+  await open();
+  await settle();
+  assert.equal(await bar.count(), 0, 'the sidebar stays closed over a reload');
+  const after = await widths();
+  assert.ok(Math.abs(after.editor - before.editor) <= 2 && Math.abs(after.chat - before.chat) <= 2, 'the split is kept: ' + JSON.stringify([before, after]));
+  await toggle.click();
+  await bar.waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-sidebar:dev')), 'on');
+  assert.deepEqual(errors, []);
+});
+
 test('live store: a turn that ends off screen leaves its unseen mark until the chat is on screen, an error marks it failed', async (t) => {
   const b = bridge();
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
