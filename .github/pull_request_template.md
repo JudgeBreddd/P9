@@ -13,5 +13,3 @@ New kind: <!-- the new kind of thing this adds (a file format, a setting, a serv
 ## Tests
 
 <!-- Name the test you added under test/. If no test fits, delete this comment and write one line: "No test: <why>". -->
-
-Weakest part: <!-- what is most likely wrong, and what you did not check -->

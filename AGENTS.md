@@ -95,12 +95,12 @@ A comment says **what** a function or block is and **why** it is needed. Nothing
 1. **Self-check.** Read your own diff and ask: how will this break, how will it annoy the person using it, and how
    can it be simpler? Fix what you find, rerun the tests, then send. Say in the send what the self-check changed.
 2. **Three-foot rule.** Something broken you see near your work gets fixed, not left. Keep the scope tight otherwise.
-3. **Fix the weakest part.** Name the weakest part of your change, and if it can be fixed now, fix it. The PR's
-   "Weakest part:" line is only what truly cannot be fixed in this PR, with the reason.
+3. **Fix it now.** Ask what is most likely wrong with your change and fix it in this PR. What truly cannot be fixed
+   here gets its own row or issue, never a line in the PR or a commit message.
 4. **Don't ship broken.** Never push for review or merge something you know is broken. If part of the change cannot
    be made to work, cut that part out of the PR.
 5. **The PR body answers:** which existing path does almost this and why it is not used; what new kind of thing
-   (a type, a flag, a mode, a stored record) it adds and why an existing one cannot carry it; and the weakest part.
+   (a type, a flag, a mode, a stored record) it adds and why an existing one cannot carry it.
 
 ## 7. Review
 
