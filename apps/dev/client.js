@@ -410,7 +410,10 @@ const EDITOR_MIN = DEFAULT_EDITOR_MIN_DIMENSIONS.width;
 let only = false, said = '', settle = 0;
 const tabCount = () => v.window.tabGroups.all.reduce((n, group) => n + group.tabs.length, 0);
 const wide = part => (layout.isVisible(part) ? Math.round(layout.getSize(part).width) : 0);
-const filling = () => only !== false && tabCount() === 0;
+// The panel (the editor's terminal) holds the editor column at its own minimum width, so files-only cannot shrink it away:
+// a shown panel counts like an open tab, here and in what the shell is told, and the view stays whole with its edge live.
+const held = () => tabCount() + (layout.isVisible('workbench.parts.panel') ? 1 : 0);
+const filling = () => only !== false && held() === 0;
 // only: the width the shell gives this view while files-only. The list is filled only at that width: a view already resized
 // for the next state (the chat closed) is left alone, whichever of the resize and the word about it comes first.
 const fill = () => {
@@ -423,7 +426,7 @@ const unfill = force => {
   DEFAULT_EDITOR_MIN_DIMENSIONS.width = EDITOR_MIN; layout.layout();
 };
 const tell = () => {
-  const state = { tabs: tabCount(), list: wide(LIST), rest: wide('workbench.parts.activitybar') + wide('workbench.parts.auxiliarybar') }, now = JSON.stringify(state);
+  const state = { tabs: held(), list: wide(LIST), rest: wide('workbench.parts.activitybar') + wide('workbench.parts.auxiliarybar') }, now = JSON.stringify(state);
   if (now === said) return;
   said = now;
   window.p9dev.files(state).then(answer => { if (answer.only !== only) { only = answer.only; filesOnly(); } }).catch(error => console.error('p9: the shell was not told what the editor shows:', error.message));
@@ -438,7 +441,7 @@ function filesOnly() {
 window.p9dev.onOnly(value => { only = value; filesOnly(); });
 v.window.tabGroups.onDidChangeTabs(filesOnly);
 v.window.tabGroups.onDidChangeTabGroups(filesOnly); // a group added, removed or restored whole brings its tabs without a tab event
-layout.onDidChangePartVisibility(tell);
+layout.onDidChangePartVisibility(filesOnly);
 const sized = new ResizeObserver(() => { fill(); unfill(); tell(); });
 for (const part of document.querySelectorAll('.part.sidebar, .part.editor')) sized.observe(part);
 filesOnly();

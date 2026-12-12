@@ -704,9 +704,13 @@ async function openDevFocus(t, editor, extra = {}, flags = [], again) {
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close().catch(() => {}), sleep(15000)]); proc.kill(); });
   const shell = await app.firstWindow();
-  await shellReady(shell);
+  // extra.P9_NEXT: the /next screen, whose Dev Focus is opened from its focus switch.
+  const focusDev = shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' });
+  if (extra.P9_NEXT) await focusDev.waitFor({ timeout: 60000 });
+  else await shellReady(shell);
   const devWindow = app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
-  await shell.keyboard.press('Control+2');
+  if (extra.P9_NEXT) await focusDev.click();
+  else await shell.keyboard.press('Control+2');
   const dev = await devWindow;
   const errors = []; dev.on('pageerror', error => errors.push(error.stack ?? error.message));
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
@@ -1402,4 +1406,96 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   }
   await seen('o294-10-restarted');
   assert.deepEqual(online(failures.flat()), []);
+}));
+
+// The editor's own file list edge drags in every editor state of /next's Dev Focus. The editor terminal holds the editor area
+// open at its least width, so with it showing and no file open the view is the whole editor beside the chat, not files-only
+// (whose edge rests while the shell's divider sizes the list).
+test('Dev Focus: with no file open and the editor terminal showing, the editor\'s file list edge drags; with a file open too', { skip: process.platform !== 'linux', timeout: 300000 }, logged(async t => {
+  const editor = await editorFor();
+  if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
+  const { app, instance, shell, dev, errors } = await openDevFocus(t, editor, { P9_NEXT: '1' });
+  await writeFile(path.join(instance.workspace, 'note.txt'), 'note\n');
+  const run = (command, ...args) => dev.evaluate(([command, args]) => window.devFocus.v.commands.executeCommand(command, ...args), [command, args]);
+  // Wide enough that half the stage holds the file list past its least width beside the terminal's least editor area.
+  await app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows()[0]; b.setSize(1920, b.getSize()[1]); });
+  await shell.getByRole('button', { name: 'Chat beside the editor' }).click();
+  await run('workbench.action.terminal.new');
+  await dev.locator('.terminal-wrapper .xterm-rows').first().waitFor({ timeout: 60000 });
+  const read = () => dev.evaluate(() => {
+    const box = sel => document.querySelector(sel)?.getBoundingClientRect();
+    const list = box('.part.sidebar'), area = box('.part.editor');
+    return { list: Math.round(list.width), edge: Math.round(list.right), y: Math.round(list.top + list.height / 2), editor: Math.round(area?.width ?? 0), resting: document.body.classList.contains('p9-files'), tabs: window.devFocus.v.window.tabGroups.all.reduce((n, g) => n + g.tabs.length, 0) };
+  });
+  const until = async (what, ok) => { let got; for (let i = 0; i < 60; i++) { got = await read(); if (ok(got)) { await sleep(500); got = await read(); if (ok(got)) return got; } await sleep(250); } assert.fail(what + ': ' + JSON.stringify(got)); };
+  // The edge, dragged with the mouse inside the editor view.
+  const drag = async (at, by) => { await dev.mouse.move(at.edge, at.y); await dev.mouse.down(); await dev.mouse.move(at.edge + by / 2, at.y, { steps: 4 }); await dev.mouse.move(at.edge + by, at.y, { steps: 4 }); await dev.mouse.up(); };
+  let got = await until('no file, the terminal showing', g => g.tabs === 0 && g.editor > 0 && g.list > 0);
+  console.log('NOTE no file: ' + JSON.stringify(got));
+  await drag(got, 60);
+  got = await until('no file, the edge dragged 60 wider', g => g.tabs === 0 && Math.abs(g.list - got.list - 60) <= 2);
+  await shot(dev, 'dev-edge-no-file');
+  await dev.evaluate(() => window.devFocus.open('note.txt'));
+  got = await until('a file open', g => g.tabs === 1 && g.editor > 0);
+  // At least 60 past the list's least width after the first drag, so 40 narrower always has room.
+  await drag(got, -40);
+  got = await until('a file open, the edge dragged 40 narrower', g => g.tabs === 1 && Math.abs(g.list - got.list + 40) <= 2);
+  await shot(dev, 'dev-edge-file-open');
+  assert.deepEqual(online(errors), []);
+}));
+
+// A narrow window wraps the editor terminal's prompt over several rows; widened again, the cursor sits right after the prompt
+// and what is typed shows there.
+test('Dev Focus: the editor terminal\'s cursor sits right after the prompt when a narrow window wraps it and a wide one unwraps it', { skip: process.platform !== 'linux', timeout: 300000 }, logged(async t => {
+  const editor = await editorFor();
+  if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
+  const { app, shell, dev, errors } = await openDevFocus(t, editor, { P9_NEXT: '1' });
+  const run = (command, ...args) => dev.evaluate(([command, args]) => window.devFocus.v.commands.executeCommand(command, ...args), [command, args]);
+  const prompt = 'p9@host:the-arcane-stack-long-enough-to-wrap$ ';
+  await shell.getByRole('button', { name: 'Chat beside the editor' }).click();
+  await run('workbench.action.terminal.new');
+  await run('workbench.action.terminal.sendSequence', { text: `PS1='${prompt}'\r` });
+  // The rows as drawn, the cursor's row and how far along it the cursor sits.
+  const screen = () => dev.evaluate(() => {
+    const all = [...document.querySelectorAll('.terminal-wrapper .xterm-rows > div')], y = all.findIndex(r => r.querySelector('.xterm-cursor'));
+    let x = -1;
+    if (y >= 0) { x = 0; for (const n of all[y].childNodes) { if (n.querySelector?.('.xterm-cursor') || n.classList?.contains('xterm-cursor')) break; x += n.textContent.length; } }
+    const rows = all.map(r => r.textContent.replaceAll('\u00a0', ' ').trimEnd());
+    return { rows: rows.filter(Boolean), row: rows[y] ?? '', x };
+  });
+  const after = async what => {
+    let got;
+    for (let i = 0; i < 40; i++) { got = await screen(); if (got.row.endsWith('wrap$') && got.x === got.row.length + 1) return got; await sleep(100); }
+    assert.fail(what + ', the cursor sits right after the prompt: ' + JSON.stringify(got));
+  };
+  const width = w => app.evaluate(({ BrowserWindow }, w) => { const b = BrowserWindow.getAllWindows()[0]; b.setSize(w, b.getSize()[1]); }, w);
+  const whole = () => dev.locator('.terminal-wrapper .xterm-rows > div', { hasText: prompt.trim() }).first().waitFor({ timeout: 60000 });
+  await width(1920);
+  await whole();
+  await after('wide');
+  // Narrow by steps, as a hand drags the window's edge, until the prompt wraps, then wide again; then the same in one quick drag.
+  for (const w of [1600, 1300, 1000, 800]) { await width(w); await sleep(120); }
+  let got;
+  for (let i = 0; i < 40 && (got = await screen()).rows.includes(prompt.trim()); i++) await sleep(100);
+  assert.ok(!got.rows.includes(prompt.trim()), 'narrow, the prompt wraps: ' + JSON.stringify(got));
+  await after('narrow');
+  for (const w of [1000, 1300, 1600, 1920]) { await width(w); await sleep(120); }
+  await whole();
+  await after('wide again');
+  for (let w = 1920; w >= 800; w -= 24) { await width(w); await sleep(16); }
+  for (let w = 800; w <= 1920; w += 24) { await width(w); await sleep(16); }
+  await width(1920);
+  await whole();
+  await after('dragged narrow and wide');
+  await run('workbench.action.terminal.focus');
+  // Brace expansion makes this `echo p9-46-typed` with no space typed, so where the terminal wraps cannot split the check.
+  const typed = '{echo,p9-$((40+6))-typed}';
+  await dev.keyboard.type(typed);
+  const bare = s => s.replaceAll(' ', '');
+  for (let i = 0; i < 40 && !bare((got = await screen()).rows.join('')).includes(bare(prompt + typed)); i++) await sleep(100);
+  await shot(dev, 'dev-terminal-cursor-after-prompt');
+  assert.ok(bare(got.rows.join('')).includes(bare(prompt + typed)), 'the typed text follows the whole prompt: ' + JSON.stringify(got));
+  await dev.keyboard.press('Enter');
+  await dev.locator('.terminal-wrapper .xterm-rows > div', { hasText: /^p9-46-typed/ }).first().waitFor({ timeout: 20000 });
+  assert.deepEqual(online(errors), []);
 }));
