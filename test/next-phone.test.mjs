@@ -1053,3 +1053,41 @@ test('a phone\'s /next at 360 px wraps a long unbroken path inside its bubble, i
   await shot(page, 'phone-next-long-path-360');
   assert.deepEqual(errors, []);
 });
+
+// Running: the process is there and not a zombie waiting to be reaped.
+const running = async (pid) => {
+  try { if (process.platform !== 'linux') return process.kill(pid, 0); return !/\) Z /.test(await readFile('/proc/' + pid + '/stat', 'utf8')); } catch { return false; }
+};
+test('a chat whose turn ended with a background command still running shows Stop all in its header, which ends the command and says so, and a message resumes it', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'bg-sleep' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-stop-all');
+  const reply = page.getByText(/^bg-sleep pid \d+$/);
+  await reply.waitFor({ timeout: 30000 });
+  const pid = Number((await reply.innerText()).split(' ').at(-1));
+  assert.ok(await running(pid), 'the background command runs');
+  // The turn is over (the composer's Stop is gone), and the header still offers to stop what it left running.
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor();
+  const halt = page.locator('[data-slot="chat-halt"]');
+  await halt.waitFor({ timeout: 15000 });
+  assert.equal(await halt.innerText(), 'Stop all');
+  await shot(page, 'stop-all-header-390');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await halt.waitFor();
+  await shot(page, 'stop-all-header-1440');
+  await halt.click();
+  await page.getByText('Stopped 1 background task. Everything this session started has ended.', { exact: true }).waitFor({ timeout: 15000 });
+  for (let i = 0; i < 50 && await running(pid); i += 1) await page.waitForTimeout(100);
+  assert.equal(await running(pid), false, 'the background command ended');
+  await halt.waitFor({ state: 'hidden', timeout: 5000 });
+  await shot(page, 'stop-all-stopped-1440');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, 'stop-all-stopped-390');
+  // Resume: the next message starts the agent again on the same chat.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('after the stop');
+  await box.press('Enter');
+  await page.getByText('echo:after the stop', { exact: true }).waitFor({ timeout: 30000 });
+  assert.deepEqual(errors, []);
+});

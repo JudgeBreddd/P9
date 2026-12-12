@@ -6,6 +6,7 @@
 // initialize with protocol 1 (and then speaks v1), refuse-v2 answers a v2 initialize with an error.
 import { createInterface } from 'node:readline';
 import { existsSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const update = (sessionId, body) => send({ method: 'session/update', params: { sessionId, update: body } });
@@ -44,6 +45,14 @@ async function turn(id, params) {
   if (said.endsWith('bgkeep') || said.endsWith('bgdone')) {
     chunk('bg');
     return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage, background: said.endsWith('bgkeep') ? [{ type: 'terminal', terminalId: 'exec-bg' }] : [] });
+  }
+  // "bgsleep": a real background process outlives the turn ("bgsleep:<pid>"); closing the session ends it, as codex-acp's
+  // close terminates the thread's background terminals.
+  if (said.endsWith('bgsleep')) {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)'], { stdio: 'ignore' });
+    (of(sessionId).kids ??= []).push(child);
+    chunk('bgsleep:' + child.pid);
+    return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage, background: [{ type: 'terminal', terminalId: 'exec-sleep' }] });
   }
   if (said.endsWith('compactecho')) update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'compact-' + Date.now(), name: 'Compact conversation', title: 'Compact conversation', status: 'completed' }); // O215
   if (said.endsWith('echo') || said.includes('[p9] ')) { chunk('said:' + said); return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage }); }
@@ -139,6 +148,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       const delay = existsSync('close-delay') ? readFileSync('close-delay', 'utf8').trim() : '';
       if (delay === 'never') return;
       if (delay) await new Promise((resolve) => setTimeout(resolve, Number(delay)));
+      for (const child of of(params.sessionId).kids?.splice(0) ?? []) child.kill();
       ended.add(params.sessionId); late(params.sessionId); return send({ id, result: {} });
     }
     default: if (id !== undefined) fail(-32601, 'Method not found: ' + method);

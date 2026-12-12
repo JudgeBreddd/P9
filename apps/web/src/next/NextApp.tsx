@@ -440,6 +440,8 @@ type ChatThread = {
   sendError?: string | null
   canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
   stopping?: boolean
+  canHalt?: boolean // live: anything still running (the turn, background tasks, a worker it started): the header's Stop all
+  halting?: boolean
   commands?: { name: string; desc: string }[]
   pickNote?: string | null
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
@@ -2048,6 +2050,13 @@ export default function NextApp() {
                   className="h-7 shrink-0 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
                 >
                   Resume
+                </Button>
+              )}
+              {isLive && activeChat && (activeChat.canHalt || activeChat.halting) && (
+                <Button type="button" variant="destructive" size="xs" data-slot="chat-halt" disabled={activeChat.halting}
+                  title="Stop everything this chat is running: the turn, its background commands and the chats it started. Send a message to carry on."
+                  onClick={() => (store as unknown as { haltChat: (id: string) => boolean }).haltChat(activeChat.id)} className="h-7 shrink-0 gap-1 px-2 text-xs">
+                  <SquareIcon className="size-3" />{activeChat.halting ? "Stopping…" : "Stop all"}
                 </Button>
               )}
               {isLive && activeChat?.worker && (

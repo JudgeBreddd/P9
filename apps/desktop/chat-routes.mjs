@@ -26,6 +26,7 @@ export const NEXT_ACTIONS = [
   'prompt',
   'upload',
   'cancel',
+  'stop',
   'unhold',
   'answer',
   'image',

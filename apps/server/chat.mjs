@@ -1164,6 +1164,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (update?.sessionUpdate === 'async_task_background') session.tasks = new Set(update.ids);
     else if (update?.sessionUpdate === 'async_task_spawned' && update.taskType !== 'turn' && update.asyncTaskId) (session.tasks ??= new Set()).add(update.asyncTaskId);
     else if (update?.sessionUpdate === 'async_task_state_update' && ['completed', 'failed', 'stopped'].includes(update.state)) session.tasks?.delete(update.asyncTaskId);
+    // A window shows the header Stop while background work runs past the turn, so it hears each change of the count.
+    const n = session.tasks?.size ?? 0;
+    if (n !== (session.tasksTold ?? 0)) { session.tasksTold = n; emit(id, 'tasks', { n }); }
     if (update?.sessionUpdate === 'async_task_spawned' && update.taskType === 'turn') {
       if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
       // A marked run is a new run, not the stopped one's last words: its tool results count again (afterStop, above).
@@ -2112,12 +2115,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (stops.has(id)) return stops.get(id);
     bump(id, 'stop'); // a hook run still in preflight is refused at its claim
     const session = live.get(id), proc = session?.proc ?? failed.get(id), wasFailed = row(id)?.state === 'cleanup-failed';
+    // What this Stop ends, read before it ends: the stopped chat names it (a turn, an unprompted run, background tasks).
+    const ended = session && { turn: !!(session.turn || session.quiet || session.marked || session.ghost), tasks: session.tasks?.size ?? 0 };
     if (session) session.stopping = true;
     setState(id, 'stopping');
     stops.set(id, (async () => {
       const result = session ? await stopSession(id, session) : proc ? await endTree(proc) : wasFailed ? await sweep() : 'stopped';
       settle(id, proc, result);
-      emit(id, 'stopped', { result });
+      emit(id, 'stopped', { result, ...((ended?.turn || ended?.tasks) && { ended }) });
       // U11 hooks: a real Stop (not shutdown's, nor a quiet one) runs the settle macro (macros.mjs).
       if (result === 'stopped' && !closing && !quiet) { try { macroHook?.settle(id); } catch {} }
       return result;
@@ -2559,7 +2564,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A prompt sent into a running unprompted run counts from the prompt, here and in the client. For a running chat only; /next's row counts from it before
       // the chat is read, and after, when its prompt is past the page read. The costed-usage lookup reads only the open
       // segment, so the list stays quick.
-      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
+      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).
     // project (N1): the project the user started it in; without a folder it starts in the project's work folder. A chat
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.
