@@ -100,3 +100,13 @@ test('black box open: a run is found at the next start however much it wrote, pa
   assert.deepEqual((await lines(file)).filter((event) => event.proc === 'main').map((event) => [event.kind, event.reason]),
     [['start', undefined], ['crash', 'no-stop'], ['start', undefined]]);
 });
+
+test('black box open: a run that wrote stop is not carried into a new file, so a move to .1 after its stop is no crash', async (t) => {
+  const file = await scratch(t);
+  events.open(file, { proc: 'main', version: '1.0.0' });
+  events.record(file, { proc: 'main', kind: 'stop' });
+  await appendFile(file, '{"proc":"other","kind":"tick"}\n'.repeat(Math.ceil((events.LOG_MAX + 1) / 31)));
+  for (let i = 0; i < 100; i++) events.record(file, { proc: 'window', kind: 'gone' });
+  events.open(file, { proc: 'main', version: '1.0.0' });
+  assert.deepEqual((await lines(file)).filter((event) => event.proc === 'main').map((event) => event.kind), ['start']);
+});

@@ -36,6 +36,7 @@ function record(file, event) {
     let text = JSON.stringify(line) + '\n';
     if (++writes % 100 === 0 && trim(file)) for (const [key, start] of starts) if (key.startsWith(file + '\n')) text = JSON.stringify(start) + '\n' + text;
     if (line.kind === 'start' && line.pid === process.pid) starts.set(file + '\n' + line.proc, line);
+    if (line.kind === 'stop' && line.pid === process.pid) starts.delete(file + '\n' + line.proc);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, text);
   } catch {}
