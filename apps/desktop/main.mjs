@@ -423,7 +423,11 @@ export async function createDesktop({ state, open } = {}) {
   const startFile = path.join(app.getPath('userData'), 'update-state.json'), share = shareRoot();
   // D13: once per start, read before the window asks: the version this profile ran before, when this start is an update.
   let whatsNew = (from => from === null ? null : { version: ownVersion, from, link: 'https://github.com/' + REPO + '/releases/tag/v' + ownVersion })(updatedFrom(app.getPath('userData'), ownVersion));
+  // The black box (p9-events.jsonl, apps/server/events.cjs), which start.cjs opened. It writes stop at will-quit, which
+  // goBack's app.exit and a Windows session end skip, so those two write it here: neither is a crash.
+  const blackBox = path.join(app.getPath('userData'), 'p9-events.jsonl');
   const goBack = (start, to) => {
+    events.record(blackBox, { proc: 'main', kind: 'stop', reason: 'rollback' });
     // Sync lines, and the exit only once the launcher's start is known: app.exit drops pending writes.
     const line = text => { try { appendFileSync(path.join(app.getPath('userData'), 'p9-update.log'), new Date().toISOString() + ' ' + text + '\n'); } catch {} };
     rolledBack(start, version);
@@ -500,6 +504,7 @@ export async function createDesktop({ state, open } = {}) {
   // O135 part B: the offer to move a service that runs another copy onto the installed daemon (installed-offer.mjs).
   if (serviceResult) offerInstalled({ home: os.homedir(), state: localState, ownVersion, box: o => dialog.showMessageBox(window, o), destroyed: () => window.isDestroyed(),
     health, useInstalledDaemon, updateLog, stat, readFile, mkdir, writeFile }, serviceResult);
+  window.on('session-end', () => events.record(blackBox, { proc: 'main', kind: 'stop', reason: 'session-end' }));
   if (watched) {
     window.on('session-end', quitting);
     const ready = new Promise(resolve => window.once('ready-to-show', resolve));
@@ -563,19 +568,21 @@ export async function createDesktop({ state, open } = {}) {
     const text = new Date().toISOString() + ' ' + line + '\n';
     noting = noting.then(() => trimLog(freezeLog)).then(() => appendFile(freezeLog, text)).catch(() => {});
   };
-  // The same moments go to the black box (p9-events.jsonl, apps/server/events.cjs), which start.cjs opened.
-  const blackBox = path.join(app.getPath('userData'), 'p9-events.jsonl');
-  let frozeAt = 0;
-  window.webContents.on('unresponsive', async () => {
+  // The same moments go to the black box. hang is dated at the freeze; a recovery inside the stack wait is written after
+  // its hang, at its own time, so the two always read in order.
+  let frozeAt = 0, hanging = Promise.resolve();
+  window.webContents.on('unresponsive', () => {
     frozeAt = Date.now(); note('window unresponsive');
-    const stack = await Promise.race([window.webContents.mainFrame.collectJavaScriptCallStack().catch(() => null), new Promise(resolve => setTimeout(resolve, 5000))]);
-    note(stack ? 'stuck in:' + stack.replace(/\s*\n\s*/g, ' | ') : 'no stack: not stuck in JavaScript');
-    events.record(blackBox, { proc: 'window', kind: 'hang', stack: stack || null, ...!stack && { reason: 'no-stack' } });
+    const at = new Date(frozeAt).toISOString();
+    hanging = Promise.race([window.webContents.mainFrame.collectJavaScriptCallStack().catch(() => null), new Promise(resolve => setTimeout(resolve, 5000))]).then(stack => {
+      note(stack ? 'stuck in:' + stack.replace(/\s*\n\s*/g, ' | ') : 'no stack: not stuck in JavaScript');
+      events.record(blackBox, { proc: 'window', kind: 'hang', at, stack: stack || null, ...!stack && { reason: 'no-stack' } });
+    });
   });
   window.webContents.on('responsive', () => {
-    const after = `after ${Math.round((Date.now() - frozeAt) / 1000)} s`;
+    const after = `after ${Math.round((Date.now() - frozeAt) / 1000)} s`, at = new Date().toISOString();
     note('window responsive again ' + after);
-    events.record(blackBox, { proc: 'window', kind: 'recovered', reason: after });
+    hanging.then(() => events.record(blackBox, { proc: 'window', kind: 'recovered', at, reason: after }));
   });
   window.webContents.on('render-process-gone', (_event, details) => {
     note('window process gone: ' + details.reason);

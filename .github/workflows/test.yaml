@@ -342,6 +342,7 @@ jobs:
         if: ${{ !cancelled() && !inputs.files }}
         run: |
           pnpm build *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"
+          if ($LASTEXITCODE) { Write-Output "pnpm build failed: the windows have no pages to load"; exit $LASTEXITCODE }
           node scripts/retry-once.mjs node --test test/events.test.mjs test/events-desktop.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows host and process-tree tests
         if: ${{ !cancelled() && !inputs.files }}

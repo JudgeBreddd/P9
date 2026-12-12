@@ -2,15 +2,20 @@
 // trimmed like daemon.log, and a run that never wrote stop found at the next start.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import events from '../apps/server/events.cjs';
 
 const lines = async (file) => (await readFile(file, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+const scratch = async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-events-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return path.join(dir, 'p9-events.jsonl');
+};
 
-test('black box record: one line per event, unknown fields dropped, home as ~, over the limit to .1, never throws', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-events-')), file = path.join(dir, 'p9-events.jsonl');
+test('black box record: one line per event, unknown fields dropped, home as ~, over the limit to .1, never throws', async (t) => {
+  const file = await scratch(t), dir = path.dirname(file);
   events.open(file, { proc: 'main', version: '1.2.3' });
   events.record(file, { kind: 'hang', proc: 'window', stack: 'at stuckHere (' + path.join(os.homedir(), 'p9', 'x.mjs') + ':1:2)',
     reason: 'in ' + os.homedir(), title: 'a chat title', args: ['secret'] });
@@ -32,13 +37,25 @@ test('black box record: one line per event, unknown fields dropped, home as ~, o
   assert.deepEqual((await lines(file)).map((event) => event.kind), ['start']);
 });
 
-test('black box open: a start with no stop is a crash no-stop at the next start, with its pid, version and lastSeen; dumps newer than it are crashes', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-events-')), file = path.join(dir, 'p9-events.jsonl'), dumps = path.join(dir, 'Crashpad');
-  // A main run killed after its last line, and a daemon run (another proc) that is not main's business.
+test('black box record: a Windows home is ~ with either slash and in a file URL', async (t) => {
+  const file = await scratch(t), saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  t.after(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  // os.homedir() reads HOME (USERPROFILE on Windows) each time it is asked.
+  process.env.HOME = process.env.USERPROFILE = 'C:\\Users\\Some One';
+  events.record(file, { proc: 'main', kind: 'crash', reason: 'C:\\Users\\Some One\\p9 and C:/Users/Some One/p9',
+    stack: 'Error: x\n    at file:///C:/Users/Some%20One/p9/main.mjs:1:2' });
+  const [line] = await lines(file);
+  assert.equal(line.reason, '~\\p9 and ~/p9');
+  assert.equal(line.stack, 'Error: x\n    at file:///~/p9/main.mjs:1:2');
+});
+
+test('black box open: a start with no stop is a crash no-stop at the next start, with its pid, version and lastSeen; dumps newer than it are crashes', async (t) => {
+  const file = await scratch(t), dumps = path.join(path.dirname(file), 'Crashpad');
+  // A main run killed after its last line (a window hang of its pid), and a daemon run (another proc) that is not main's business.
   await writeFile(file, [
     { at: '2026-01-01T00:00:00.000Z', proc: 'main', pid: 4242, version: '1.0.0', kind: 'start' },
     { at: '2026-01-01T00:00:00.000Z', proc: 'daemon', pid: 5151, version: '1.0.0', kind: 'start' },
-    { at: '2026-01-01T00:05:00.000Z', proc: 'main', pid: 4242, version: '1.0.0', kind: 'hang' },
+    { at: '2026-01-01T00:05:00.000Z', proc: 'window', pid: 4242, version: '1.0.0', kind: 'hang' },
     'torn {"proc":',
   ].map((line) => typeof line === 'string' ? line : JSON.stringify(line)).join('\n') + '\n');
   events.open(file, { proc: 'main', version: '2.0.0', dumps });
@@ -58,4 +75,28 @@ test('black box open: a start with no stop is a crash no-stop at the next start,
   const added = (await readFile(file, 'utf8')).split('\n').filter(Boolean).slice(before).map((line) => JSON.parse(line));
   assert.deepEqual(added.map(({ kind, reason, at }) => ({ kind, reason, at })), [
     { kind: 'crash', reason: 'dump fresh.dmp', at: later.toISOString() }, { kind: 'start', reason: undefined, at: added[1].at }]);
+});
+
+test('black box open: a line that is not an event (null, a number, a list, a bad date, garbage) never throws, and the start is written', async (t) => {
+  const file = await scratch(t);
+  await writeFile(file, ['null', '42', '"text"', '[]', '{"proc":"main","kind":"start","at":"not a date","pid":7}', '\u0000garbage'].join('\n') + '\n');
+  assert.doesNotThrow(() => events.open(file, { proc: 'main', version: '1.0.0', dumps: path.dirname(file) }));
+  const added = (await readFile(file, 'utf8')).split('\n').slice(6).filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(added.map(({ kind, reason, pid }) => [kind, reason, pid]), [['crash', 'no-stop', 7], ['start', undefined, process.pid]]);
+});
+
+test('black box open: a run is found at the next start however much it wrote, past 64 KB and after its file moved to .1', async (t) => {
+  const file = await scratch(t);
+  events.open(file, { proc: 'main', version: '1.0.0' });
+  for (let i = 0; i < 600; i++) events.record(file, { proc: 'window', kind: 'hang', stack: 'x'.repeat(150) });
+  const seen = (await lines(file)).at(-1).at;
+  events.open(file, { proc: 'main', version: '1.0.0' });
+  const crash = (await lines(file)).find((event) => event.kind === 'crash');
+  assert.deepEqual([crash?.reason, crash?.pid, crash?.lastSeen], ['no-stop', process.pid, seen]);
+  // Over LOG_MAX mid-run: the file moves to .1 and this run's start is written again into the new one.
+  await appendFile(file, '{"proc":"other","kind":"tick"}\n'.repeat(Math.ceil((events.LOG_MAX + 1) / 31)));
+  for (let i = 0; i < 100; i++) events.record(file, { proc: 'window', kind: 'recovered' });
+  events.open(file, { proc: 'main', version: '1.0.0' });
+  assert.deepEqual((await lines(file)).filter((event) => event.proc === 'main').map((event) => [event.kind, event.reason]),
+    [['start', undefined], ['crash', 'no-stop'], ['start', undefined]]);
 });
