@@ -220,16 +220,12 @@ body {
   padding-left: 8px;
 }
 
-/* Slightly taller composer than Solid Glass's default single-row height without editing components/ui/composer.tsx. */
+/* More room above the text than Solid Glass's default. The controls have their own row under the text, so the text
+   keeps its one-line height and the bottom keeps the default padding: the idle box stays close to its old height. */
 .next-composer-tall [data-slot="composer"] {
   padding-top: 0.75rem;
-  padding-bottom: 0.75rem;
   border-color: var(--accent-starlight);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
-}
-
-.next-composer-tall [data-slot="composer"] textarea {
-  min-height: 3.25rem;
 }
 
 /* While running, the composer's stop button becomes a round red stop button. */

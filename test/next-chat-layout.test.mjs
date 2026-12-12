@@ -70,7 +70,6 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
     const macros = document.querySelector('[data-slot="workspace-panel"]')?.getBoundingClientRect();
     const usage = document.querySelector('[data-slot="usage-pace"]')?.getBoundingClientRect();
     const comp = document.querySelector('[data-slot="composer"]')?.getBoundingClientRect();
-    const ta = document.querySelector('[data-slot="composer"] textarea');
     return {
       scrollBottom: scroll?.bottom ?? 0,
       scrollTop: scroll?.top ?? 0,
@@ -80,10 +79,10 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
       usageLeftInset: macros && usage ? usage.left - macros.left : 0,
       usageRightInset: macros && usage ? macros.right - usage.right : 0,
       composerHeight: comp?.height ?? 0,
-      taMinHeight: ta ? parseFloat(getComputedStyle(ta).minHeight) : 0,
     };
   });
-  assert.ok(dockGeometry.taMinHeight >= 48 && dockGeometry.composerHeight >= 80, 'composer must remain taller than default');
+  // The controls have their own row under the text, so the box keeps its height without a tall text area.
+  assert.ok(dockGeometry.composerHeight >= 80, 'composer must remain taller than default: ' + dockGeometry.composerHeight);
   assert.ok(dockGeometry.scrollBottom <= dockGeometry.dockTop + 1, 'thread scroll must not sit under dock');
   assert.ok(dockGeometry.askBottom > 0 && dockGeometry.askBottom <= dockGeometry.dockTop + 1, 'AskCard must be visible above dock');
   assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10, 'usage inside the Workspace card must have horizontal padding');
