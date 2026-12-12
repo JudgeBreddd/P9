@@ -282,6 +282,9 @@ body {
 .next-phone-nav [data-slot="button"] svg { width: 1.25rem; height: 1.25rem; }
 .next-phone-nav [aria-current="page"] { color: var(--ring); }
 body.kbd .next-phone-nav { display: none; }
+/* A phone's Terminal tab fills its column down to the nav; on a phone the turns sit one spacing step closer. */
+.next-col:has(> [data-slot="dev-terminal"]) { height: 100%; }
+@media (width < 48rem) { [data-slot="thread-column"] { gap: calc(var(--spacing) * 4); } }
 
 /* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later). */
 [data-slot="toast-viewport"] {

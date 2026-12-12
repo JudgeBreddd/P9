@@ -2098,7 +2098,7 @@ export default function NextApp() {
           <div
             ref={threadColMount}
             data-slot="thread-column"
-            className={cn("next-col mx-auto flex w-full max-w-[760px] flex-col gap-5 max-md:gap-4", isPhone && page === "terminal" && "h-full")}
+            className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
           >
             {projectPage && isLive && !page && sprintLead ? (
               <React.Suspense fallback={null}>
