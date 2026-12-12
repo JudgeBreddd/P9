@@ -7592,6 +7592,74 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
   assert.deepEqual(errors, []);
 });
 
+test('/next: P9\'s own events are notices kept in the bell: a chat it stopped for idle time or memory, near its memory limit, restarting, not answering and back up', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // The live poll as the daemon answers it: its boot on every reply; window.push(events, extra) adds one reply's fields
+  // (closing, memory), window.boot is the daemon now running, window.fail(n) refuses the next n polls.
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    let queue = [], extra = null, fail = 0, wake = null;
+    window.boot = 1;
+    window.push = (e = [], x = {}) => { queue.push(...e); extra = x; wake?.(); };
+    window.fail = n => { fail = n; wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!fail && !queue.length && !extra) await new Promise(r => { wake = r; });
+        if (fail) { fail -= 1; return { status: 503, body: { error: 'daemon-unavailable' } }; }
+        const events = queue.splice(0), x = extra; extra = null;
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)), boot: window.boot, ...x } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
+  const toast = text => page.locator('[data-slot="toast"]', { hasText: text }).first().waitFor();
+  // A Claude chat stopped for idle time, a Codex one for memory, an archived one (done with: nothing said), and the memory notice.
+  const MEM = { at: 5, kind: 'memory', level: 'warn', txt: 'P9 is near its memory limit: it uses 6.6 GB of its 8.0 GB memory cap.' };
+  await page.evaluate(([e, x]) => window.push(e, x), [[ev(9, A, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 }),
+    ev(10, B, 'stopped', { result: 'stopped', by: 'memory' }), ev(11, C, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 })], { memory: MEM }]);
+  await toast('Claude chat “Deploy check” stopped after 61 minutes unused');
+  await toast('Codex chat “Old chat” stopped to free memory');
+  await toast('P9 is near its memory limit');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT notices-stopped ' + (await page.screenshot()).toString('base64')); }
+  // Going down: said once, and the failed polls after it say nothing more; the new daemon's first reply says it is back.
+  await page.evaluate(() => window.push([], { closing: true }));
+  await toast('P9 is restarting or shutting down');
+  await page.evaluate(() => { window.boot = 2; window.fail(3); window.push([]); });
+  await toast('P9 restarted and is back up.');
+  // Not answering with no word first (a crash): said on the second failed poll, then back on the same daemon.
+  await page.evaluate(() => window.fail(3));
+  await toast('P9 stopped answering');
+  await page.evaluate(() => window.push([]));
+  await toast('P9 is answering again.');
+  const center = page.locator('[data-slot="notification-center"]'), kept = center.locator('[data-slot="center-notice"]');
+  await page.locator('[data-slot="bell"]').click();
+  await kept.first().waitFor();
+  assert.deepEqual((await kept.allInnerTexts()).sort(), [
+    'Claude chat “Deploy check” stopped after 61 minutes unused, to free its agent. A message resumes it.\nchat stopped',
+    'Codex chat “Old chat” stopped to free memory: P9 is near its memory limit. A message resumes it.\nchat stopped',
+    MEM.txt + '\nmemory',
+    'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.\nP9',
+    'P9 restarted and is back up.\nP9',
+    'P9 stopped answering. This window keeps trying and says when it is back.\nP9',
+    'P9 is answering again.\nP9'].sort(), 'each said once and kept in the bell; the archived chat says nothing');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT notices-center ' + (await page.screenshot()).toString('base64')); }
+  assert.deepEqual(errors, []);
+});
+
 test('/next: a notice opens its one-notice window from its toast or its row in the center; Back and Dismiss return to the center', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);

@@ -50,6 +50,8 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   const saved = await call(instance, '/idle-stop', 'POST', { minutes: 61 });
   assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 4], JSON.stringify(saved.body));
   assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'live', 'stopped', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker');
+  // Each stopped event says P9 stopped it for idle time, and after how long, so a screen names the chat in a notice.
+  for (const id of [old, codex]) assert.deepEqual((({ by, minutes }) => [by, minutes])((await events(instance, id)).findLast((e) => e.type === 'stopped')?.data ?? {}), ['idle', 61]);
   // The next check finds nothing new.
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0);
   assert.equal((await call(instance, '/idle-stop')).body.minutes, 61, 'the setting was not kept');

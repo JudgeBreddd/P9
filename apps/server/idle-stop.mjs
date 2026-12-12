@@ -55,7 +55,9 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
     const family = families.get(root(c)), running = family.filter((m) => chat.isLive(m.id));
     if (held.has(root(c)) || family.some((m) => !old(m) || ['turn', 'stopping', 'moving'].includes(m.state)) || !running.every(quiet)) continue;
     // Only a family that stopped something uses up one of oldest's places, so one that cannot stop never blocks the rest.
-    try { const was = done.length; for (const m of running) if (chat.stopIdle(m.id)) done.push(m.id); if (done.length > was) left -= 1; } catch { /* this family waits for the next check; the others still stop */ }
+    // Why, for the screens' notice: memory, or the idle minutes; an archived or kept chat is done with, so it says nothing.
+    const by = (m) => (oldest ? { by: 'memory' } : m.archived || chat.kept?.(m.id) ? undefined : { by: 'idle', minutes });
+    try { const was = done.length; for (const m of running) if (chat.stopIdle(m.id, by(m))) done.push(m.id); if (done.length > was) left -= 1; } catch { /* this family waits for the next check; the others still stop */ }
   }
   return done;
 }

@@ -710,8 +710,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), until = c.req.query('until'), tail = c.req.query('tail');
     const read = await chat.events(Number(c.req.query('after') ?? 0), Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
-    // Near its memory cap, every screen's feed carries what P9 says about it (memory-guard.mjs).
-    return reply(c, read.status === 200 && memory.state() ? { ...read, memory: memory.state() } : read); });
+    // Near its memory cap, every screen's feed carries what P9 says about it (memory-guard.mjs). boot: this daemon's start,
+    // so a screen whose feed now names another knows P9 restarted.
+    return reply(c, read.status === 200 ? { ...read, boot: boot.started, ...(memory.state() && { memory: memory.state() }) } : read); });
   // The slice's memory now and its last 24 h, a reading a minute (memory-guard.mjs), for p9 doctor and a report.
   api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
   // P8: a signed-out Codex has no plan figure (its old sessions would show one months old) and is named signed out. Claude

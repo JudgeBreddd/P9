@@ -199,6 +199,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, memoryAt;
+  // P9's own events as bottom-right notices that stay in the bell (say.ts, loaded only when one is said): memory, a chat
+  // P9 stopped, P9 going down, not answering and back up. boot: the daemon's start its feed last named; down: what was
+  // said about it going away ('closing' or 'lost'), and fails: polls failed in a row.
+  let boot = null, down = null, fails = 0;
+  const tell = n => { import('./say').then(({ say }) => say(n), () => {}); };
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
@@ -446,6 +451,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     try { apply(s, ev, null, on); } catch {}
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); finished(s); }
     if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { unseen[s.id] = 'failed'; keepUnseen(); }
+    // A chat P9 stopped by itself (server idle-stop.mjs, for idle time or memory) says which one and why; an archived one is done with.
+    const by = ev.type === 'stopped' && !s.archived && ev.data?.by, name = `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}”`;
+    if (by === 'idle') tell({ kind: 'chat stopped', txt: `${name} stopped after ${ev.data.minutes} minutes unused, to free its agent. A message resumes it.` });
+    if (by === 'memory') tell({ kind: 'chat stopped', level: 'warn', txt: `${name} stopped to free memory: P9 is near its memory limit. A message resumes it.` });
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
@@ -655,7 +664,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       wake = null; clearTimeout(late);
       if (stopped) return;
       if (r === WOKE || was0 !== era || catching) { await catching; continue; }
-      if (r?.status !== 200 || !Array.isArray(r.body?.events)) { if (error !== why(r)) { error = why(r); emit(); } await pause(2000); continue; }
+      // A second failed poll in a row (not one blip) says P9 stopped answering, unless it already said it was going down.
+      if (r?.status !== 200 || !Array.isArray(r.body?.events)) {
+        if (error !== why(r)) { error = why(r); emit(); }
+        if (++fails === 2 && !down) { down = 'lost'; tell({ kind: 'P9', level: 'bad', txt: 'P9 stopped answering. This window keeps trying and says when it is back.' }); }
+        await pause(2000); continue;
+      }
+      fails = 0;
+      // The daemon says it is going down (server chat.mjs closing), or answers again: under a new boot, it restarted.
+      const b = r.body.boot, again = boot != null && b != null && b !== boot; if (b != null) boot = b;
+      if (r.body.closing) { if (down !== 'closing') { down = 'closing'; tell({ kind: 'P9', level: 'warn', txt: 'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.' }); } }
+      else if (down || again) { down = null; tell({ kind: 'P9', level: 'ok', txt: again ? 'P9 restarted and is back up.' : 'P9 is answering again.' }); }
       if (r.body.events.length >= PAGE) { await catchUp(); if (error) await pause(2000); continue; }
       const was = error; error = null;
       for (const ev of r.body.events) take(ev);
@@ -663,8 +682,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // first reply reads once too: a change between the first read and it has no other sign.
       if (r.body.projects !== projectsSeen) loadProjects();
       projectsSeen = r.body.projects;
-      // P9 near its memory cap (server memory-guard.mjs): a new notice is said once; say.ts loads only then.
-      const mem = r.body.memory; if (mem?.at !== memoryAt && (memoryAt = mem?.at)) import('./say').then(({ say }) => say(mem), () => {});
+      // P9 near its memory cap (server memory-guard.mjs): a new notice is said once.
+      const mem = r.body.memory; if (mem?.at !== memoryAt && (memoryAt = mem?.at)) tell(mem);
       cursor = r.body.cursor;
       if (r.body.events.length || was) emit();
     }
