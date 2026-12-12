@@ -1822,6 +1822,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const stderr = () => (pool ? pool.stderr : errText);
     // mcpToken: what this chat's agent (HTTP) or relay sends to the P9 MCP server (mcp.mjs); only the agent's session request or the relay's environment and this map hold it.
     const session = { id: conversation.id, provider: conversation.provider, account: profile ? null : conversation.provider, keyHash: null, proc, pending: new Map(), turn: null, tools: new Set(), held: [], queued: [], mcpToken: held?.mcpToken ?? randomBytes(32).toString('hex'), ...(profile && { profile }), ...(pool && { shared: pool }), ...(held && { kept: true }) };
+    // The background tasks still open when the last daemon left (detach): the agent ends each later on this connection, so
+    // the chat counts as busy until then, for Claude and Codex alike. Set before the connection reads anything: the holder
+    // sends at once what the agent said meanwhile, and a task's end in it must find the task here.
+    if (Array.isArray(held?.tasks)) { session.tasks = new Set(held.tasks.filter((x) => typeof x === 'string')); session.tasksTold = session.tasks.size; }
     pool?.users.add(session);
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
@@ -2069,6 +2073,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const [request] of session.pending) emit(id, 'answered', { request, answer: { outcome: { outcome: 'cancelled' } } });
       const entry = { conversation: id, provider: session.provider, unit: session.proc.unit, turn: !!session.turn || unpromptedOn(id), ...(session.shared && { pool: true }) };
       for (const key of KEPT) if (session[key] !== undefined) entry[key] = session[key];
+      // Its open background tasks (marked): a Set, so not in KEPT. Without them the next daemon sees an idle chat and the
+      // idle stop ends the work still running (idle-stop.mjs).
+      if (session.tasks?.size) entry.tasks = [...session.tasks];
       kept.push(entry); ids.add(id);
     }
     if (kept.length) holders.keep(kept);
