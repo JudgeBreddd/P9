@@ -351,3 +351,12 @@ body.kbd .next-phone-nav { display: none; }
 
 /* A tool step's input and output blocks wrap a long word (a path) too, so a long command reads without scrolling sideways. */
 [data-slot="output-block"] pre { overflow-wrap: anywhere; }
+
+/* On a phone every text field is at least 1rem: a phone browser zooms the whole page in when a field under that size
+   gets focus. Outside any layer, so it wins over a field's own size class; from md up (and with a mouse) fields keep
+   their size. Pinch zoom stays allowed: the viewport never sets a maximum scale. Last in the file so it also wins over
+   the earlier element rules of the same weight. */
+@media (width < 48rem), (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
+  textarea, select, [contenteditable]:not([contenteditable="false"]) { font-size: 1rem; }
+}
