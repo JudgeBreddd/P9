@@ -7201,7 +7201,7 @@ test('/next: Dev closes and opens the chats sidebar (button and Ctrl B), drags t
   }, { LIST, HISTORY });
   const open = async () => {
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).or(page.locator('[data-slot="dev-focus"]')).first().waitFor({ timeout: 15000 });
+    await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).or(page.locator('[data-slot="dev-focus"]')).or(page.getByRole('button', { name: 'Chats sidebar', pressed: false })).first().waitFor({ timeout: 15000 });
     if (!(await page.locator('[data-slot="dev-focus"]').count())) await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
     await page.locator('[data-slot="chat-main"]').waitFor();
     await page.locator('[data-slot="dev-grip"]').waitFor();
@@ -7261,7 +7261,85 @@ test('/next: Dev closes and opens the chats sidebar (button and Ctrl B), drags t
   assert.ok(Math.abs(after.editor - before.editor) <= 2 && Math.abs(after.chat - before.chat) <= 2, 'the split is kept: ' + JSON.stringify([before, after]));
   await toggle.click();
   await bar.waitFor();
-  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-sidebar:dev')), 'on');
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-sidebar')), 'on');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: Chat closes its chats sidebar too (button, Ctrl B from the message box), one state with Dev, kept over a reload', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = {
+      devView: async () => ({ ok: true, files: { tabs: 1, list: 260, rest: 48 } }),
+      devStill: async () => null,
+      onDevFiles: () => {}, onFocus: () => {}, onToChat: () => {},
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: [] } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        return new Promise(() => {});
+      } };
+  }, { LIST, HISTORY });
+  const focusTo = (name) => page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name }).click();
+  const open = async () => {
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.locator('[data-slot="chat-main"]').waitFor({ timeout: 15000 });
+  };
+  await open();
+  const chat = page.locator('[data-slot="chat-main"]'), bar = page.locator('[data-slot="next-sidebar-surface"]');
+  const toggle = page.getByRole('button', { name: 'Chats sidebar' }), box = page.getByRole('textbox', { name: 'Message composer' });
+  const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const wide = async () => Math.round((await chat.boundingBox()).width);
+  await bar.waitFor();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true', 'Chat focus has the sidebar button, pressed while open');
+  await settle();
+  const start = await wide();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-sidebar-open ' + (await page.screenshot()).toString('base64'));
+  // The button closes it: the chat takes its room.
+  await toggle.click();
+  await bar.waitFor({ state: 'detached' });
+  await settle();
+  assert.ok((await wide()) > start + 100, 'the chat widens: ' + JSON.stringify([start, await wide()]));
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-sidebar-closed ' + (await page.screenshot()).toString('base64'));
+  // Ctrl B opens it, typed in the message box, which keeps what was typed.
+  await box.click();
+  await box.fill('half a thought');
+  await page.keyboard.press('Control+b');
+  await bar.waitFor();
+  await settle();
+  assert.equal(await wide(), start, 'reopened, the chat is back to its width');
+  assert.equal(await box.inputValue(), 'half a thought');
+  // Closed in Chat is closed in Dev, and opened in Dev is open in Chat.
+  await toggle.click();
+  await bar.waitFor({ state: 'detached' });
+  await focusTo('Dev');
+  await page.locator('[data-slot="dev-focus"]').waitFor();
+  assert.equal(await bar.count(), 0, 'closed in Chat, closed in Dev');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await toggle.click();
+  await bar.waitFor();
+  await focusTo('Chat');
+  await page.locator('[data-slot="dev-focus"]').waitFor({ state: 'detached' });
+  assert.equal(await bar.count(), 1, 'opened in Dev, open in Chat');
+  // A reload keeps it closed.
+  await toggle.click();
+  await bar.waitFor({ state: 'detached' });
+  await open();
+  await settle();
+  assert.equal(await bar.count(), 0, 'the sidebar stays closed over a reload');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
   assert.deepEqual(errors, []);
 });
 
