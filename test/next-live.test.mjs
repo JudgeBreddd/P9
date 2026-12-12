@@ -1420,9 +1420,10 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const HISTORY = [];
-  for (let i = 0; i < 40; i++) HISTORY.push(ev(HISTORY.length + 1, A, 'user', { text: `Question ${i}` }),
-    ev(HISTORY.length + 2, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Answer ${i}. `.repeat(30) }, messageId: 'm' + i }),
-    ev(HISTORY.length + 3, A, 'turn-end', { stopReason: 'end_turn' }));
+  // A Claude chat (A) and a Codex chat (B), each long enough to read from the middle.
+  for (const [id, who] of [[A, 'Question'], [B, 'Codex question']]) for (let i = 0; i < 40; i++) HISTORY.push(ev(HISTORY.length + 1, id, 'user', { text: `${who} ${i}` }),
+    ev(HISTORY.length + 2, id, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Answer ${i}. `.repeat(30) }, messageId: id + 'm' + i }),
+    ev(HISTORY.length + 3, id, 'turn-end', { stopReason: 'end_turn' }));
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), setSettings: async s => s, mission: async () => new Promise(() => {}),
       getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
@@ -1467,6 +1468,20 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
     await footerPage(name);
     assert.equal(await top(), before, `${name} opened and closed keeps the place`);
   }
+  // A round trip to Dev (the chat hidden beside the editor) or Mission (its page in the chat's scroller) and back to Chat
+  // is the same chat still open: the reader is put back where they were.
+  const focusTrip = async (name, last = 'Question 39') => {
+    const modes = page.getByRole('group', { name: 'Focus mode' });
+    await modes.getByRole('button', { name, exact: true }).click();
+    await page.waitForTimeout(300);
+    await modes.getByRole('button', { name: 'Chat', exact: true }).click();
+    await page.getByText(last, { exact: true }).waitFor();
+    await page.waitForTimeout(300);
+  };
+  for (const name of ['Dev', 'Mission']) {
+    await focusTrip(name);
+    assert.equal(await top(), before, `${name} and back keeps the place`);
+  }
   // Following the bottom, it comes back to the bottom.
   await scroller.evaluate(e => { e.scrollTop = e.scrollHeight; });
   await page.waitForTimeout(300);
@@ -1474,6 +1489,32 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
     await footerPage(name);
     assert.ok(await bottomGap() < 48, `following the bottom, ${name} comes back to the bottom`);
   }
+  for (const name of ['Dev', 'Mission']) {
+    await focusTrip(name);
+    assert.ok(await bottomGap() < 48, `following the bottom, ${name} and back comes back to the bottom`);
+  }
+  // Another chat (a Codex one) opens at its newest line, wherever this one was read; its own place is kept the same way.
+  await scroller.hover();
+  await page.mouse.wheel(0, -1500);
+  await page.waitForTimeout(300);
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
+  await page.getByText('Codex question 39', { exact: true }).waitFor();
+  await page.waitForTimeout(500);
+  assert.ok(await bottomGap() < 48, 'another chat opens at its newest line');
+  await scroller.hover();
+  await page.mouse.wheel(0, -1500);
+  await page.waitForTimeout(500);
+  const codexAt = await top();
+  assert.ok(await bottomGap() > 1000, 'the Codex chat read from the middle');
+  for (const name of ['Dev', 'Mission']) {
+    await focusTrip(name, 'Codex question 39');
+    assert.equal(await top(), codexAt, `the Codex chat: ${name} and back keeps the place`);
+  }
+  // Back to the first chat: a fresh open, at its newest line.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).click();
+  await page.getByText('Question 39', { exact: true }).waitFor();
+  await page.waitForTimeout(500);
+  assert.ok(await bottomGap() < 48, 'the first chat opened again is at its newest line');
   assert.deepEqual(errors, []);
 });
 
