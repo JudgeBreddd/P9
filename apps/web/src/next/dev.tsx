@@ -222,7 +222,7 @@ export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
   const [height, setHeight] = React.useState(240)
   const [running, setRunning] = React.useState<Running[]>([]), [at, setAt] = React.useState("")
   const [copyText, setCopyText] = React.useState<string | null>(null)
-  const term = React.useRef<{ start: () => void; fit: () => void; key: (k: string, tap: number) => void; open: (id: string) => void; list: () => void; make: () => void; stop: () => void } | null>(null)
+  const term = React.useRef<{ start: () => void; fit: () => void; key: (k: string, tap: number) => void; attach: (id: string) => void; list: () => void; make: () => void; stop: () => void } | null>(null)
   React.useEffect(() => {
     let live = true, t: any = null, opening: Promise<void> | null = null, current = "" // current: the terminal shown
     const ro = new ResizeObserver(() => t?.fit())
@@ -242,13 +242,13 @@ export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
         if (live) setRunning(all.map((x) => ({ id: x.id, ...terminalNames(x.created) })))
         return all
       }
-      const open = (id: string) => { t.attach(id); setAt(current = id); if (phone) void list() }
+      const attach = (id: string) => { t.attach(id); setAt(current = id); if (phone) void list() }
       const use = (shell: Awaited<ReturnType<typeof pickShell>>) => {
         if (!live) return
         if (shell.tmux) { t.show("tmux not found"); setNote(phone ? TMUX_MISSING : TMUX_MISSING_HERE) }
         else if ("unavailable" in shell) { t.show(unavailableText()); setNote(unavailableText(shell.unavailable)) }
         else if (shell.say) t.show(shell.say)
-        else { open(shell.id); if (!phone) t.focus() } // a phone's keyboard comes up on a tap, not over the screen it opens on
+        else { attach(shell.id); if (!phone) t.focus() } // a phone's keyboard comes up on a tap, not over the screen it opens on
       }
       const start = () => opening ??= (async () => { setNote(""); use(await pickShell(ask)) })().finally(() => { opening = null })
       // Stop ends the open terminal; the next running one opens, as on the old phone page, or none is left open.
@@ -259,10 +259,10 @@ export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
         if (r.status !== 200) return t.show("Stop failed: " + String(r.body.error ?? r.body.result ?? r.status), t.open)
         const next = (await list())[0]
         if (!live) return
-        if (next) open(next.id)
+        if (next) attach(next.id)
         else { t.close(); setAt(current = ""); t.show("No terminal open") }
       }
-      term.current = { start, fit: () => t.fit(), open, stop, list: () => void list(), make: () => void makeShell(ask).then(use),
+      term.current = { start, fit: () => t.fit(), attach, stop, list: () => void list(), make: () => void makeShell(ask).then(use),
         key: (k, tap) => {
           if (k !== "paste") { t.sendKeys((KEYS as Record<string, string>)[k]); t.focus(); return }
           void pasteClipboard(t, tap).then((said: string) => { if (said) t.show(said, t.open) })
@@ -290,7 +290,7 @@ export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
               {running.find((x) => x.id === at)?.short ?? "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" data-slot="terminal-picker" className="max-h-72 min-w-44 overflow-y-auto">
-              <DropdownMenuRadioGroup value={at} onValueChange={(v) => { if (v !== at) term.current?.open(v as string) }}>
+              <DropdownMenuRadioGroup value={at} onValueChange={(v) => { if (v !== at) term.current?.attach(v as string) }}>
                 {running.map((x) => <DropdownMenuRadioItem key={x.id} value={x.id} closeOnClick>{x.long}</DropdownMenuRadioItem>)}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
