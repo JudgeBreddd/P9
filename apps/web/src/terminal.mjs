@@ -197,13 +197,56 @@ export async function pickShell(ask) {
   if (list?.body?.error === 'terminal-unavailable') return { unavailable: list.body.reason };
   if (list?.status !== 200) return { say: 'Terminals are unavailable' };
   const id = list.body.terminals.filter((x) => x.state === 'running').at(-1)?.id;
-  if (id) return { id };
+  return id ? { id } : makeShell(ask);
+}
+// A new shell, answered the way pickShell answers (the phone's New).
+export async function makeShell(ask) {
   const made = await ask('create').catch(() => null);
   if (made?.body?.error === 'terminal-unavailable') return { unavailable: made.body.reason };
   if (made?.status !== 201) return made?.body?.error === 'tmux-not-found' ? { tmux: true } : { say: 'Not started: ' + (made?.body?.error ?? 'daemon unavailable') };
   return { id: made.body.terminal };
 }
 
+// A phone's names for a running terminal: the bar's (24-hour today, cut at 390 wide with AM/PM; the date before) and the picker's.
+export function terminalNames(created) {
+  const at = new Date(Number(created)), today = at.toDateString() === new Date().toDateString();
+  return { short: 'Terminal · ' + (today ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : at.toLocaleDateString([], { month: 'short', day: 'numeric' })),
+    long: 'Terminal · ' + at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) };
+}
+// A phone's Paste: reads the clipboard on this tap only (threat model row 19) and sends it under the tap's lease (at). The
+// browser may ask first; past 4 s the daemon could drop it as late (5 s lease), so it asks for another tap instead. Answers
+// what to say when nothing was pasted, else ''.
+export async function pasteClipboard(term, at) {
+  let text;
+  try { text = await navigator.clipboard.readText(); } catch { return 'Paste not allowed: the browser did not share the clipboard'; }
+  if (performance.now() - at > 4000) return 'Paste took too long: tap Paste again';
+  if (text) term.paste(text, at);
+  term.focus();
+  return '';
+}
+// A finger on a phone's terminal. A tap (lifted within 10 px and 600 ms) calls tap, which focuses inside the touch so the
+// phone raises its keyboard: a finger's touchend on xterm's screen never becomes a click. xterm has no touch selection, so
+// a press and hold (half a second) or a double tap calls copy, which opens the text where the phone's own selection works.
+export function touchScreen(screen, { tap, copy }) {
+  let from = null, last = null, hold = 0;
+  const open = () => { clearTimeout(hold); from = last = null; copy(); };
+  screen.addEventListener('touchstart', (event) => {
+    const touch = event.touches[0]; clearTimeout(hold);
+    from = event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY, at: event.timeStamp } : null;
+    if (from) hold = setTimeout(open, 500);
+  }, { passive: true });
+  screen.addEventListener('touchmove', (event) => { const touch = event.touches[0]; if (from && Math.hypot(touch.clientX - from.x, touch.clientY - from.y) >= 10) clearTimeout(hold); }, { passive: true });
+  screen.addEventListener('touchend', (event) => {
+    const touch = event.changedTouches[0];
+    clearTimeout(hold);
+    if (from && Math.hypot(touch.clientX - from.x, touch.clientY - from.y) < 10 && event.timeStamp - from.at < 600) {
+      const second = last && event.timeStamp - last.at < 350 && Math.hypot(touch.clientX - last.x, touch.clientY - last.y) < 30;
+      last = second ? null : { x: touch.clientX, y: touch.clientY, at: event.timeStamp };
+      if (second) open(); else tap();
+    }
+    from = null;
+  }, { passive: true });
+}
 // A phone's socket: the daemon's own WebSocket for that terminal, on the page's origin and cookie.
 export const phoneSocket = (id) => new WebSocket(location.origin.replace(/^http/, 'ws') + '/terminals/' + encodeURIComponent(id) + '/socket');
 // The keys a phone's keyboard lacks, as its key row sends them.

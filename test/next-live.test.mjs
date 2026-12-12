@@ -2306,7 +2306,7 @@ test('/next: New project\'s Choose a folder on the server fits the window with a
     await pick.locator(`[data-fdir="${ws}/${name}"]`).dblclick();
     await pick.locator(`[data-fdir="${deep}"]`).click();
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
-    assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Start in: ' + deep);
+    assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Folder: ' + deep);
     assert.deepEqual(await sticksOut(page, '[data-slot="remote-folders"]'), [], `nothing sticks out at ${width}`);
     for (const b of ['Up', 'Cancel', 'Select']) assert.ok(await pick.getByRole('button', { name: b, exact: true }).isVisible(), b);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT folder-picker-long-${width} ` + (await page.screenshot()).toString('base64'));
