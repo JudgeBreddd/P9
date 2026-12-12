@@ -122,11 +122,12 @@ test('Agent chats: a tool shell still runs in a scope, which keeps the daemon\'s
 // these replaced showed NoNewPrivs 1; a user service shows 0 and the umask any user service gets, the login umask.
 test('Dev Focus and Terminal tab shells on a real user manager: NoNewPrivs 0, the login umask, and sudo asks for a password', { skip: !linux || !hasUserManager() ? 'needs a systemd user manager' : false, timeout: 60000 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-user-real-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const login = execFileSync('systemd-run', ['--user', '--pipe', '--quiet', '--collect', '--', 'sh', '-c', 'umask'], { encoding: 'utf8' }).trim();
   const { host, out } = await fakeEditor(dir);
   const editor = daemonEditor({ socket: path.join(dir, 'editor.sock'), unit: 'p9-editor-server-real-' + process.pid, host, data: path.join(dir, 'data') });
-  t.after(() => editor.stop());
+  let terminals;
+  // One hook, in order: the ledger lives in dir, so the folder goes last.
+  t.after(async () => { await terminals?.stopAll(); await editor.stop(); await rm(dir, { recursive: true, force: true }); });
   await editor.start();
   const status = await readFile(out, 'utf8');
   assert.match(status, /^NoNewPrivs:\s+0$/m);
@@ -134,8 +135,7 @@ test('Dev Focus and Terminal tab shells on a real user manager: NoNewPrivs 0, th
   assert.doesNotMatch(status, /no new privileges/i);
 
   const socket = 'p9u-real-' + process.pid;
-  const terminals = createTerminals({ ledger: { db: new DatabaseSync(path.join(dir, 'ledger.db')) }, workspace: dir, lifecycle, socket });
-  t.after(() => terminals.stopAll());
+  terminals = createTerminals({ ledger: { db: new DatabaseSync(path.join(dir, 'ledger.db')) }, workspace: dir, lifecycle, socket });
   assert.equal((await terminals.create({})).status, 201);
   let pane = '';
   for (let i = 0; i < 50 && !pane; i++, await wait(50)) pane = (await run('tmux', ['-L', socket, 'list-panes', '-a', '-F', '#{pane_pid}']).catch(() => ({ stdout: '' }))).stdout.trim();
