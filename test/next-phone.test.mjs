@@ -723,3 +723,96 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
   assert.ok(gone, 'the empty chat it replaced is gone');
   assert.deepEqual(errors, []);
 });
+
+// A signed-in phone's /next on the daemon at 390 px, and what sticks out of a dialog sideways (past the window, a sideways
+// scroll, or any part of it past the dialog's edges).
+async function phonePage(t, server, name) {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, name + '-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device, errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  return { page, errors };
+}
+const sticksOut = (page, sel) => page.locator(sel).evaluate((d) => {
+  const r = d.getBoundingClientRect(), out = [];
+  if (r.left < 0 || r.right > innerWidth + 1) out.push(`dialog ${Math.round(r.left)}..${Math.round(r.right)} of ${innerWidth}`);
+  if (d.scrollWidth > d.clientWidth + 1) out.push(`scrolls sideways ${d.scrollWidth} > ${d.clientWidth}`);
+  for (const e of d.querySelectorAll('*')) {
+    const b = e.getBoundingClientRect();
+    if (b.width && (b.left < r.left - 1 || b.right > r.right + 1)) out.push(`${e.tagName.toLowerCase()}${e.dataset.slot ? '[' + e.dataset.slot + ']' : ''} ${Math.round(b.left)}..${Math.round(b.right)}`);
+  }
+  return out.slice(0, 6);
+});
+
+test('a phone\'s /next New chat, at the top of the drawer, closes it and opens an empty chat whose folder picker fits the screen', { timeout: 120000 }, async (t) => {
+  const long = 'a-folder-with-a-very-long-name-that-goes-on-and-on-past-the-card';
+  const server = await remoteDaemon(t, { setup: async (paths) => { await mkdir(path.join(paths.workspace, long, long), { recursive: true }); return setup(paths); } });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-new-chat');
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  const first = drawer.getByRole('button').filter({ hasText: /\S/ }).first();
+  assert.equal((await first.innerText()).trim(), 'New chat', 'New chat is at the top of the drawer');
+  await first.click();
+  await drawer.waitFor({ state: 'detached' });
+  const where = page.locator('[data-slot="chat-folder"] button');
+  await where.waitFor({ timeout: 15000 });
+  assert.equal(await page.getByText('echo:hello from the desk', { exact: true }).count(), 0, 'the new chat is open, not the old one');
+  assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '');
+  let made;
+  for (let i = 0; !made && i < 50; i++) { made = (await server.desk('/chat')).body.conversations.find((c) => c.id !== created.body.conversation); if (!made) await page.waitForTimeout(200); }
+  assert.ok(made, 'New chat made a chat on the daemon');
+  await shot(page, 'phone-next-new-chat');
+  // Its folder button: the server folder walk, a long path inside the card.
+  await where.click();
+  const dialog = page.locator('[data-slot="remote-folders"]');
+  await dialog.locator(`[data-fdir="${long}"]`).dblclick({ timeout: 10000 });
+  await dialog.locator(`[data-fdir="${long}/${long}"]`).click();
+  assert.equal(await dialog.locator('[data-slot="folder-at"]').textContent(), `Start in: ${long}/${long}`);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+  assert.deepEqual(await sticksOut(page, '[data-slot="remote-folders"]'), []);
+  for (const name of ['Cancel', 'Select']) assert.ok(await dialog.getByRole('button', { name, exact: true }).isVisible(), name);
+  await shot(page, 'phone-next-folder-long');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next Add project closes the drawer and opens New project, which fits the screen and makes the project', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-add-project');
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await drawer.getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name: 'Add project' }).click();
+  const dlg = page.getByRole('dialog', { name: 'New project' });
+  await dlg.waitFor({ timeout: 10000 });
+  await drawer.waitFor({ state: 'detached' });
+  const name = 'Holiday cards for the whole family and every friend we have';
+  await dlg.getByLabel('Name').fill(name);
+  await dlg.getByRole('radio', { name: 'In a new folder somewhere else' }).click();
+  await dlg.getByText('Pick folders from P9 on the computer.').waitFor();
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+  assert.deepEqual(await sticksOut(page, '[data-slot="new-project"]'), []);
+  for (const b of ['Cancel', 'Create project']) assert.ok(await dlg.getByRole('button', { name: b, exact: true }).isVisible(), b);
+  await shot(page, 'phone-next-new-project');
+  await dlg.getByRole('radio', { name: 'In P9' }).click();
+  await dlg.getByRole('button', { name: 'Create project', exact: true }).click();
+  await dlg.waitFor({ state: 'detached', timeout: 10000 });
+  await page.waitForFunction((n) => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === n, name, { timeout: 10000 });
+  assert.ok((await server.desk('/projects')).body.projects.some((p) => p.name === name), 'the daemon made it');
+  assert.deepEqual(errors, []);
+});

@@ -34,6 +34,17 @@ const LIST = [
   { id: B, provider: 'codex', title: 'Old chat', folder: '/w', project: null, created: T0 - 9e6, used: T0 - 9e6, state: 'stopped' },
   { id: C, provider: 'claude', title: 'Archived', folder: '/w', project: null, created: T0, used: T0 + 9000, state: 'idle', archived: true },
 ];
+// What sticks out of a dialog sideways: the dialog past the window, a sideways scroll in it, or any part of it past its edges.
+const sticksOut = (page, sel) => page.locator(sel).evaluate((d) => {
+  const r = d.getBoundingClientRect(), out = [];
+  if (r.left < 0 || r.right > innerWidth + 1) out.push(`dialog ${Math.round(r.left)}..${Math.round(r.right)} of ${innerWidth}`);
+  if (d.scrollWidth > d.clientWidth + 1) out.push(`scrolls sideways ${d.scrollWidth} > ${d.clientWidth}`);
+  for (const e of d.querySelectorAll('*')) {
+    const b = e.getBoundingClientRect();
+    if (b.width && (b.left < r.left - 1 || b.right > r.right + 1)) out.push(`${e.tagName.toLowerCase()}${e.dataset.slot ? '[' + e.dataset.slot + ']' : ''} ${Math.round(b.left)}..${Math.round(b.right)}`);
+  }
+  return out.slice(0, 6);
+});
 
 // A bridge answering as the daemon does: the head, the list, the projects, one chat's history, and a long-poll fed by push().
 // fail: actions answered 503 while set (b.fail.add / delete; 'history' for a chat's own reads). History is cut to its tail,
@@ -2296,6 +2307,62 @@ test('/next: Add project with no folder picker (the remote page in a phone\'s br
   const shot = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT new-project-nopicker-390 ' + shot.toString('base64'));
   assert.deepEqual(errors, []);
+});
+
+test('/next: New project\'s Choose a folder on the server fits the window with a long path, its path bar, list and footer inside the card', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const ws = '/srv/workspace', name = 'a-folder-with-a-very-long-name-that-goes-on-and-on-past-the-card', deep = `${ws}/${name}/${name}`;
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, HISTORY, ws, name, deep }) => {
+      // The window's picker says the agent is on the server, so the page's server folder walk picks (Unrestricted: the whole server).
+      window.p9 = { pickFolder: async () => ({ remote: true }),
+        mission: async (kind, { path: at }) => kind !== 'folders' ? new Promise(() => {})
+          : { status: 200, body: { workspace: ws, path: at || ws, parent: (at || ws).replace(/\/[^/]*$/, '') || '/', dirs: at === deep ? [] : [{ path: (at || ws) + '/' + name, name }] } },
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [] } };
+          if (action === 'startedIn') return { status: 200, body: { conversations: [] } };
+          if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+          if (action === 'newChatDefaults') return { status: 200, body: {} };
+          if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+          return new Promise(() => {});
+        } };
+    }, { LIST, HISTORY, ws, name, deep });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+    if (width < 400) await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+    await page.getByRole('button', { name: 'Switch project' }).click();
+    await page.getByRole('option', { name: 'Add project' }).click();
+    const dlg = page.getByRole('dialog', { name: 'New project' });
+    await dlg.getByRole('radio', { name: 'In a folder I already have' }).click();
+    await dlg.getByRole('button', { name: 'Browse…' }).click();
+    const pick = page.locator('[data-slot="remote-folders"]');
+    await pick.getByText('Choose a folder on the server', { exact: true }).waitFor();
+    await pick.locator(`[data-fdir="${ws}/${name}"]`).dblclick();
+    await pick.locator(`[data-fdir="${deep}"]`).click();
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
+    assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Start in: ' + deep);
+    assert.deepEqual(await sticksOut(page, '[data-slot="remote-folders"]'), [], `nothing sticks out at ${width}`);
+    for (const b of ['Up', 'Cancel', 'Select']) assert.ok(await pick.getByRole('button', { name: b, exact: true }).isVisible(), b);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT folder-picker-long-${width} ` + (await page.screenshot()).toString('base64'));
+    await pick.getByRole('button', { name: 'Select', exact: true }).click();
+    await pick.waitFor({ state: 'detached' });
+    assert.match(await dlg.locator('[data-show="linked"]').innerText(), new RegExp(name + '$'), 'the folder picked is the project\'s');
+    assert.deepEqual(await sticksOut(page, '[data-slot="new-project"]'), [], `the New project dialog fits at ${width}`);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT new-project-long-${width} ` + (await page.screenshot()).toString('base64'));
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });
 
 test('/next: the project page lists its added files, adds them from the picker or a drop, says why one is refused, and removes one', { timeout: 60000 }, async (t) => {
@@ -4845,6 +4912,47 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-phone ' + (await page.screenshot()).toString('base64'));
   assert.deepEqual(errors, []);
+});
+
+test('/next live: the Schedule a prompt dialog fits the window with a long prompt in its list, the title wrapped, nothing cut off on the right', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const soon = new Date(Date.now() + 7200000).toISOString(), LONG = 'Check-the-deploy-log-on-every-server-and-say-which-one-is-behind-'.repeat(4) + 'then stop';
+  const SCHEDS = [{ id: '55555555-5555-4555-8555-555555555555', text: LONG, by: 'agent', paused: false, chat: A, nextRun: soon, everyMinutes: 60, last: soon + ' ' + LONG }];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, HISTORY, SCHEDS }) => {
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+        if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, HISTORY, SCHEDS });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    await page.getByLabel('Message composer').fill(LONG);
+    await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+    const dlg = page.locator('[data-slot="schedule-dialog"]'), row = dlg.locator('[data-slot="schedule-row"]');
+    await row.waitFor();
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
+    assert.deepEqual(await sticksOut(page, '[data-slot="schedule-dialog"]'), [], `nothing sticks out at ${width}`);
+    const title = row.locator('b');
+    assert.ok((await title.evaluate(e => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight))) > 1.5, 'the long title wraps onto more lines');
+    for (const name of ['Pause', 'Remove']) assert.ok(await row.getByRole('button', { name }).isVisible());
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT schedule-long-${width} ` + (await page.screenshot()).toString('base64'));
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });
 
 test('/next live: the chat row menu pins, renames, moves with Undo, archives with Undo, opens to questions and deletes after its confirm', { timeout: 60000 }, async (t) => {

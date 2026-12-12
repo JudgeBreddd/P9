@@ -85,11 +85,11 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           {crumbs.map(([key, name], i) => (
             <React.Fragment key={key || "top"}>
               {(i > 1 || (i > 0 && !whole)) && <span aria-hidden="true">›</span>}
-              <Button type="button" variant="ghost" size="xs" data-fcrumb={key} aria-current={i === crumbs.length - 1 ? "location" : undefined} onClick={() => void go(key)}>{name}</Button>
+              <Button type="button" variant="ghost" size="xs" data-fcrumb={key} aria-current={i === crumbs.length - 1 ? "location" : undefined} className="max-w-full" onClick={() => void go(key)}><span className="truncate">{name}</span></Button>
             </React.Fragment>
           ))}
         </nav>
-        <div role="group" aria-label="Folders" className="grid max-h-72 min-h-24 content-start gap-0.5 overflow-y-auto rounded-md border border-border p-1">
+        <div role="group" aria-label="Folders" className="grid max-h-72 min-h-24 grid-cols-1 content-start gap-0.5 overflow-y-auto rounded-md border border-border p-1">
           {!v.drawn ? <p className="p-2 text-sm text-muted-foreground">Loading…</p>
             : v.dirs && !v.dirs.length ? <p className="p-2 text-sm text-muted-foreground">No folders here.</p>
             : v.dirs?.map(([key, name]) => (
@@ -103,8 +103,8 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
             ))}
         </div>
         <DialogFooter className="items-center sm:justify-between">
-          <span data-slot="folder-at" className="truncate text-sm text-muted-foreground">{v.drawn ? (pick?.verb ?? "Start in") + ": " + (f === "" ? "Workspace" : f) : ""}</span>
-          <div className="flex gap-2">
+          <span data-slot="folder-at" className="min-w-0 wrap-anywhere text-sm text-muted-foreground">{v.drawn ? (pick?.verb ?? "Start in") + ": " + (f === "" ? "Workspace" : f) : ""}</span>
+          <div className="flex shrink-0 gap-2">
             <Button type="button" variant="outline" onClick={() => pick?.done(undefined)}>Cancel</Button>
             <Button type="button" onClick={() => pick?.done(f)}>Select</Button>
           </div>

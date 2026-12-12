@@ -141,7 +141,7 @@
     {
       "path": "apps/web/src/components/ui/dialog.tsx",
       "source": "shadcn/base-nova/dialog",
-      "sha256": "8081cc14ab4d744b75925706523192f60cc75863e05cb986aaf6a08677c83304"
+      "sha256": "13cbe9216048ef38ad1388bd05f0e7e55478a3b3384eb75c09645704df73d339"
     },
     {
       "path": "apps/web/src/components/ui/input-group.tsx",
