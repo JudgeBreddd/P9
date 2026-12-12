@@ -2264,48 +2264,6 @@ test('/next: Add project on live makes a project through the daemon, with the ol
   }
 });
 
-test('/next: Add project with no folder picker (the remote page in a phone\'s browser) offers no folder pick and says where to pick one', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  const errors = []; page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(({ LIST, HISTORY }) => {
-    window.calls = [];
-    window.p9 = { chat: async (action, body) => { // no pickFolder, as on the phone's store
-      window.calls.push([action, body]);
-      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
-      if (action === 'projects') return { status: 200, body: { projects: [] } };
-      if (action === 'createProject') return { status: 201, body: { project: { id: 'p3', name: body.name, work: body.work, found: true, instructions: '', files: [], sprints: [] } } };
-      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
-      if (action === 'newChatDefaults') return { status: 200, body: {} };
-      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
-      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      return new Promise(() => {});
-    } };
-  }, { LIST, HISTORY });
-  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
-  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
-  await page.getByRole('button', { name: 'Switch project' }).click();
-  await page.getByRole('option', { name: 'Add project' }).click();
-  const dlg = page.getByRole('dialog', { name: 'New project' });
-  await dlg.waitFor();
-  assert.equal(await dlg.getByRole('radio', { name: 'In a folder I already have' }).count(), 0, 'a choice that needs a picked folder is not offered');
-  await dlg.getByRole('radio', { name: 'In a new folder somewhere else' }).click();
-  await dlg.getByText('Pick folders from P9 on the computer.').waitFor();
-  assert.equal(await dlg.getByRole('button', { name: 'Change parent…' }).count(), 0, 'no button that does nothing');
-  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
-  const shot = await page.screenshot();
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT new-project-nopicker-390 ' + shot.toString('base64'));
-  assert.deepEqual(errors, []);
-});
-
 test('/next: New project\'s Choose a folder on the server fits the window with a long path, its path bar, list and footer inside the card', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);

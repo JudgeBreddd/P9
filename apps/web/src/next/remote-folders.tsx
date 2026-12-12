@@ -2,9 +2,9 @@
 // A path bar (type or paste, Enter goes there), Up, breadcrumbs, the folder list (a click selects, a double click or Enter
 // opens), Select and Cancel. In Unrestricted mode it walks the whole server ('folders'); with either switch on, or a server
 // P9 older than that route, it walks the workspace ('list') and says why it stops at the workspace's top. The daemon checks
-// the folder again where it is used. Opened by Send to remote's pick-folder (next/move.tsx) and by an empty chat's folder
-// button when the window's own picker says the agent is on the server, or on a phone, which has no picker of its own
-// (live-store pickFolder, NextApp).
+// the folder again where it is used. Opened by Send to remote's pick-folder (next/move.tsx), and by an empty chat's folder
+// button and New project's folder picks when the window's own picker says the agent is on the server, or on a phone, which
+// has no picker of its own (live-store pickDir, NextApp).
 import * as React from "react"
 import { ArrowUpIcon, FolderIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"

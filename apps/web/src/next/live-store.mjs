@@ -968,13 +968,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     onOpenPreview(fn) { previewOpen = fn; return () => { if (previewOpen === fn) previewOpen = null; }; },
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the
-    // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx); Cancel is undefined. canPickDir:
-    // false where there is no picker (the remote page in a phone's browser), so Add project offers no folder pick there.
-    canPickDir: !!pickFolder,
-    async pickDir() {
+    // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx), titled title when given; Cancel is undefined.
+    async pickDir(title) {
       // No window picker (a phone): its folders are the server's, so the page's server folder walk picks.
       const picked = pickFolder ? await pickFolder().catch(() => undefined) : { remote: true };
-      return picked?.remote ? remotePick ? await remotePick().catch(() => undefined) : undefined : picked;
+      return picked?.remote ? remotePick ? await remotePick(title).catch(() => undefined) : undefined : picked;
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.

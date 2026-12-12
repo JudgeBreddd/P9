@@ -791,7 +791,7 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
 });
 
 test('a phone\'s /next Add project closes the drawer and opens New project, which fits the screen and makes the project', { timeout: 120000 }, async (t) => {
-  const server = await remoteDaemon(t, { setup });
+  const server = await remoteDaemon(t, { setup: async (paths) => { await mkdir(path.join(paths.workspace, 'site'), { recursive: true }); return setup(paths); } });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
   const { page, errors } = await phonePage(t, server, 'next-add-project');
@@ -806,16 +806,40 @@ test('a phone\'s /next Add project closes the drawer and opens New project, whic
   const name = 'Holiday cards for the whole family and every friend we have';
   await dlg.getByLabel('Name').fill(name);
   await dlg.getByRole('radio', { name: 'In a new folder somewhere else' }).click();
-  await dlg.getByText('Pick folders from P9 on the computer.').waitFor();
-  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
-  assert.deepEqual(await sticksOut(page, '[data-slot="new-project"]'), []);
-  for (const b of ['Cancel', 'Create project']) assert.ok(await dlg.getByRole('button', { name: b, exact: true }).isVisible(), b);
+  assert.ok(await dlg.getByRole('button', { name: 'Change parent…' }).isVisible(), 'a new folder\'s parent is picked on the server too');
+  // A folder I already have: the server folder walk, the one an empty chat's folder button opens, over New project.
+  await dlg.getByRole('radio', { name: 'In a folder I already have' }).click();
+  await dlg.getByRole('button', { name: 'Browse…' }).click();
+  const pick = page.locator('[data-slot="remote-folders"]');
+  await pick.getByText('Choose a folder on the server', { exact: true }).waitFor({ timeout: 10000 });
+  await pick.locator('[data-fdir="site"]').click();
+  assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Start in: site');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+    assert.deepEqual(await sticksOut(page, '[data-slot="remote-folders"]'), [], `the picker fits at ${width}`);
+    for (const b of ['Cancel', 'Select']) assert.ok(await pick.getByRole('button', { name: b, exact: true }).isVisible(), b);
+  }
+  await shot(page, 'phone-next-new-project-picker');
+  await pick.getByRole('button', { name: 'Select', exact: true }).click();
+  await pick.waitFor({ state: 'detached' });
+  assert.equal(await dlg.locator('[data-show="linked"]').innerText(), 'site');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+    assert.deepEqual(await sticksOut(page, '[data-slot="new-project"]'), [], `New project fits at ${width}`);
+    for (const b of ['Cancel', 'Create project']) assert.ok(await dlg.getByRole('button', { name: b, exact: true }).isVisible(), b);
+  }
   await shot(page, 'phone-next-new-project');
-  await dlg.getByRole('radio', { name: 'In P9' }).click();
   await dlg.getByRole('button', { name: 'Create project', exact: true }).click();
   await dlg.waitFor({ state: 'detached', timeout: 10000 });
   await page.waitForFunction((n) => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === n, name, { timeout: 10000 });
-  assert.ok((await server.desk('/projects')).body.projects.some((p) => p.name === name), 'the daemon made it');
+  const made = (await server.desk('/projects')).body.projects.find((p) => p.name === name);
+  assert.equal(made?.work?.folder, 'site', 'the daemon made it in the picked folder');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name }).waitFor({ timeout: 10000 });
+  await shot(page, 'phone-next-new-project-made');
   assert.deepEqual(errors, []);
 });
 
