@@ -1134,8 +1134,12 @@ export default function NextApp() {
 
   // Text selected inside one reply gets a Comment button over its first line. The selection is left alone until the
   // button is pressed, so Copy still works; it goes when the selection does, or the history scrolls.
-  const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number; at: number; before?: string; after?: string } | null>(null)
+  // A touch selection is made and moved with the screen's handles, which fire no mouse or key up: it is read once it has
+  // settled. Its button goes under the last line instead, as the phone's own Copy menu sits over the selection.
+  // below: where that touch button goes, and the thread's edges it stays inside.
+  const [sel, setSel] = React.useState<{ msg: string; text: string; top: number; left: number; at: number; before?: string; after?: string; below?: { top: number; left: number; right: number; bottom: number } } | null>(null)
   const boxOpenRef = React.useRef(false)
+  const touchRef = React.useRef(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)
   const readSel = () => {
     if (boxOpenRef.current) return
     const s = window.getSelection(), text = s?.toString() ?? ""
@@ -1159,12 +1163,21 @@ export default function NextApp() {
     }
     const words = start < 0 ? "" : full.slice(start, end)
     if (!words.trim()) return setSel(null)
-    setSel({ msg: a.getAttribute("data-reply")!, text: words, top: at.top, left: at.left, at: start, ...quoteContext(full, start, words.length) })
+    const last = [...r.getClientRects()].filter((x) => x.width).at(-1) ?? at, gap = last.height / 2
+    const below = touchRef.current && view ? { top: last.bottom + gap, left: last.left, right: view.right - gap, bottom: view.bottom - gap } : undefined
+    setSel({ msg: a.getAttribute("data-reply")!, text: words, top: at.top, left: at.left, at: start, below, ...quoteContext(full, start, words.length) })
   }
+  const readSelRef = React.useRef(readSel)
+  readSelRef.current = readSel
   React.useEffect(() => {
-    const off = () => { if (!boxOpenRef.current && window.getSelection()?.isCollapsed) setSel(null) }
+    let settle = 0
+    const off = () => {
+      // Touch: read once the handles stop (a tap that clears it reads as no selection then); a Comment tap lands first.
+      if (touchRef.current) { clearTimeout(settle); settle = window.setTimeout(() => readSelRef.current(), 250); return }
+      if (!boxOpenRef.current && window.getSelection()?.isCollapsed) setSel(null)
+    }
     document.addEventListener("selectionchange", off)
-    return () => document.removeEventListener("selectionchange", off)
+    return () => { document.removeEventListener("selectionchange", off); clearTimeout(settle) }
   }, [])
   React.useEffect(() => setSel(null), [activeId])
   // Paperclip, paste and drop on a live chat: each file read and checked as the old screen does (attach.mjs), against the
@@ -2111,6 +2124,7 @@ export default function NextApp() {
           <div
             ref={threadScrollRef}
             data-slot="thread-scroll"
+            onPointerDown={(e) => { touchRef.current = e.pointerType === "touch" }}
             onMouseUp={readSel}
             onKeyUp={readSel}
             onScroll={(e) => {
@@ -2387,7 +2401,17 @@ export default function NextApp() {
         </div>
 
         {sel && (
-          <div className="fixed z-40" style={{ top: Math.max(8, sel.top - 34), left: sel.left }}>
+          <div
+            className="fixed z-40"
+            style={sel.below ? { top: sel.below.top, left: sel.below.left } : { top: Math.max(8, sel.top - 34), left: sel.left }}
+            ref={(el) => {
+              // Kept inside the thread: moved back over its right and bottom edges by the button's own size.
+              const b = sel.below, r = el?.getBoundingClientRect()
+              if (!el || !b || !r) return
+              el.style.left = Math.min(b.left, b.right - r.width) + "px"
+              el.style.top = Math.min(b.top, b.bottom - r.height) + "px"
+            }}
+          >
             <QuoteBox
               key={`${sel.msg}:${sel.top}:${sel.left}`}
               onAdd={(c) => addQuote(sel.msg, sel.text, c, { at: sel.at, before: sel.before, after: sel.after })}
