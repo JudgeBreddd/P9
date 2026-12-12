@@ -38,6 +38,7 @@ import {
 import { FocusSwitcher, type FocusMode } from "@/components/ui/focus-switcher"
 import { GoalBar } from "@/components/ui/goal-bar"
 import { Input } from "@/components/ui/input"
+import { Kbd } from "@/components/ui/kbd"
 import { MacroCard } from "@/components/ui/macro-card"
 import {
   ModelMenu,
@@ -133,6 +134,13 @@ const CommandListDialog = React.lazy(() => import("./command-list"))
 const moveBus: MoveBus = { q: [], take: null }
 let moveHeard = false
 const NO_LOAD = "Reload P9 (Ctrl R) to finish loading it."
+// The ways to send while a turn runs: label, how handleSend sends it, its key in the box, what it does. Enter stays
+// Queue, as the send mark; Ctrl or Cmd Enter interrupts, as on the old screen; Alt Enter steers.
+const MID_TURN = [
+  ["Steer", "steer", "Alt Enter", "Send into this turn when its current step ends"],
+  ["Queue", undefined, "Enter", "Send when this turn ends"],
+  ["Interrupt", "now", "Ctrl Enter", "Stop this turn and send this now"],
+] as const
 
 const SIDEBAR_STORAGE_KEY = "p9-next-sidebar-width"
 const SIDEBAR_DEFAULT = 256
@@ -1486,6 +1494,17 @@ export default function NextApp() {
     if (!first || e.shiftKey || e.nativeEvent.isComposing || (e.target as HTMLElement).getAttribute("aria-label") !== "Message composer") return
     if (e.key === "Tab" || (e.key === "Enter" && draft !== `/${first.name}`)) { e.preventDefault(); e.stopPropagation(); setDraft(`/${first.name} `) }
   }
+  // Steer, Queue and Interrupt show while a live chat's turn runs and something waits in the box to go.
+  const midTurn = isLive && activeChat?.state === "running" && !!activeChat.canStop && !activeChat.stopping && (!!draft.trim() || quotes.length > 0 || files.length > 0)
+  // Their keys in the box (MID_TURN), ahead of the box's own Enter: Alt Enter steers, Ctrl or Cmd Enter interrupts.
+  const midTurnKey = (e: React.KeyboardEvent) => {
+    if (!midTurn || e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.target !== composerBox()) return
+    const how = e.altKey && !(e.ctrlKey || e.metaKey) ? "steer" : (e.ctrlKey || e.metaKey) && !e.altKey ? "now" : null
+    if (!how) return
+    e.preventDefault(); e.stopPropagation()
+    handleSend(draft, how)
+  }
+  const onBoxKeyCapture = (e: React.KeyboardEvent) => { onSlashKey(e); if (!e.isPropagationStopped()) midTurnKey(e) }
   // how: Steer or Interrupt from the mid-turn buttons; Enter and the send mark queue it, as before.
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
@@ -2312,7 +2331,7 @@ export default function NextApp() {
             data-slot="chat-dock"
             onPaste={onPasteFiles}
             onKeyDown={onDockKey}
-            onKeyDownCapture={onSlashKey}
+            onKeyDownCapture={onBoxKeyCapture}
             onKeyUp={onDockKey}
             onBlur={() => { plainPaste.current = false }}
             className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
@@ -2404,14 +2423,6 @@ export default function NextApp() {
                   </div>
                 </div>
               )}
-              {/* Sending while the agent works, the old screen's three ways: Queue is Enter and the send mark. */}
-              {isLive && activeChat?.state === "running" && activeChat.canStop && !activeChat.stopping && (draft.trim() || quotes.length > 0 || files.length > 0) && (
-                <div role="group" aria-label="Send while the agent works" data-slot="mid-turn" className="mb-1.5 flex flex-wrap justify-end gap-1">
-                  <Button type="button" variant="ghost" size="xs" title="Send into this turn when its current step ends" onClick={() => handleSend(draft, "steer")}>Steer</Button>
-                  <Button type="button" variant="ghost" size="xs" title="Send when this turn ends (Enter)" onClick={() => handleSend(draft)}>Queue</Button>
-                  <Button type="button" variant="ghost" size="xs" title="Stop this turn and send this now" onClick={() => handleSend(draft, "now")}>Interrupt</Button>
-                </div>
-              )}
               <Composer
                 value={draft}
                 onValueChange={setDraft}
@@ -2430,6 +2441,7 @@ export default function NextApp() {
                 textareaProps={{ "aria-label": "Message composer" }}
                 className="border border-transparent focus-within:border-ring/50"
                 trailing={
+                  <>
                   <ModelMenu
                     agents={snap.agents as ModelAgent[]}
                     models={snap.models as ModelOption[]}
@@ -2438,6 +2450,23 @@ export default function NextApp() {
                     onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
                     {...(snap as { modelMenu?: Partial<React.ComponentProps<typeof ModelMenu>> }).modelMenu}
                   />
+                  {/* The paperclip sits by the send mark. */}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Attach file"
+                    onClick={() => {
+                      // A live chat attaches from disk; the fake store's paperclip opens its Files panel.
+                      if (isLive) return pickFiles()
+                      setShowFiles(true)
+                      setCardsPref(true)
+                    }}
+                    className="size-7 text-muted-foreground hover:text-foreground"
+                  >
+                    <PaperclipIcon className="size-3.5" />
+                  </Button>
+                  </>
                 }
                 above={
                   chips.length > 0 || files.length > 0 || quotes.length > 0 ? (
@@ -2493,21 +2522,6 @@ export default function NextApp() {
                 }
                 leading={
                   <>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Attach file"
-                    onClick={() => {
-                      // A live chat attaches from disk; the fake store's paperclip opens its Files panel.
-                      if (isLive) return pickFiles()
-                      setShowFiles(true)
-                      setCardsPref(true)
-                    }}
-                    className="size-7 text-muted-foreground hover:text-foreground"
-                  >
-                    <PaperclipIcon className="size-3.5" />
-                  </Button>
                   {/* The daemon serves scheduled prompts desktop-only (server.mjs), so a phone gets no clock, as no macro Edit or New. */}
                   {isLive && activeChat && !isPhone && (
                     <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
@@ -2519,6 +2533,17 @@ export default function NextApp() {
                     <Button type="button" variant="ghost" size="xs" data-slot="drafts-button" title="Saved drafts (Ctrl+S in the box saves one)" disabled={!activeChat || !!activeChat.loading} onClick={openDrafts} className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                       Drafts {draftsN}
                     </Button>
+                  )}
+                  {/* Sending while the agent works, the old screen's three ways, in the box's own row so nothing above it
+                      moves when they come; each with its key (midTurnKey), the hint left off a phone. */}
+                  {midTurn && (
+                    <div role="group" aria-label="Send while the agent works" data-slot="mid-turn" className="flex items-center gap-0.5">
+                      {MID_TURN.map(([label, how, key, title]) => (
+                        <Button key={label} type="button" variant="ghost" size="xs" title={`${title} (${key})`} onClick={() => handleSend(draft, how)} className="h-7 gap-1 px-1.5 text-muted-foreground hover:text-foreground">
+                          {label}<Kbd aria-hidden className="max-md:hidden">{key}</Kbd>
+                        </Button>
+                      ))}
+                    </div>
                   )}
                   </>
                 }

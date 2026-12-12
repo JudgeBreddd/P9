@@ -21,7 +21,7 @@
     {
       "path": "apps/web/src/components/ui/composer.tsx",
       "source": "p9/composed/composer",
-      "sha256": "4bdb38cf23d6d01832152747344f8c3adfb98eadff58ed2adf906417c63a0f03"
+      "sha256": "dc9768a84b37c2d901215c5d0691e3803460cb13a875f149894db9eaa4886b90"
     },
     {
       "path": "apps/web/src/components/ui/context-ring.tsx",
