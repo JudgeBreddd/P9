@@ -2,7 +2,7 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the seeded fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, recent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
+import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
 import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../helpers.mjs';
@@ -224,7 +224,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   globalThis.document?.addEventListener?.('visibilitychange', onWake); globalThis.addEventListener?.('online', onWake);
   const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); emit(); };
   globalThis.addEventListener?.('focus', onFocus);
-  const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort(recent); // the old panel's order: a send moves a row, output never
+  // Pinned first, then the last message the user sent (or when the chat was made): a send moves a row; output, a turn
+  // starting or ending, and the agent asking do not, so the list holds still while chats run.
+  const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => !!b.pinned - !!a.pinned || saidAt(b) - saidAt(a));
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };

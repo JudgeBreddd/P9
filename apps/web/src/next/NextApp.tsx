@@ -1377,11 +1377,9 @@ export default function NextApp() {
     snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
 
   const visibleChats = chats.filter((c) => matchesProject(c) && matchesQuery(c))
-  // Working: a run going, or an ask waiting for you.
-  const busy = (c: ChatThread) => c.state === "running" || c.state === "needs-review"
-  // A chat another chat started sits right under it, one step in, in its parent's group: a family is Working while any
-  // chat in it is, so a child is never listed above its parent (the old screen's panel.mjs nested()). A chat whose parent
-  // is not listed here (archived, another project, filtered out) stands on its own.
+  // One list in the store's order (pinned first, then the last message sent). A chat another chat started sits right
+  // under it, one step in, so a child is never listed above its parent (the old screen's panel.mjs nested()). A chat
+  // whose parent is not listed here (archived, another project, filtered out) stands on its own.
   // ponytail: no fold for a big family, as the old screen has for more than three; 8 steps deep at most.
   const open = visibleChats.filter((c) => !c.archived)
   const listed = new Set(open.map((c) => c.id))
@@ -1390,8 +1388,7 @@ export default function NextApp() {
   const families = open
     .filter((c) => !c.parentId || c.parentId === c.id || !listed.has(c.parentId))
     .map((c) => [{ ...c, depth: 0 }, ...under(c, 1)])
-  const workingThreads = families.filter((f) => f.some(busy)).flat()
-  const settledThreads = families.filter((f) => !f.some(busy)).sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first
+  const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
   const archivedThreads = visibleChats.filter((c) => c.archived)
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
@@ -1643,8 +1640,7 @@ export default function NextApp() {
       ) : (
       <SidebarNav
         activeId={activeChat?.id ?? ""}
-        workingThreads={workingThreads}
-        settledThreads={settledThreads}
+        threads={threads}
         archivedThreads={archivedThreads}
         onSelect={handleSelectThread}
         menu={isLive ? (t) => rowMenu(t as ChatThread) : undefined}

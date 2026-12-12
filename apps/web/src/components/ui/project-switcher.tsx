@@ -79,11 +79,12 @@ export function ProjectSwitcher({
         side="bottom"
         align="start"
         sideOffset={6}
-        className="w-[var(--anchor-width)] min-w-[228px] gap-0 overflow-hidden rounded-xl border border-glass-rim bg-popover p-0 shadow-[0_14px_40px_rgba(0,0,0,0.8)]"
+        className="max-h-(--available-height) w-[var(--anchor-width)] min-w-[228px] gap-0 overflow-hidden rounded-xl border border-glass-rim bg-popover p-0 shadow-[0_14px_40px_rgba(0,0,0,0.8)]"
       >
-        <Command className="rounded-none! bg-transparent p-1">
+        {/* Every project shows; the list scrolls only once the window's room below the button runs out. */}
+        <Command className="min-h-0 rounded-none! bg-transparent p-1">
           <CommandInput placeholder="Search projects..." aria-label="Search projects" />
-          <CommandList className="next-scroll max-h-[260px]">
+          <CommandList className="next-scroll max-h-none min-h-0">
             <CommandEmpty className="py-4 text-xs text-muted-foreground">
               No projects found.
             </CommandEmpty>

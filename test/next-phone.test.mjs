@@ -816,3 +816,36 @@ test('a phone\'s /next Add project closes the drawer and opens New project, whic
   assert.ok((await server.desk('/projects')).body.projects.some((p) => p.name === name), 'the daemon made it');
   assert.deepEqual(errors, []);
 });
+
+test('a phone\'s /next drawer lists the chats as one list, pinned first, then by the last message sent, and shows every project', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const make = async (title) => {
+    const id = (await server.desk('/chat', 'POST', { provider: 'claude', title })).body.conversation;
+    assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hello ' + title })).status, 202);
+    for (let i = 0; i < 100 && !(await server.desk('/chat')).body.conversations.find((c) => c.id === id && c.state !== 'turn'); i++) await new Promise((r) => setTimeout(r, 100));
+    return id;
+  };
+  const pinned = await make('Pinned chat'), older = await make('Older chat');
+  await make('Newer chat');
+  assert.equal((await server.desk('/chat/' + pinned + '/pin', 'POST', { on: true })).status, 200);
+  for (let i = 1; i <= 12; i++) await server.desk('/projects', 'POST', { name: 'Project ' + i, work: { kind: 'p9' } });
+  const { page, errors } = await phonePage(t, server, 'next-one-list');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  const titles = () => drawer.locator('[data-slot="sidebar-chats"] [data-slot="thread-title"]').allInnerTexts();
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="thread-title"]').length >= 3, null, { timeout: 30000 });
+  assert.deepEqual(await titles(), ['Pinned chat', 'Newer chat', 'Older chat'], 'pinned first, then the newest message');
+  assert.equal(await drawer.getByText(/^(Working|Settled)$/).count(), 0, 'no Working or Settled sections');
+  // A message sent to the older chat moves it up, under the pinned one.
+  assert.equal((await server.desk('/chat/' + older + '/prompt', 'POST', { text: 'again' })).status, 202);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot="sidebar-chats"] [data-slot="thread-title"]')].map((e) => e.textContent).join() === 'Pinned chat,Older chat,Newer chat', null, { timeout: 15000 });
+  await shot(page, 'phone-next-one-list');
+  // The projects menu shows all 12 projects with no scrolling.
+  await drawer.getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name: 'Project 12', exact: true }).waitFor();
+  const list = await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-list"]').evaluate((e) => ({ scroll: e.scrollHeight, client: e.clientHeight, bottom: e.getBoundingClientRect().bottom }));
+  assert.ok(list.scroll <= list.client + 1, 'no scrollbar: ' + JSON.stringify(list));
+  assert.ok(list.bottom <= 844, 'inside the window: ' + JSON.stringify(list));
+  await shot(page, 'phone-next-projects');
+  assert.deepEqual(errors, []);
+});
