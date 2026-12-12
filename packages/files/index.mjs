@@ -44,8 +44,13 @@ export const desktopFolders = ({ platform = process.platform, home = os.homedir(
   // Review 3 L3: a daemon started with another XDG_CONFIG_HOME (or none) than the desktop's guards both. A source run's
   // desktop (electron start.cjs) keeps its files in the shared Electron folder: P9's own files there, not other apps'.
   const bases = [...new Set([base, ...(platform === 'win32' || platform === 'darwin' ? [] : [path.join(home, '.config')])])];
-  return bases.flatMap((at) => [path.join(at, 'P9 Event Horizon'), ...['ssh', 'pets', 'xfer', 'p9-server.json', 'p9-trust.json', 'p9-settings.json', 'p9-pets.json',
-    'p9-update.log', 'p9-freeze.log', 'p9-version.txt', 'update-state.json'].map((name) => path.join(at, 'Electron', name))]);
+  // The packaged app's folder is p9 (Electron names it after package.json's name; productName sits only under build). It is
+  // also the daemon's Mission settings folder (settings.json, mission-space.json, spaces/), so there, as in the shared
+  // Electron folder, only the desktop's own names are guarded.
+  const own = ['ssh', 'pets', 'xfer', 'p9-server.json', 'p9-trust.json', 'p9-settings.json', 'p9-pets.json', 'p9-ping.json',
+    'p9-update.log', 'p9-freeze.log', 'p9-version.txt', 'update-state.json', 'update-channel.json', 'update-pending.json', 'opened',
+    'Network', 'Local Storage', 'Session Storage'];
+  return bases.flatMap((at) => [path.join(at, 'P9 Event Horizon'), ...['p9', 'Electron'].flatMap((app) => own.map((name) => path.join(at, app, name)))]);
 };
 const within = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // Review 3 L8: for the U4 folder picker, which lists folders by absolute path outside packages/files' reads.
