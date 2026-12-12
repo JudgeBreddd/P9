@@ -328,9 +328,17 @@ test('L3: guarded folders hold through a symlink, for a file, and under both con
   await assert.rejects(listDirectory(root, 'config-real/P9x'), /private-folder/, 'list');
   assert.equal((await readFile(root, 'config-real/other.json')).content, 'open', 'the rest of the folder still reads');
   const folders = desktopFolders({ platform: 'linux', home: '/h', env: { XDG_CONFIG_HOME: '/x' } });
-  for (const want of ['/x/p9', '/h/.config/p9', '/x/P9 Event Horizon', '/h/.config/P9 Event Horizon', '/h/.config/Electron/ssh', '/h/.config/Electron/p9-trust.json', '/x/Electron/p9-server.json', '/h/.config/Electron/p9-settings.json', '/h/.config/Electron/p9-pets.json'])
+  for (const want of ['/x/p9/ssh', '/h/.config/p9/p9-server.json', '/h/.config/p9/Network', '/x/P9 Event Horizon', '/h/.config/P9 Event Horizon', '/h/.config/Electron/ssh', '/h/.config/Electron/p9-trust.json', '/x/Electron/p9-server.json', '/h/.config/Electron/p9-settings.json', '/h/.config/Electron/p9-pets.json'])
     assert.ok(folders.includes(want), want);
   assert.ok(!folders.includes('/h/.config/Electron'), 'not the whole Electron folder, which other apps share');
+  assert.ok(!folders.includes('/h/.config/p9'), 'not the whole p9 folder, which holds the daemon\'s Mission settings');
+  // In the shared p9 folder the desktop's own files are refused and Mission's still read.
+  const home = path.join(root, 'home'), p9 = path.join(home, '.config', 'p9');
+  await mkdir(path.join(p9, 'ssh'), { recursive: true }); await mkdir(path.join(p9, 'spaces'));
+  for (const name of ['ssh/p9_ed25519', 'p9-server.json', 'settings.json', 'mission-space.json', 'spaces/a.json']) await writeFile(path.join(p9, name), 'x');
+  guardFolders(...desktopFolders({ platform: 'linux', home, env: {} }));
+  for (const name of ['ssh/p9_ed25519', 'p9-server.json']) await assert.rejects(readFile(root, 'home/.config/p9/' + name), /private-folder/, name);
+  for (const name of ['settings.json', 'mission-space.json', 'spaces/a.json']) assert.equal((await readFile(root, 'home/.config/p9/' + name)).content, 'x', name);
   console.log('PASS L3: 3 reads and a list behind a symlink refused, a sibling file reads; both config bases and the source-run files guarded');
 });
 // v0.1.6 U1/U5 (threat model rows 34, 41): Unrestricted mode lets a root hold P9's own folders (home, a drive root). Saves
