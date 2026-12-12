@@ -23,7 +23,7 @@ const relative = (value) => typeof value === 'string' && value.length > 0 && val
 // git's own list of a repo folder's files (tracked and untracked, ignored left out), no shell; null when not a repo.
 async function gitList(cwd, args) {
   try {
-    const { stdout } = await run('git', ['-C', cwd, 'ls-files', '-z', ...args], { maxBuffer: 256 * 1024 * 1024, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' } });
+    const { stdout } = await run('git', ['-C', cwd, 'ls-files', '-z', ...args], { maxBuffer: 256 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' } });
     return stdout.split('\0').filter(Boolean);
   } catch { return null; }
 }

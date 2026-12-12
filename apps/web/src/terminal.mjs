@@ -207,11 +207,12 @@ export async function makeShell(ask) {
   return { id: made.body.terminal };
 }
 
-// A phone's names for a running terminal: the bar's (24-hour today, cut at 390 wide with AM/PM; the date before) and the picker's.
+// A phone's names for a running terminal: the bar's (24-hour today, cut at 390 wide with AM/PM; the date before) and the
+// picker's, in the same 24-hour time with seconds (and the date before today), so two terminals made in the same minute read apart.
 export function terminalNames(created) {
   const at = new Date(Number(created)), today = at.toDateString() === new Date().toDateString();
-  return { short: 'Terminal · ' + (today ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : at.toLocaleDateString([], { month: 'short', day: 'numeric' })),
-    long: 'Terminal · ' + at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) };
+  const time = (second) => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...second, hourCycle: 'h23' }), day = at.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return { short: 'Terminal · ' + (today ? time() : day), long: 'Terminal · ' + (today ? '' : day + ', ') + time({ second: '2-digit' }) };
 }
 // A phone's Paste: reads the clipboard on this tap only (threat model row 19) and sends it under the tap's lease (at). The
 // browser may ask first; past 4 s the daemon could drop it as late (5 s lease), so it asks for another tap instead. Answers

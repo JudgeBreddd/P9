@@ -151,6 +151,7 @@ export async function sshCall(run, ssh, host, argv, options = {}, callback) {
   const password = held.get(host);
   let given = false;
   const ask = password ? await askpass(() => given ? null : (given = true, password)).catch(() => null) : null;
+  options = { windowsHide: true, ...options };
   const child = run(ssh, ask ? [...ASKING, ...argv] : argv, ask ? { ...options, env: { ...(options.env ?? process.env), ...ask.env } } : options, ...(callback ? [callback] : []));
   if (ask) child.once('close', () => ask.close().catch(() => {}));
   return child;
@@ -346,7 +347,7 @@ async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIM
   const unrelay = () => { for (const relay of relays.splice(0)) relay.close(); };
   // The master keeps a forward it was handed until cancelled, and takes the same one again as already there: one a
   // tunnel before this left (a crash, an older P9) would hold the path with its socket file gone. Cancelled first, then.
-  const cancel = () => noMaster() || tcp ? null : new Promise(resolve => execFile(ssh, [...sshOptions(), '-O', 'cancel', ...forwards, host], { timeout: 10000 }, () => resolve()));
+  const cancel = () => noMaster() || tcp ? null : new Promise(resolve => execFile(ssh, [...sshOptions(), '-O', 'cancel', ...forwards, host], { timeout: 10000, windowsHide: true }, () => resolve()));
   await cancel();
   const child = await sshCall(spawn, ssh, host, [...sshOptions(), '-o', 'ExitOnForwardFailure=yes', '-o', 'StreamLocalBindUnlink=yes', '-o', 'StreamLocalBindMask=0177',
     ...forwards, host, 'exec cat >/dev/null'], { stdio: ['pipe', 'ignore', 'ignore'], signal });

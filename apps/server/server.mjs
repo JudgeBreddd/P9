@@ -187,7 +187,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const [command, args] = stand ? [stand, []] : ['pnpm', ['build']];
     const started = Date.now();
     console.error(JSON.stringify({ event: 'P9_REBUILD_STARTED', device, command: [path.basename(command), ...args].join(' ') }));
-    execFile(command, args, { cwd: checkout, timeout: 600_000, maxBuffer: 16 * 1024 * 1024, env: { ...childEnv(process.env, process.platform, TOOL_NAMES), PATH: toolPath() } }, (error, _stdout, stderr) => {
+    execFile(command, args, { cwd: checkout, timeout: 600_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(process.env, process.platform, TOOL_NAMES), PATH: toolPath() } }, (error, _stdout, stderr) => {
       console.error(JSON.stringify({ event: 'P9_REBUILD_DONE', device, ok: !error, ms: Date.now() - started }));
       resolve(error ? { status: 500, error: 'build-failed', detail: String(stderr).trim().split('\n').slice(-3).join('\n').slice(0, 300) } : { status: 200, rebuilt: true });
     });

@@ -56,7 +56,7 @@ export async function makeKey(file, ssh = 'ssh') {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await Promise.all([file, file + '.pub'].map((f) => rm(f, { force: true })));
   const keygen = path.isAbsolute(ssh) ? path.join(path.dirname(ssh), 'ssh-keygen') : 'ssh-keygen';
-  return new Promise((resolve) => execFile(keygen, ['-q', '-t', 'ed25519', '-N', '', '-C', 'p9-event-horizon', '-f', file], { timeout: 30000 }, (error) => resolve(!error)));
+  return new Promise((resolve) => execFile(keygen, ['-q', '-t', 'ed25519', '-N', '', '-C', 'p9-event-horizon', '-f', file], { timeout: 30000, windowsHide: true }, (error) => resolve(!error)));
 }
 // Adds the public key to the remote's ~/.ssh/authorized_keys over the login just made (sshOptions rides its master), the
 // way ssh-copy-id does: only if that exact line is missing, never rewriting the file, 0700/0600 when it makes them. Then the
@@ -70,5 +70,5 @@ export async function installKey({ host, ssh = 'ssh', file }) {
   const added = await new Promise((resolve) => sshCall(execFile, ssh, host, [...sshOptions(), host, ADD], { timeout: 60000 }, (error) => resolve(!error)).then((child) => child.stdin.end(pub + '\n')));
   if (!added) return 'failed';
   return new Promise((resolve) => execFile(ssh, ['-o', 'BatchMode=yes', ...TOFU, '-o', 'ConnectTimeout=10', '-o', 'ControlPath=none', '-o', 'IdentitiesOnly=yes', '-o', 'IdentityFile=' + file, host, 'exit 0'],
-    { timeout: 30000 }, (error) => resolve(error ? 'not-accepted' : 'ok')));
+    { timeout: 30000, windowsHide: true }, (error) => resolve(error ? 'not-accepted' : 'ok')));
 }

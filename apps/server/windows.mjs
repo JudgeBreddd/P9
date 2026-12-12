@@ -59,12 +59,12 @@ export const PIPE_LOCK_MS = 120_000;
 // that fail, so the ownership folder is named apart.
 export function lockFolders({ host, folders, env, run = spawnSync, timeout = PIPE_LOCK_MS }) {
   const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', host, '-Mode', 'Acl', '-Payload', Buffer.from(folders.join('\n')).toString('base64')], { encoding: 'utf8', env, timeout });
+    '-File', host, '-Mode', 'Acl', '-Payload', Buffer.from(folders.join('\n')).toString('base64')], { encoding: 'utf8', env, timeout, windowsHide: true });
   if (result?.error?.code === 'ETIMEDOUT') throw new Error('folder-acl-check-timed-out'); // a hang is not an unsafe folder
   if (result?.status !== 0) throw new Error(String(result?.stdout ?? '').split(/\r?\n/).includes(folders.at(-1)) ? 'unsafe-ownership-directory' : 'unsafe-private-directory');
 }
 export function lockPipe({ host, pipe, env, run = spawnSync, timeout = PIPE_LOCK_MS }) {
   const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', host, '-Mode', 'PipeLock', '-Pipe', pipe], { encoding: 'utf8', env, timeout });
+    '-File', host, '-Mode', 'PipeLock', '-Pipe', pipe], { encoding: 'utf8', env, timeout, windowsHide: true });
   if (result?.status !== 0) throw Object.assign(new Error('pipe-acl-not-current-user-only'), { code: 'PIPE_ACL' });
 }

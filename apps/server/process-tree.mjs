@@ -123,7 +123,7 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
     full = ['systemd-run', '--user', '--scope', '--quiet', ...(watch ? [] : ['--collect']), '--slice=' + SLICE, '--unit', unit, ...limits,
       '-p', 'TimeoutStopSec=2', '--', ...(hold ? hold(unit, argv) : argv)];
   }
-  const child = spawn(full[0], full.slice(1), { cwd, env: { ...childEnv(), ...env }, shell: false, detached, stdio });
+  const child = spawn(full[0], full.slice(1), { cwd, env: { ...childEnv(), ...env }, shell: false, detached, stdio, windowsHide: true });
   return { child, unit, job, status, watch };
 }
 
