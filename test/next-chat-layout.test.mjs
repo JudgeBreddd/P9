@@ -847,3 +847,33 @@ test('the goal bar opens to the whole goal and "No plan yet" when the plan is em
   for (const s of ['Finish Phase 3 chat layout on /next', 'Map every v4 element to library parts', 'Keep Macros fixed when Files opens', 'Verify drag-resizable sidebar']) assert.ok(text.includes(s), `the open bar shows "${s}"`);
   assert.doesNotMatch(text, /No plan yet/, 'a plan with steps never says No plan yet');
 });
+
+// A phone browser zooms the page in when a text field under 16px gets focus. The browser here never zooms, so the
+// check is the computed size of every text field on screen, and the layout before and after focus.
+test('phone: no text field is under 16px, so focusing the composer never zooms the page; desktop keeps its sizes', { timeout: 40000 }, async (t) => {
+  const viewport = await readFile(path.join(root, 'apps/web/src/pages/next.astro'), 'utf8');
+  assert.doesNotMatch(viewport, /maximum-scale|user-scalable/, 'pinch zoom is never blocked');
+  const small = (page) => page.evaluate(() => [...document.querySelectorAll('input, textarea, select, [contenteditable]')]
+    .filter((el) => el.getClientRects().length && !/^(checkbox|radio|range|color|file|button|submit|reset|image|hidden)$/.test(el.type || '') && el.contentEditable !== 'false')
+    .map((el) => ({ what: el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.tagName, px: parseFloat(getComputedStyle(el).fontSize) }))
+    .filter((f) => f.px < 16));
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  const layout = () => page.evaluate(() => ['header', '[data-slot="composer"]'].map((s) => {
+    const r = document.querySelector(s)?.getBoundingClientRect();
+    return r && [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+  }));
+  const before = await layout();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-before-focus ' + (await page.screenshot()).toString('base64'));
+  await page.locator('[data-slot="composer"] textarea').focus();
+  await page.waitForTimeout(150);
+  assert.deepEqual(await small(page), [], 'the composer and every other field on the page');
+  assert.deepEqual(await layout(), before, 'the header and composer keep their place on focus');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-after-focus ' + (await page.screenshot()).toString('base64'));
+  // A field whose own class sets a smaller size: the project search.
+  await page.click('button[aria-label="Open threads sidebar"]');
+  await page.click('[data-slot="project-switcher-trigger"]');
+  await page.locator('[data-slot="project-switcher-popover"] input').focus();
+  assert.deepEqual(await small(page), [], 'the project search');
+  const desk = await openNext(t, { width: 1440, height: 900 });
+  assert.equal(await desk.page.locator('[data-slot="composer"] textarea').evaluate((el) => getComputedStyle(el).fontSize), '14px', 'from md up the composer keeps its size');
+});
