@@ -988,6 +988,10 @@ test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops termi
   await picker.waitFor();
   assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');
   assert.equal(await picker.getByRole('menuitemradio', { checked: true }).count(), 1);
+  // Two terminals made within the same minute read apart, and the picker's time is the button's, in one format.
+  const names = await picker.getByRole('menuitemradio').allInnerTexts(), open = (await choose.innerText()).replace('Terminal · ', '').trim();
+  assert.equal(new Set(names).size, 2, 'the two terminals read apart: ' + names.join(' | '));
+  assert.ok((await picker.getByRole('menuitemradio', { checked: true }).innerText()).includes(open), `the button's ${open} is in the open terminal's picker name`);
   for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));

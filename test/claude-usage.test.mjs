@@ -7,6 +7,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { createClaudeUsage, sdkPath, USAGE_CALL, POLL_MS, LOOKING_MS, IDLE_MS } from '../apps/server/claude-usage.mjs';
 import { planLimits } from '../apps/server/limits.mjs';
+import { EventEmitter } from 'node:events';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { readOnce as readAgy } from '../apps/server/agy-usage.mjs';
+import { readOnce as readCodex } from '../apps/server/codex-usage.mjs';
+
+// The polls that start a program (agy, Codex) start it hidden: on Windows a console program started without windowsHide
+// flashes a console window on every poll, about every 5 min. child_process is stubbed (syncBuiltinESMExports carries the
+// stub to the modules' named imports), so nothing starts.
+test('usage polls start their program with windowsHide, so Windows shows no console window each poll', async (t) => {
+  const seen = [];
+  t.mock.method(childProcess, 'execFile', (bin, args, options, done) => { seen.push(['agy', options]); setImmediate(() => done(new Error('x'))); });
+  t.mock.method(childProcess, 'spawn', (bin, args, options) => {
+    seen.push(['codex', options]);
+    const child = Object.assign(new EventEmitter(), { stdin: { write() {}, on() {} }, stdout: { setEncoding() { return this; }, on() {} }, kill() {} });
+    setImmediate(() => child.emit('error', new Error('x')));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(readAgy('agy', 1000));
+    await assert.rejects(readCodex('codex-entry', 1000));
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(seen.map(([name, options]) => [name, options.windowsHide]), [['agy', true], ['codex', true]]);
+});
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const answer = (five, week) => ({ rate_limits_available: true, rate_limits: {

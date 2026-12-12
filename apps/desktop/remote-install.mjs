@@ -189,7 +189,7 @@ export function sourceArchive(folder) {
   return run('tar', ['-czf', '-', ...excludes, '-C', path.dirname(folder), path.basename(folder)]);
 }
 function run(command, args, input) {
-  const child = spawn(command, args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'] });
+  const child = spawn(command, args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], windowsHide: true });
   child.on('error', (error) => child.stdout.destroy(error)); // no git or tar: installRemote stops ssh and the install fails
   if (input !== undefined) { child.stdin.on('error', () => {}); child.stdin.end(input); } // a tar that stopped early fails on its own
   return child.stdout;

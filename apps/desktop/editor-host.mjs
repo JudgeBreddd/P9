@@ -139,7 +139,7 @@ export async function startEditorHost({ host = process.env.P9_EDITOR_HOST ?? pat
     '--extensions-dir', path.join(data, 'extensions'), '--disable-telemetry', '--accept-server-license-terms'];
   const full = win ? windowsJobCommand(argv) : argv;
   // signal: a quit before systemd has made the scope (so stopping it finds nothing) still kills the server itself.
-  const child = spawn(full[0], full.slice(1), { shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv(), signal, killSignal: 'SIGKILL' });
+  const child = spawn(full[0], full.slice(1), { shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv(), signal, killSignal: 'SIGKILL', windowsHide: true });
   if (win) windowsHosts.set(unit, child);
   const port = await new Promise((resolve, reject) => {
     let output = '';
@@ -222,7 +222,7 @@ export async function installEditorHost({ dir = EDITOR_DIR, download = editorDow
     if (hash.digest('hex') !== sha256) throw new Error('editor-download-mismatch');
     const target = path.join(temp, 'codium-server');
     await mkdir(target);
-    const code = await new Promise(resolve => spawn('tar', ['-xzf', file, '-C', target], { shell: false, stdio: 'ignore' })
+    const code = await new Promise(resolve => spawn('tar', ['-xzf', file, '-C', target], { shell: false, stdio: 'ignore', windowsHide: true })
       .once('error', () => resolve(-1)).once('exit', resolve));
     if (code !== 0) throw new Error('editor-unpack-failed');
     const commit = await readFile(path.join(target, 'product.json'), 'utf8').then(text => JSON.parse(text).commit, () => null);
@@ -239,12 +239,12 @@ export async function installEditorHost({ dir = EDITOR_DIR, download = editorDow
 // Windows' 0o700 and 0o600 do nothing: replace the ACL with one full-control entry for the current user, inherited by
 // what is created inside (a file's grant has no inheritance flags: with them, icacls leaves its ACL empty). whoami.exe by full path (a Git Bash or MSYS whoami on PATH has no /user).
 function userOnly(target, folder = false) {
-  const who = spawnSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', timeout: 10000 });
+  const who = spawnSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
   const sid = /"(S-1-[\d-]+)"/.exec(who.stdout ?? '')?.[1];
   if (!sid) throw new Error('editor-host-acl: no user SID');
   // /reset first: /inheritance:r drops only inherited entries, so an explicit grant on a folder left from before would stay.
   for (const args of [['/reset'], ['/inheritance:r', '/grant:r', '*' + sid + (folder ? ':(OI)(CI)F' : ':F')]]) {
-    const grant = spawnSync('icacls', [target, ...args, '/q'], { encoding: 'utf8', timeout: 10000, env: childEnv() });
+    const grant = spawnSync('icacls', [target, ...args, '/q'], { encoding: 'utf8', timeout: 10000, env: childEnv(), windowsHide: true });
     if (grant.status !== 0) throw new Error('editor-host-acl: ' + (grant.stderr || grant.stdout).trim());
   }
 }

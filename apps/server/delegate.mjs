@@ -896,7 +896,7 @@ export function createDelegate({ chat, allowed, usage }) {
       if (!Array.isArray(facts.changed)) return { error: 'git-unavailable' };
     } else {
       let changed;
-      try { changed = (await git('git', ['-c', 'core.hooksPath=' + os.devNull, '-c', 'core.fsmonitor=false', 'status', '--porcelain'], { cwd: folder, timeout: 10000, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } })).stdout; }
+      try { changed = (await git('git', ['-c', 'core.hooksPath=' + os.devNull, '-c', 'core.fsmonitor=false', 'status', '--porcelain'], { cwd: folder, timeout: 10000, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } })).stdout; }
       catch { return { error: 'git-unavailable' }; }
       if (!stillCurrent()) return { error: 'no-active-turn' };
       if (changed.trim()) return { error: 'dirty-folder' };
@@ -987,14 +987,14 @@ export function createDelegate({ chat, allowed, usage }) {
     const was = heads.get(folder);
     if (was && Date.now() - was.at < 60000) return was.set;
     let set = null;
-    try { set = new Set((await git('git', ['ls-remote', '--heads', 'origin'], { cwd: folder, timeout: 10000, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' } })).stdout.split('\n').map((l) => l.split('\t')[0]).filter(Boolean)); } catch {}
+    try { set = new Set((await git('git', ['ls-remote', '--heads', 'origin'], { cwd: folder, timeout: 10000, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' } })).stdout.split('\n').map((l) => l.split('\t')[0]).filter(Boolean)); } catch {}
     heads.set(folder, { at: Date.now(), set });
     return set;
   };
   const merged = async (folder, commit) => {
     if (onMain.has(commit)) return true;
     // CI fix: origin/main only. A commit made on a local main is not merged (work-queue commits there, unpushed).
-    try { await git('git', ['merge-base', '--is-ancestor', commit, 'origin/main'], { cwd: folder, timeout: 10000, env: childEnv() }); onMain.add(commit); return true; } catch {}
+    try { await git('git', ['merge-base', '--is-ancestor', commit, 'origin/main'], { cwd: folder, timeout: 10000, windowsHide: true, env: childEnv() }); onMain.add(commit); return true; } catch {}
     return false; // ponytail: not on origin/main, no remote, or no git there: the record stays live
   };
   // One carry at a time per lead, so two events close together never both read the record before either writes it.

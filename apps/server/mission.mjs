@@ -762,7 +762,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     let child;
     try {
       const { argv: full, verbatim } = windows ? windowsArgv(argv, childEnv()) : { argv, verbatim: false };
-      child = spawn(full[0], full.slice(1), { cwd, shell: false, env: childEnv(), detached: true, stdio, windowsVerbatimArguments: verbatim });
+      child = spawn(full[0], full.slice(1), { cwd, shell: false, env: childEnv(), detached: true, stdio, windowsVerbatimArguments: verbatim, windowsHide: true });
     } catch { return Promise.resolve(null); }
     return new Promise((done) => {
       child.once('spawn', () => done(child));

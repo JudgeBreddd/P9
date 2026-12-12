@@ -32,7 +32,7 @@ export function limitsOf(answer) {
 
 export function readOnce(bin = BINARY.agy, timeout = TIMEOUT_MS, started = () => {}) {
   return new Promise((resolve, reject) => {
-    started(execFile(bin, READ_ARGS, { cwd: os.tmpdir(), env: childEnv(), timeout, maxBuffer: 1048576 }, (error, stdout) => {
+    started(execFile(bin, READ_ARGS, { cwd: os.tmpdir(), env: childEnv(), timeout, maxBuffer: 1048576, windowsHide: true }, (error, stdout) => {
       // Never agy's own text: it can name the account.
       if (error) return reject(new Error(error.killed ? 'timed out' : error.code === 'ENOENT' ? 'agy not found' : 'agy ended with an error'));
       let answer;

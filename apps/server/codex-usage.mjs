@@ -14,7 +14,7 @@ export const READ_CALL = 'account/rateLimits/read';
 // One read: { primary, secondary } as Codex answers them ({ usedPercent, windowDurationMins, resetsAt in seconds }).
 export function readOnce(entry = adapterEntry('codex'), timeout = TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [entry, 'cli', 'app-server'], { cwd: os.tmpdir(), env: childEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(process.execPath, [entry, 'cli', 'app-server'], { cwd: os.tmpdir(), env: childEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     const send = (message) => child.stdin.write(JSON.stringify(message) + '\n');
     const end = (error, value) => { clearTimeout(timer); child.kill(); error ? reject(error) : resolve(value); };
     const timer = setTimeout(() => end(new Error('timed out')), timeout);
