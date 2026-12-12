@@ -6,6 +6,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Row, Pick, settings, save, type SettingsAt } from "./settings"
+import { chosenName, machineName } from "./machine"
 
 const p9 = () => (window as any).p9
 // files-view.mjs's XFER_SETTINGS (label, unit, most), copied: exporting it from there put an export in the startup code.
@@ -13,10 +14,26 @@ const p9 = () => (window as any).p9
 const LIMITS: Record<string, [string, string, number]> = { fileMiB: ["Largest file to send", "MiB", 65536], files: ["Most files in one send", "files", 200000], sendGiB: ["Most data in one send", "GiB", 1024] }
 
 // Main's p9:server with no args. host: the remote this window works on (null: this computer).
-type Server = { host: string | null; connected: boolean; error?: string | null; hosts: string[]; remotes?: string[]; keep?: Record<string, boolean>; noKey?: string[]; openOn?: string | null }
+// self: this computer's hostname; names: the names chosen below ('' for this computer).
+type Server = { host: string | null; connected: boolean; error?: string | null; hosts: string[]; remotes?: string[]; keep?: Record<string, boolean>; noKey?: string[]; openOn?: string | null; self?: string; names?: Record<string, string> }
 // The same rule as main's (desktop/remote.mjs HOST); main checks again.
 const HOST = /^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,252}$/
 const KEEP: [string, string][] = [["", "Ask"], ["keep", "Always on"], ["stop", "Temporary"]]
+
+// A machine's name, shown in its place on the Workspace card, its server menu and here; empty: its hostname. Saved when the
+// box is left or Enter is pressed, as the Send files limits.
+function NameBox({ host, s, saved }: { host: string; s: Server; saved: (names: Record<string, string> | null) => void }) {
+  const now = chosenName(s, host), who = host ? host : "this computer"
+  const commit = async (el: HTMLInputElement) => {
+    const v = el.value.trim()
+    if (v === now) { el.value = now; return }
+    const r = await p9().remotes("name", host, v).catch(() => null)
+    saved(r?.names ?? null)
+    if (r) dispatchEvent(new Event("p9:machine-names")); else el.value = now
+  }
+  return <Input aria-label={"Name for " + who} placeholder={host ? host : s.self || "Name"} key={now} defaultValue={now} maxLength={64} autoComplete="off" spellCheck={false} className="w-40"
+    onBlur={(e) => void commit(e.currentTarget)} onKeyDown={(e) => { if (e.key === "Enter") void commit(e.currentTarget) }} />
+}
 
 // The remotes added here, then the Host aliases of ~/.ssh/config. Connect and Use this computer: main reloads the window
 // onto the chosen P9, so nothing here draws again. The setup wizard's welcome shows these rows too.
@@ -27,7 +44,8 @@ export function Remote() {
   React.useEffect(() => { p9().server().then(setS, () => {}) }, [])
   if (!s || !p9()?.remotes) return null
   const { host, connected, error, hosts = [], remotes = [], keep = {}, noKey = [] } = s, all = [...new Set([...remotes, ...hosts])]
-  const note = host ? (connected ? "This window works on " + host + ". Chats there keep running when you switch or quit." : "Connecting to " + host + (error ? " (" + error + ")" : "") + ".")
+  const named = (h: string) => machineName(s, h)
+  const note = host ? (connected ? "This window works on " + named(host) + ". Chats there keep running when you switch or quit." : "Connecting to " + named(host) + (error ? " (" + error + ")" : "") + ".")
     : all.length ? "This window works on this computer. Connect to a remote to work on its P9 over ssh." : "No remotes yet. Add one below."
   const remotesNow = async (action: string, h: string) => {
     const r = await p9().remotes(action, h).catch(() => null)
@@ -55,13 +73,18 @@ export function Remote() {
     const r = await p9().remotes("open-on", v === "last" ? null : v === "local" ? "" : v).catch(() => null)
     if (r) { setS(x => x && { ...x, openOn: r.openOn }); setErr("") } else setErr("Not saved. P9 will open where it did before.")
   }
+  const nameSaved = (names: Record<string, string> | null) => { if (names) { setS(x => x && { ...x, names }); setErr("") } else setErr("Not saved: P9 did not take the name. Try again in a moment.") }
   return (
     <div data-slot="settings-remote" className="flex flex-col">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
         title="Remote mode: chat, Mission Control, the terminal and Dev Focus use the P9 on another machine, through one ssh tunnel that forwards its socket. This computer's P9 keeps running, and Use this computer goes back. If ssh needs a password, P9 asks for it in its own window and can add its own key so it stops asking. Folder pickers, Open in VS Code and Repair stay on this computer.">Remote</span>
       <p className="pb-1 text-xs text-muted-foreground">{note}</p>
+      <Row title={"This computer" + (chosenName(s, "") ? " (" + named("") + ")" : "")} note={s.self ? "Hostname " + s.self : undefined}>
+        <NameBox host="" s={s} saved={nameSaved} />
+      </Row>
       {all.map(h => (
-        <Row key={h} title={h} note={remotes.includes(h) ? "Added here" : "From ~/.ssh/config"}>
+        <Row key={h} title={named(h)} note={(named(h) !== h ? h + " · " : "") + (remotes.includes(h) ? "Added here" : "From ~/.ssh/config")}>
+          <NameBox host={h} s={s} saved={nameSaved} />
           {p9().remoteKeepSetting && <Pick label={"P9 on " + h + " when you disconnect"} value={keep[h] === true ? "keep" : keep[h] === false ? "stop" : ""} choices={KEEP} off={false} change={v => keepNow(h, v)} />}
           {noKey.includes(h) && p9().sshKeySetting && <Button variant="ghost" size="sm" title={"After the next password login to " + h + ", P9 asks again whether to add its own key"} onClick={() => keyAgain(h)}>Offer a P9 key again</Button>}
           {h === host ? <span className="text-xs text-muted-foreground">{connected ? "Connected" : "Connecting…"}</span>
@@ -70,10 +93,10 @@ export function Remote() {
         </Row>
       ))}
       {"openOn" in s && <Row title="Open P9 on" note="Applies the next time P9 starts.">
-        <Pick label="Open P9 on" value={at} choices={[["last", "Where it was last"], ["local", "This computer"], ...places.map(h => [h, h] as [string, string])]} off={false} change={openOnNow} />
+        <Pick label="Open P9 on" value={at} choices={[["last", "Where it was last"], ["local", "This computer"], ...places.map(h => [h, named(h)] as [string, string])]} off={false} change={openOnNow} />
       </Row>}
       <form className="flex items-center gap-2 py-2" onSubmit={add}>
-        <Input value={name} onChange={e => setName(e.currentTarget.value)} placeholder="Host name or user@address" aria-label="Remote to add" maxLength={253} autoComplete="off" spellCheck={false} className="flex-1" />
+        <Input id="remote-add" value={name} onChange={e => setName(e.currentTarget.value)} placeholder="Host name or user@address" aria-label="Remote to add" maxLength={253} autoComplete="off" spellCheck={false} className="flex-1" />
         <Button type="submit">Add remote</Button>
       </form>
       {err && <p role="alert" className="text-xs text-destructive">{err}</p>}

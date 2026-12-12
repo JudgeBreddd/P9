@@ -42,7 +42,7 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   removePet: (name) => ipcRenderer.invoke('p9:pet-remove', name),
   server: (...host) => ipcRenderer.invoke('p9:server', ...host), // none: mode, remotes and ssh hosts; null: Local; a host: that remote
   serverOff: () => ipcRenderer.invoke('p9:server-off'), // O8 Disconnect: back to this computer, then P9 on the remote is turned off
-  remotes: (action, host) => ipcRenderer.invoke('p9:remotes', action, host), // 'add' or 'remove', one host name
+  remotes: (...a) => ipcRenderer.invoke('p9:remotes', ...a), // 'add', 'remove' or 'open-on' and one host; 'name', a host ('' this computer) and its name
   remoteKeep: (yes, remember) => ipcRenderer.invoke('p9:remote-keep', yes, remember), // row I1: Keep P9 running on this remote?
   remoteAgents: (names) => ipcRenderer.invoke('p9:remote-agents', names),
   remoteKeepSetting: (host, choice) => ipcRenderer.invoke('p9:remote-keep-setting', host, choice), // true, false or null (ask)

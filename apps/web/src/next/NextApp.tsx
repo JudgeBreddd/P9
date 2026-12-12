@@ -89,6 +89,7 @@ import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat, phoneRequest } from "./phone-chat.mjs"
+import { machineLine, type Machine } from "./machine"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY } from "../helpers.mjs"
@@ -108,6 +109,7 @@ type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
+const ServerMenu = React.lazy(() => import("./server-menu"))
 const NewProject = React.lazy(() => import("./new-project"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
@@ -651,6 +653,15 @@ export default function NextApp() {
   const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })
   const flipSidebar = () => setSidebarOn((on) => { try { localStorage.setItem("p9-next-sidebar", on ? "off" : "on") } catch {} return !on })
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
+  // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
+  // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
+  const [machine, setMachine] = React.useState<Machine | null>(null)
+  const readMachine = React.useCallback(() => { (window as { p9?: { server?: () => Promise<Machine> } }).p9?.server?.().then((m) => { if (m) setMachine(m) }, () => {}) }, [])
+  React.useEffect(() => {
+    readMachine()
+    for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)
+    return () => { for (const e of ["p9:machine-names", "p9:remote-up"]) removeEventListener(e, readMachine) }
+  }, [readMachine])
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
@@ -1789,8 +1800,15 @@ export default function NextApp() {
             {/* select-text: the card's text (a branch name) stays selectable inside the right-click area. */}
             <ContextMenuTrigger className={cn(wrapClass, "select-text")} render={<div />}>
               <WorkspacePanel
-                serverLabel={snap.servers.find((s: { id: string; label: string }) => s.id === snap.serverId)?.label ?? "home-server"}
-                serverOnline={snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline"}
+                serverLabel={!live ? snap.servers.find((s: { id: string; label: string }) => s.id === snap.serverId)?.label ?? ""
+                  : machine ? machineLine(machine) : document.querySelector<HTMLMetaElement>('meta[name="p9-host"]')?.content || "This computer"}
+                serverOnline={!live ? snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline" : !machine?.host || machine.connected !== false}
+                server={live && machine && (
+                  <React.Suspense fallback={<span className="truncate font-medium">{machineLine(machine)}</span>}>
+                    <ServerMenu line={machineLine(machine)} machine={machine} reread={readMachine}
+                      addMachine={() => { setSettingsAt({ page: "Remote Connect", id: "remote-add" }); setSettingsOpen(true) }} />
+                  </React.Suspense>
+                )}
                 workspace={workspaceInfo}
                 hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
                 // A phone has no side panel for Files: its Files tab.

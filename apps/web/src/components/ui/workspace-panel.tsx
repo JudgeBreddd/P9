@@ -83,6 +83,7 @@ const sectionTrigger =
 
 export function WorkspacePanel({
   serverLabel,
+  server,
   serverOnline = true,
   workspace,
   onClose,
@@ -101,6 +102,8 @@ export function WorkspacePanel({
   className,
 }: {
   serverLabel: string
+  /** Drawn in place of the machine's name, where it opens a menu. */
+  server?: React.ReactNode
   serverOnline?: boolean
   workspace: WorkspaceInfo
   onClose?: () => void
@@ -146,9 +149,11 @@ export function WorkspacePanel({
               )}
               aria-hidden="true"
             />
+            {server ? <span className="flex min-w-0 text-[12.5px]">{server}</span> : (
             <span className="truncate text-[12.5px] font-medium text-foreground">
               {serverLabel}
             </span>
+            )}
           </div>
           <Button
             type="button"

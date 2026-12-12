@@ -4,5 +4,17 @@
     "name": "A2 step 6: a selection in a reply, or its Quote button, opens a box under it; Enter makes a chip, x removes it, and the message carries quote and comment",
     "row": "O421",
     "since": "2026-12-11"
+  },
+  {
+    "file": "test/events-runaway.test.mjs",
+    "name": "runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool",
+    "row": "O423",
+    "since": "2026-12-12"
+  },
+  {
+    "file": "test/settings-chats.test.mjs",
+    "name": "Pets: crafted folders refused; each waiting agent and each chat shows its own pet, per focus, dragged spots kept; add and remove (threat model row 16)",
+    "row": "O424",
+    "since": "2026-12-12"
   }
 ]

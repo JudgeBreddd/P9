@@ -2,6 +2,7 @@
 // (apps/web/src/next/phone-chat.mjs) with the phone's cookie, CSRF token and operation IDs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
 import path from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
@@ -112,6 +113,7 @@ test('a signed-in phone opens /next on the daemon and chats with the real agent'
   const served = await server.remote('/next/', { session });
   assert.equal(served.status, 200);
   assert.match(served.text, /<meta name="p9-remote" content="1">/);
+  assert.ok(served.text.includes('<meta name="p9-host" content="' + os.hostname().replace(/[^\w.-]/g, '') + '">'), 'the Workspace card names this machine by its hostname');
   assert.doesNotMatch(served.text, /<script(?![^>]*\ssrc=)[^>]*>/i, 'no inline script: the phone\'s CSP is script-src \'self\'');
 
   const { page } = device;
