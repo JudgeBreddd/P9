@@ -52,8 +52,15 @@ export function startHeartbeat({ record, sample, everyMs = Number(process.env.P9
   return () => clearInterval(timer);
 }
 
-// The daemon itself, then one agent line per chat with a running turn: on Linux its systemd scope's memory, cap and the
-// CPU since the last beat; on Windows its job's peak memory, cap and CPU from the status file the host writes
+// A cgroup's memory less the page cache the kernel drops first (inactive_file), as Kubernetes counts a container's working
+// set: a chat that only read and wrote many files is not near its cap.
+export function workingSet(current, stat) {
+  const used = Number(String(current).trim()), cache = Number(/^inactive_file (\d+)$/m.exec(stat)?.[1] ?? 0);
+  return Number.isFinite(used) ? Math.max(0, used - cache) : null;
+}
+
+// The daemon itself, then one agent line per chat with a running turn: on Linux its systemd scope's working set, cap and
+// the CPU since the last beat; on Windows its job's memory now, cap and CPU from the status file the host writes
 // (process-tree.mjs launchTree watch). Without either, mem null with the reason.
 export function serviceSample({ running, slice = null }) {
   let cpu = process.cpuUsage(), at = performance.now();
@@ -75,16 +82,16 @@ export function serviceSample({ running, slice = null }) {
       if (status) {
         try {
           const job = JSON.parse(await readFile(status, 'utf8'));
-          Object.assign(line, { mem: job.peak, cap: job.limit, tree: status, cpu: cpuSince(status, job.cpu100ns / 10) });
+          Object.assign(line, { mem: job.mem ?? job.peak, cap: job.limit, tree: status, cpu: cpuSince(status, job.cpu100ns / 10) });
         } catch { line.reason = 'no-status'; }
       } else if (!slice || !unit) line.reason = process.platform === 'win32' ? 'no-status' : 'no-scope';
       else {
         try {
           const dir = path.join(slice, unit + '.scope');
           // memory.max is "max" (or missing) where the scope has no cap: no cap, so no agent-mem pressure.
-          const [memory, max, stat] = await Promise.all(['memory.current', 'memory.max', 'cpu.stat'].map((name) => readFile(path.join(dir, name), 'utf8')
-            .catch((error) => { if (name === 'memory.max') return ''; throw error; })));
-          Object.assign(line, { mem: Number(memory.trim()), cap: Number(max.trim()) || null, tree: unit,
+          const [memory, max, stat, memoryStat] = await Promise.all(['memory.current', 'memory.max', 'cpu.stat', 'memory.stat'].map((name) => readFile(path.join(dir, name), 'utf8')
+            .catch((error) => { if (name === 'memory.max' || name === 'memory.stat') return ''; throw error; })));
+          Object.assign(line, { mem: workingSet(memory, memoryStat), cap: Number(max.trim()) || null, tree: unit,
             cpu: cpuSince(unit, Number(/^usage_usec (\d+)$/m.exec(stat)?.[1])) });
         } catch { line.reason = 'no-scope'; }
       }

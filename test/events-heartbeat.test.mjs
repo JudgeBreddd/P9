@@ -42,7 +42,9 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   t.after(() => rm(slice, { recursive: true, force: true }));
   const scope = path.join(slice, 'p9-chat-a.scope');
   await mkdir(scope);
-  await writeFile(path.join(scope, 'memory.current'), '1048576\n');
+  // 64 KiB of it is page cache the kernel drops first (inactive_file), so not counted.
+  await writeFile(path.join(scope, 'memory.current'), '1114112\n');
+  await writeFile(path.join(scope, 'memory.stat'), 'anon 1000000\nactive_file 4096\ninactive_file 65536\n');
   await writeFile(path.join(scope, 'memory.max'), '4194304\n');
   await writeFile(path.join(scope, 'cpu.stat'), 'usage_usec 1000\nuser_usec 800\n');
   const uncapped = path.join(slice, 'p9-chat-b.scope');
@@ -50,9 +52,10 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   await writeFile(path.join(uncapped, 'memory.current'), '2048\n');
   await writeFile(path.join(uncapped, 'memory.max'), 'max\n');
   await writeFile(path.join(uncapped, 'cpu.stat'), 'usage_usec 1\n');
-  // A Windows job's status file (windows-host.ps1 WriteStatus): peak, cap, CPU in 100 ns units.
+  // A Windows job's status file (windows-host.ps1 WriteStatus): memory now and at its peak, cap, CPU in 100 ns units.
+  // The heartbeat reports now: a peak from an earlier turn would read as pressure on every later one.
   const status = path.join(slice, 'p9-job-a.json');
-  await writeFile(status, JSON.stringify({ peak: 3145728, limit: 4194304, cpu100ns: 10000 }));
+  await writeFile(status, JSON.stringify({ mem: 2097152, peak: 3145728, limit: 4194304, hit: null, cpu100ns: 10000 }));
   const chats = [{ chat: 'c1', turn: 't1', tool: 'read', unit: 'p9-chat-a' }, { chat: 'c2', turn: 't2', tool: null, unit: 'p9-chat-gone' },
     { chat: 'c3', turn: 't3', tool: null, unit: 'p9-chat-b' }, { chat: 'c4', turn: 't4', tool: 'execute', unit: null, status },
     { chat: 'c5', turn: 't5', tool: null, unit: null, status: path.join(slice, 'p9-job-none.json') }];
@@ -63,7 +66,7 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   assert.deepEqual(first.lines[1], { proc: 'agent', chat: 'c1', turn: 't1', tool: 'read', mem: 1048576, cap: 4194304, tree: 'p9-chat-a', cpu: null });
   assert.deepEqual(first.lines[2], { proc: 'agent', chat: 'c2', turn: 't2', tool: null, mem: null, cpu: null, reason: 'no-scope' });
   assert.deepEqual(first.lines[3], { proc: 'agent', chat: 'c3', turn: 't3', tool: null, mem: 2048, cap: null, tree: 'p9-chat-b', cpu: null });
-  assert.deepEqual(first.lines[4], { proc: 'agent', chat: 'c4', turn: 't4', tool: 'execute', mem: 3145728, cap: 4194304, tree: status, cpu: null });
+  assert.deepEqual(first.lines[4], { proc: 'agent', chat: 'c4', turn: 't4', tool: 'execute', mem: 2097152, cap: 4194304, tree: status, cpu: null });
   assert.deepEqual(first.lines[5], { proc: 'agent', chat: 'c5', turn: 't5', tool: null, mem: null, cpu: null, reason: 'no-status' });
   assert.deepEqual(first.chats.slice(0, 2), [{ chat: 'c1', turn: 't1', tool: 'read' }, { chat: 'c2', turn: 't2', tool: null }], 'no unit in a pressure line');
   await new Promise((resolve) => setTimeout(resolve, 100));
@@ -71,6 +74,7 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   await writeFile(status, JSON.stringify({ peak: 3145728, limit: 4194304, cpu100ns: 510000 })); // the same 50 ms
   const second = await sample();
   for (const cpu of [second.lines[1].cpu, second.lines[4].cpu]) assert.ok(cpu > 0 && cpu <= 60, String(cpu));
+  assert.equal(second.lines[4].mem, 3145728, 'a status file with no memory now: its peak');
   const broken = await serviceSample({ running: () => { throw new Error('x'); }, slice })();
   assert.equal(broken.lines.length, 1, 'a running() that throws leaves the daemon line');
 });

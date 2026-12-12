@@ -1,11 +1,12 @@
 import { spawn, execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.mjs';
+import { workingSet } from './heartbeat.mjs';
 
 const run = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -78,8 +79,8 @@ export function windowsArgv(argv, environment = process.env, fileExists = exists
 // Console: it starts the child in a new console window and exits at once (a registry terminal button on Windows, D1).
 // Launch: the same with no window, for an app or a page (W2). Both start the child outside the daemon's job.
 // line: the caller's own command line after the executable, passed unchanged (a shell's /c line).
-// cap: the job's memory limit in bytes (0 none). status: a file the host rewrites every statusMs with the job's peak
-// memory, its limit and its CPU time, and once more when the child exits.
+// cap: the job's memory limit in bytes (0 none). status: a file the host rewrites every statusMs with the job's memory
+// now and at its peak, its limit, how long ago it last hit the limit and its CPU time, and once more when the child exits.
 export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', detach = false, line = false, { cap = 0, status = null, statusMs = 5000 } = {}) {
   const { argv: resolved, verbatim: batch } = windowsArgv(argv, environment), verbatim = batch || line;
   const payload = Buffer.from(JSON.stringify({ argv: resolved, env: environment, ...(verbatim ? { verbatim } : {}), ...(detach ? { detach } : {}),
@@ -92,8 +93,12 @@ export function windowsJobCommand(argv, environment = childEnv(), mode = 'Job', 
 // ponytail: each agent tree is capped at 4 GiB; raise it if a real session ever needs more. P9_AGENT_MEM_MAX (bytes) is
 // for tests.
 export const agentCap = () => Number(process.env.P9_AGENT_MEM_MAX) || 4 * 1024 ** 3;
-// A tree's end counts as capped when the kernel killed it for memory or its peak reached 95% of its cap.
-export const atCap = (cap) => !!cap && (cap.oom || (cap.peak > 0 && cap.max > 0 && cap.peak >= cap.max * 0.95));
+// A tree's end counts as capped when the kernel killed it for memory (oom), a process in its job failed to allocate past
+// the cap just before it ended (hit), or its memory when it was stopped (now) was at 95% of its cap. Never a peak from
+// an earlier turn: a scope or job can live for days.
+export const atCap = (cap) => !!cap && !!(cap.oom || cap.hit || (cap.now > 0 && cap.max > 0 && cap.now >= cap.max * 0.95));
+// How recent a job's last failed allocation must be, when its tree ends, to count as the reason it ended.
+const HIT_MS = 10000;
 
 // Windows owns the process tree through a Job Object. Linux chat uses a systemd scope; other launches use a process group.
 // hold (holders.mjs argv): a chat's agent runs under its holder, so it can outlive the daemon during an update. Scopes only.
@@ -103,8 +108,9 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
   let full = argv, unit = null, job = false, status = null, detached = true;
   // env (O48): names added for this one child after the allow list. Never a secret: on Windows it rides the command line.
   if (process.platform === 'win32') {
-    // shared: one process holds many chats (chat.mjs pools), so its cap is a share of the machine's memory.
-    const cap = scope ? (shared ? Math.floor(os.totalmem() * 0.6) : agentCap()) : 0;
+    // shared: one process holds many chats (chat.mjs pools), so its cap is a share of the machine's memory. A job counts
+    // committed memory, stricter than Linux's resident cap, so other launches (a button's build) stay uncapped as before.
+    const cap = !scope ? 0 : shared ? Math.floor(os.totalmem() * 0.6) : watch ? agentCap() : 0;
     if (watch) status = path.join(os.tmpdir(), `p9-job-${randomUUID()}.json`);
     full = windowsJobCommand(argv, { ...childEnv(), ...env }, 'Job', detach, verbatim,
       { cap, status, statusMs: Math.max(1000, Number(process.env.P9_HEARTBEAT_MS) || 5000) });
@@ -122,21 +128,22 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
 }
 
 // How a watched scope is ending, read before it is stopped: a failed scope keeps Result and MemoryPeak until reset-failed.
-// A systemd without MemoryPeak still has the live cgroup's memory.peak.
+// now: the live cgroup's working set (workingSet), null once the cgroup is gone.
 async function scopeCap(unit) {
   try {
     const { stdout } = await run('systemctl', ['--user', 'show', '-p', 'Result,MemoryPeak,MemoryMax,ControlGroup', unit + '.scope'], { env: childEnv(), timeout: 1000 });
     const field = Object.fromEntries(stdout.split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1).trim()]));
-    let peak = Number(field.MemoryPeak);
-    if (!Number.isFinite(peak) && field.ControlGroup) {
-      try { peak = Number(readFileSync(path.join('/sys/fs/cgroup', field.ControlGroup, 'memory.peak'), 'utf8')); } catch { peak = NaN; }
-    }
-    const max = Number(field.MemoryMax);
-    return { peak: Number.isFinite(peak) ? peak : null, max: Number.isFinite(max) ? max : null, oom: field.Result === 'oom-kill' };
+    let now = null;
+    try {
+      const dir = path.join('/sys/fs/cgroup', field.ControlGroup);
+      now = workingSet(readFileSync(path.join(dir, 'memory.current'), 'utf8'), readFileSync(path.join(dir, 'memory.stat'), 'utf8'));
+    } catch {}
+    const [peak, max] = [Number(field.MemoryPeak), Number(field.MemoryMax)];
+    return { oom: field.Result === 'oom-kill', hit: false, now, max: Number.isFinite(max) ? max : null, peak: Number.isFinite(peak) ? peak : null };
   } catch { return null; }
 }
 
-// The status file a watched job's host wrote last: { peak, limit, cpu100ns }, or null when it never wrote one.
+// The status file a watched job's host wrote last: { mem, peak, limit, hit, cpu100ns }, or null when it never wrote one.
 export function jobStatus(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
 }
@@ -156,7 +163,9 @@ export function descendants(root) {
     const parent = queue.shift();
     for (const entry of all.values()) if (entry.ppid === parent && entry.state !== 'Z') { found.push(entry); queue.push(entry.pid); }
   }
-  return found.map(({ pid, start, name }) => ({ pid, start, name }));
+  // The program's file name, not comm: a process can set comm to any text (process.title), and a script's is its file name.
+  const program = (pid) => { try { return path.basename(readlinkSync(`/proc/${pid}/exe`)).replace(/ \(deleted\)$/, ''); } catch { return 'unknown'; } };
+  return found.map(({ pid, start }) => ({ pid, start, name: program(pid) }));
 }
 export const stillAlive = (list) => list.filter(({ pid, start }) => { const now = procStat(pid); return now && now.start === start && now.state !== 'Z'; });
 function procStat(pid) {
@@ -191,9 +200,16 @@ export async function stopScopes(prefix, instance, owned = new Set()) {
     await run('systemctl', ['--user', 'stop', ...left], { env: childEnv(), timeout: 2000 }).catch(() => {});
     for (let i = 0; i < 20 && (left = await active())?.length; i++) await wait(50);
   }
-  // A watched scope that failed (an OOM kill) stays listed until this; a daemon that died before endTree left it.
-  await run('systemctl', ['--user', 'reset-failed', `${prefix}-${instance}-*.scope`], { env: childEnv(), timeout: 1000 }).catch(() => {});
   return left?.length === 0 ? 'stopped' : 'cleanup-failed';
+}
+
+// Status files a killed daemon never got to delete (endTree does), a day after their last write.
+export function sweepJobFiles(dir = os.tmpdir(), now = Date.now()) {
+  let names = [];
+  try { names = readdirSync(dir).filter((name) => /^p9-job-[\w-]+\.json(\.tmp)?$/.test(name)); } catch {}
+  for (const name of names) {
+    try { if (now - statSync(path.join(dir, name)).mtimeMs > 86400000) rmSync(path.join(dir, name), { force: true }); } catch {}
+  }
 }
 
 // A watched tree gets tree.cap = { peak, max, oom } (bytes; oom when the kernel killed it for memory), or null when
@@ -205,16 +221,24 @@ export async function endTree(tree) {
     await run('systemctl', ['--user', 'stop', unit + '.scope'], { env: childEnv(), timeout: 1000 }).catch(() => {});
     for (let i = 0; i < 20 && await scopeActive(unit); i++) await wait(50);
     const result = (await scopeActive(unit)) ? 'cleanup-failed' : 'stopped';
-    if (tree.watch) await run('systemctl', ['--user', 'reset-failed', unit + '.scope'], { env: childEnv(), timeout: 1000 }).catch(() => {});
+    if (tree.watch) {
+      const reset = () => run('systemctl', ['--user', 'reset-failed', unit + '.scope'], { env: childEnv(), timeout: 1000 }).catch(() => {});
+      await reset();
+      // Still stopping (a child slow to end on SIGTERM): it fails at TimeoutStopSec, after this reset, so clear it then too.
+      if (result === 'cleanup-failed') setTimeout(reset, 3000).unref();
+    }
     return result;
   }
   if (job) {
+    // Read before the kill: the host's last write comes after the job has emptied, when its memory says nothing.
+    const before = tree.status && child.exitCode === null && child.signalCode === null ? jobStatus(tree.status) : null;
     if (child.exitCode === null && child.signalCode === null) child.kill();
     for (let i = 0; i < 40 && child.exitCode === null && child.signalCode === null; i++) await wait(25);
     if (tree.status) {
-      const last = jobStatus(tree.status);
-      tree.cap = last ? { peak: last.peak, max: last.limit, oom: false } : null;
-      rmSync(tree.status, { force: true });
+      const last = jobStatus(tree.status) ?? before;
+      tree.cap = last ? { oom: false, hit: last.hit != null && last.hit <= HIT_MS, now: before?.mem ?? null, max: last.limit, peak: last.peak } : null;
+      // A host still alive (cleanup-failed) may be mid-write; what it leaves is swept at the next start.
+      for (const file of [tree.status, tree.status + '.tmp']) try { rmSync(file, { force: true }); } catch {}
     }
     // The PowerShell owner holds the only job handle. Its confirmed exit closes the handle and Windows kills the job.
     return child.exitCode !== null || child.signalCode !== null ? 'stopped' : 'cleanup-failed';

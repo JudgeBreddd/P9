@@ -3,10 +3,11 @@
 // turn and the open tool's kind.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { authenticated, daemon, http, ledgerPath, root, userBus } from './helpers.mjs';
-import { atCap } from '../apps/server/process-tree.mjs';
+import { atCap, sweepJobFiles } from '../apps/server/process-tree.mjs';
 
 const CAP = 192 << 20;
 const blackBox = (instance) => path.join(path.dirname(ledgerPath(instance)), 'p9-events.jsonl');
@@ -29,7 +30,7 @@ test('runaway: an agent near its memory cap writes pressure, and its end at the 
   const ours = async (kind) => (await read(file)).filter((event) => event.kind === kind && event.chat === chat);
   assert.ok(await until(async () => (await ours('pressure')).some((event) => event.reason === 'agent-mem'), 60000), await shown(file));
   // The cap ends the tree on its own (the kernel's OOM kill, or the job's failed allocation); where swap lets it sit at
-  // the cap instead, Stop ends it and its peak says it reached the cap.
+  // the cap instead, Stop ends it and its memory then says it was at the cap.
   if (!(await until(async () => (await ours('capped')).length > 0, 30000))) {
     assert.equal((await call(`/chat/${chat}/stop`, 'POST')).status, 200);
     assert.ok(await until(async () => (await ours('capped')).length > 0, 15000), await shown(file));
@@ -50,12 +51,25 @@ test('runaway: an agent near its memory cap writes pressure, and its end at the 
   console.log(`PASS runaway: pressure at ${near.mem} bytes, capped (${end.reason}) at ${end.mem} of ${CAP}`);
 });
 
-test('runaway: a tree counts as capped when killed for memory or its peak reached 95% of its cap, not otherwise', () => {
-  assert.equal(atCap({ oom: true, peak: null, max: null }), true);
-  assert.equal(atCap({ oom: false, peak: 95, max: 100 }), true);
-  assert.equal(atCap({ oom: false, peak: 94, max: 100 }), false);
-  assert.equal(atCap({ oom: false, peak: 99, max: null }), false, 'no cap read: not capped');
-  assert.equal(atCap({ oom: false, peak: 99, max: 0 }), false, 'a job with no cap');
+test('runaway: a tree counts as capped when killed for memory, failing to allocate, or stopped at 95% of its cap, not otherwise', () => {
+  assert.equal(atCap({ oom: true, now: null, max: null, peak: null }), true);
+  assert.equal(atCap({ oom: false, hit: true, now: 10, max: 100, peak: 100 }), true, 'a job whose allocation failed just before');
+  assert.equal(atCap({ oom: false, now: 95, max: 100 }), true);
+  assert.equal(atCap({ oom: false, now: 94, max: 100 }), false);
+  assert.equal(atCap({ oom: false, now: 10, max: 100, peak: 97 }), false, 'a peak from an earlier turn is not this end');
+  assert.equal(atCap({ oom: false, now: 99, max: null }), false, 'no cap read: not capped');
+  assert.equal(atCap({ oom: false, now: 99, max: 0 }), false, 'a job with no cap');
   assert.equal(atCap(null), false);
   assert.equal(atCap(undefined), false);
+});
+
+test('runaway: status files a day old are swept, newer ones and other files kept', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-jobfiles-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const names = ['p9-job-old.json', 'p9-job-old.json.tmp', 'p9-job-new.json', 'other.json'];
+  for (const name of names) await writeFile(path.join(dir, name), '{}');
+  const old = new Date(Date.now() - 2 * 86400000);
+  for (const name of ['p9-job-old.json', 'p9-job-old.json.tmp', 'other.json']) await utimes(path.join(dir, name), old, old);
+  sweepJobFiles(dir);
+  assert.deepEqual((await readdir(dir)).sort(), ['other.json', 'p9-job-new.json']);
 });

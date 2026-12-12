@@ -62,6 +62,9 @@ public static class P9WindowsHost {
     const int JobObjectBasicAccountingInformation = 1;
     const int JobObjectExtendedLimitInformation = 9;
     const uint WAIT_TIMEOUT = 0x00000102;
+    const int JobObjectAssociateCompletionPortInformation = 7;
+    const int JobObjectMemoryUsageInformation = 28;
+    const uint JOB_OBJECT_MSG_JOB_MEMORY_LIMIT = 10;
     const int TokenDefaultDacl = 6;
     const uint INFINITE = 0xffffffff;
     const uint READ_CONTROL = 0x00020000;
@@ -110,6 +113,10 @@ public static class P9WindowsHost {
         public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
         public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_ASSOCIATE_COMPLETION_PORT { public IntPtr CompletionKey, CompletionPort; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_MEMORY_USAGE_INFORMATION { public ulong JobMemory, PeakJobMemoryUsed; }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes,
@@ -118,6 +125,8 @@ public static class P9WindowsHost {
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint length);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint length, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateIoCompletionPort(IntPtr file, IntPtr existing, UIntPtr key, uint threads);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetQueuedCompletionStatus(IntPtr port, out uint bytes, out UIntPtr key, out IntPtr overlapped, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, uint flags, ref IntPtr size);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -274,28 +283,54 @@ public static class P9WindowsHost {
         CloseHandle(parent);
         return IntPtr.Zero;
     }
-    // The job's peak committed memory, its cap and its CPU time so far (100 ns units), as JSON the daemon reads. A query
-    // that fails writes nothing; the file keeps its last good copy.
-    static void WriteStatus(IntPtr job, string status) {
-        var limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION(); var times = new JOBOBJECT_BASIC_ACCOUNTING_INFORMATION();
-        int limitSize = Marshal.SizeOf(limits), timeSize = Marshal.SizeOf(times);
-        IntPtr limitMemory = Marshal.AllocHGlobal(limitSize), timeMemory = Marshal.AllocHGlobal(timeSize);
+    static bool Query<T>(IntPtr job, int infoClass, out T value) where T : struct {
+        int size = Marshal.SizeOf(typeof(T)); IntPtr memory = Marshal.AllocHGlobal(size);
+        value = default(T);
         try {
-            if (!QueryInformationJobObject(job, JobObjectExtendedLimitInformation, limitMemory, (uint)limitSize, IntPtr.Zero)) return;
-            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, timeMemory, (uint)timeSize, IntPtr.Zero)) return;
-            limits = (JOBOBJECT_EXTENDED_LIMIT_INFORMATION)Marshal.PtrToStructure(limitMemory, typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
-            times = (JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)Marshal.PtrToStructure(timeMemory, typeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION));
-            System.IO.File.WriteAllText(status, "{\"peak\":" + limits.PeakJobMemoryUsed.ToUInt64() + ",\"limit\":" + limits.JobMemoryLimit.ToUInt64()
-                + ",\"cpu100ns\":" + (times.TotalUserTime + times.TotalKernelTime) + "}");
-        } catch (System.IO.IOException) {
-        } finally { Marshal.FreeHGlobal(limitMemory); Marshal.FreeHGlobal(timeMemory); }
+            if (!QueryInformationJobObject(job, infoClass, memory, (uint)size, IntPtr.Zero)) return false;
+            value = (T)Marshal.PtrToStructure(memory, typeof(T)); return true;
+        } finally { Marshal.FreeHGlobal(memory); }
+    }
+    // The job tells this port when a process in it fails to allocate past the cap. Zero when it cannot: no hit times then.
+    static IntPtr WatchJob(IntPtr job) {
+        IntPtr port = CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, UIntPtr.Zero, 1);
+        if (port == IntPtr.Zero) return port;
+        var link = new JOBOBJECT_ASSOCIATE_COMPLETION_PORT { CompletionKey = job, CompletionPort = port };
+        int size = Marshal.SizeOf(link); IntPtr memory = Marshal.AllocHGlobal(size);
+        try {
+            Marshal.StructureToPtr(link, memory, false);
+            if (SetInformationJobObject(job, JobObjectAssociateCompletionPortInformation, memory, (uint)size)) return port;
+        } finally { Marshal.FreeHGlobal(memory); }
+        CloseHandle(port);
+        return IntPtr.Zero;
+    }
+    static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    static long hitAt = -1;
+    // The job's committed memory now and at its peak, its cap, how many ms ago a process in it last failed to allocate past
+    // the cap (null: never), and its CPU time so far (100 ns units), as JSON the daemon reads. Written to a copy that then
+    // replaces the file, so a reader never sees half of one. A query or write that fails leaves the last copy.
+    static void WriteStatus(IntPtr job, IntPtr port, string status) {
+        uint message; UIntPtr key; IntPtr overlapped;
+        while (port != IntPtr.Zero && GetQueuedCompletionStatus(port, out message, out key, out overlapped, 0))
+            if (message == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT) hitAt = clock.ElapsedMilliseconds;
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits; JOBOBJECT_BASIC_ACCOUNTING_INFORMATION times; JOBOBJECT_MEMORY_USAGE_INFORMATION usage;
+        if (!Query(job, JobObjectExtendedLimitInformation, out limits) || !Query(job, JobObjectBasicAccountingInformation, out times)) return;
+        string now = Query(job, JobObjectMemoryUsageInformation, out usage) ? usage.JobMemory.ToString() : "null";
+        string hit = hitAt < 0 ? "null" : (clock.ElapsedMilliseconds - hitAt).ToString();
+        try {
+            string copy = status + ".tmp";
+            System.IO.File.WriteAllText(copy, "{\"mem\":" + now + ",\"peak\":" + limits.PeakJobMemoryUsed.ToUInt64() + ",\"limit\":" + limits.JobMemoryLimit.ToUInt64()
+                + ",\"hit\":" + hit + ",\"cpu100ns\":" + (times.TotalUserTime + times.TotalKernelTime) + "}");
+            if (System.IO.File.Exists(status)) System.IO.File.Replace(copy, status, null); else System.IO.File.Move(copy, status);
+        } catch (Exception) { }
     }
     // detach (a script record's "detach": true, W1): the script leaves the daemon's job into its own, and whatever it starts
     // leaves that one too, so Stop ends the script process and nothing it started. memory: the job's cap (CreateKillJob).
     // status: a file rewritten every statusMs while the child runs, and once when it exits (WriteStatus).
     public static int Run(string mode, string[] command, IDictionary environment, string log, bool verbatim, bool detach, ulong memory, string status, uint statusMs) {
         string line = Line(command, verbatim);
-        IntPtr job = CreateKillJob(mode == "Daemon" ? JOB_OBJECT_LIMIT_BREAKAWAY_OK : detach ? JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK : 0, mode == "Daemon" ? 0 : memory), parent = IntPtr.Zero, attributes = IntPtr.Zero, jobPointer = IntPtr.Zero, environmentBlock = IntPtr.Zero, logHandle = IntPtr.Zero;
+        IntPtr job = CreateKillJob(mode == "Daemon" ? JOB_OBJECT_LIMIT_BREAKAWAY_OK : detach ? JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK : 0, mode == "Daemon" ? 0 : memory),
+            port = String.IsNullOrEmpty(status) ? IntPtr.Zero : WatchJob(job), parent = IntPtr.Zero, attributes = IntPtr.Zero, jobPointer = IntPtr.Zero, environmentBlock = IntPtr.Zero, logHandle = IntPtr.Zero;
         PROCESS_INFORMATION process = new PROCESS_INFORMATION();
         try {
             IntPtr size = IntPtr.Zero;
@@ -324,8 +359,8 @@ public static class P9WindowsHost {
             if (parent != IntPtr.Zero && WaitForMultipleObjects(2, new [] { process.hProcess, parent }, false, INFINITE) == 1) return 1;
             if (String.IsNullOrEmpty(status)) WaitForSingleObject(process.hProcess, INFINITE);
             else {
-                while (WaitForSingleObject(process.hProcess, statusMs) == WAIT_TIMEOUT) WriteStatus(job, status);
-                WriteStatus(job, status);
+                while (WaitForSingleObject(process.hProcess, statusMs) == WAIT_TIMEOUT) WriteStatus(job, port, status);
+                WriteStatus(job, port, status);
             }
             uint code; Check(GetExitCodeProcess(process.hProcess, out code), "GetExitCodeProcess");
             return unchecked((int)code);
@@ -341,6 +376,7 @@ public static class P9WindowsHost {
             if (environmentBlock != IntPtr.Zero) Marshal.FreeHGlobal(environmentBlock);
             if (logHandle != IntPtr.Zero) CloseHandle(logHandle);
             if (job != IntPtr.Zero) CloseHandle(job);
+            if (port != IntPtr.Zero) CloseHandle(port);
         }
     }
 }

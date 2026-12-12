@@ -18,7 +18,7 @@ import { childEnv } from './child-env.mjs';
 import { agentDirs, claudeWindow } from './limits.mjs';
 import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
-import { launchTree, endTree, hasUserManager, memoryDelegated, atCap, descendants, stillAlive } from './process-tree.mjs';
+import { launchTree, endTree, hasUserManager, memoryDelegated, atCap, descendants, stillAlive, sweepJobFiles } from './process-tree.mjs';
 import events from './events.cjs';
 import { createHolders, heldChild } from './holders.mjs';
 export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because this user has no systemd user manager P9 can reach '
@@ -348,7 +348,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const blackBox = ownership ? path.join(ownership, 'p9-events.jsonl') : null;
   function treeEnded(id, proc, context, result, exitCode, before = []) {
     if (!blackBox) return;
-    if (atCap(proc.cap)) events.record(blackBox, { proc: 'agent', kind: 'capped', chat: id, ...context, reason: proc.cap.oom ? 'oom-kill' : 'at-cap', mem: proc.cap.peak ?? proc.cap.max, exitCode });
+    // mem: at a kill or failed allocation the peak is the memory it ended at; at a Stop, the memory it was stopped at.
+    const { oom, hit, now, peak, max } = proc.cap ?? {};
+    if (atCap(proc.cap)) events.record(blackBox, { proc: 'agent', kind: 'capped', chat: id, ...context, reason: oom || hit ? 'oom-kill' : 'at-cap', mem: (oom || hit ? peak ?? now : now) ?? max, exitCode });
     if (result === 'stopped') for (const left of stillAlive(before).slice(0, 20)) events.record(blackBox, { proc: 'agent', kind: 'escaped', chat: id, exe: left.name });
   }
   // A2 step 5 (goal, server half): an agent that keeps a goal (claude-agent-acp: /goal in a prompt or _session/goal) sends
@@ -1648,11 +1650,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Stops every scope of this daemon instance that no live or failed conversation owns, and confirms none is left.
   // ponytail: without a systemd user manager a restarted daemon cannot find old process groups, so it reports stopped.
   async function sweep() {
+    if (process.platform === 'win32') sweepJobFiles();
     if (!hasUserManager()) return 'stopped';
     const owned = new Set([...[...live.values()].map((s) => s.proc), ...failed.values()].map((proc) => proc.unit + '.scope'));
-    const orphans = async () => {
+    const orphans = async (state = 'active,activating,deactivating,reloading') => {
       try {
-        const { stdout } = await run('systemctl', ['--user', 'list-units', '--plain', '--no-legend', '--state=active,activating,deactivating,reloading',
+        const { stdout } = await run('systemctl', ['--user', 'list-units', '--plain', '--no-legend', `--state=${state}`,
           `p9-chat-${instance}-*.scope`], { env: childEnv(), timeout: 1000 });
         return stdout.split('\n').map((line) => line.trim().split(/\s+/)[0]).filter((unit) => unit && !owned.has(unit));
       } catch { return null; }
@@ -1662,6 +1665,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await run('systemctl', ['--user', 'stop', ...left], { env: childEnv(), timeout: 1000 }).catch(() => {});
       for (let i = 0; i < 20 && (left = await orphans())?.length; i++) await wait(50);
     }
+    // A watched scope that failed (an OOM kill) stays listed until reset-failed; a daemon that died before endTree left it.
+    const stale = await orphans('failed');
+    if (stale?.length) await run('systemctl', ['--user', 'reset-failed', ...stale], { env: childEnv(), timeout: 1000 }).catch(() => {});
     return left?.length === 0 ? 'stopped' : 'cleanup-failed';
   }
 
@@ -2070,7 +2076,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // contracts.md rule 3, timed to finish inside 5 s: close the session, close stdin, then end the whole scope.
   async function stopSession(id, session) {
     // Before anything ends: the turn and tool a capped line names, and what the agent started, which escaped checks after.
-    const context = { turn: session.turn, tool: toolNow(session) }, before = session.shared ? [] : descendants(session.proc.child.pid);
+    const context = { turn: session.turn, tool: toolNow(session) }, before = session.shared || session.proc.unit || session.proc.job ? [] : descendants(session.proc.child.pid);
     session.stopping = true;
     live.delete(id);
     cancelAsks(session);
