@@ -2,6 +2,7 @@ import * as React from "react"
 import {
   ArchiveIcon,
   CheckIcon,
+  CalendarClockIcon,
   ClockIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -134,11 +135,12 @@ const CommandListDialog = React.lazy(() => import("./command-list"))
 const moveBus: MoveBus = { q: [], take: null }
 let moveHeard = false
 const NO_LOAD = "Reload P9 (Ctrl R) to finish loading it."
-// The ways to send while a turn runs: label, how handleSend sends it, its key in the box, what it does. Enter stays
-// Queue, as the send mark; Ctrl or Cmd Enter interrupts, as on the old screen; Alt Enter steers.
+// The ways to send while a turn runs: label, how handleSend sends it, its key in the box, what it does. The old screen's
+// keys: Enter steers, as the send mark does; Tab queues; Ctrl or Cmd Enter interrupts. Steer reaches the agent between
+// its tool calls without stopping it (the daemon's steering, which Claude and Codex both take).
 const MID_TURN = [
-  ["Steer", "steer", "Alt Enter", "Send into this turn when its current step ends"],
-  ["Queue", undefined, "Enter", "Send when this turn ends"],
+  ["Steer", "steer", "Enter", "Send into this turn when its current step ends"],
+  ["Queue", undefined, "Tab", "Send when this turn ends"],
   ["Interrupt", "now", "Ctrl Enter", "Stop this turn and send this now"],
 ] as const
 
@@ -338,25 +340,30 @@ function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Dra
   return { ...d, text: back + rest, back }
 }
 
+const composerBox = () => document.querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
+
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
 // chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
 // what was typed (a new quote with no comment typed is not added). onAdd returns false to keep it open.
+// Add, Save, Cancel and Esc hand the cursor back to the message box, as the old screen does; clicking away leaves it where
+// the click put it.
 function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
   trigger: React.ReactElement; start?: string; onAdd: (comment: string) => boolean; onOpenChange?: (open: boolean) => void
 }) {
   const [open, setOpen] = React.useState(false)
   const [text, setText] = React.useState(start ?? "")
-  const set = (o: boolean) => { setOpen(o); if (o) setText(start ?? ""); onOpenChange?.(o) }
-  const add = () => { if (onAdd(text.trim())) set(false) }
+  const back = React.useRef(false)
+  const set = (o: boolean, toBox = false) => { back.current = toBox; setOpen(o); if (o) setText(start ?? ""); onOpenChange?.(o) }
+  const add = () => { if (onAdd(text.trim())) set(false, true) }
   const change = (o: boolean, d?: { reason?: string; cancel?: () => void }) => {
     const typed = text.trim(), kept = start === undefined ? typed !== "" : typed !== start.trim()
     if (!o && d?.reason !== "escape-key" && kept && !onAdd(typed)) return d?.cancel?.()
-    set(o)
+    set(o, d?.reason === "escape-key")
   }
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" data-slot="quote-box" className="w-72 gap-2 p-2">
+      <PopoverContent align="start" data-slot="quote-box" finalFocus={() => (back.current ? composerBox() ?? true : true)} className="w-72 gap-2 p-2">
         <Textarea
           autoFocus
           rows={3}
@@ -368,7 +375,7 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
           className="min-h-16 text-[13px]"
         />
         <div className="flex justify-end gap-1.5">
-          <Button type="button" variant="ghost" size="xs" onClick={() => set(false)}>Cancel</Button>
+          <Button type="button" variant="ghost" size="xs" onClick={() => set(false, true)}>Cancel</Button>
           <Button type="button" size="xs" onClick={add}>{start === undefined ? "Add" : "Save"}</Button>
         </div>
       </PopoverContent>
@@ -377,14 +384,17 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
 }
 
 // The old screen's cache clock (helpers.mjs cacheClock): minutes left of a Claude chat's 1-hour prompt cache since its
-// last output, on the shared 1 s clock. from: that output's time; null, a chat with no output yet.
+// last output, on the shared 1 s clock. from: that output's time; null, a chat with no output yet. Only the clock shows, its
+// colour the state: green while warm, orange under 10 minutes left, red once expired; the time left is its hover and its label.
 const CACHE_TONE: Record<string, string> = { warm: "text-success", cooling: "text-status-interrupted", cold: "text-destructive", "": "text-muted-foreground" }
 function CacheClock({ from }: { from: number | null }) {
   const now = useNow(from !== null)
-  const [text, state] = cacheClock(from === null ? null : Math.floor((now - from) / 60000))
+  const [text, old] = cacheClock(from === null ? null : Math.floor((now - from) / 60000))
+  const state = old === "cooling" && parseInt(text) >= 10 ? "warm" : old
+  const label = state === "" ? "Prompt cache: no output yet" : state === "cold" ? "Prompt cache expired" : `Prompt cache: ${text} left`
   return (
-    <span data-slot="cache-clock" data-s={state} title={CACHE_WHY} className={cn("inline-flex items-center gap-1 font-medium tabular-nums normal-case", CACHE_TONE[state])}>
-      <ClockIcon className="size-3" aria-hidden="true" />Cache {text}
+    <span data-slot="cache-clock" data-s={state} role="img" aria-label={label} title={`${label}. ${CACHE_WHY}`} className={cn("inline-flex items-center", CACHE_TONE[state])}>
+      <ClockIcon className="size-3.5" aria-hidden="true" />
     </span>
   )
 }
@@ -1037,7 +1047,6 @@ export default function NextApp() {
     return true
   }
   const filesStay = (d: Draft) => (d.files?.length ? "Saved as a draft; the attached files stay in the box." : null)
-  const composerBox = () => document.querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
   const saveAside = () => {
     const d = draftsRef.current[activeId] ?? { text: "", chips: [] }, nd = asSaved(d)
     if (!putDrafts([nd, ...readDrafts(DRAFTS)], [nd.id!, d.quotes])) return setAttachSay("The window storage is full, so the draft stays in the box.")
@@ -1110,6 +1119,8 @@ export default function NextApp() {
     const a = reply(r.startContainer)
     if (!a || a !== reply(r.endContainer)) return setSel(null)
     const at = [...r.getClientRects()].find((x) => x.width) ?? r.getBoundingClientRect()
+    const view = threadScrollRef.current?.getBoundingClientRect()
+    if (view && (at.bottom < view.top || at.top > view.bottom)) return setSel(null) // scrolled out of sight
     // The pick's words, where they start in the reply's text, and the sentence around them (live-store.mjs quoteContext).
     const { nodes, full } = replyNodes(a)
     // Cut from full, so the words read as drawn (a bold word runs on, a new block is a blank line away).
@@ -1318,6 +1329,10 @@ export default function NextApp() {
       if (c.style.marginLeft !== ml) c.style.marginLeft = ml
     }
   }, [])
+  // A column drawn again (the chat back from a project page, say) starts with no width of its own; it is measured as it
+  // mounts, since nothing it sits in changed size.
+  const threadColMount = React.useCallback((el: HTMLDivElement | null) => { threadColRef.current = el; if (el) computeSteadyColumn() }, [computeSteadyColumn])
+  const dockColMount = React.useCallback((el: HTMLDivElement | null) => { dockColRef.current = el; if (el) computeSteadyColumn() }, [computeSteadyColumn])
 
   // Resize observer + window resize: no transition, written in the same frame as the layout change.
   React.useLayoutEffect(() => {
@@ -1505,16 +1520,16 @@ export default function NextApp() {
   }
   // Steer, Queue and Interrupt show while a live chat's turn runs and something waits in the box to go.
   const midTurn = isLive && activeChat?.state === "running" && !!activeChat.canStop && !activeChat.stopping && (!!draft.trim() || quotes.length > 0 || files.length > 0)
-  // Their keys in the box (MID_TURN), ahead of the box's own Enter: Alt Enter steers, Ctrl or Cmd Enter interrupts.
+  // Their keys in the box (MID_TURN), ahead of the box's own Enter: Tab queues, Ctrl or Cmd Enter interrupts. Enter itself is
+  // the box's send, which steers while they show (onSubmit). With nothing to send, Tab moves the focus on as anywhere else.
   const midTurnKey = (e: React.KeyboardEvent) => {
-    if (!midTurn || e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.target !== composerBox()) return
-    const how = e.altKey && !(e.ctrlKey || e.metaKey) ? "steer" : (e.ctrlKey || e.metaKey) && !e.altKey ? "now" : null
-    if (!how) return
-    e.preventDefault(); e.stopPropagation()
-    handleSend(draft, how)
+    if (!midTurn || e.shiftKey || e.altKey || e.nativeEvent.isComposing || e.target !== composerBox()) return
+    const mod = e.ctrlKey || e.metaKey
+    if (e.key === "Tab" && !mod) { e.preventDefault(); e.stopPropagation(); handleSend(draft) }
+    else if (e.key === "Enter" && mod) { e.preventDefault(); e.stopPropagation(); handleSend(draft, "now") }
   }
   const onBoxKeyCapture = (e: React.KeyboardEvent) => { onSlashKey(e); if (!e.isPropagationStopped()) midTurnKey(e) }
-  // how: Steer or Interrupt from the mid-turn buttons; Enter and the send mark queue it, as before.
+  // how: Steer (Enter, the send mark, its button) or Interrupt; none queues it (Tab, Queue) or, with no turn running, sends it.
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
     if ((!trimmed && !quotes.length && !(isLive && files.length)) || !activeChat) return
@@ -2046,7 +2061,9 @@ export default function NextApp() {
             onMouseUp={readSel}
             onKeyUp={readSel}
             onScroll={(e) => {
-              if (!boxOpenRef.current) setSel(null)
+              // The Comment button follows its selection, and goes only once the selection scrolls out of sight: a scroll
+              // the follow makes after a send must not drop it while the words are still selected.
+              if (!boxOpenRef.current) readSel()
               const el = e.currentTarget
               if (page || projectPage || !chatShown) return // the page's own scroll is not where the chat was read
               // The reader wins over the follow: any move up stops it, even inside the 48 px band (else the next line pulls the
@@ -2058,7 +2075,7 @@ export default function NextApp() {
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-8 md:px-8"
           >
           <div
-            ref={threadColRef}
+            ref={threadColMount}
             data-slot="thread-column"
             className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
           >
@@ -2346,7 +2363,7 @@ export default function NextApp() {
             className="shrink-0 bg-background px-4 pt-2 pb-4 md:px-8"
           >
             <div
-              ref={dockColRef}
+              ref={dockColMount}
               data-slot="dock-column"
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
@@ -2435,7 +2452,7 @@ export default function NextApp() {
               <Composer
                 value={draft}
                 onValueChange={setDraft}
-                onSubmit={handleSend}
+                onSubmit={(text) => handleSend(text, midTurn ? "steer" : undefined)}
                 canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
                 running={isLive ? !!activeChat?.canStop && !activeChat?.stopping : activeChat?.state === "running"}
                 onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
@@ -2444,7 +2461,7 @@ export default function NextApp() {
                   away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
                   : awayLine ? "Moving to the remote…"
                   : isDesktop
-                    ? "Message agent… (@ thread, # PR, / command, $ skill)"
+                    ? "Message agent… (/ for commands)"
                     : "Message agent…"
                 }
                 textareaProps={{ "aria-label": "Message composer" }}
@@ -2457,6 +2474,7 @@ export default function NextApp() {
                     config={snap.modelConfig as ModelConfig}
                     onChange={(patch) => store.setModelConfig(patch)}
                     onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
+                    className="min-w-0 shrink" // a long model name cuts short instead of wrapping the row on a phone
                     {...(snap as { modelMenu?: Partial<React.ComponentProps<typeof ModelMenu>> }).modelMenu}
                   />
                   {/* The paperclip sits by the send mark. */}
@@ -2531,11 +2549,12 @@ export default function NextApp() {
                 }
                 leading={
                   <>
-                  {/* The daemon serves scheduled prompts desktop-only (server.mjs), so a phone gets no clock, as no macro Edit or New. */}
+                  {/* The daemon serves scheduled prompts desktop-only (server.mjs), so a phone gets no Schedule button, as no macro Edit or New. Its own
+                      calendar icon keeps it apart from the cache light's clock. */}
                   {isLive && activeChat && !isPhone && (
                     <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
                       onClick={() => setSched({ id: activeChat.id, start: draft })} className="size-7 text-muted-foreground hover:text-foreground">
-                      <ClockIcon className="size-3.5" />
+                      <CalendarClockIcon className="size-3.5" />
                     </Button>
                   )}
                   {draftsN > 0 && (

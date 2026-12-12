@@ -148,11 +148,11 @@ function Composer({
         )}
       />
       {/* Under the text: what goes before it on the left (`leading`, `tags`); the model pick and the send mark on the
-          right. A line too narrow for both wraps the right end under the left, never off the box. */}
-      <div className="flex flex-wrap items-center gap-1">
+          right, on one line: a narrow box cuts the controls that can shrink (a long model name) rather than wrap. */}
+      <div className="flex min-w-0 items-center gap-1">
         {leading}
         {tags}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex min-w-0 items-center gap-1">
           {trailing}
           <Button
             size="icon"

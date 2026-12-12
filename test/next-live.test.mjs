@@ -1743,7 +1743,8 @@ test('/next: a running chat\'s row counts its turn up from the prompt, and a Cla
     }
     const clock = page.locator('[data-slot="cache-clock"]');
     await clock.waitFor();
-    assert.equal((await clock.textContent()).trim(), 'Cache 40 min', 'minutes left of the hour since the last output');
+    assert.equal(await clock.getAttribute('aria-label'), 'Prompt cache: 40 min left', 'minutes left of the hour since the last output');
+    assert.equal((await clock.textContent()).trim(), '', 'the clock icon only; the time is in its label and on hover');
     assert.equal(await clock.getAttribute('data-s'), 'warm');
     assert.match(await clock.getAttribute('title'), /1-hour prompt cache/);
     if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-clocks-' + (phone ? 'phone-card' : 'desktop') + ' ' + (await page.screenshot()).toString('base64'));
@@ -1755,6 +1756,50 @@ test('/next: a running chat\'s row counts its turn up from the prompt, and a Cla
     }
     await page.close();
   }
+  assert.deepEqual(errors, []);
+});
+
+// The cache light is the clock icon alone, coloured by what is left of the hour: green while warm, orange under 10
+// minutes, red once it has gone; the time left is its hover text and its label.
+test('/next: the cache light is a clock icon, green while warm, orange under 10 minutes left, red once expired, the time left on hover', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [], colours = [];
+  for (const [ago, state, label] of [[20.5, 'warm', 'Prompt cache: 40 min left'], [54.5, 'cooling', 'Prompt cache: 6 min left'], [75, 'cold', 'Prompt cache expired']]) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, A, ago }) => {
+      const now = Date.now(), HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: now - (ago + 1) * 60000, data: { text: 'Long job' } },
+        { cursor: 2, conversation: A, type: 'update', at: now - ago * 60000, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done with it.' }, messageId: 'm1' } }];
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, A, ago });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('Done with it.').first().waitFor({ timeout: 15000 });
+    const clock = page.locator('[data-slot="cache-clock"]');
+    await clock.waitFor();
+    assert.equal(await clock.getAttribute('data-s'), state, label);
+    assert.equal(await clock.getAttribute('aria-label'), label);
+    assert.ok((await clock.getAttribute('title')).startsWith(label + '.'), 'the time left shows on hover');
+    assert.equal((await clock.textContent()).trim(), '', 'no text beside the icon');
+    assert.equal(await clock.locator('svg').count(), 1, 'the clock icon');
+    colours.push(await clock.evaluate(el => getComputedStyle(el).color));
+    await clock.hover();
+    if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT cache-light-' + state + ' ' + (await clock.locator('xpath=..').screenshot()).toString('base64'));
+    await page.close();
+  }
+  assert.equal(new Set(colours).size, 3, 'three colours: ' + colours.join(' / '));
   assert.deepEqual(errors, []);
 });
 
@@ -1833,16 +1878,25 @@ test('/next: a running chat offers Steer, Queue and Interrupt for what is typed,
     assert.deepEqual((await page.evaluate(() => window.prompts))[i], ['msg ' + label, when]);
     assert.equal(await box.inputValue(), '', label + ' empties the box');
   }
-  // Enter still queues, as the send mark does.
+  // Enter steers, as the old screen's send mark does; Tab queues.
   await box.fill('by enter');
   await box.press('Enter');
   await page.waitForFunction(() => window.prompts.length === 4);
-  assert.deepEqual((await page.evaluate(() => window.prompts))[3], ['by enter', 'queue']);
+  assert.deepEqual((await page.evaluate(() => window.prompts))[3], ['by enter', 'steer']);
+  await box.fill('by tab');
+  await box.press('Tab');
+  await page.waitForFunction(() => window.prompts.length === 5);
+  assert.deepEqual((await page.evaluate(() => window.prompts))[4], ['by tab', 'queue']);
+  assert.equal(await box.evaluate(el => el === document.activeElement), true, 'Tab that queues keeps the cursor in the box');
+  // With nothing to send, Tab moves the focus on as anywhere else, and sends nothing.
+  await box.press('Tab');
+  assert.equal(await box.evaluate(el => el === document.activeElement), false, 'an empty box lets Tab move the focus');
+  assert.equal(await page.evaluate(() => window.prompts.length), 5);
   assert.deepEqual(errors, []);
 });
 
 // Steer, Queue and Interrupt live in the box's own row, so a turn starting moves nothing above the box (the goal bar,
-// the pinned cards); each has a key: Alt Enter steers, Enter queues, Ctrl Enter interrupts. The text has the box's
+// the pinned cards); each has a key: Enter steers, Tab queues, Ctrl Enter interrupts. The text has the box's
 // whole width, and the paperclip sits by the send mark.
 test('/next: a turn starting moves nothing above the composer; Steer, Queue and Interrupt sit inside it, each with its key', { timeout: 90000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
@@ -1856,7 +1910,9 @@ test('/next: a turn starting moves nothing above the composer; Steer, Queue and 
   const errors = [];
   const HISTORY = [ev(1, A, 'user', { text: 'Ship the release' }), chunk(2, A, 'Built and tested; the notes are next.'),
     ev(3, A, 'update', { sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Build it' }, { status: 'pending', content: 'Write the notes' }] }),
-    ev(4, A, 'card', { id: 'status', kind: 'note', text: 'Build **green**, notes pending.' }), ev(5, A, 'turn-end', { stopReason: 'end_turn' })];
+    ev(4, A, 'card', { id: 'status', kind: 'note', text: 'Build **green**, notes pending.' }), ev(5, A, 'turn-end', { stopReason: 'end_turn' }),
+    // A long model name, which a phone's row cuts short rather than wrap.
+    ev(6, A, 'config', { model: { current: 'long', options: [{ value: 'long', name: 'Long model name that runs past any phone width at all' }] } })];
   const shot = async (page, name) => { const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
   const open = async (width, height) => {
     const page = await browser.newPage({ viewport: { width, height } });
@@ -1885,9 +1941,19 @@ test('/next: a turn starting moves nothing above the composer; Steer, Queue and 
   // Desktop: something typed while idle, then a turn starts.
   const page = await open(1440, 900), box = page.getByRole('textbox', { name: 'Message composer' });
   const group = page.getByRole('group', { name: 'Send while the agent works' });
+  // Idle: the hint names only what the box does (/ commands), the Schedule button has its own calendar icon, and the box is
+  // at most 8 px taller than the one-row box it was (78 px: one line of text beside the controls).
+  const hint = await box.getAttribute('placeholder');
+  assert.match(hint, /\//, 'the hint names / commands: ' + hint);
+  assert.doesNotMatch(hint, /[@#$]/, 'no hint for what the box does not do: ' + hint);
+  const sched = page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' });
+  assert.match(await sched.locator('svg').getAttribute('class'), /lucide-calendar/, 'Schedule has a calendar icon, not the cache light\'s clock');
+  const idleH = await page.locator('[data-slot="chat-dock"] [data-slot="composer"]').evaluate(el => el.getBoundingClientRect().height);
+  assert.ok(idleH <= 86.5, 'the idle box is at most 8 px over its old 78: ' + idleH);
   await box.fill('Also update the changelog');
   const before = await tops(page);
   await shot(page, 'composer-idle');
+  await sched.screenshot().then(png => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-icon ' + png.toString('base64')); });
   await page.evaluate(() => window.startTurn());
   await group.waitFor();
   const after = await tops(page);
@@ -1896,7 +1962,7 @@ test('/next: a turn starting moves nothing above the composer; Steer, Queue and 
   assert.deepEqual(after, before, 'nothing above the box moved when the turn started (goal bar, pinned cards, the box itself)');
   const inBox = await group.evaluate(el => !!el.closest('[data-slot="composer"]'));
   assert.ok(inBox, 'Steer, Queue and Interrupt are inside the composer');
-  assert.deepEqual(await group.getByRole('button').evaluateAll(b => b.map(x => x.textContent)), ['SteerAlt Enter', 'QueueEnter', 'InterruptCtrl Enter'], 'each shows its key');
+  assert.deepEqual(await group.getByRole('button').evaluateAll(b => b.map(x => x.textContent)), ['SteerEnter', 'QueueTab', 'InterruptCtrl Enter'], 'each shows its key');
   // The text runs the box's width; the paperclip is the send mark's neighbour.
   const geo = await page.evaluate(() => {
     const c = document.querySelector('[data-slot="chat-dock"] [data-slot="composer"]'), ta = c.querySelector('textarea');
@@ -1906,7 +1972,7 @@ test('/next: a turn starting moves nothing above the composer; Steer, Queue and 
   assert.ok(geo.wide > 0.9, 'the text has the box\'s width: ' + geo.wide);
   assert.ok(geo.nextToSend, 'the paperclip sits right before the send mark');
   // Each key sends as its button does, and leaves the box empty.
-  for (const [i, [key, when]] of [['Alt+Enter', 'steer'], ['Enter', 'queue'], ['Control+Enter', 'now']].entries()) {
+  for (const [i, [key, when]] of [['Enter', 'steer'], ['Tab', 'queue'], ['Control+Enter', 'now']].entries()) {
     await box.fill('by ' + key);
     await group.waitFor();
     await box.press(key);
@@ -1917,6 +1983,17 @@ test('/next: a turn starting moves nothing above the composer; Steer, Queue and 
 
   // A phone: the same chat while a turn runs; the row fits in the box, nothing past its edge.
   const phone = await open(390, 844), pbox = phone.getByRole('textbox', { name: 'Message composer' });
+  // Idle, the long model name is cut short and the controls stay on one row.
+  const row = async () => phone.evaluate(() => {
+    const c = document.querySelector('[data-slot="chat-dock"] [data-slot="composer"]'), t = c.querySelector('[data-slot="model-menu-trigger"]'), name = t.querySelector('span');
+    const mids = [...c.querySelectorAll('button')].map(b => b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2);
+    return { rows: Math.max(...mids) - Math.min(...mids) < 4 ? 1 : 2, cut: name.scrollWidth > name.clientWidth, h: c.getBoundingClientRect().height };
+  });
+  await phone.locator('[data-slot="model-menu-trigger"]').getByText(/^Long model name/).waitFor();
+  const idle = await row();
+  await shot(phone, 'composer-phone-idle');
+  assert.equal(idle.rows, 1, 'one row of controls: ' + JSON.stringify(idle));
+  assert.ok(idle.cut, 'the long model name is cut short: ' + JSON.stringify(idle));
   await phone.evaluate(() => window.startTurn());
   await pbox.fill('Also update the changelog');
   await phone.getByRole('group', { name: 'Send while the agent works' }).waitFor();
@@ -1928,6 +2005,8 @@ test('/next: a turn starting moves nothing above the composer; Steer, Queue and 
   });
   assert.deepEqual(fit.out, [], 'every control is inside the box: ' + JSON.stringify(fit));
   assert.ok(fit.inView, 'the box fits the screen: ' + JSON.stringify(fit));
+  const running = await row();
+  assert.equal(running.rows, 1, 'one row of controls while a turn runs too: ' + JSON.stringify(running));
   assert.deepEqual(await phone.locator('[data-slot="mid-turn"] [data-slot="kbd"]').evaluateAll(k => k.filter(x => x.offsetParent).length), 0, 'no key hints on a phone');
   assert.deepEqual(errors, []);
 });
@@ -1964,6 +2043,12 @@ test('/next: the breadcrumb opens the project page, with its folder, instruction
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const box = page.getByRole('textbox', { name: 'Message composer' });
   await box.waitFor({ timeout: 15000 });
+  // Where the thread's column and the composer's sit: the same before the page and after it.
+  const cols = () => page.evaluate(() => ['thread-column', 'dock-column', 'composer'].map(s => {
+    const r = document.querySelector(`[data-slot="${s}"]`)?.getBoundingClientRect();
+    return r && [Math.round(r.left), Math.round(r.width)];
+  }));
+  const before = await cols();
   await page.getByTitle("Open this project's page").click();
   const pj = page.locator('[data-slot="project-page"]');
   await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'P9 · Event Horizon');
@@ -1982,7 +2067,10 @@ test('/next: the breadcrumb opens the project page, with its folder, instruction
   assert.equal(await pj.count(), 0);
   await page.getByText('Second in project', { exact: true }).first().waitFor();
   assert.equal(await page.getByTitle("Open this project's page").innerText(), 'P9 · Event Horizon', 'the breadcrumb names the opened chat\'s project');
-  // New chat starts in the project.
+  await page.waitForTimeout(300); // let any late layout settle, so a column that never comes back is not caught mid-move
+  const after = await cols();
+  assert.ok(before[0] && before[1], 'both columns were measured: ' + JSON.stringify(before));
+  assert.deepEqual(after, before, 'the composer and the thread sit in the same column after the project page: ' + JSON.stringify({ before, after }));  // New chat starts in the project.
   await page.getByTitle("Open this project's page").click();
   await pj.getByRole('button', { name: 'New chat' }).click();
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'create' && b.project === 'p1'));
@@ -4340,6 +4428,8 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   const boxIn = page.locator('[data-slot="quote-box"] textarea');
   // A closed box fades out before it leaves the page; the next one opens only after, so the box is always one.
   const gone = () => page.waitForFunction(() => !document.querySelector('[data-slot="quote-box"]'));
+  // Add, Save, Cancel and Esc hand the cursor back to the message box, to type on.
+  const focusIn = () => page.evaluate(() => document.activeElement === document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]'));
   // Quote on a whole reply: the box opens, Enter adds the chip with its comment.
   await page.getByRole('button', { name: 'Quote this reply' }).first().click();
   await boxIn.fill('why?');
@@ -4347,6 +4437,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await gone();
   await page.locator('[data-slot="quote-chip"]').first().waitFor();
   assert.deepEqual(await chips(), ['“Reading it now.” · why?']);
+  assert.equal(await focusIn(), true, 'after Add the cursor is back in the message box');
   // Part of a reply selected: a Comment button over it, which opens the same box; Esc closes it adding nothing.
   const pick = () => page.evaluate(() => {
     const el = document.querySelector('[data-reply]'), node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode(), r = document.createRange();
@@ -4358,6 +4449,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await boxIn.fill('dropped');
   await boxIn.press('Escape');
   await gone();
+  assert.equal(await focusIn(), true, 'after Esc the cursor is back in the message box');
   assert.equal(await page.locator('[data-slot="comment-pop"]').count(), 0, 'the button goes with the box');
   assert.equal((await chips()).length, 1, 'Esc adds nothing');
   await pick();
@@ -4371,9 +4463,10 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await page.getByRole('button', { name: 'Edit the comment' }).first().click();
   assert.equal(await boxIn.inputValue(), 'why?');
   await boxIn.fill('why now?');
-  await boxIn.press('Enter');
+  await page.locator('[data-slot="quote-box"]').getByRole('button', { name: 'Save', exact: true }).click();
   await gone();
   await page.waitForFunction(() => document.querySelector('[data-slot="quote-chip"]')?.innerText.includes('why now?'));
+  assert.equal(await focusIn(), true, 'after Save the cursor is back in the message box');
   await page.getByTitle('Show the quoted reply').first().click();
   assert.deepEqual(await page.evaluate(() => window.__jumps || []), ['Reading it now.'], 'the chip scrolls to its reply');
   await page.getByRole('button', { name: 'Remove quote' }).nth(1).click();
@@ -4422,7 +4515,12 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   assert.equal((await prompts())[2], '> Reading it now.\n\nwhy now?\n\ngo on');
   assert.deepEqual(await chips(), [], 'the chips went with the message');
   // A part picked out of a reply carries the sentence around it as context; its chip flashes that part in the reply.
+  // A scroll while the words are still in sight (the follow after a send) keeps the Comment button over them.
   await pick();
+  await page.locator('[data-slot="comment-pop"]').waitFor();
+  await page.locator('[data-slot="thread-scroll"]').evaluate(el => el.dispatchEvent(new Event('scroll')));
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('[data-slot="comment-pop"]').count(), 1, 'a scroll that leaves the words in sight keeps the Comment button');
   await page.locator('[data-slot="comment-pop"]').click();
   await boxIn.fill('this one');
   await boxIn.press('Enter');
