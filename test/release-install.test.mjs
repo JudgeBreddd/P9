@@ -138,7 +138,7 @@ test('release r2 R2-1: build.files covers every module the desktop imports; the 
     seen.add(file);
     assert.ok(shipped(file), file + ' is imported by the desktop app but not in build.files');
     const text = readFileSync(path.join(root, file), 'utf8');
-    // #1111: Electron's Node has no node:ffi, so a module that loads it kills the packaged app at launch on Windows.
+    // Electron's Node has no node:ffi, so a module that loads it kills the packaged app at launch on Windows.
     assert.doesNotMatch(text, /getBuiltinModule\('node:ffi'\)|from 'node:ffi'/, file + ' loads node:ffi, which the desktop app cannot');
     for (const [, spec] of text.matchAll(/(?:from |import\(|require\()'([^'.][^']*)'/g)) assert.ok(!left.some((scope) => spec.startsWith(scope + '/')), file + ' imports ' + spec + ', which build.files leaves out of app.asar');
     for (const [, spec] of text.matchAll(/from '(\.{1,2}\/[^']+)'/g)) queue.push(path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)));
