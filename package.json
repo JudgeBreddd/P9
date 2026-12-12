@@ -44,9 +44,9 @@
     "package:win": "node scripts/package-windows.mjs"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.114.0",
+    "@agentclientprotocol/claude-agent-acp": "0.116.0",
     "@agentclientprotocol/codex-acp": "2.13.0",
-    "@agentclientprotocol/sdk": "2.12.0",
+    "@agentclientprotocol/sdk": "2.13.2",
     "@hono/node-server": "2.1.11",
     "@simplewebauthn/server": "14.1.0",
     "cmdk": "^1.1.1",
