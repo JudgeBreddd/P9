@@ -238,8 +238,8 @@ export async function remoteDaemon(t, extra = {}) {
   return { ...instance, port, origin, host, desk, remote };
 }
 
-export async function passkeyDevice(browser, server, name) {
-  const context = await browser.newContext();
+export async function passkeyDevice(browser, server, name, contextOptions = {}) {
+  const context = await browser.newContext(contextOptions);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');

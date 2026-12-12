@@ -728,10 +728,10 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
 
 // A signed-in phone's /next on the daemon at 390 px, and what sticks out of a dialog sideways (past the window, a sideways
 // scroll, or any part of it past the dialog's edges).
-async function phonePage(t, server, name) {
+async function phonePage(t, server, name, contextOptions) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, name + '-' + Math.random().toString(36).slice(2, 7));
+  const device = await passkeyDevice(browser, server, name + '-' + Math.random().toString(36).slice(2, 7), contextOptions);
   const session = await enrollDevice(server, device);
   await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
@@ -927,11 +927,11 @@ test('a phone\'s /next Chats drawer never scrolls sideways at 375 and 390 wide, 
 });
 
 // A phone with a chat that has replied: the drawer's ready, and what the screens look like (P9_SHOT lines).
-async function phoneWithChat(t, name) {
+async function phoneWithChat(t, name, contextOptions) {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
-  const { page, errors } = await phonePage(t, server, name);
+  const { page, errors } = await phonePage(t, server, name, contextOptions);
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
   return { server, page, errors };
 }
@@ -1080,6 +1080,37 @@ test('a phone\'s /next bottom nav fits its five tabs at 360 px, no label clipped
   }));
   assert.deepEqual(bad, []);
   await shot(page, 'phone-next-nav-360');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next shows Comment under a touch selection in a reply, inside the thread, and Comment adds the quote to the message box', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-touch-comment', { hasTouch: true });
+  const reply = page.locator('[data-reply]', { hasText: 'echo:hello from the desk' });
+  // A touch on the reply, then a selection made as the screen's handles make one: no mouse or key up follows it.
+  await reply.tap();
+  await reply.evaluate((el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && !n.data.includes('hello from'));
+    const r = document.createRange(); r.setStart(n, n.data.indexOf('hello')); r.setEnd(n, n.data.indexOf('the desk') + 8);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  });
+  const pop = page.locator('[data-slot="comment-pop"]');
+  await pop.waitFor({ timeout: 5000 });
+  // Under the selection's last line (the phone's own Copy menu sits over it), and inside the thread.
+  const at = await pop.evaluate((b) => {
+    const r = b.getBoundingClientRect(), s = [...getSelection().getRangeAt(0).getClientRects()].filter((x) => x.width).at(-1), v = document.querySelector('[data-slot="thread-scroll"]').getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, line: s.bottom, view: { left: v.left, right: v.right, top: v.top, bottom: v.bottom } };
+  });
+  assert.ok(at.top >= at.line, 'Comment is under the last selected line ' + JSON.stringify(at));
+  assert.ok(at.left >= at.view.left && at.right <= at.view.right && at.bottom <= at.view.bottom, 'Comment is inside the thread ' + JSON.stringify(at));
+  assert.equal(await page.evaluate(() => getSelection().toString()), 'hello from the desk', 'the text stays selected, so Copy still works');
+  await shot(page, 'phone-next-touch-comment');
+  await pop.tap();
+  const boxIn = page.locator('[data-slot="quote-box"] textarea');
+  await boxIn.fill('why this?');
+  await boxIn.press('Enter');
+  await page.locator('[data-slot="quote-chip"]').first().waitFor({ timeout: 5000 });
+  assert.equal((await page.locator('[data-slot="quote-chip"]').innerText()).trim(), '“hello from the desk” · why this?');
+  await shot(page, 'phone-next-touch-comment-chip');
   assert.deepEqual(errors, []);
 });
 
