@@ -877,3 +877,39 @@ test('phone: no text field is under 16px, so focusing the composer never zooms t
   const desk = await openNext(t, { width: 1440, height: 900 });
   assert.equal(await desk.page.locator('[data-slot="composer"] textarea').evaluate((el) => getComputedStyle(el).fontSize), '14px', 'from md up the composer keeps its size');
 });
+
+// A reply line showed through the goal bar on a phone: every bar in the dock over the thread is solid, and the dock sits
+// above the reading column, so text scrolled under a bar is hidden. The pinned cards and worker report come only from a
+// live agent, so stand-ins with their slots check that the same rule covers them.
+test('the goal bar and pinned bars over the thread are solid: no text shows through, at 390 and 1440', { timeout: 40000 }, async (t) => {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+    const { page } = await openNext(t, viewport);
+    if (viewport.width < 768) await page.click('button[aria-label="Open threads sidebar"]');
+    await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Event Horizon 0.1.9 goal' }).click();
+    await page.locator('[data-slot="goal-bar"]').waitFor();
+    assert.equal(await drawerGone(page), 0, `${viewport.width}px: the chats drawer has closed`);
+    const seen = await page.evaluate(() => {
+      const col = document.querySelector('[data-slot="thread-column"]'), dockCol = document.querySelector('[data-slot="dock-column"]');
+      for (let i = 0; i < 40; i++) col.append(Object.assign(document.createElement('p'), { textContent: `A long reply line ${i} that scrolls under the goal bar.` }));
+      for (const slot of ['pinned-card', 'worker-report']) { const el = document.createElement('div'); el.dataset.slot = slot; el.textContent = slot; dockCol.prepend(el) }
+      const fold = document.createElement('details'); fold.dataset.slot = 'pinned-fold'; fold.innerHTML = '<summary>1 pinned</summary>'; dockCol.prepend(fold);
+      const scroll = document.querySelector('[data-slot="thread-scroll"]');
+      scroll.scrollTop = scroll.scrollHeight;
+      const alpha = (c) => { const m = /\/\s*([\d.]+%?)\s*\)$/.exec(c) ?? /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/.exec(c); return m ? parseFloat(m[1]) / (m[1].endsWith('%') ? 100 : 1) : 1 };
+      const bars = ['goal-bar', 'pinned-card', 'worker-report'].map((s) => document.querySelector(`[data-slot="chat-dock"] [data-slot="${s}"]`)).concat(fold.querySelector('summary'));
+      const dock = document.querySelector('[data-slot="chat-dock"]');
+      return {
+        see: bars.map((el) => ({ slot: el.dataset.slot ?? 'pinned-fold summary', bg: getComputedStyle(el).backgroundColor, a: alpha(getComputedStyle(el).backgroundColor) })).filter((b) => b.a < 1),
+        dockZ: getComputedStyle(dock).zIndex, dockPos: getComputedStyle(dock).position,
+        gap: Math.round(dock.getBoundingClientRect().top - scroll.getBoundingClientRect().bottom),
+        hit: (() => { const r = bars[0].getBoundingClientRect(), el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return bars[0].contains(el) || `${el?.tagName} ${el?.dataset?.slot ?? ''}` })(),
+      };
+    });
+    assert.deepEqual(seen.see, [], `${viewport.width}px: every bar over the thread has a solid background`);
+    assert.equal(seen.dockPos, 'relative', `${viewport.width}px: the dock is positioned`);
+    assert.ok(Number(seen.dockZ) > 10, `${viewport.width}px: the dock sits above the thread's fades (z ${seen.dockZ})`);
+    assert.ok(seen.gap >= 0, `${viewport.width}px: the thread's scroll area ends at or above the dock (${seen.gap})`);
+    assert.equal(seen.hit, true, `${viewport.width}px: the goal bar is on top where it is drawn (${seen.hit})`);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT goal-bar-solid-${viewport.width} ` + (await page.screenshot()).toString('base64'));
+  }
+});
