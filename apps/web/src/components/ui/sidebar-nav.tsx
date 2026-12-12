@@ -96,8 +96,9 @@ function ThreadCard({
           : "border-border/60 bg-card/45 text-foreground hover:border-border hover:bg-accent/45"
       )}
     >
-      {/* Line 1: muted project name + age on right */}
-      <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-none text-muted-foreground">
+      {/* Line 1: muted project name + age on right. Without a mouse the ⋯ button always shows in the top-right
+          corner, so the line leaves the button's width free and the age sits beside it, not under it. */}
+      <div className={cn("flex w-full items-center justify-between gap-2 text-[11px] leading-none text-muted-foreground", menu && "[@media(hover:none)]:pr-6")}>
         <span className="min-w-0 truncate">{thread.projectName ?? "Workspace"}</span>
         <span className="inline-flex shrink-0 items-center gap-1.5">
           {!!thread.asks && (
@@ -105,7 +106,7 @@ function ThreadCard({
               {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
             </span>
           )}
-          {thread.updated && <span className="tabular-nums text-muted-foreground/80">{thread.updated}</span>}
+          {thread.updated && <span data-slot="thread-updated" className="tabular-nums text-muted-foreground/80">{thread.updated}</span>}
         </span>
       </div>
 
