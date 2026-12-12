@@ -8449,11 +8449,12 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
       window.calls = [];
       const names = () => JSON.parse(localStorage.getItem('test-names') || '{}');
       const keep = (name, answer) => async (...a) => { window.calls.push([name, ...a]); return answer(...a); };
+      window.up = !host; // the remote's connection: still connecting when the page first reads it
       window.p9 = {
         version: '0.1.9',
         getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', nextChat: true }),
         setSettings: async s => s,
-        server: keep('server', (...a) => a.length ? { ok: true } : { host, last: null, connected: true, error: null, hosts: ['devbox'], remotes: ['box'], keep: {}, noKey: [], openOn: null, self: 'stub-host', names: names() }),
+        server: keep('server', (...a) => a.length ? { ok: true } : { host, last: null, connected: window.up, error: null, hosts: ['devbox', 'constructor'], remotes: ['box'], keep: {}, noKey: [], openOn: null, self: 'stub-host', names: names() }),
         serverOff: keep('serverOff', () => ({ ok: true })),
         remotes: keep('remotes', (action, h, v) => {
           if (action !== 'name') return { remotes: ['box'] };
@@ -8487,7 +8488,7 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
   const menu = page.getByRole('menu');
   await menu.getByRole('menuitem', { name: 'This computer (stub-host)' }).waitFor();
   await shot(page, 'server-menu-local');
-  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['This computer (stub-host)\nIn use', 'box', 'devbox', 'Add a machine…']);
+  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['This computer (stub-host)\nIn use', 'box', 'devbox', 'constructor', 'Add a machine…'], 'a host named as an object key is still its own name');
   await menu.getByRole('menuitem', { name: 'devbox' }).click();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1)), [['server', 'devbox']]);
   // Settings → Remote Connect: a name for this computer and one for box; after a reload the card and the menu use them.
@@ -8503,13 +8504,18 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
   await shot(page, 'settings-names');
   page = await open('box', context);
   await line(page).filter({ hasText: 'Garage server' }).waitFor({ timeout: 15000 });
+  // Read while still connecting: the dot is off until the remote comes up, then on without opening the menu.
+  const dot = page.locator('[data-slot="workspace-panel"] .rounded-full').first();
+  assert.equal(await dot.evaluate(el => el.classList.contains('bg-success')), false);
+  await page.evaluate(() => { window.up = true; dispatchEvent(new Event('p9:remote-up')); });
+  await page.waitForFunction(() => document.querySelector('[data-slot="workspace-panel"] .rounded-full')?.classList.contains('bg-success'), null, { timeout: 5000 });
   await shot(page, 'card-remote');
   // On a remote: its row is in use, This computer goes back, and Disconnect turns P9 there off.
   await line(page).click();
   await page.getByRole('menu').getByRole('menuitem', { name: 'Disconnect and turn off P9 on Garage server' }).waitFor();
   await shot(page, 'server-menu-remote');
   assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allInnerTexts(),
-    ['This computer (Desk)', 'Garage server\nIn use', 'devbox', 'Disconnect and turn off P9 on Garage server', 'Add a machine…']);
+    ['This computer (Desk)', 'Garage server\nIn use', 'devbox', 'constructor', 'Disconnect and turn off P9 on Garage server', 'Add a machine…']);
   await page.getByRole('menu').getByRole('menuitem', { name: 'This computer (Desk)' }).click();
   await line(page).click();
   await page.getByRole('menu').getByRole('menuitem', { name: 'Disconnect and turn off P9 on Garage server' }).click();

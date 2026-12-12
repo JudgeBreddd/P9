@@ -653,14 +653,14 @@ export default function NextApp() {
   const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })
   const flipSidebar = () => setSidebarOn((on) => { try { localStorage.setItem("p9-next-sidebar", on ? "off" : "on") } catch {} return !on })
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
-  // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens or a name changes in
-  // Settings > Remote Connect; a phone or browser on the daemon has its hostname in the page.
+  // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
+  // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)
   const readMachine = React.useCallback(() => { (window as { p9?: { server?: () => Promise<Machine> } }).p9?.server?.().then((m) => { if (m) setMachine(m) }, () => {}) }, [])
   React.useEffect(() => {
     readMachine()
-    addEventListener("p9:machine-names", readMachine)
-    return () => removeEventListener("p9:machine-names", readMachine)
+    for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)
+    return () => { for (const e of ["p9:machine-names", "p9:remote-up"]) removeEventListener(e, readMachine) }
   }, [readMachine])
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.

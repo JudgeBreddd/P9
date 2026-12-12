@@ -6,7 +6,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Row, Pick, settings, save, type SettingsAt } from "./settings"
-import { machineName } from "./machine"
+import { chosenName, machineName } from "./machine"
 
 const p9 = () => (window as any).p9
 // files-view.mjs's XFER_SETTINGS (label, unit, most), copied: exporting it from there put an export in the startup code.
@@ -23,7 +23,7 @@ const KEEP: [string, string][] = [["", "Ask"], ["keep", "Always on"], ["stop", "
 // A machine's name, shown in its place on the Workspace card, its server menu and here; empty: its hostname. Saved when the
 // box is left or Enter is pressed, as the Send files limits.
 function NameBox({ host, s, saved }: { host: string; s: Server; saved: (names: Record<string, string> | null) => void }) {
-  const now = s.names?.[host] ?? "", who = host ? host : "this computer"
+  const now = chosenName(s, host), who = host ? host : "this computer"
   const commit = async (el: HTMLInputElement) => {
     const v = el.value.trim()
     if (v === now) { el.value = now; return }
@@ -79,7 +79,7 @@ export function Remote() {
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
         title="Remote mode: chat, Mission Control, the terminal and Dev Focus use the P9 on another machine, through one ssh tunnel that forwards its socket. This computer's P9 keeps running, and Use this computer goes back. If ssh needs a password, P9 asks for it in its own window and can add its own key so it stops asking. Folder pickers, Open in VS Code and Repair stay on this computer.">Remote</span>
       <p className="pb-1 text-xs text-muted-foreground">{note}</p>
-      <Row title={"This computer" + (s.names?.[""] ? " (" + named("") + ")" : "")} note={s.self ? "Hostname " + s.self : undefined}>
+      <Row title={"This computer" + (chosenName(s, "") ? " (" + named("") + ")" : "")} note={s.self ? "Hostname " + s.self : undefined}>
         <NameBox host="" s={s} saved={nameSaved} />
       </Row>
       {all.map(h => (
