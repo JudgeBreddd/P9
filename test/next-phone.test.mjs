@@ -942,3 +942,24 @@ test('a phone\'s /next bottom nav fits its five tabs at 360 px, no label clipped
   await shot(page, 'phone-next-nav-360');
   assert.deepEqual(errors, []);
 });
+
+test('a phone\'s /next at 360 px wraps a long unbroken path inside its bubble, in your message and in the reply', { timeout: 120000 }, async (t) => {
+  const long = ('/srv/' + 'a_very_long_folder_name_'.repeat(6)).slice(0, 120);
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: long })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-wrap-360');
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.getByText('echo:' + long, { exact: true }).waitFor({ timeout: 30000 });
+  // Your message's bubble (the box around its text) and the reply.
+  const bubble = page.getByText(long, { exact: true }).locator('..');
+  assert.equal(await bubble.count(), 1);
+  await bubble.evaluate((b) => { b.dataset.test = 'your message'; });
+  const over = await page.locator('[data-test], [data-reply]').evaluateAll((all) => all.flatMap((b) => {
+    const r = b.getBoundingClientRect(), name = b.dataset.test ?? 'reply';
+    return [...(b.scrollWidth > b.clientWidth ? [name + ' scrolls ' + b.scrollWidth + ' > ' + b.clientWidth] : []), ...(r.right > innerWidth ? [name + ' ends at ' + Math.round(r.right)] : [])];
+  }));
+  assert.deepEqual(over, []);
+  await shot(page, 'phone-next-long-path-360');
+  assert.deepEqual(errors, []);
+});

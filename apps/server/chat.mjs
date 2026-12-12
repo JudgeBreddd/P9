@@ -48,6 +48,8 @@ const MAX_TEXT = 100_000, MAX_EVENT = 64 * 1024;
 const CHUNK_MS = 250; // how long streamed text may wait to be stored; live windows see it within this
 // O197: each P9 notice kind and how it reaches a parent by default (Settings > Notices changes it).
 export const NOTICES = Object.freeze({ ready: 'note', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'note' });
+// Told once with the temp folder (tmpText): a path written whole is one P9 can find and show as a link (path-links.mjs).
+export const PATH_NOTE = 'When you name a file or folder, write its full path or its path from this chat\'s folder, never shortened with ..., so P9 shows it as a link the user can open.';
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
 export const DEFAULT_RULES = ['Before you start, say in one line which folder you are in and, if it is a git repository, its branch, newest commit and remote.',
   'Do not end your turn while something you started (a build, a test run, a check) is still running: wait for it.',
@@ -529,7 +531,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // shared: the chat runs in a process other chats share, so no one chat's folder is in its environment and the agent sets it.
   const tmpText = (dir, shared = false) => `P9 gives this chat its own temporary folder: ${dir}\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. ${shared
     ? `TMPDIR is not set for this chat: start each command that writes temporary files with TMPDIR=${dir} (and TMP, TEMP the same), so mktemp uses it.`
-    : 'TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it.'} P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.`;
+    : 'TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it.'} P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.\n${PATH_NOTE}`;
   // Each file is created new (O_EXCL, so a name taken by an earlier file or by a link the agent made is never written
   // through), 0600; a taken name gets a short random tag before its extension.
   // FIX3 (Reviewer): the tagged name keeps fileName's own limit, so a queued or held message that names it again passes

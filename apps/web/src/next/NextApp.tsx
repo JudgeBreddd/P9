@@ -2200,7 +2200,8 @@ export default function NextApp() {
                 </Button>
               </div>
             ) : (
-              <>
+              <div data-slot="thread-messages" className="contents wrap-anywhere">
+              {/* A long path or word wraps anywhere rather than run out of its bubble; ordinary words still wrap at spaces. */}
               {activeChat?.more && (
                 <Button
                   type="button"
@@ -2360,7 +2361,7 @@ export default function NextApp() {
                   </div>
                 )
               })}
-            </>
+            </div>
             )}
             </div>
           </div>
