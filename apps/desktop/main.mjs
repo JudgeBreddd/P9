@@ -1244,8 +1244,11 @@ export async function createDesktop({ state, open } = {}) {
     devSession.webRequest.onBeforeRequest({ urls: ['*://*.vscode-cdn.net/*'] }, (_details, callback) => callback({ cancel: true }));
     devReady = false; devToken = null; devFilesGone();
     if (devView) { window.contentView.removeChildView(devView); devView.webContents.close(); }
-    devSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === 'clipboard-sanitized-write'));
-    devSession.setPermissionCheckHandler((_contents, permission) => permission === 'clipboard-sanitized-write');
+    // Clipboard write for the page, and read for its main frame only: the editor's paste (its terminal's keys and right
+    // click, the editor's own) reads the clipboard; extension pages (subframes on p9://webview) never do.
+    const clipboardOk = (permission, main) => permission === 'clipboard-sanitized-write' || (permission === 'clipboard-read' && main);
+    devSession.setPermissionRequestHandler((_contents, permission, callback, details) => callback(clipboardOk(permission, details?.isMainFrame === true && details.requestingUrl?.startsWith(DEV_URL))));
+    devSession.setPermissionCheckHandler((_contents, permission, origin, details) => clipboardOk(permission, details?.isMainFrame === true && (details.requestingUrl ?? origin + '/').startsWith(DEV_URL)));
     devView = new WebContentsView({ webPreferences: { preload: fileURLToPath(new URL('./dev-preload.cjs', import.meta.url)), session: devSession, sandbox: true,
       contextIsolation: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false } });
     devView.setBackgroundColor('#05070e');
