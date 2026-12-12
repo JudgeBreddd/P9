@@ -6,6 +6,7 @@ import path from 'node:path';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, chmod, symlink, rm } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { root } from './helpers.mjs';
 import { startEditorHost } from '../apps/desktop/editor-host.mjs';
 
@@ -125,24 +126,56 @@ test('0.1.7 hotfix: a daemon that never answers names both journal commands, the
 
 // Release r2 R2-1: every module the desktop app loads ships in app.asar, and the Job script it hands PowerShell
 // is the daemon's unpacked copy, which extraResources ships.
+// The modules start.cjs and main.mjs load: at startup (from, require) or, with dynamic, later too (an import('./...')
+// in the desktop's own files, such as doctor for a bug note; the server's own lazy imports, chat.mjs, run in the daemon).
+const desktopGraph = (read, dynamic) => {
+  const seen = new Map(), queue = ['apps/desktop/start.cjs', 'apps/desktop/main.mjs'];
+  while (queue.length) {
+    const file = queue.pop();
+    // ponytail: remote-install.mjs imports bundle-daemon.mjs only unpackaged (a dev build), so it need not ship.
+    if (seen.has(file) || file === 'scripts/bundle-daemon.mjs') continue;
+    const text = read(file);
+    seen.set(file, text);
+    const follow = dynamic && file.startsWith('apps/desktop/') ? /(?:from |require\(|import\()'(\.{1,2}\/[^']+)'/g : /(?:from |require\()'(\.{1,2}\/[^']+)'/g;
+    for (const [, spec] of text.matchAll(follow)) queue.push(path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)));
+  }
+  return seen;
+};
+// The builtins Electron's own Node lacks, asked of the Electron binary run as Node. Without the binary (an install that
+// skipped its download) it answers none, and only the fixed two below are checked.
+const electronLacks = (names) => {
+  let binary = null;
+  try { binary = createRequire(import.meta.url)('electron'); } catch {}
+  const result = binary && spawnSync(binary, ['-e', 'console.log(JSON.stringify(process.argv.slice(1).filter(name => !process.getBuiltinModule(name))))', ...names],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 30000 });
+  if (result?.status !== 0) { console.log('no Electron binary to ask: only node:ffi and node:sqlite are checked'); return []; }
+  return JSON.parse(result.stdout.trim().split('\n').pop());
+};
+// A builtin a startup module loads that Electron lacks kills the packaged app at launch (node:ffi on Windows did).
+// node:ffi and node:sqlite fail even where Electron has them: both stay out of startup on purpose. A builtin loaded
+// later with await import() is allowed: it can fail without taking the window down.
+const unsafeBuiltins = (read) => {
+  const builtins = new Map();
+  for (const [file, text] of desktopGraph(read, false)) {
+    for (const [, name] of text.matchAll(/(?:from |import |require\(|getBuiltinModule\()'(node:[\w/]+)'/g)) builtins.set(name, file);
+  }
+  const lacked = electronLacks([...builtins.keys()]);
+  return [...builtins].filter(([name]) => name === 'node:ffi' || name === 'node:sqlite' || lacked.includes(name)).map(([name, file]) => file + ' loads ' + name);
+};
 test('release r2 R2-1: build.files covers every module the desktop imports; the host script resolves outside app.asar', async () => {
   const { build } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
   const shipped = (file) => build.files.some((entry) => entry.endsWith('/**') ? file.startsWith(entry.slice(0, -2)) : file === entry);
   // The agent packages ship once, in the daemon (extraResources); a second copy in app.asar made the installer 608 MB.
   const left = build.files.filter((entry) => entry.startsWith('!node_modules/')).map((entry) => entry.slice('!node_modules/'.length, -'/**'.length));
   assert.deepEqual(left, ['@openai', '@anthropic-ai', '@agentclientprotocol']);
-  const seen = new Set(), queue = ['apps/desktop/main.mjs'];
-  while (queue.length) {
-    const file = queue.pop();
-    if (seen.has(file)) continue;
-    seen.add(file);
+  const read = (file) => readFileSync(path.join(root, file), 'utf8'), seen = desktopGraph(read, true);
+  for (const [file, text] of seen) {
     assert.ok(shipped(file), file + ' is imported by the desktop app but not in build.files');
-    const text = readFileSync(path.join(root, file), 'utf8');
-    // Electron's Node has no node:ffi, so a module that loads it kills the packaged app at launch on Windows.
-    assert.doesNotMatch(text, /getBuiltinModule\('node:ffi'\)|from 'node:ffi'/, file + ' loads node:ffi, which the desktop app cannot');
     for (const [, spec] of text.matchAll(/(?:from |import\(|require\()'([^'.][^']*)'/g)) assert.ok(!left.some((scope) => spec.startsWith(scope + '/')), file + ' imports ' + spec + ', which build.files leaves out of app.asar');
-    for (const [, spec] of text.matchAll(/from '(\.{1,2}\/[^']+)'/g)) queue.push(path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)));
   }
+  assert.deepEqual(unsafeBuiltins(read), [], 'a desktop startup module loads a builtin Electron lacks, or node:ffi or node:sqlite');
+  // The same walk with one startup module that loads node:ffi fails.
+  assert.deepEqual(unsafeBuiltins((file) => (file === 'apps/desktop/keep.mjs' ? "import { dlopen } from 'node:ffi';\n" : '') + read(file)), ['apps/desktop/keep.mjs loads node:ffi']);
   const { hostScript } = await import('../apps/server/process-tree.mjs');
   const packed = hostScript('file:///p9/resources/app.asar/apps/server/process-tree.mjs');
   assert.equal(packed, '/p9/resources/daemon/scripts/windows-host.ps1');

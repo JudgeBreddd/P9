@@ -161,6 +161,7 @@
       "scripts/doctor.mjs",
       "apps/server/process-tree.mjs",
       "apps/server/windows.mjs",
+      "apps/server/events.cjs",
       "apps/server/deps.mjs",
       "apps/server/agents.mjs",
       "apps/server/update.mjs",

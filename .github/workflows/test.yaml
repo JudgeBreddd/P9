@@ -337,6 +337,13 @@ jobs:
         shell: bash
       - name: Test output folder
         run: New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\evidence" | Out-Null
+      # The desktop's black box (start.cjs, main.mjs): the first Electron windows this job opens, so it builds the pages they load.
+      - name: Windows desktop black box tests
+        if: ${{ !cancelled() && !inputs.files }}
+        run: |
+          pnpm build *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"
+          if ($LASTEXITCODE) { Write-Output "pnpm build failed: the windows have no pages to load"; exit $LASTEXITCODE }
+          node scripts/retry-once.mjs node --test test/events.test.mjs test/events-desktop.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows host and process-tree tests
         if: ${{ !cancelled() && !inputs.files }}
         run: node scripts/retry-once.mjs node --test test/windows-process-tree.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE

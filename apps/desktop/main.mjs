@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
-import { computer as doctorComputer, diagnose, format as doctorText } from '../../scripts/doctor.mjs';
+import events from '../server/events.cjs';
 import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTask, restartLinuxService, repairLinuxService, unitFor, appImageService, useInstalledDaemon, answered, AGENT_START_MS, failedReply } from '../../scripts/teh.mjs';
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
@@ -47,6 +47,8 @@ export const APP_URL = 'p9://app/';
 // The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
 export const NEXT_URL = 'p9://app/next/index.html';
 const NEXT_MISSION = ['folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove', 'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply'];
+// Loaded only for a bug note: doctor reaches ledger.mjs and node:sqlite, which stay out of the startup graph (test/release-install.test.mjs).
+const doctor = () => import('../../scripts/doctor.mjs');
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
 export const WEBVIEW_URL = 'p9://webview/';
@@ -421,7 +423,11 @@ export async function createDesktop({ state, open } = {}) {
   const startFile = path.join(app.getPath('userData'), 'update-state.json'), share = shareRoot();
   // D13: once per start, read before the window asks: the version this profile ran before, when this start is an update.
   let whatsNew = (from => from === null ? null : { version: ownVersion, from, link: 'https://github.com/' + REPO + '/releases/tag/v' + ownVersion })(updatedFrom(app.getPath('userData'), ownVersion));
+  // The black box (p9-events.jsonl, apps/server/events.cjs), which start.cjs opened. It writes stop at will-quit, which
+  // goBack's app.exit and a Windows session end skip, so those two write it here: neither is a crash.
+  const blackBox = path.join(app.getPath('userData'), 'p9-events.jsonl');
   const goBack = (start, to) => {
+    events.record(blackBox, { proc: 'main', kind: 'stop', reason: 'rollback' });
     // Sync lines, and the exit only once the launcher's start is known: app.exit drops pending writes.
     const line = text => { try { appendFileSync(path.join(app.getPath('userData'), 'p9-update.log'), new Date().toISOString() + ' ' + text + '\n'); } catch {} };
     rolledBack(start, version);
@@ -498,6 +504,7 @@ export async function createDesktop({ state, open } = {}) {
   // O135 part B: the offer to move a service that runs another copy onto the installed daemon (installed-offer.mjs).
   if (serviceResult) offerInstalled({ home: os.homedir(), state: localState, ownVersion, box: o => dialog.showMessageBox(window, o), destroyed: () => window.isDestroyed(),
     health, useInstalledDaemon, updateLog, stat, readFile, mkdir, writeFile }, serviceResult);
+  window.on('session-end', () => events.record(blackBox, { proc: 'main', kind: 'stop', reason: 'session-end' }));
   if (watched) {
     window.on('session-end', quitting);
     const ready = new Promise(resolve => window.once('ready-to-show', resolve));
@@ -561,15 +568,31 @@ export async function createDesktop({ state, open } = {}) {
     const text = new Date().toISOString() + ' ' + line + '\n';
     noting = noting.then(() => trimLog(freezeLog)).then(() => appendFile(freezeLog, text)).catch(() => {});
   };
-  let frozeAt = 0;
-  window.webContents.on('unresponsive', async () => {
+  // The same moments go to the black box. hang is dated at the freeze; a recovery inside the stack wait is written after
+  // its hang, at its own time, so the two always read in order.
+  let frozeAt = 0, hanging = Promise.resolve();
+  window.webContents.on('unresponsive', () => {
     frozeAt = Date.now(); note('window unresponsive');
-    const stack = await Promise.race([window.webContents.mainFrame.collectJavaScriptCallStack().catch(() => null), new Promise(resolve => setTimeout(resolve, 5000))]);
-    note(stack ? 'stuck in:' + stack.replace(/\s*\n\s*/g, ' | ') : 'no stack: not stuck in JavaScript');
+    const at = new Date(frozeAt).toISOString();
+    hanging = Promise.race([window.webContents.mainFrame.collectJavaScriptCallStack().catch(() => null), new Promise(resolve => setTimeout(resolve, 5000))]).then(stack => {
+      note(stack ? 'stuck in:' + stack.replace(/\s*\n\s*/g, ' | ') : 'no stack: not stuck in JavaScript');
+      events.record(blackBox, { proc: 'window', kind: 'hang', at, stack: stack || null, ...!stack && { reason: 'no-stack' } });
+    });
   });
-  window.webContents.on('responsive', () => note(`window responsive again after ${Math.round((Date.now() - frozeAt) / 1000)} s`));
-  window.webContents.on('render-process-gone', (_event, details) => note('window process gone: ' + details.reason));
-  app.on('child-process-gone', (_event, details) => note(details.type + ' process gone: ' + details.reason));
+  window.webContents.on('responsive', () => {
+    const after = `after ${Math.round((Date.now() - frozeAt) / 1000)} s`, at = new Date().toISOString();
+    note('window responsive again ' + after);
+    hanging.then(() => events.record(blackBox, { proc: 'window', kind: 'recovered', at, reason: after }));
+  });
+  window.webContents.on('render-process-gone', (_event, details) => {
+    note('window process gone: ' + details.reason);
+    events.record(blackBox, { proc: 'window', kind: 'gone', reason: details.reason, exitCode: details.exitCode });
+  });
+  // type GPU or Utility (Electron's names), as gpu or utility.
+  app.on('child-process-gone', (_event, details) => {
+    note(details.type + ' process gone: ' + details.reason);
+    events.record(blackBox, { proc: details.type.toLowerCase(), kind: 'gone', reason: details.reason, exitCode: details.exitCode });
+  });
   let persistent = true, stoppingBeforeQuit = false;
   ipcMain.handle('p9:lifecycle', async (event, action, payload) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
@@ -646,7 +669,8 @@ export async function createDesktop({ state, open } = {}) {
     let note = payload;
     if (payload.kind === 'bug' && typeof payload.text === 'string' && payload.text.trim()) {
       // No root: this doctor runs from the app's own files, never the copy the service runs, so the two are not compared.
-      const report = await diagnose({ ...doctorComputer({ state: localState, from: "the app's own", deep: false }), root: null }).then(lines => sanitize(doctorText(lines)), () => '');
+      const report = await doctor().then(({ computer: doctorComputer, diagnose, format: doctorText }) => diagnose({ ...doctorComputer({ state: localState, from: "the app's own", deep: false }), root: null })
+        .then(lines => sanitize(doctorText(lines)), () => ''), () => '');
       const text = payload.text.trim() + '\n\n<details><summary>p9 doctor</summary>\n\n```\n' + report + '\n```\n</details>';
       if (report && text.length <= 50000) note = { ...payload, text };
     }
