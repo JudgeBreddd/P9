@@ -1180,6 +1180,47 @@ test('O268: the editor terminal uses the page renderer at its font size when Web
   assert.deepEqual(online(errors), []);
 }));
 
+// The editor terminal copies and pastes with the keys and the right click, as the editor does on its own: its copy and paste
+// go through the page's clipboard (read and write), and the shell gets what was pasted.
+test('Dev Focus: the editor terminal copies a selection out and pastes text in by keys and right click; the shell gets it', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
+  const editor = await editorFor();
+  if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
+  const { app, dev, errors } = await openDevFocus(t, editor);
+  const clip = () => app.evaluate(({ clipboard }) => clipboard.readText());
+  const setClip = text => app.evaluate(({ clipboard }, text) => clipboard.writeText(text), text);
+  const saved = await clip();
+  t.after(() => setClip(saved).catch(() => {}));
+  const run = (command, ...args) => dev.evaluate(([command, args]) => window.devFocus.v.commands.executeCommand(command, ...args), [command, args]);
+  const row = text => dev.locator('.terminal-wrapper .xterm-rows > div', { hasText: text }).first();
+  await run('workbench.action.terminal.new');
+  await run('workbench.action.terminal.sendSequence', { text: 'echo p9-$((40+2))-copied\r' });
+  await row(/^p9-42-copied/).waitFor({ timeout: 60000 });
+  await run('workbench.action.terminal.focus');
+  // Copy: the selection goes to the clipboard.
+  await setClip('before');
+  await run('workbench.action.terminal.selectAll');
+  await dev.keyboard.press('Control+Shift+C');
+  for (let i = 0; i < 50 && !(await clip()).includes('p9-42-copied'); i++) await sleep(100);
+  assert.match(await clip(), /p9-42-copied/, 'Ctrl+Shift+C put the selection on the clipboard');
+  await run('workbench.action.terminal.clearSelection');
+  // Paste by key: the shell runs what was pasted.
+  await setClip('echo p9-$((40+3))-pasted');
+  await dev.keyboard.press('Control+Shift+V');
+  await sleep(300);
+  await dev.keyboard.press('Enter');
+  await row(/^p9-43-pasted/).waitFor({ timeout: 20000 });
+  // Paste by right click (Windows' default for the editor terminal).
+  await dev.evaluate(() => window.devFocus.v.workspace.getConfiguration('terminal.integrated').update('rightClickBehavior', 'copyPaste', true));
+  await setClip('echo p9-$((40+4))-clicked');
+  await dev.locator('.terminal-wrapper .xterm-screen').first().click({ button: 'right' });
+  await sleep(300);
+  await run('workbench.action.terminal.focus');
+  await dev.keyboard.press('Enter');
+  await row(/^p9-44-clicked/).waitFor({ timeout: 20000 });
+  await shot(dev, 'editor-terminal-clipboard');
+  assert.deepEqual(online(errors), []);
+}));
+
 // O294: Dev Focus has an editor area only while a tab is open. A file: the file list and the editor. A file and the chat:
 // both, and the chat. The chat and no file: the file list and the chat, no editor area between them. Nothing: the editor's own
 // empty page. The first check after the last tab closes pins the workbench internals the build leans on (apps/dev/client.js).

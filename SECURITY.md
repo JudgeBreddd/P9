@@ -504,7 +504,7 @@ socket's name and the app's path, and are removed when that ssh ends.
 
 The editor is monaco-vscode-api 33.0.9 in its own WebContentsView, its own session
 (persist:p9-dev) and its own origin (p9://dev/), with the same sandbox, isolation,
-denied permissions (clipboard write excepted) and blocked popups as the shell. Its main
+denied permissions (clipboard write excepted, and clipboard read for its main frame, the editor's paste) and blocked popups as the shell. Its main
 frame may load only the Dev Focus page itself (p9://dev/, query and hash aside; since phase 12, any other p9://dev/ file is refused), and its subframes (the workbench's webviews)
 only within p9://dev/, p9://webview/ (extension pages, below) or about:blank/srcdoc; the shell blocks subframe navigation
 entirely. Each session serves only its own origin: the shell's session answers 404 for
