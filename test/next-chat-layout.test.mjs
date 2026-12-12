@@ -87,14 +87,14 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.ok(dockGeometry.askBottom > 0 && dockGeometry.askBottom <= dockGeometry.dockTop + 1, 'AskCard must be visible above dock');
   assert.ok(dockGeometry.usageLeftInset >= 10 && dockGeometry.usageRightInset >= 10, 'usage inside the Workspace card must have horizontal padding');
 
-  // 3. Working / Settled counts match fake data (2 Working, 12 Settled, Show 2 more)
-  const workingCount = await page.locator('[data-slot="sidebar-working-count"]').textContent();
-  const settledCount = await page.locator('[data-slot="sidebar-settled-count"]').textContent();
-  assert.equal(workingCount?.trim(), '2', 'Working count must match seeded running chats (2)');
-  assert.equal(settledCount?.trim(), '12', 'Settled count must match seeded non-running chats (12)');
+  // 3. One list of chats (pinned first, running ones in place with their spinner): the first 10, then Show 4 more
+  const cards = page.locator('[data-slot="sidebar-chats"] [data-slot="sidebar-thread-card"]');
+  assert.equal(await cards.count(), 10, 'the list shows the first 10 of the 14 open chats');
+  assert.match((await cards.first().textContent()) || '', /P9 0\.1\.9 Coordinator/, 'the pinned chat is first');
+  assert.match((await cards.nth(1).textContent()) || '', /Working/, 'a running chat keeps its Working spinner in its own row');
   const showMoreBtn = page.locator('[data-slot="sidebar-show-more"]');
-  assert.equal(await showMoreBtn.isVisible(), true, 'Settled must cap at 10 and show Show N more');
-  assert.match((await showMoreBtn.textContent()) || '', /Show 2 more/);
+  assert.equal(await showMoreBtn.isVisible(), true, 'the list caps at 10 and shows Show N more');
+  assert.match((await showMoreBtn.textContent()) || '', /Show 4 more/);
 
   // 4. Project switcher filters sidebar list and updates counts
   await page.click('[data-slot="project-switcher-trigger"]');
@@ -103,16 +103,14 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'Dockyard' }).click();
   await page.waitForTimeout(150);
   assert.match((await page.locator('[data-slot="project-switcher-trigger"]').textContent()) || '', /Dockyard/);
-  assert.equal((await page.locator('[data-slot="sidebar-working-count"]').textContent())?.trim(), '0', 'Dockyard has 0 working chats');
-  assert.equal((await page.locator('[data-slot="sidebar-settled-count"]').textContent())?.trim(), '2', 'Dockyard has 2 settled chats');
+  assert.equal(await cards.count(), 2, 'Dockyard has 2 chats');
 
   // Switch back to All projects
   await page.click('[data-slot="project-switcher-trigger"]');
   await page.waitForTimeout(150);
   await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-item"]', { hasText: 'All projects' }).click();
   await page.waitForTimeout(150);
-  assert.equal((await page.locator('[data-slot="sidebar-working-count"]').textContent())?.trim(), '2');
-  assert.equal((await page.locator('[data-slot="sidebar-settled-count"]').textContent())?.trim(), '12');
+  assert.equal(await cards.count(), 10);
 
   // 5. Model menu opens, picks a model and effort, and chip text updates
   const modelTrigger = page.locator('[data-slot="model-menu-trigger"]');
@@ -128,7 +126,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.waitForTimeout(150);
 
   // 6. Composer while running: send becomes a round red stop button
-  await page.locator('[data-slot="sidebar-working-group"] [data-slot="sidebar-thread-card"]').first().click();
+  await cards.filter({ hasText: 'Working' }).first().click();
   await page.waitForTimeout(150);
   // The button is the Send button restyled in place, so its fill fades in (transition-colors): wait until Stop exists and
   // its fill is exactly the --destructive red (resolved through a probe beside it), and fail if it never gets there.
@@ -156,7 +154,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.ok(stopBtnInfo.radius >= 16, `Stop button must be round (radius=${stopBtnInfo.radius})`);
 
   // Switch back to Coordinator thread
-  await page.locator('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
+  await page.locator('[data-slot="sidebar-chats"] [data-slot="sidebar-thread-card"]', { hasText: 'P9 0.1.9 Coordinator' }).click();
   await page.waitForTimeout(150);
 
   // 7. (a) Floating overlay + Workspace card stability + left x unchanged + zero thread text nodes intersecting panel box (1440 & 1200)
@@ -323,7 +321,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
     return { overflows: sc.scrollHeight > sc.clientHeight, x: col.getBoundingClientRect().x };
   });
   assert.equal(colWithScroll.overflows, true, 'seeded coordinator thread should overflow');
-  await page.locator('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
+  await page.locator('[data-slot="sidebar-chats"] [data-slot="sidebar-thread-card"]', { hasText: 'Sandbox code mode' }).click();
   await page.waitForTimeout(150);
   const colWithoutScroll = await page.evaluate(() => {
     const sc = document.querySelector('[data-slot="thread-scroll"]');

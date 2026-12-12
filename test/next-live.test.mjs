@@ -414,9 +414,9 @@ test('live store: two running chats emitting output keep their order; a send mov
   assert.deepEqual(store.getState().chats.slice(0, 3).map(c => c.id), [P, 'new-one', E], 'a new chat is on top, under the pinned one');
 });
 
-// A turn end or an ask (question, approval) moves its chat up once, as a send does; output between them never does. The
-// list's raised carries the newest one across a reload. Opening still picks the chat the user wrote in last.
-test('live store: a turn end, a question or an open Ask moves its chat up once, output and an answered Ask do not, and opening picks the chat last written in', async (t) => {
+// The list holds still while chats run: only a message the user sends moves a chat up. A turn ending, a question, an
+// approval, an error, an Ask or a message from another chat moves nothing, and the daemon's raised is not read.
+test('live store: only a send moves a chat up; a turn end, a question, an approval, an error, an Ask or another chat\'s message do not', async (t) => {
   const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
   const list = [{ id: D, provider: 'claude', title: 'Said last', folder: '/w', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'turn' },
     { id: E, provider: 'codex', title: 'Ended last', folder: '/w', created: T0 - 9000, used: T0 - 1000, said: T0 - 3000, raised: T0 - 1000, state: 'turn' }];
@@ -424,27 +424,24 @@ test('live store: a turn end, a question or an open Ask moves its chat up once, 
   t.after(() => { store.stop(); b.push(); });
   const ids = () => store.getState().chats.map(c => c.id);
   await until(store, s => s.activeChatId);
-  assert.deepEqual(ids(), [E, D], 'the list\'s raised: the turn that ended after the last send is on top');
-  assert.equal(store.getState().activeChatId, D, 'opening picks the chat last written in, not the one raised');
-  b.push(chunk(9, D, 'working'), chunk(10, E, 'working'), chunk(11, D, 'still working')); await b.polled(11);
-  assert.deepEqual(ids(), [E, D], 'agent output moves no row');
-  b.push(ev(12, D, 'turn-end', { stopReason: 'end_turn' })); await b.polled(12);
-  assert.deepEqual(ids(), [D, E], 'a turn end moves its chat to the top');
-  b.push(chunk(13, D, 'more'), ev(14, E, 'question', { request: 'q1', message: 'Deploy where?', form: null })); await b.polled(14);
-  assert.deepEqual(ids(), [E, D], 'a question moves its chat to the top');
-  b.push(ev(15, D, 'approval', { request: 'r1', toolCall: { title: 'Run rm' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }), chunk(16, E, 'waiting')); await b.polled(16);
-  assert.deepEqual(ids(), [D, E], 'an approval moves its chat to the top, and output after it does not move the other back');
-  b.push(ev(17, E, 'error', { message: 'Usage limit reached', ends: true })); await b.polled(17);
-  assert.deepEqual(ids(), [E, D], 'an error that ended the turn moves its chat to the top');
-  b.push(ev(18, D, 'error', { message: 'A warning mid-turn' })); await b.polled(18);
-  assert.deepEqual(ids(), [E, D], 'an error the turn goes on after moves nothing');
-  const ask = (state) => ({ id: 'k1', chat: D, from: E, question: 'Which branch?', state });
-  b.push(ev(19, D, 'ask', ask('open'))); await b.polled(19);
-  assert.deepEqual(ids(), [D, E], 'an open Ask moves its chat to the top');
-  b.push(ev(20, E, 'turn-end', { stopReason: 'end_turn' }), ev(21, D, 'ask', ask('answered'))); await b.polled(21);
-  assert.deepEqual(ids(), [E, D], 'its answer does not move it back up');
-  b.push(ev(22, D, 'ask', ask('withdrawn'))); await b.polled(22);
-  assert.deepEqual(ids(), [E, D], 'nor does its withdrawal');
+  assert.deepEqual(ids(), [D, E], 'the chat last written in is on top, not the one whose turn ended later');
+  assert.equal(store.getState().activeChatId, D, 'opening picks the chat last written in');
+  b.push(chunk(9, D, 'working'), chunk(10, E, 'working'), chunk(11, E, 'still working')); await b.polled(11);
+  assert.deepEqual(ids(), [D, E], 'agent output moves no row');
+  b.push(ev(12, E, 'turn-end', { stopReason: 'end_turn' })); await b.polled(12);
+  assert.deepEqual(ids(), [D, E], 'a turn end moves nothing');
+  b.push(ev(13, E, 'question', { request: 'q1', message: 'Deploy where?', form: null })); await b.polled(13);
+  assert.deepEqual(ids(), [D, E], 'a question moves nothing');
+  b.push(ev(14, E, 'approval', { request: 'r1', toolCall: { title: 'Run rm' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })); await b.polled(14);
+  assert.deepEqual(ids(), [D, E], 'an approval moves nothing');
+  b.push(ev(15, E, 'error', { message: 'Usage limit reached', ends: true })); await b.polled(15);
+  assert.deepEqual(ids(), [D, E], 'an error that ended the turn moves nothing');
+  b.push(ev(16, E, 'ask', { id: 'k1', chat: E, from: D, question: 'Which branch?', state: 'open' })); await b.polled(16);
+  assert.deepEqual(ids(), [D, E], 'an open Ask moves nothing');
+  b.push(ev(17, E, 'user', { text: 'from the lead', from: D, fromTitle: 'Said last' })); await b.polled(17);
+  assert.deepEqual(ids(), [D, E], 'a message another chat sent moves nothing');
+  b.push(ev(18, E, 'user', { text: 'my turn' })); await b.polled(18);
+  assert.deepEqual(ids(), [E, D], 'the user\'s own message moves its chat to the top');
 });
 
 // MIGRATION-PLAN phone-catchup: a phone reopened after a while gets a full page of live events (the daemon's 500); it reads
@@ -7343,6 +7340,114 @@ test('/next: Chat closes its chats sidebar too (button, Ctrl B from the message 
   assert.deepEqual(errors, []);
 });
 
+test('/next: the chats are one list, pinned first, then the newest message; a turn starting or ending moves nothing', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const P = '44444444-4444-4444-8444-444444444444', X = '55555555-5555-4555-8555-555555555555', Y = '66666666-6666-4666-8666-666666666666';
+  const list = [
+    { id: P, provider: 'claude', title: 'Pinned chat', folder: '/w', project: 'p1', created: T0 - 9e6, used: T0 - 9e6, said: T0 - 9e6, state: 'idle', pinned: true },
+    { id: X, provider: 'codex', title: 'Older message', folder: '/w', project: 'p1', created: T0 - 9000, used: T0 - 1000, said: T0 - 5000, raised: T0 - 1000, state: 'idle' },
+    { id: Y, provider: 'claude', title: 'Newer message', folder: '/w', project: 'p1', created: T0 - 9000, used: T0 - 2000, said: T0 - 2000, state: 'idle' },
+  ];
+  const projects = Array.from({ length: 12 }, (_, i) => ({ id: 'p' + (i + 1), name: 'Project ' + (i + 1), folder: '/w' + i }));
+  await page.addInitScript(({ list, projects }) => {
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      return new Promise(() => {});
+    } };
+  }, { list, projects });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const titles = () => page.locator('[data-slot="sidebar-nav"] [data-slot="thread-title"]').allInnerTexts();
+  const rowOf = title => page.locator('[data-slot="sidebar-thread-card"]', { hasText: title });
+  await rowOf('Older message').waitFor({ timeout: 15000 });
+  assert.deepEqual(await titles(), ['Pinned chat', 'Newer message', 'Older message'], 'pinned first, then the newer message; a later turn end does not count');
+  assert.equal(await page.locator('[data-slot="sidebar-nav"]').getByText(/^(Working|Settled)$/).count(), 0, 'no Working or Settled sections');
+  // Another chat's message starts a turn in the older chat: its row shows Working in its place.
+  await page.evaluate(e => window.push(...e), [ev(9, X, 'user', { text: 'from the lead', from: Y, fromTitle: 'Newer message' })]);
+  await rowOf('Older message').getByText(/^Working/).waitFor();
+  assert.deepEqual(await titles(), ['Pinned chat', 'Newer message', 'Older message'], 'a turn starting moves nothing');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT one-list-working ' + (await page.screenshot()).toString('base64'));
+  await page.evaluate(e => window.push(...e), [ev(10, X, 'turn-end', { stopReason: 'end_turn' })]);
+  await rowOf('Older message').getByText(/^Working/).waitFor({ state: 'detached' });
+  assert.deepEqual(await titles(), ['Pinned chat', 'Newer message', 'Older message'], 'a turn ending moves nothing');
+  // The user's own message moves it up, under the pinned chat.
+  await page.evaluate(e => window.push(...e), [ev(11, X, 'user', { text: 'my own message' })]);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot="sidebar-nav"] [data-slot="thread-title"]')].map(e => e.textContent).join() === 'Pinned chat,Older message,Newer message');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the projects menu shows all 12 projects in a tall window and scrolls only once it would pass the bottom of a short one', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const projects = Array.from({ length: 12 }, (_, i) => ({ id: 'p' + (i + 1), name: 'Project ' + (i + 1), folder: '/w' + i }));
+  await page.addInitScript(({ LIST, projects }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, projects });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const list = page.locator('[data-slot="project-switcher-popover"] [data-slot="command-list"]');
+  // Measured once the menu's open animation (a slide and a zoom) has finished.
+  const measure = () => list.evaluate(async e => {
+    const pop = e.closest('[data-slot="project-switcher-popover"]'), frame = () => new Promise(r => requestAnimationFrame(r));
+    for (let last = NaN; ; last = e.getBoundingClientRect().bottom) {
+      await frame();
+      if (!pop.getAnimations({ subtree: true }).some(a => a.playState === 'running') && e.getBoundingClientRect().bottom === last) break;
+    }
+    return { scroll: e.scrollHeight, client: e.clientHeight, bottom: e.getBoundingClientRect().bottom };
+  });
+  // A tall window: every project shows, no scrollbar, inside the window.
+  await page.getByRole('button', { name: 'Switch project' }).click({ timeout: 15000 });
+  await page.getByRole('option', { name: 'Project 12', exact: true }).waitFor();
+  let box = await measure();
+  assert.ok(box.scroll <= box.client + 1, 'all 12 projects show without a scrollbar: ' + JSON.stringify(box));
+  assert.ok(box.bottom <= 900, 'inside the window: ' + JSON.stringify(box));
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT one-list-projects ' + (await page.screenshot()).toString('base64')); }
+  // A short window: the list scrolls and still ends inside the window, and the last project is reachable.
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 400 });
+  await page.getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name: 'Project 1', exact: true }).waitFor();
+  box = await measure();
+  assert.ok(box.scroll > box.client, 'the list scrolls: ' + JSON.stringify(box));
+  assert.ok(box.bottom <= 400, 'it ends inside the window: ' + JSON.stringify(box));
+  await page.getByRole('option', { name: 'Project 12', exact: true }).scrollIntoViewIfNeeded();
+  assert.ok(await page.getByRole('option', { name: 'Project 12', exact: true }).isVisible(), 'the last project is reached by scrolling');
+  assert.deepEqual(errors, []);
+});
+
 test('live store: a turn that ends off screen leaves its unseen mark until the chat is on screen, an error marks it failed', async (t) => {
   const b = bridge();
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
@@ -9029,7 +9134,7 @@ test('/next: the worker report shows folded to its title above the composer, sli
   assert.deepEqual(errors, []);
 });
 
-test('/next: on a phone, a chat another chat started sits right under it, and a family with one running chat is Working', { timeout: 60000 }, async (t) => {
+test('/next: on a phone, a chat another chat started sits right under it, and a family with a running chat keeps its place', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -9066,15 +9171,13 @@ test('/next: on a phone, a chat another chat started sits right under it, and a 
   await page.locator('[data-slot="sidebar-thread-card"]').first().waitFor({ timeout: 15000 });
   const rows = slot => page.evaluate(s => [...document.querySelectorAll(`[data-slot="${s}"] [data-slot="sidebar-thread"]`)]
     .map(r => [r.querySelector('[data-slot="sidebar-thread-card"]').textContent.match(/Lead|Worker one|Helper of one|Sprint worker|Sprint|Left on its own/)[0], Number(r.dataset.depth ?? 0)]), slot);
-  // The running worker takes its lead into Working, the lead first.
-  assert.deepEqual(await rows('sidebar-working-group'), [['Sprint', 0], ['Sprint worker', 1]]);
-  // A child under its parent, a grandchild under that; a chat whose parent is archived stands on its own.
-  const settled = await rows('sidebar-settled-group');
-  const lead = settled.findIndex(([n]) => n === 'Lead');
-  assert.deepEqual(settled.slice(lead, lead + 3), [['Lead', 0], ['Worker one', 1], ['Helper of one', 2]]);
-  assert.deepEqual(settled.find(([n]) => n === 'Left on its own'), ['Left on its own', 0]);
+  // One list, newest family head first: a child under its parent, a grandchild under that; a chat whose parent is
+  // archived stands on its own; the running worker does not lift its family.
+  const all = await rows('sidebar-chats');
+  assert.deepEqual(all, [['Left on its own', 0], ['Sprint', 0], ['Sprint worker', 1], ['Lead', 0], ['Worker one', 1], ['Helper of one', 2]]);
+  const lead = all.findIndex(([n]) => n === 'Lead');
   // Indented on screen, one step each.
-  const left = await page.evaluate(() => [...document.querySelectorAll('[data-slot="sidebar-settled-group"] [data-slot="sidebar-thread"]')].map(r => Math.round(r.getBoundingClientRect().left)));
+  const left = await page.evaluate(() => [...document.querySelectorAll('[data-slot="sidebar-chats"] [data-slot="sidebar-thread"]')].map(r => Math.round(r.getBoundingClientRect().left)));
   const steps = [left[lead + 1] - left[lead], left[lead + 2] - left[lead + 1]];
   assert.ok(steps.every(s => s >= 11 && s <= 13), `one 12 px step in for each level (${steps})`);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT phone-family ' + (await page.screenshot()).toString('base64'));

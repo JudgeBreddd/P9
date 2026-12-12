@@ -116,7 +116,7 @@
     {
       "path": "apps/web/src/components/ui/sidebar-nav.tsx",
       "source": "p9/composed/sidebar-nav",
-      "sha256": "024739aec8b7a4548ed4cd2305d6589f76b5929cbd81505ad66130b27196ed6c"
+      "sha256": "991db82f502c5af080e549debd5d6965b27c287581d944f2f97fa84a41a6fa72"
     },
     {
       "path": "apps/web/src/components/ui/usage-pace.tsx",
@@ -176,7 +176,7 @@
     {
       "path": "apps/web/src/components/ui/project-switcher.tsx",
       "source": "p9/composed/project-switcher",
-      "sha256": "e20aa0303be5e43ef9c42a9b2caa6ec727e88e27fe050f032716c10f167d5a60"
+      "sha256": "3f4ff849fd99849babb50979245cbac9232bf0542fc9cb6d40148000259dedb3"
     },
     {
       "path": "apps/web/src/components/ui/workspace-panel.tsx",

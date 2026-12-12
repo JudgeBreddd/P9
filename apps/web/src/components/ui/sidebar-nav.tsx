@@ -142,23 +142,20 @@ function ThreadCard({
 
 export function SidebarNav({
   activeId,
-  workingThreads,
-  settledThreads,
+  threads,
   archivedThreads,
   onSelect,
   menu,
   className,
 }: {
   activeId: string
-  workingThreads: SidebarThread[]
-  settledThreads: SidebarThread[]
+  threads: SidebarThread[]
   archivedThreads: SidebarThread[]
   onSelect: (id: string) => void
   menu?: (thread: SidebarThread) => React.ReactNode
   className?: string
 }) {
-  const [settledOpen, setSettledOpen] = React.useState(true)
-  const [showAllSettled, setShowAllSettled] = React.useState(false)
+  const [showAll, setShowAll] = React.useState(false)
   const [archivedOpen, setArchivedOpen] = React.useState(false)
   const [scrolling, setScrolling] = React.useState(false)
   const scrollTimer = React.useRef<number | null>(null)
@@ -175,8 +172,8 @@ export function SidebarNav({
     scrollTimer.current = window.setTimeout(() => setScrolling(false), 600)
   }
 
-  const visibleSettled = showAllSettled ? settledThreads : settledThreads.slice(0, 10)
-  const hiddenSettledCount = Math.max(0, settledThreads.length - visibleSettled.length)
+  const shown = showAll ? threads : threads.filter((t, i) => i < 10 || t.state === "running" || t.state === "needs-review")
+  const hiddenCount = threads.length - shown.length
 
   return (
     <div
@@ -188,93 +185,31 @@ export function SidebarNav({
         className
       )}
     >
-      {/* Working group */}
-      <section data-slot="sidebar-working-group" className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
-            Working
-          </span>
-          <span
-            data-slot="sidebar-working-count"
-            className="text-[11px] text-muted-foreground tabular-nums"
+      {/* The chats, one list (first 10 and any running or waiting on you, then Show N more) */}
+      <section data-slot="sidebar-chats" aria-label="Chats" className="flex flex-col gap-1.5">
+        {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/70">No chats</div>}
+        {shown.map((t) => (
+          <ThreadCard
+            key={t.id}
+            thread={t}
+            active={t.id === activeId}
+            onSelect={onSelect}
+            menu={menu?.(t)}
+          />
+        ))}
+        {hiddenCount > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-slot="sidebar-show-more"
+            onClick={() => setShowAll(true)}
+            className="h-7 w-full justify-center rounded-lg text-[11.5px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
           >
-            {workingThreads.length}
-          </span>
-        </div>
-        {workingThreads.length > 0 ? (
-          <div className="flex flex-col gap-1.5">
-            {workingThreads.map((t) => (
-              <ThreadCard
-                key={t.id}
-                thread={t}
-                active={t.id === activeId}
-                onSelect={onSelect}
-              menu={menu?.(t)}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="px-1 text-[11.5px] text-muted-foreground/70">Nothing running</div>
+            Show {hiddenCount} more
+          </Button>
         )}
       </section>
-
-      {/* Settled group (collapsible, first 10 + Show N more) */}
-      <Collapsible
-        open={settledOpen}
-        onOpenChange={setSettledOpen}
-        data-slot="sidebar-settled-group"
-        className="flex flex-col gap-1.5"
-      >
-        <CollapsibleTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="h-6 w-full justify-between rounded-md px-1 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-            />
-          }
-        >
-          <span className="flex items-center gap-1 text-[10.5px] font-medium uppercase tracking-[0.07em]">
-            {settledOpen ? (
-              <ChevronDownIcon className="size-3" />
-            ) : (
-              <ChevronRightIcon className="size-3" />
-            )}
-            Settled
-          </span>
-          <span
-            data-slot="sidebar-settled-count"
-            className="text-[11px] tabular-nums"
-          >
-            {settledThreads.length}
-          </span>
-        </CollapsibleTrigger>
-
-        <CollapsibleContent className="flex flex-col gap-1.5">
-          {visibleSettled.map((t) => (
-            <ThreadCard
-              key={t.id}
-              thread={t}
-              active={t.id === activeId}
-              onSelect={onSelect}
-            menu={menu?.(t)}
-            />
-          ))}
-          {hiddenSettledCount > 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              data-slot="sidebar-show-more"
-              onClick={() => setShowAllSettled(true)}
-              className="h-7 w-full justify-center rounded-lg text-[11.5px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-            >
-              Show {hiddenSettledCount} more
-            </Button>
-          )}
-        </CollapsibleContent>
-      </Collapsible>
 
       {/* Archived group (collapsible, last) */}
       <Collapsible
