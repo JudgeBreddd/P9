@@ -1553,7 +1553,7 @@ test('Server mode Dev Focus: the server\'s daemon runs one editor on editor.sock
   assert.equal(await writable(path.join(started.body.data, 'settings.json')), true);
   assert.equal(await writable(path.join(instance.workspace, 'note.txt')), false);
   assert.equal((await daemonRequest(server.state, 'POST', '/dev/editor/writable', { path: '/x', kind: 'write', more: 1 })).status, 400);
-  // The editor runs in its own scope, so it would outlive the daemon: the daemon's stop ends it.
+  // The editor runs as its own systemd service, so it would outlive the daemon: the daemon's stop ends it.
   instance.child.kill('SIGTERM');
   await once(instance.child, 'exit');
   assert.ok(await refused(path.join(instance.state, 'editor.sock')), 'the editor server still answers after the daemon stopped');

@@ -265,7 +265,7 @@ function stop(signal) {
   if (server.mcp.listening) server.mcp.close(); // its connections end with the others below, inside the guarded cleanup
   // W2: the Claude usage poll's SDK process (claude) would outlive the daemon; Codex's app server ends with its stdin.
   const usage = Promise.all([...Object.values(polls).map((poll) => poll.close()), server.closeAccountUsage?.()].filter(Boolean));
-  server.editor?.stop(); // Server mode's editor runs in its own systemd scope, so it would outlive the daemon
+  server.editor?.stop(); // Server mode's editor runs as its own systemd service, so it would outlive the daemon
   // Agents stop first, alongside the request drain: an open long poll would otherwise hold server.close for 8 s.
   // The woken polls answer, then sit idle on keep-alive; close them once the agents are down.
   // Command runs with no tmux are the daemon's own children: they end with it, not after it (macro-process.mjs).

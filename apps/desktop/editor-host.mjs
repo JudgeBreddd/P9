@@ -54,7 +54,9 @@ export async function stablePort(name, kept = [], others = new Set(), server = n
 const windowsHosts = new Map();
 // Stops the host's scope and waits; if systemd cannot stop it in time, kills everything in it, with systemd or without. Synchronous so a quit handler can use it.
 // The .scope suffix matters: a bare name means name.service, which does not exist, and the stop silently does nothing.
+// unit: a bare name is the desktop's scope; a name ending in .service is the daemon's editor (startEditorHost service).
 export function stopEditorHost(unit) {
+  const full = unit.endsWith('.service') ? unit : unit + '.scope';
   if (win) {
     const owner = windowsHosts.get(unit);
     windowsHosts.delete(unit);
@@ -70,9 +72,9 @@ export function stopEditorHost(unit) {
     console.error('p9: editor host ' + unit + ' may have survived its job owner being killed');
     return false;
   }
-  const stopped = spawnSync('systemctl', ['--user', 'stop', unit + '.scope'], { stdio: 'ignore', timeout: 10000 });
+  const stopped = spawnSync('systemctl', ['--user', 'stop', full], { stdio: 'ignore', timeout: 10000 });
   if (stopped.status === 0) return true;
-  spawnSync('systemctl', ['--user', 'kill', '--signal=SIGKILL', unit + '.scope'], { stdio: 'ignore', timeout: 5000 });
+  spawnSync('systemctl', ['--user', 'kill', '--signal=SIGKILL', full], { stdio: 'ignore', timeout: 5000 });
   // Last resort without systemd: the kernel kills everything in the scope's cgroup, then the cgroup itself says whether it emptied.
   // The path is known because the host is started with --slice=SLICE (process-tree.mjs). ponytail: if this fails too, nothing a user process
   // can do is left; the quit goes on and the host may run until logout (logged, SECURITY.md). Not done: refusing the quit
@@ -81,7 +83,7 @@ export function stopEditorHost(unit) {
   // systemd's standard path for this user's manager is the fallback.
   const slice = readFileSync('/proc/self/cgroup', 'utf8').match(/^0::(.*\/user@\d+\.service)\//m)?.[1]
     ?? '/user.slice/user-' + process.getuid() + '.slice/user@' + process.getuid() + '.service';
-  const scope = slice && path.join('/sys/fs/cgroup', slice, SLICE, unit + '.scope');
+  const scope = slice && path.join('/sys/fs/cgroup', slice, SLICE, full);
   if (scope && existsSync(path.dirname(scope))) {
     try { writeFileSync(path.join(scope, 'cgroup.kill'), '1'); } catch {}
     for (let tries = 0; tries < 20; tries++) {
@@ -113,7 +115,7 @@ export async function hostWritable(data, file, kind = 'write') {
 // socket: a Unix socket path instead of a loopback port (the daemon's editor for Server mode, reached through the tunnel).
 // port: the loopback port (stablePort's); 0 is any. Taken by the time the host listens, the start fails with editor-host-port-taken.
 export async function startEditorHost({ host = process.env.P9_EDITOR_HOST ?? path.join(EDITOR_DIR, 'codium-server'), address = LOOPBACK, data = path.join(EDITOR_DIR, 'editor'),
-  unit = 'p9-editor-host-' + randomBytes(4).toString('hex'), timeout = 30000, signal, socket, port: listen = 0 } = {}) {
+  unit = 'p9-editor-host-' + randomBytes(4).toString('hex'), timeout = 30000, signal, socket, port: listen = 0, service = false } = {}) {
   if (address !== LOOPBACK) throw new Error('editor-host-loopback-only');
   if (process.platform !== 'linux' && !win) throw new Error('editor-host-unsupported-platform');
   const commit = JSON.parse(await readFile(path.join(host, 'product.json'), 'utf8')).commit;
@@ -126,11 +128,21 @@ export async function startEditorHost({ host = process.env.P9_EDITOR_HOST ?? pat
   await rm(tokenFile, { force: true });
   await writeFile(tokenFile, token, { mode: 0o600, flag: 'wx' });
   if (win) userOnly(tokenFile);
-  // A transient scope (Linux) or Job Object (Windows) holds the whole tree (extension host, pty host, language servers),
+  // A transient scope or service (Linux) or Job Object (Windows) holds the whole tree (extension host, pty host, language servers),
   // so stopping it leaves nothing behind. Windows runs the REH's node.exe directly: its bin\codium-server.cmd only does that,
   // and a .cmd would need a shell.
+  // service (Linux, the daemon's editor): a scope keeps its starter's NoNewPrivileges and umask, and the daemon's unit has
+  // NoNewPrivileges=yes and UMask=0077, so sudo failed in a Dev Focus terminal and its files came out owner-only. A transient
+  // service is started by the user's systemd instead, with neither and with the user's login umask, like the Terminal tab's
+  // tmux server (terminals.mjs). The whole editor server gets it, extensions included: they run as the user anyway, as in an
+  // editor the user starts. --pipe keeps the server's output on this child, which lives until the service ends; env -i
+  // gives the service exactly childEnv(), as the scope had. Agents' tool shells stay in their scopes, flag and umask kept.
+  service &&= !win;
+  const name = service ? unit + '.service' : unit;
   const server = win ? [path.join(host, 'node.exe'), path.join(host, 'out', 'server-main.js')]
-    : ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=' + SLICE, '--unit=' + unit, path.join(host, 'bin', 'codium-server')];
+    : service ? ['systemd-run', '--user', '--pipe', '--quiet', '--collect', '--service-type=exec', '--same-dir', '--slice=' + SLICE, '--unit=' + name, '--',
+      '/usr/bin/env', '-i', ...Object.entries(childEnv()).map(([key, value]) => key + '=' + value), path.join(host, 'bin', 'codium-server')]
+      : ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=' + SLICE, '--unit=' + unit, path.join(host, 'bin', 'codium-server')];
   const argv = [...server,
     ...(socket ? ['--socket-path', socket] : ['--host', LOOPBACK, '--port', String(listen)]), '--connection-token-file', tokenFile, '--user-data-dir', path.join(data, 'data'),
     // Server state (workspaceStorage, which the Python extension writes on activation) defaults to ~/.vscodium-server, outside
@@ -155,10 +167,10 @@ export async function startEditorHost({ host = process.env.P9_EDITOR_HOST ?? pat
     child.once('error', error => { clearTimeout(timer); reject(error); });
     child.once('exit', code => { clearTimeout(timer); reject(new Error('editor-host-exited: ' + code + ' ' + output.slice(-400))); });
   }).then(port => { if (signal?.aborted) throw new Error('editor-host-quit'); return port; })
-    .catch(error => { stopEditorHost(unit); throw error; });
+    .catch(error => { stopEditorHost(name); throw error; });
   child.stdout.resume();
   child.stderr.resume();
-  return { port, socket, token, commit, unit, data, alive: () => child.exitCode === null && child.signalCode === null, stop: () => stopEditorHost(unit) };
+  return { port, socket, token, commit, unit, data, alive: () => child.exitCode === null && child.signalCode === null, stop: () => stopEditorHost(name) };
 }
 
 // Why Dev Focus did not start, as the page names it: the editor server is missing, is another release, or (anything else)
@@ -175,16 +187,18 @@ export const editorDownload = (platform = process.platform, arch = process.arch)
 // runs on the same computer never shares its token file. One start or install at a time; a host that exited starts again.
 export function daemonEditor({ socket, unit, host, data = path.join(EDITOR_DIR, 'editor-server'), start = startEditorHost, install = installEditorHost }) {
   let queue = Promise.resolve(), running = null;
+  const name = win ? unit : unit + '.service';
   const serial = job => (queue = queue.then(job, job));
   return {
     start: () => serial(async () => {
       if (running?.alive()) return running;
-      // A daemon that died left its editor's scope and socket behind; the REH will not bind over a socket file.
-      if (running || existsSync(socket)) stopEditorHost(unit);
+      // A daemon that died left its editor's service behind, whose fixed name a new one cannot take, and maybe its socket,
+      // which the REH will not bind over. systemd removes the state folder on a crash, so the socket alone does not say.
+      stopEditorHost(name);
       running = null;
       await rm(socket, { force: true });
-      running = await start({ host, data, unit, socket });
-      // The REH binds with the daemon's umask; owner-only like daemon.sock (the state folder is 0700 as well).
+      running = await start({ host, data, unit, socket, service: true });
+      // The REH binds with the user's umask; owner-only like daemon.sock (the state folder is 0700 as well).
       await chmod(socket, 0o600);
       return running;
     }),
@@ -193,7 +207,7 @@ export function daemonEditor({ socket, unit, host, data = path.join(EDITOR_DIR, 
       return install();
     }),
     writable: async (file, kind) => Boolean(running?.alive()) && hostWritable(data, file, kind),
-    stop: () => { if (running) stopEditorHost(unit); running = null; },
+    stop: () => { if (running) stopEditorHost(name); running = null; },
   };
 }
 
