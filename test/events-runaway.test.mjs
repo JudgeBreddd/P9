@@ -7,16 +7,17 @@ import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 import { authenticated, daemon, http, ledgerPath, root, userBus } from './helpers.mjs';
-import { atCap, sweepJobFiles } from '../apps/server/process-tree.mjs';
+import { atCap, memoryDelegated, sweepJobFiles } from '../apps/server/process-tree.mjs';
 
 const CAP = 192 << 20;
 const blackBox = (instance) => path.join(path.dirname(ledgerPath(instance)), 'p9-events.jsonl');
 const read = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
 const until = async (check, ms) => { const end = Date.now() + ms; while (!(await check())) { if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 250)); } return true; };
 const shown = async (file) => JSON.stringify((await read(file)).filter((event) => event.kind !== 'heartbeat' || event.proc === 'agent').slice(-12)).slice(0, 3000);
-const capped = process.platform === 'win32' || Object.keys(userBus()).length === 2;
+// Linux: a scope has a cap only where the user manager has the memory controller.
+const capped = process.platform === 'win32' || (Object.keys(userBus()).length === 2 && memoryDelegated());
 
-test('runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool', { skip: !capped && 'no systemd user bus', timeout: 120000 }, async (t) => {
+test('runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool', { skip: !capped && 'no systemd user bus with the memory controller', timeout: 120000 }, async (t) => {
   const fake = path.join(root, 'test/fake-acp-agent.mjs');
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake],
     env: { ...userBus(), P9_HEARTBEAT_MS: '1000', P9_AGENT_MEM_MAX: String(CAP) } }));
