@@ -5,7 +5,7 @@
 // acts, with nothing awaited after: an add as its file is published, a run at its claim (the project the user saw, the
 // lock, and for an add or an unasked run that the chat is still Unrestricted).
 import { randomUUID } from 'node:crypto';
-import { macroError, inputsError } from './macros.mjs';
+import { macroError, inputsError, LIMITS } from './macros.mjs';
 
 const WAIT_MS = 45_000; // as run_script's: under the agents' 60 s MCP call limit
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -21,8 +21,8 @@ export const MACRO_TOOLS = (input) => {
     ['add_macro', 'Add a macro to this chat\'s project. Refused while the agent lock or File protection is on; with both off (Unrestricted) it is added at once. Its entry records that an agent added it (by: agent). '
       + 'Refused too when settle is taken by another macro (the user moves it in the macro form). A key and the other switches are the user\'s to set in the form.',
     input({ name: { type: 'string', maxLength: 60, description: 'One line.' }, kind: { type: 'string', enum: ['command', 'prompt'] },
-      command: { type: 'string', maxLength: 4000, description: 'kind command: run with the user\'s shell in the chat\'s folder.' },
-      text: { type: 'string', maxLength: 4000, description: 'kind prompt: sent to the chat when the user clicks it.' },
+      command: { type: 'string', maxLength: LIMITS.text, description: 'kind command: run with the user\'s shell in the chat\'s folder; a first line "#!<interpreter>" runs it with that interpreter.' },
+      text: { type: 'string', maxLength: LIMITS.text, description: 'kind prompt: sent to the chat when the user clicks it.' },
       icon: { type: 'string', description: 'Optional: a-z 0-9 -, at most 40.' },
       url: { type: 'string', description: 'Optional preview address, http(s) on localhost, 127.0.0.1 or [::1]. Command macros only.' },
       settle: { type: 'boolean', description: SWITCHES.settle + ': when the chat is stopped, archived or deleted. One macro per project.' },

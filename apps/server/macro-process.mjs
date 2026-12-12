@@ -22,17 +22,32 @@ export const powershellLine = (command, inputs = 0) => '[Console]::OutputEncodin
   + (inputs ? '$args = @(' + Array.from({ length: inputs }, (_, i) => '$env:P9_INPUT_' + (i + 1)).join(', ') + ')\n' : '') + command
   + '\n$p9ok = $?; if ($p9ok) { exit 0 } elseif ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 }';
 
+// Windows cannot start a "#!" line itself: a script whose line names one of these (directly or through env) runs with
+// that interpreter from PATH; any other runs as PowerShell text, as a command without the line does.
+const WINDOWS_INTERPRETERS = { python3: 'python', python: 'python', bash: 'bash', node: 'node' };
+export const windowsInterpreter = (bang) => {
+  const name = (p) => p?.split(/[\\/]/).pop().replace(/\.exe$/i, '');
+  let n = name(bang?.[0]);
+  if (n === 'env') n = name(bang[1]?.split(/\s+/).find((w) => w && !w.startsWith('-')));
+  return Object.hasOwn(WINDOWS_INTERPRETERS, n ?? '') ? WINDOWS_INTERPRETERS[n] : null;
+};
+const quote = (s) => "'" + s.replace(/'/g, "''") + "'";
+
 export function createProcessRunner({ platform = process.platform, shell = childEnv().SHELL || '/bin/sh', start = launchTree, end = endTree } = {}) {
   const runs = new Map(); // session -> { pane, tree, out, dead, code, closed }
   let next = 0;
   const windows = platform === 'win32';
   // Resolves with the pane id once the process has started; rejects when it could not (a folder gone, no shell).
   // inputs: the run's input values, each its own argument ($1.. and "$@" in sh, $argv in fish, $args in PowerShell).
-  const launch = ({ session, cwd, env, command, inputs = [] }) => new Promise((resolve, reject) => {
+  // file: the command saved as a script (macros.mjs), and shebang its "#!" line's [interpreter, argument]: elsewhere it
+  // runs as "$SHELL <file>" or "<interpreter> <file>"; on Windows a mapped interpreter runs it, through PowerShell.
+  const launch = ({ session, cwd, env, command, inputs = [], file = null, shebang = null }) => new Promise((resolve, reject) => {
     // PowerShell by its full path: a bare name would be looked for in the chat's folder first. -InputFormat None: it never
     // waits on the standard input it inherits through the host (else a run stays running with no output).
-    const argv = windows ? [system32('WindowsPowerShell\\v1.0\\powershell.exe', childEnv()), '-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', powershellLine(command, inputs.length)]
-      : [shell, '-c', command, ...(/(^|\/)fish$/.test(shell) ? [] : [shell]), ...inputs];
+    const interp = windows && file && windowsInterpreter(shebang);
+    const argv = windows ? [system32('WindowsPowerShell\\v1.0\\powershell.exe', childEnv()), '-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command',
+      powershellLine(interp ? `& ${quote(interp)} ${quote(file)} @args` : command, inputs.length)]
+      : file ? [...(shebang ?? [shell]), file, ...inputs] : [shell, '-c', command, ...(/(^|\/)fish$/.test(shell) ? [] : [shell]), ...inputs];
     if (windows) env = { ...env, ...Object.fromEntries(inputs.map((v, i) => ['P9_INPUT_' + (i + 1), v])) };
     let tree;
     try { tree = start(argv, cwd, { stdio: ['ignore', 'pipe', 'pipe'], env }); } catch (error) { reject(error); return; }

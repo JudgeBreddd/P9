@@ -128,7 +128,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   t.after(() => { store.stop(); b.push(); });
   store.watchUsage(); // the card's usage section on screen
   let s = await until(store, s => s.macros.length === 3 && s.workspace.hasGit && s.usage.windows.length === 2 && s.workspace.folder === '/w/p9');
-  assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: '', running: false, note: 'Finished', warn: false }, { id: 'm2', title: 'Summarize', shortcut: '', running: false },
+  assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: '', running: false, note: 'Finished', warn: false, output: true }, { id: 'm2', title: 'Summarize', shortcut: '', running: false },
     { id: 'm3', title: 'Deploy', shortcut: '', running: false, note: 'Changed outside P9: make ship', warn: true }], 'the project\'s macros, none running, no key shown (not wired), the last run\'s end and a changed command');
   assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
   assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
@@ -6739,6 +6739,96 @@ test('/next: a project with no macros adds its first from the card, and a chat o
   await newBtn.waitFor({ state: 'detached', timeout: 10000 });
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
   await newBtn.waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a 100001-character paste shows too long and Save stays off; a row\'s Output shows a finished run\'s output and opens a running one\'s terminal', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const shot = async (name, el = page) => { const png = await el.screenshot({ animations: 'disabled' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const list = [{ id: 'm-py', rev: 'r1', name: 'Eras', kind: 'command', command: '#!/usr/bin/env python3\nprint("era 1")' }, { id: 'm-watch', rev: 'r1', name: 'Watch', kind: 'command', command: 'sleep 60' }];
+    const runs = [{ id: 'r-py', macro: 'm-py', state: 'exited', code: 0, started: Date.now() - 5000, tail: 'era 1: 12 PRs\nera 2: 30 PRs' },
+      { id: 'r-watch', macro: 'm-watch', state: 'running', started: Date.now() - 1000 }];
+    window.sent = []; window.term = [];
+    window.p9 = {
+      // The desktop's terminal relay: the run's terminal opens, gets a lease and one line of output.
+      terminal: async (action) => { window.term.push(action); return { status: 200, body: { terminals: [] } }; },
+      terminalOpen: async (id) => { window.term.push('open ' + id); setTimeout(() => { window.relay('s1', { open: true }); window.relay('s1', { text: '{"lease":"0123456789abcdef"}' }); window.relay('s1', { bytes: new TextEncoder().encode('watching: 3 of 9 done\r\n').buffer }); }, 50); return 's1'; },
+      terminalSend: () => {}, terminalClose: (serial) => window.term.push('close ' + serial),
+      onTerminal: (cb) => { window.relay = cb; },
+      chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'macros') return { status: 200, body: { macros: list } };
+      if (action === 'macroRuns') return { status: 200, body: { runs } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+      if (action === 'saveMacro' || action === 'macroOutput') { const { op, ...b } = body; window.sent.push([action, b]); }
+      if (action === 'macroOutput') return { status: 201, body: { terminal: 't-watch' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const sent = () => page.evaluate(() => window.sent);
+  await page.locator('[data-macro-id="m-py"]').waitFor({ timeout: 15000 });
+  // A finished run: Output shows the lines the daemon kept, with how it ended; nothing is asked of the daemon.
+  await page.locator('[data-macro-id="m-py"]').hover();
+  await page.getByRole('button', { name: 'Output of Eras', exact: true }).click();
+  const view = page.locator('[data-slot="macro-output-view"]');
+  await view.getByText('Finished · exit 0. The last lines of its output:').waitFor();
+  assert.equal(await view.locator('[data-slot="macro-output-tail"]').textContent(), 'era 1: 12 PRs\nera 2: 30 PRs');
+  await shot('macro-output-finished');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  // A running one: Output asks for the run's own terminal and shows it.
+  await page.locator('[data-macro-id="m-watch"]').hover();
+  await page.getByRole('button', { name: 'Output of Watch', exact: true }).click();
+  await view.getByText('Running. Its own terminal, live:').waitFor();
+  assert.deepEqual((await sent()).filter(([a]) => a === 'macroOutput'), [['macroOutput', { id: LIST[0].id, macro: 'm-watch', run: 'r-watch' }]]);
+  await view.getByText('watching: 3 of 9 done').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.term), ['open t-watch'], 'the run\'s own terminal opens, no other is picked or made');
+  await shot('macro-output-running');
+  // Escape goes to the terminal (a program may want it): the terminal's own Hide (the only X) shuts the view and its link.
+  assert.equal(await view.locator('[data-slot="dialog-close"]').count(), 0, 'one X, not two');
+  await view.getByRole('button', { name: 'Hide the terminal', exact: true }).click();
+  await view.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.term), ['open t-watch', 'close s1'], 'closing the view lets go of the terminal');
+  // A pasted script over the limit is kept whole, the box says so, and neither Save sends anything.
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  const dlg = page.locator('[data-slot="macro-form"]');
+  await dlg.locator('[name="name"]').fill('Huge');
+  const huge = '#!/usr/bin/env python3\n' + 'x'.repeat(100001 - 23);
+  await dlg.locator('[name="body"]').fill(huge);
+  assert.equal((await dlg.locator('[name="body"]').inputValue()).length, 100001, 'nothing cut');
+  assert.equal(await dlg.locator('[data-slot="macro-too-long"]').textContent(), 'too long, 100000 max (100001 now)');
+  for (const name of ['Save', 'Save and run']) assert.equal(await dlg.getByRole('button', { name, exact: true }).isDisabled(), true, name + ' is off');
+  await shot('macro-form-too-long', dlg);
+  await dlg.locator('[name="body"]').press('End');
+  await dlg.locator('[name="body"]').press('Backspace');
+  await dlg.locator('[data-slot="macro-too-long"]').waitFor({ state: 'detached' });
+  assert.equal(await dlg.getByRole('button', { name: 'Save', exact: true }).isDisabled(), false, 'at the limit it can save');
+  assert.deepEqual((await sent()).filter(([a]) => a === 'saveMacro'), [], 'nothing over the limit was sent');
+  // The phone: the same Output, fitting its width.
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+  await page.getByRole('button', { name: 'Output of Eras', exact: true }).click();
+  await view.locator('[data-slot="macro-output-tail"]').waitFor();
+  const box = await view.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 390, `the view fits the narrow window (${box.x}+${box.width})`);
+  await shot('macro-output-narrow');
   assert.deepEqual(errors, []);
 });
 

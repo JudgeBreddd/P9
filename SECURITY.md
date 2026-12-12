@@ -1846,17 +1846,23 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   never the reverse: a hash is added after the file holds the entry and removed before the file loses it. An edit
   removes the old hash first. A failed hash write leaves a new entry standing untrusted, and refuses an edit or a delete
   with the file untouched. A run names the `rev` it was shown (below); hooks, when they come, run only trusted entries.
-- **Limits (S6).** 50 macros per project, 4000 characters of command or prompt, a name of 60 with no control
+- **Limits (S6).** 50 macros per project, 100000 characters of command or prompt, a name of 60 with no control
   characters (a newline included: refused on save, and an entry with one in the file is left out), so a name can later
   be quoted in a note from P9 without starting a line of its own. A key is used by one macro, and one macro per project
   may be the setup one and one the settle one: saving another with that role takes it (setup with its wait) from the
   first, which keeps its trust only if it had it. An edit names the `rev` it opened, and a changed entry is refused 409. Keys need Ctrl, Alt or Meta, or are an F key. A preview address is
   http(s) on localhost, 127.0.0.1 or [::1]; with no port written, the port is the scheme's (80 or 443); port 0 is refused. Prompt macros refuse the hook and preview switches.
-- **Where a run runs.** A command run is `$SHELL -c <command>` (below) as the first pane of its own session (`p9m-<run id>`) in
+- **The script file.** Each command run's text is written to `<ownership>/tmp/macro-scripts/<run id>` (folders 0700,
+  checked to be real folders, not links; the file 0600, created new, never over one), after the run's row is recorded and
+  before it starts; a failed write is a failed start. The run's end removes it, and the daemon's start removes any whose run
+  is not live (a crash). A command whose first line is `#!<interpreter> [argument]` runs as `<interpreter> [argument]
+  <file>`, as the kernel would run it, so a pasted Python or Bash script runs as it is; any other runs as `$SHELL <file>`.
+  The file is the command the user saved and saw, nothing else: the same text a run of it used to pass as `-c`.
+- **Where a run runs.** A command run is `$SHELL <file>` (above) as the first pane of its own session (`p9m-<run id>`) in
   P9's own tmux server, the terminals' one, so Stop All ends both. Never typed into a pane; remain-on-exit is set in
   the same tmux call that makes the session, so an instant exit keeps its code. Its folder is the chat's start folder,
   with `P9_PROJECT_FOLDER` and `P9_CHAT_FOLDER` set; `/bin/sh` enters `$P9_CHAT_FOLDER` and exits 1 if it cannot (tmux
-  falls back to the home folder for a folder that is gone), then execs `$SHELL -c <command>`, so the command never runs
+  falls back to the home folder for a folder that is gone), then execs `$SHELL <file>` (or the interpreter), so the command never runs
   elsewhere. A
   folder that ends in `;` (tmux's own separator) is refused. Runs
   need tmux on P9's systemd user unit: a run is admitted only when the unit answers `active` once P9 has started it. The launch
@@ -1867,7 +1873,10 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 - **Command runs off Linux.** P9's tmux unit is Linux's, so elsewhere each run is a process tree the daemon owns
   (`apps/server/macro-process.mjs` through `process-tree.mjs`'s `launchTree`): on Windows
   `System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command <command>` by its full path, inside a
-  kill-on-close Job Object; on macOS `$SHELL -c <command>` in its own process group; the chat's folder as its working
+  kill-on-close Job Object (a `#!` line naming python3, python, bash or node, directly or through `env`, runs the script file
+  as `& '<interpreter>' '<file>' @args` instead, the interpreter found on PATH; any other `#!` line is a PowerShell
+  comment, and the text runs as PowerShell as before. A command run as text is held to Windows' command line of about
+  32000 characters); on macOS `$SHELL <file>` or its `#!` interpreter (above) in its own process group; the chat's folder as its working
   folder and the same two variables. The same admission, refusals, limits and ledger apply. The shell's end is the run's
   end: what it left running is ended with it (the job closes; the group gets SIGTERM, then SIGKILL), and the run counts
   as live until that is confirmed. Stop ends the whole tree the same way (`endTree`); a tree P9 cannot confirm ended keeps
@@ -1907,7 +1916,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 - **The card (PR2).** Output on a running run opens a P9 terminal that attaches to that run's own session, as the
   Sprint tracker's Open tmux does: the same trust as typing in any P9 terminal, the command is fixed in server.mjs and
   names only the run's recorded session, and `exec` ends the terminal with the session or a detach. A finished run shows
-  its stored tail only. A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
+  its stored tail only. /next's card has the same Output on each row with a run (`macroOutput`, a phone's too: a phone's
+  terminals are already its own). A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
 - **The preview (S8).** A macro's Preview panel is a separate view (`p9:preview`, sender checked as the window's own page). It loads

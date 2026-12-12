@@ -214,7 +214,8 @@ export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; se
 // the daemon over HTTP and the daemon's socket, and has the old phone page's terminal: a row of the keys a phone keyboard
 // lacks with Paste, the picker of running terminals with New and Stop, and the copy sheet (a press and hold or double tap).
 type Running = { id: string; short: string; long: string }
-export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
+// target: a terminal to open on (a macro run's Output) instead of the newest running one.
+export function TerminalDrawer({ onHide, target }: { onHide?: () => void; target?: string }) {
   const phone = !onHide
   const screen = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const [state, setState] = React.useState({ text: "Loading", on: false })
@@ -250,7 +251,7 @@ export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
         else if (shell.say) t.show(shell.say)
         else { attach(shell.id); if (!phone) t.focus() } // a phone's keyboard comes up on a tap, not over the screen it opens on
       }
-      const start = () => opening ??= (async () => { setNote(""); use(await pickShell(ask)) })().finally(() => { opening = null })
+      const start = () => opening ??= (async () => { setNote(""); use(target ? { id: target } : await pickShell(ask)) })().finally(() => { opening = null })
       // Stop ends the open terminal; the next running one opens, as on the old phone page, or none is left open.
       const stop = async () => {
         const id = current
@@ -270,7 +271,7 @@ export function TerminalDrawer({ onHide }: { onHide?: () => void }) {
       start()
     }, () => { if (live) setState({ text: "Terminal did not load. Open it again to retry", on: false }) })
     return () => { live = false; ro.disconnect(); t?.close() }
-  }, [phone])
+  }, [phone, target])
   React.useEffect(() => {
     const el = grip.current
     if (!el) return

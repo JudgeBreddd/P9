@@ -42,6 +42,7 @@ export const NEXT_ACTIONS = [
   'macroRuns',
   'runMacro',
   'stopMacro',
+  'macroOutput',
   'chatFolder',
   'gitStatus',
   'newChatDefaults',
