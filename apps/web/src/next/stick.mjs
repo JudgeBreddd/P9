@@ -1,0 +1,18 @@
+// Stick to the bottom: the thread follows its newest line while the reader is at the end. A touch screen bounces a
+// scroller past its end (scrollTop over scrollHeight - clientHeight) and back; that bounce is the end, never the reader's
+// place, and writing scrollTop during it stops the bounce dead, so the view snaps back each frame and stutters.
+
+// The highest scrollTop the scroller rests at.
+const end = (el) => Math.max(0, el.scrollHeight - el.clientHeight)
+// Where the view rests: a bounce past either end counts as that end.
+export const restTop = (el) => Math.min(Math.max(0, el.scrollTop), end(el))
+// How far the resting view is from the end.
+export const gap = (el) => end(el) - restTop(el)
+// The reader scrolled up since readTop (the last place seen at rest), and its scroll event has not come yet; a view at the
+// end (a shorter page clamped it, or a bounce settling back) did not.
+export const movedUp = (el, readTop) => restTop(el) < readTop - 1 && gap(el) > 2
+// Put the view at the end and say where it rests. A view already there, or bouncing past it, is left alone.
+export function follow(el) {
+  if (el.scrollTop < end(el)) el.scrollTop = el.scrollHeight
+  return restTop(el)
+}

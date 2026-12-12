@@ -913,3 +913,38 @@ test('the goal bar and pinned bars over the thread are solid: no text shows thro
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT goal-bar-solid-${viewport.width} ` + (await page.screenshot()).toString('base64'));
   }
 });
+
+test('phone: scrolling past the end of a chat moves only the thread, never the whole screen', { timeout: 40000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Open threads sidebar"]');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Event Horizon 0.1.9 goal' }).click();
+  await page.locator('[data-slot="goal-bar"]').waitFor();
+  const scroll = page.locator('[data-slot="thread-scroll"]');
+  await scroll.evaluate((el) => {
+    const col = document.querySelector('[data-slot="thread-column"]');
+    for (let i = 0; i < 40; i++) col.append(Object.assign(document.createElement('p'), { textContent: `A long reply line ${i}.` }));
+    el.scrollTop = el.scrollHeight;
+  });
+  const where = () => page.evaluate(() => {
+    const el = document.querySelector('[data-slot="thread-scroll"]'), shell = document.querySelector('[data-slot="next-app-shell"]');
+    const css = (n) => getComputedStyle(n).overscrollBehaviorY;
+    return {
+      page: [window.scrollY, document.documentElement.scrollTop, document.body.scrollTop, visualViewport?.offsetTop ?? 0],
+      shell: Math.round(shell.getBoundingClientRect().top), gap: Math.round(el.scrollHeight - el.scrollTop - el.clientHeight),
+      overscroll: { thread: css(el), html: css(document.documentElement), body: css(document.body) },
+      pageScrolls: document.documentElement.scrollHeight > innerHeight && getComputedStyle(document.documentElement).overflowY !== 'hidden',
+    };
+  });
+  const before = await where();
+  assert.equal(before.gap, 0, 'the thread starts at its end');
+  await scroll.hover();
+  for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 800); await page.waitForTimeout(60); }
+  await page.waitForTimeout(300);
+  const after = await where();
+  assert.deepEqual(after.page, [0, 0, 0, 0], 'the page itself did not scroll');
+  assert.equal(after.shell, before.shell, 'the whole screen did not move');
+  assert.equal(after.gap, 0, 'the thread stays at its end');
+  assert.deepEqual(after.overscroll, { thread: 'contain', html: 'none', body: 'none' }, 'a bounce past the end stays in the thread, and the page never bounces');
+  assert.equal(after.pageScrolls, false, 'the page has nothing of its own to scroll');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT overscroll-end-390 ' + (await page.screenshot()).toString('base64'));
+});

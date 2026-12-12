@@ -106,6 +106,17 @@ body {
   background-color: var(--background);
 }
 
+/* The page itself never scrolls or bounces: the shell is fixed to the visible viewport and each scroller inside it scrolls
+   on its own. A phone's bounce past the end of the thread stays in the thread, so the whole screen never moves with it. */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+[data-slot="thread-scroll"] {
+  overscroll-behavior: contain;
+}
+
 /* Shared translucent pill scrollbar with no track. */
 .next-scroll {
   scrollbar-width: thin;
