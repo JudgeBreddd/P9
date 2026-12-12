@@ -651,9 +651,9 @@ export default function NextApp() {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
       // Ctrl B in Chat and Dev, as the old screen's panel; the terminal keeps its own Ctrl B (tmux's prefix). The message
-      // box has no Ctrl B of its own, so the key works from it too.
+      // box has no Ctrl B of its own, so the key works from it too. The phone keeps its drawer, so neither the key nor the row is there.
       ["Chats sidebar", flipSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
-        when: (e?: KeyboardEvent) => ["chat", "dev"].includes(store.getState().focus) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
+        when: (e?: KeyboardEvent) => ["chat", "dev"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
     return c
   }, [])

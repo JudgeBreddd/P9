@@ -7579,8 +7579,8 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await page.keyboard.press('Control+KeyK');
   await box.waitFor();
   const all = await labels();
-  assert.deepEqual(all.slice(0, 3), ['Notification Center', 'Settings', 'Usage'], 'the commands first');
-  assert.deepEqual(all.slice(3).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, and no Anymouse without the desktop');
+  assert.deepEqual(all.slice(0, 4), ['Notification Center', 'Chats sidebar', 'Settings', 'Usage'], 'the commands first');
+  assert.deepEqual(all.slice(4).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, and no Anymouse without the desktop');
   assert.equal(await rows.first().locator('[data-slot="command-shortcut"]').innerText(), 'Ctrl Shift N', 'a command shows its key');
   assert.ok(!all.includes('Command list'), 'Ctrl+K itself is not a row');
   await box.fill('old');
