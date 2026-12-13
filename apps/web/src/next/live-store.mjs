@@ -837,15 +837,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The top bar's search: the daemon's matches in what was said in every chat (chat.mjs search), { status, body }.
     searchChats: q => call('search', { q }),
     // A search result opened: the chat shown, then paged back as Show earlier does until the event at cursor is loaded.
-    // False when another chat was opened meanwhile, a page failed, or it is still not loaded after 100 pages.
+    // 'left' when another chat was opened meanwhile (nothing to say); false when a page it asked for failed, or it is still
+    // not loaded after 100 pages. An earlier Show earlier's failure does not stop it: it asks again.
     async reveal(chatId, cursor) {
       if (!chats.has(chatId)) return false;
       show(chatId);
-      for (let n = 0, pages = 0; n < 600 && pages < 100 && !stopped; n++) {
+      for (let n = 0, pages = 0, failed = false; n < 600 && pages < 100 && !stopped; n++) {
         const s = chats.get(chatId);
-        if (!s || active !== chatId || s.earlierError) return false;
+        if (active !== chatId) return 'left';
+        if (!s || failed) return false;
         if (s.loaded && (s.more === undefined || s.more <= cursor)) return true;
-        if (s.loaded && !s.fetching) { pages++; await earlier(s); } else await pause(100);
+        if (s.loaded && !s.fetching) { pages++; await earlier(s); failed = !!s.earlierError; } else await pause(100);
       }
       return false;
     },

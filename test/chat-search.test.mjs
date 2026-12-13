@@ -109,6 +109,39 @@ test('chat search: a long history is read in pages and lets the daemon do other 
   assert.equal(r.hits[0].text, 'prompt 4999');
 });
 
+test('chat search hits: one chat saying the words hundreds of times leaves room for every other chat that says them', async (t) => {
+  const { chat, chatOf, user, say, add } = await setup(t);
+  for (let n = 2; n <= 10; n++) { chatOf(n); user(id(n), 'an otter in chat ' + n); }
+  chatOf(1); user(id(1), 'print the log');
+  say(id(1), Array.from({ length: 600 }, (_, k) => 'otter ' + k).join('\n')); add(id(1), 'turn-end', {});
+  const r = await chat.search('otter');
+  assert.deepEqual([...new Set(r.hits.map((h) => h.chat))].sort(), Array.from({ length: 10 }, (_, k) => id(k + 1)).sort(), 'every chat that said it');
+  const mine = r.hits.filter((h) => h.chat === id(1)).map((h) => h.text.slice(h.at).split('\n')[0]);
+  assert.deepEqual(mine, ['otter 599', 'otter 598', 'otter 597', 'otter 596', 'otter 595'], 'the newest 5 of the long reply');
+  assert.equal(r.more, true);
+});
+
+test('chat search: a newer search stops an older one still reading, so typing does not pile scans up', async (t) => {
+  const { db, chat, chatOf, user } = await setup(t);
+  chatOf(1);
+  db.exec('BEGIN'); for (let k = 0; k < 5000; k++) user(id(1), 'prompt ' + k); db.exec('COMMIT');
+  const older = chat.search('prom'), newer = chat.search('prompt 4999');
+  const [a, b] = await Promise.all([older, newer]);
+  assert.equal(a.partial, true, 'the older search stopped');
+  assert.equal(b.partial, undefined);
+  assert.equal(b.hits[0].text, 'prompt 4999');
+});
+
+test('chat search hits: a message another chat or P9 sent is named by its sender, and a warning is not a hit', async (t) => {
+  const { chat, chatOf, add, say } = await setup(t);
+  chatOf(1); chatOf(2, 'Lead');
+  add(id(1), 'user', { text: 'check the quokka build', from: id(2), fromTitle: 'Lead' });
+  add(id(1), 'user', { text: 'a quokka note', info: true, from: 'p9' });
+  say(id(1), 'Warning: quokka limits'); add(id(1), 'turn-end', {});
+  const r = await chat.search('quokka');
+  assert.deepEqual(r.hits.map((h) => [h.text, h.who, h.from, h.fromTitle]), [['a quokka note', 'you', 'p9', undefined], ['check the quokka build', 'you', id(2), 'Lead']]);
+});
+
 test('O200 search timed: 36 chats over 200 MB, a word said once in the last chat', { timeout: 300000 }, async (t) => {
   const { db, chat, add, chatOf, user, say } = await setup(t, 'ledger.db');
   const words = 'The build passed on the second try after the cache was cleared and the test ran again on the server '.split(' ');

@@ -5,9 +5,11 @@
 import * as React from "react"
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { cn } from "@/lib/utils"
+import { senderName } from "../chat-events.mjs"
 
 type Chat = { id: string; title: string; agent: string; projectName: string; archived: boolean }
-export type SearchHit = { chat: string; cursor?: number; who?: "you" | "agent"; text?: string; at?: number }
+// from: a prompt another chat or P9 sent (its id, true when unknown), named as the chat names it.
+export type SearchHit = { chat: string; cursor?: number; who?: "you" | "agent"; from?: string | true; fromTitle?: string; text?: string; at?: number }
 type Answer = { status?: number; body?: { hits?: SearchHit[]; more?: boolean; partial?: boolean } }
 
 const marked = (text: string, at: number, n: number) =>
@@ -53,6 +55,10 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
   const fresh = found?.words === words ? found : null
   const said = fresh ? fresh.hits.filter((h) => byId.has(h.chat)) : []
   const entries = [...named, ...said]
+  // A row's key is its place in its chat, so the highlighted row stays put when the list above it changes; two matches in one
+  // message are told apart by their order there.
+  const counts = new Map<string, number>()
+  const keyOf = (h: SearchHit) => { const base = h.chat + ":" + (h.cursor ?? "title"), n = counts.get(base) ?? 0; counts.set(base, n + 1); return base + ":" + n }
   const waiting = !!search && words.length >= 2 && !fresh
   const choose = (h: SearchHit) => { setOpen(false); pick(h, words) }
 
@@ -73,10 +79,11 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
         {open && !!words && (
           <CommandList aria-label="Search results"
             className="absolute inset-x-1 top-full z-50 mt-1 max-h-[70vh] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-            {entries.map((h, i) => {
+            {entries.map((h) => {
               const c = byId.get(h.chat)!, title = c.title || "New chat", project = c.projectName || "No project"
+              const key = keyOf(h)
               return (
-                <CommandItem key={i} value={String(i)} data-search-hit={h.cursor ?? ""} onSelect={() => choose(h)} className="cursor-pointer items-start">
+                <CommandItem key={key} value={key} data-search-hit={h.cursor ?? ""} onSelect={() => choose(h)} className="cursor-pointer items-start">
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                       <span className="truncate font-medium text-foreground">{h.text === undefined ? marked(title, title.toLowerCase().indexOf(lower), words.length) : title}</span>
@@ -87,7 +94,7 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
                     </div>
                     {h.text !== undefined && (
                       <div className="mt-0.5 break-words whitespace-pre-wrap text-xs text-foreground/90">
-                        <span className="text-muted-foreground">{h.who === "you" ? "You: " : c.agent + ": "}</span>
+                        <span className="text-muted-foreground">{(h.from ? senderName(h.from, h.fromTitle || (typeof h.from === "string" ? byId.get(h.from)?.title : undefined)) : h.who === "you" ? "You" : c.agent) + ": "}</span>
                         {marked(h.text, h.at ?? -1, words.length)}
                       </div>
                     )}

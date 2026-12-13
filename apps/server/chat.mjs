@@ -430,10 +430,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Read newest first in pages, yielding between them, so a long history never holds the daemon; past SEARCH_MS the search
   // stops with partial. ponytail: a scan per search (36 chats, 200 MB timed in the test); an FTS index if it gets slow.
   const ENDS = "'turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'";
-  const sayings = db.prepare(`SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN json_extract(${valid}, '$.text')
-    ELSE json_extract(${valid}, '$.content.text') END AS text FROM events WHERE cursor < ? AND (type IN ('user', ${ENDS})
-    OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk')) ORDER BY cursor DESC LIMIT ?`);
-  const SEARCH_PAGE = 2000, SEARCH_MS = 3000, HITS = 50, HITS_PER_CHAT = 5, HITS_KEPT = 500, LINES = 2, SIDE = 300;
+  // A prompt comes whole (data: who sent it as well as its text); a warning chunk is not a hit, the chat draws it as a notice.
+  const sayings = db.prepare(`SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN ${valid} END AS data,
+    CASE type WHEN 'update' THEN json_extract(${valid}, '$.content.text') END AS text FROM events WHERE cursor < ? AND (type IN ('user', ${ENDS})
+    OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
+    AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%')) ORDER BY cursor DESC LIMIT ?`);
+  const SEARCH_PAGE = 2000, SEARCH_MS = 3000, HITS = 50, HITS_PER_CHAT = 5, LINES = 2, SIDE = 300;
+  let searches = 0; // the newest search's number: an older one still reading stops at its next page
   // The lines around text[i, i + n): LINES either side, at most SIDE characters either side; at is where the words start in it.
   const around = (text, i, n) => {
     let from = text.lastIndexOf('\n', i - 1) + 1, to = text.indexOf('\n', i + n);
@@ -447,49 +450,63 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const search = async (q) => {
     const want = typeof q === 'string' ? q.trim().toLowerCase() : '';
     if (want.length < 2 || want.length > 200) return { status: 400, error: 'bad-query' };
-    const found = new Map(), replies = new Map(), seen = new Set(), hits = [], start = Date.now();
-    // pieces: one saying's events, oldest first ({ cursor, text }), joined; who: 'you' for a prompt, 'agent' for a reply.
-    const check = (id, pieces, who) => {
+    const found = new Map(), replies = new Map(), per = new Map(), hits = [], start = Date.now(), run = ++searches;
+    let more = false; // a chat said it more than HITS_PER_CHAT times, or more than HITS hits in all
+    const full = (id) => (per.get(id) ?? 0) >= HITS_PER_CHAT;
+    // pieces: one saying's events, oldest first ({ cursor, text }), joined; who: 'you' for a prompt, 'agent' for a reply;
+    // by: the sender of a prompt that another chat or P9 sent. Matched from the end, as the sayings come newest first, so a
+    // chat's first HITS_PER_CHAT are its newest; a full chat is only looked at until more is known.
+    const check = (id, pieces, who, by) => {
       const joined = pieces.map((p) => p.text).join(''), low = joined.toLowerCase();
-      for (let i = low.indexOf(want), k = 0, at = 0; i >= 0; i = low.indexOf(want, i + want.length)) {
-        while (k + 1 < pieces.length && at + pieces[k].text.length <= i) at += pieces[k++].text.length;
-        const key = pieces[k].cursor + ':' + (i - at);
-        if (seen.has(key)) continue;
-        seen.add(key);
+      if (full(id)) { more ||= low.includes(want); return; }
+      for (let i = low.lastIndexOf(want), k = pieces.length - 1, at = joined.length - pieces[k].text.length; i >= 0;
+        i = i >= want.length ? low.lastIndexOf(want, i - want.length) : -1) {
+        if (full(id)) { more = true; return; }
+        while (k > 0 && at > i) at -= pieces[--k].text.length;
+        per.set(id, (per.get(id) ?? 0) + 1);
         if (!found.has(id)) {
           const from = Math.max(0, i - 30), cut = joined.slice(from, i + want.length + 50).replace(/\s+/g, ' ').trim();
           found.set(id, (from ? '…' : '') + cut + (i + want.length + 50 < joined.length ? '…' : ''));
         }
-        if (hits.length < HITS_KEPT) hits.push({ chat: id, cursor: pieces[k].cursor, i, who, ...around(joined, i, want.length) });
+        hits.push({ chat: id, cursor: pieces[k].cursor, i, who, ...by, ...around(joined, i, want.length) });
       }
     };
     let before = Number.MAX_SAFE_INTEGER, partial = false;
     for (;;) {
       const page = sayings.all(before, SEARCH_PAGE);
-      for (const { cursor, id, type, text } of page) {
+      for (const { cursor, id, type, data, text } of page) {
+        if (more && full(id)) { replies.delete(id); continue; }
         if (type !== 'update') {
           const reply = replies.get(id);
           if (reply) { check(id, reply.pieces, 'agent'); replies.delete(id); }
-          if (type === 'user' && typeof text === 'string') check(id, [{ cursor, text }], 'you');
+          let d = null;
+          try { d = type === 'user' && JSON.parse(data); } catch {}
+          // Not the user's own words: the sender, as the chat names it (chat-events.mjs senderName).
+          const from = d?.ask || d?.info ? (d.from ?? true) : d?.from;
+          if (typeof d?.text === 'string') check(id, [{ cursor, text: d.text }], 'you', from != null && { from, ...(d.fromTitle && { fromTitle: d.fromTitle }) });
           continue;
         }
         if (typeof text !== 'string') continue;
         const reply = replies.get(id) ?? { pieces: [], size: 0 };
         reply.pieces.unshift({ cursor, text }); reply.size += text.length; replies.set(id, reply);
-        // A long reply is matched in parts, each keeping its oldest piece for the next part, so a word across the cut still
-        // matches (seen keeps a match in that piece from counting twice).
-        if (reply.size > 65536) { check(id, reply.pieces, 'agent'); reply.pieces = reply.pieces.slice(0, 1); reply.size = reply.pieces[0].text.length; }
+        // A long reply is matched in parts. The next part keeps only the first want.length - 1 characters of this one, so a
+        // word across the cut still matches and no match fits wholly in what is kept (none counts twice).
+        if (reply.size > 65536) {
+          check(id, reply.pieces, 'agent');
+          reply.pieces = [{ cursor: reply.pieces[0].cursor, text: reply.pieces.map((p) => p.text).join('').slice(0, want.length - 1) }];
+          reply.size = reply.pieces[0].text.length;
+        }
       }
       if (page.length < SEARCH_PAGE) break;
       before = page.at(-1).cursor;
       if (Date.now() - start > SEARCH_MS) { partial = true; break; }
       await new Promise((resolve) => setImmediate(resolve));
+      if (run !== searches) { partial = true; break; }
     }
     for (const [id, reply] of replies) check(id, reply.pieces, 'agent');
-    hits.sort((a, b) => b.cursor - a.cursor || a.i - b.i);
-    const per = new Map(), kept = hits.filter((h) => { const n = (per.get(h.chat) ?? 0) + 1; per.set(h.chat, n); return n <= HITS_PER_CHAT; });
+    hits.sort((a, b) => b.cursor - a.cursor || b.i - a.i);
     return { status: 200, matches: [...found].map(([chat, snippet]) => ({ chat, snippet })),
-      hits: kept.slice(0, HITS).map(({ i, ...h }) => h), ...(kept.length > HITS || kept.length < hits.length || hits.length === HITS_KEPT ? { more: true } : {}), ...(partial && { partial }) };
+      hits: hits.slice(0, HITS).map(({ i, ...h }) => h), ...((more || hits.length > HITS) && { more: true }), ...(partial && { partial }) };
   };
   let closing = false; // set by shutdown: no adapter may start after its cleanup snapshot
   // CP3 (threat model row 43): a sent photo is kept as <ownership>/images/<sha256>.<ext>, so the chat can show it again; the

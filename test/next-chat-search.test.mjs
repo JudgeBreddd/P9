@@ -100,5 +100,11 @@ test('the top search lists what was said in Claude and Codex chats in a dropdown
   await opened(page, codex, codexCursor, 'quokka');
   assert.equal(await page.locator('input[aria-label="Search chats"]').count(), 0, 'the box closes after a pick');
   await shot(page, 'chat-search-390-opened');
+  await page.getByRole('button', { name: 'Search chats' }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: 'Search chats' }).waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Search chats' }).waitFor();
+  assert.equal(await page.locator('input[aria-label="Search chats"]').count(), 0, 'a wider window closed the phone box; it does not come back by itself');
   assert.deepEqual(errors, []);
 });

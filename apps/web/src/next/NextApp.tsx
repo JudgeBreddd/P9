@@ -632,6 +632,7 @@ export default function NextApp() {
   }, [mobileDrawer, navOpen])
 
   const [phoneSearch, setPhoneSearch] = React.useState(false) // the search box under the header, below 64rem
+  React.useEffect(() => { if (isWide) setPhoneSearch(false) }, [isWide]) // the header's own box takes over
   const searchChats = (store as { searchChats?: React.ComponentProps<typeof ChatSearch>["search"] }).searchChats
   const [fileQuery, setFileQuery] = React.useState("")
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
@@ -1136,9 +1137,11 @@ export default function NextApp() {
   // reveal); the message scrolls to the middle with the words flashing. A title match just opens the chat.
   const pickHit = async (h: SearchHit, words: string) => {
     store.setFocus("chat"); setProjectPage(null); setMobileDrawer(null); setPhoneSearch(false)
-    const reveal = (store as { reveal?: (id: string, cursor: number) => Promise<boolean> }).reveal
+    const reveal = (store as { reveal?: (id: string, cursor: number) => Promise<boolean | "left"> }).reveal
     if (h.cursor === undefined || !reveal) return void store.selectChat(h.chat)
-    if (!(await reveal(h.chat, h.cursor))) return setAttachSay("That message could not be loaded. Show earlier may bring it back.")
+    const shown = await reveal(h.chat, h.cursor)
+    if (shown === "left") return // another chat was opened meanwhile
+    if (!shown) return setAttachSay("That message could not be loaded. Show earlier may bring it back.")
     const cursor = h.cursor
     for (let k = 0; k < 120; k++) { // about two seconds for the chat to draw
       await new Promise((r) => requestAnimationFrame(r))

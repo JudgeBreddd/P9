@@ -11439,3 +11439,23 @@ test('live store Asks: another window\'s answer that fails opens the Ask again w
   await b.polled(32);
   assert.equal(store.getState().openAsks[0]?.error, undefined, 'the answered push took the note with it');
 });
+
+test('live store: a search pick pages back to its message; opening another chat meanwhile says left, not a failure', async (t) => {
+  const many = Array.from({ length: 450 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+  let release = () => {}; let slow = null;
+  const b = bridge({ history: many, slowHistory: { then: (r, j) => (slow ?? Promise.resolve()).then(r, j) } }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); release(); });
+  const a = () => store.getState().chats.find(c => c.id === A);
+  await until(store, () => a()?.messages.length);
+  b.fail.add('history');
+  assert.equal(await store.reveal(A, 100), false, 'a failed page');
+  b.fail.delete('history');
+  assert.equal(await store.reveal(A, 100), true, 'paged back to it; the earlier failure does not stop a new pick');
+  assert.ok(a().messages.some(m => m.text === 'm100'));
+  slow = new Promise(r => { release = r; });
+  const pick = store.reveal(A, 2);
+  await waitFor(() => b.calls.some(([act, body]) => act === 'events' && body.until < 100), 'the older page');
+  store.selectChat(B);
+  release(); slow = null;
+  assert.equal(await pick, 'left');
+});
