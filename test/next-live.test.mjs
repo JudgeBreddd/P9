@@ -2870,6 +2870,26 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   const reads = await page.evaluate((n) => window.reads.slice(n), before);
   assert.ok(reads.length >= 3 && reads[2] - reads[0] < 2500, 'two torn reads, then the whole one, half a second apart: ' + reads.map(x => x - reads[0]));
   assert.equal(await page.evaluate(() => window.sawBad), false, 'the rows never said roles.json does not read');
+  // The user's own save of a roles.json that does not read is not taken for a torn read: the rows say so at once, and
+  // the file opens again as saved. A good save brings the rows back.
+  await fileRow('roles.json').click();
+  await box.waitFor();
+  const rolesText = await box.inputValue();
+  assert.match(rolesText, /"qa"/);
+  await box.fill('{"roles": [');
+  await box.press('Control+s');
+  await ed.getByText('saved', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'hidden' });
+  await su.locator('[data-slot="roles-bad"]').waitFor({ timeout: 1500 });
+  await fileRow('roles.json').click();
+  await box.waitFor();
+  assert.equal(await box.inputValue(), '{"roles": [');
+  await box.fill(rolesText);
+  await box.press('Control+s');
+  await ed.getByText('saved', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await su.locator('[data-slot="sprint-role"][data-role="qa"]').waitFor({ timeout: 1500 });
   // The owner's merge switch, then Start: the press carries the hooks.json it showed, and the Sprint page takes its place.
   await su.locator('[data-slot="sprint-merge"]').getByRole('checkbox').click();
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'standingMerge'));

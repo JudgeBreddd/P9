@@ -2156,7 +2156,7 @@ export default function NextApp() {
                     read={readProject}
                     runners={runners}
                     onBack={() => setSprintOpen(sprintOpen.setup ? { lead: sprintLead, prep: false } : null)}
-                    onStarted={() => setSprintOpen({ lead: sprintLead, prep: false })}
+                    onStarted={sprintOpen.setup ? undefined : () => setSprintOpen({ lead: sprintLead, prep: false })}
                     onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
                   />
                 ) : (

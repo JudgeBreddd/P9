@@ -69,7 +69,7 @@ export default function SprintSetup({ project, name, lead, read, runners, onBack
   read: (id: string) => Promise<{ status?: number; body?: { project?: { sprints?: Sprint[] } } }>
   runners: () => Runners
   onBack: () => void
-  onStarted: () => void // a sprint not started when this opened is started (here or elsewhere): its Sprint page takes this place
+  onStarted?: () => void // opened before Start: once started (here or elsewhere) its Sprint page takes this place. Missing when opened on a started sprint, for Start again
   onScripts?: () => void
 }) {
   const [sp, setSp] = React.useState<Sprint | null>(null)
@@ -87,9 +87,10 @@ export default function SprintSetup({ project, name, lead, read, runners, onBack
   // What a read or a save answered becomes the page. A roles.json read between an outside writer's truncate and its write
   // comes back empty or cut short: the last good one is kept (its hash too, so a pick made meanwhile is refused as changed)
   // and the sprint is read again every half second until it parses; still bad after 10 reads, it is the file as written.
-  const adopt = React.useCallback((got: Sprint) => {
+  // mine: the answer to this page's own save, taken as it is (a roles.json the user saved broken shows as broken).
+  const adopt = React.useCallback((got: Sprint, mine = false) => {
     const was = now.current
-    if (was && rolesOf(got) === null && rolesOf(was) !== null && torn.current < TORN_TRIES) {
+    if (!mine && was && rolesOf(got) === null && rolesOf(was) !== null && torn.current < TORN_TRIES) {
       const good = was.files.find((f) => f.name === "roles.json")!
       got = { ...got, files: got.files.some((f) => f.name === "roles.json") ? got.files.map((f) => (f.name === "roles.json" ? good : f)) : [...got.files, good] }
       torn.current++
@@ -97,9 +98,13 @@ export default function SprintSetup({ project, name, lead, read, runners, onBack
     } else torn.current = 0
     now.current = got; setSp(got)
   }, [])
+  // A read sent before a later read or a save was answered is dropped, so the page never goes back to older files.
+  const sent = React.useRef(0), taken = React.useRef(0)
   const reread = React.useCallback(async () => {
+    const n = ++sent.current
     const r = await read(project).catch(() => ({} as Answer))
-    if (!open.current) return
+    if (!open.current || n <= taken.current) return
+    taken.current = n
     const got = r.status === 200 ? r.body?.project?.sprints?.find((x: Sprint) => x.lead === lead) : undefined
     if (got) { adopt(got); setErr("") } else setErr(r.status === 200 ? "the sprint is gone" : why(r))
   }, [read, project, lead, adopt])
@@ -109,10 +114,8 @@ export default function SprintSetup({ project, name, lead, read, runners, onBack
     const t = setInterval(() => void reread(), READ_MS)
     return () => clearInterval(t)
   }, [reread])
-  // Opened before Start: once started its Sprint page takes this place. Opened on a started sprint, Start again stays here.
-  const wasPrep = React.useRef(false)
-  React.useEffect(() => { if (sp?.prep) wasPrep.current = true; else if (sp && wasPrep.current) onStarted() }, [sp, onStarted])
-  const takeFiles = (files: File[]) => { if (now.current && open.current) adopt({ ...now.current, files }) }
+  React.useEffect(() => { if (sp && !sp.prep) onStarted?.() }, [sp, onStarted])
+  const takeFiles = (files: File[]) => { if (now.current && open.current) { taken.current = sent.current; adopt({ ...now.current, files }, true) } }
 
   // Every sprint file opens in the Files panel's editor: read from the last read, saved with P9's hash check (hash '' makes
   // one not written yet, or one deleted since). A file changed meanwhile comes back as the editor's changed-on-disk choice.
