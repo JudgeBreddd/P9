@@ -56,9 +56,6 @@ export function installProjects(o, api) {
   const startBtn = sp => sp.closed ? '' : `<button data-slot="button" data-variant="${sp.started ? 'ghost' : 'default'}" data-size="sm" data-pj="spstart" data-lead="${esc(sp.lead)}" data-hooks="${esc(sp.files.find(f => f.name === 'hooks.json')?.hash ?? '')}"${starting.has(sp.lead) ? ' disabled' : ''} title="${startTitle(sp)}">${startLabel(sp, starting.has(sp.lead))}</button>`;
   // S13 (SECURITY.md § Pause sprint): Pause or Resume on a started sprint's row.
   const pauseBtn = sp => { if (sp.prep || sp.closed) return ''; const [label, title] = pauseWords(sp); return `<button data-slot="button" data-variant="ghost" data-size="sm" data-pj="${sp.paused ? 'spresume' : 'sppause'}" data-lead="${esc(sp.lead)}" title="${title}">${label}</button>`; };
-  const cleanText = r => r.status === 200 ? (r.body.removed.length || r.body.kept.length
-    ? [r.body.removed.length && 'Removed: ' + r.body.removed.join(', ') + '.', r.body.kept.length && 'Kept: ' + r.body.kept.map(k => `${k.item} (${k.why}, ${size(k.bytes)})`).join(', ') + '.'].filter(Boolean).join(' ')
-    : 'No worker folders to clean up.') : 'Not cleaned: ' + (r.body?.detail || r.body?.error || r.status);
   const drafts = new Map(), spNote = new Map(); let spSaving = Promise.resolve(true);
   // The sprint whose own page is open (its lead's id), '' for the project page. Each sprint is one button on the project
   // page; the button opens the sprint's page: Sprint Setup until it is started.
@@ -360,7 +357,9 @@ export function installProjects(o, api) {
       if (r.status !== 200) failed(r);
       await back(id, b.dataset.lead);
       renderPage(); return fillBox(false); }
-    if (k === 'spclean') { b.disabled = true; cleaned.set(b.dataset.lead, cleanText(await call('cleanSprint', { lead: b.dataset.lead }, { quiet: true }))); renderPage(); return fillBox(); }
+    // Its words are sprint-view-rules.mjs's (cleanText), shared with /next's Sprint page, loaded with the press.
+    if (k === 'spclean') { b.disabled = true; const [r, m] = await Promise.all([call('cleanSprint', { lead: b.dataset.lead }, { quiet: true }), loadSv()]);
+      cleaned.set(b.dataset.lead, m ? m.cleanText(r) : r.status === 200 ? 'Cleaned.' : 'Not cleaned.'); renderPage(); return fillBox(); }
     if (k === 'spretry' || k === 'spmine') { clearTimeout(saveT); return saveSprint(k === 'spmine'); }
     if (k === 'sptheirs') { const gone = isGone(sprintOpen); drafts.delete(sprintOpen); spNote.delete(sprintOpen); if (gone) sprintOpen = ''; renderPage(); return fillBox(); }
     if (k === 'rm') { const r = await call('removeProjectFile', { id: cur.id, name: b.dataset.name }); if (r.status !== 200) return failed(r); cur = { ...cur, files: r.body.files }; return renderPage(); }

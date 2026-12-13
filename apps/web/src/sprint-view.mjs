@@ -3,8 +3,8 @@
 // It draws one answer: the body of GET /sprints/<id>/status, which is what the sprint_status tool gives an agent
 // (apps/server/sprint-hooks.mjs, view). Nothing here counts on its own: every number on the page is in that answer.
 import { svg, runnerPicks, modes, LOOSE, copy } from './helpers.mjs';
-import { usedText, ctxPct, ctxText, stands, REVIEW, itemTag, tally, facts, phaseText, byPhase, closedLine, CLOSE_ASK, CLOSE_TITLE, CHANGE, unnamedText, copyAsk, closeSaid, applySaid, MERGE_LABEL, MERGE_TITLE, roleAbout, isWorker, rolesWhy } from './sprint-view-rules.mjs';
-export { usedText, span } from './sprint-view-rules.mjs';
+import { usedText, ctxPct, stands, itemTag, tally, facts, phaseText, byPhase, closedLine, CLOSE_ASK, CLOSE_TITLE, CHANGE, unnamedText, copyAsk, closeSaid, applySaid, MERGE_LABEL, MERGE_TITLE, roleAbout, isWorker, rolesWhy, STALE, STOPPED, NO_EDITOR, NO_MOVE, ACTS, texted, actPress, repickLists, repickPress, lookFacts, lookItems, notesOf } from './sprint-view-rules.mjs';
+export { usedText, span, cleanText } from './sprint-view-rules.mjs';
 const R = 16, C = +(2 * Math.PI * R).toFixed(2);
 const ring = (done, total, label, kind = '') => `<span class="sv-ring ${kind}" role="img" aria-label="${label}"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="t" cx="20" cy="20" r="${R}"/>${done && total ? `<circle class="a" cx="20" cy="20" r="${R}" stroke-dasharray="${+(C * Math.min(1, done / total)).toFixed(2)} ${C}"/>` : ''}</svg><b>${done}/${total}</b></span>`;
 
@@ -28,24 +28,20 @@ const planView = (s, plan, row, esc) => `<div data-sv-planview${planOpen.has(s.s
       ${[...s.phases.map((p, k) => [p.title, plan.filter(i => i.phase === k)]), ['Outside every phase', plan.filter(i => i.phase == null)]].filter(([t, is], k) => is.length || k < s.phases.length)
         .map(([t, is]) => `<h4>${esc(t)}</h4>${is.length ? `<ul class="sv-items">${is.map(i => row(i, 'data-sv-pitem')).join('')}</ul>` : '<p class="hint">No items in this phase.</p>'}`).join('')}
       ${s.phases.some(p => typeof p.text === 'string') ? '<h3>Each phase in full</h3>' : ''}${s.phases.map(p => typeof p.text === 'string' ? `<section class="sv-ptext" data-sv-phasetext><h4>${esc(p.title)}</h4>${p.text ? `<pre>${esc(p.text)}</pre>` : p.truncated ? '' : '<p class="hint">Nothing is written under this heading.</p>'}${p.truncated ? '<p class="hint">Cut at 4000 characters here; the rest is in sprint.md.</p>' : ''}</section>` : '').join('')}</div>`;
-// I3 worker window: Model or effort under a chat's row moves it to another model or effort from its next turn. It goes as a
-// message you send that chat (its own pick path, chat.mjs prompt), queued, so a running turn keeps its own and the message
-// waits for its end (O133). The page cannot call send_chat: that is the lead's path (#436), open only to a worker's parent.
-// o: the shell's agent lists (projects-view.mjs). picks: per chat, open or not, the values picked and what came back, kept
-// across the 5 s redraws; this module's own listeners, so the startup JS carries none of it.
+// I3 worker window: Model or effort under a chat's row moves it to another model or effort from its next turn, as a message
+// you send that chat (sprint-view-rules.mjs repickPress). The page cannot call send_chat: that is the lead's path, open only
+// to a worker's parent. o: the shell's agent lists (projects-view.mjs). picks: per chat, open or not, the values picked and
+// what came back, kept across the 5 s redraws; this module's own listeners, so the startup JS carries none of it.
 const picks = new Map(), pk = id => picks.get(id) ?? (picks.set(id, {}), picks.get(id));
-// #493: what P9 answers a press (placed) on a chat stopped since the last poll drew it; the daemon refuses it (chat.mjs prompt).
-const STALE = 'Not sent: it was stopped since this page last read it, so it holds no worker place. Its lead\'s send_chat starts it under the limit.';
-const flat = xs => xs.flatMap(x => Array.isArray(x.options) ? flat(x.options) : [[x.value, x.name]]);
+// go: the bridge's chat call for one chat; a throw answers as a refusal with its message.
+const goFor = id => (what, body) => window.p9.chat(what, { id, ...body }).catch(e => ({ status: 0, body: { error: e?.message || String(e) } }));
 function repick(w, o, esc) {
-  const k = pk(w.chat), a = w.profile ? 'claude' : w.provider, ep = o.lastPickers[a]?.find(p => o.pickerKind(p) === 'effort');
-  const sel = (kind, opts, now, pick = now, more = '') => opts.length ? `<label class="set-pick">${kind[0].toUpperCase() + kind.slice(1)}<select data-slot="input" data-sv-r="${kind}" data-now="${esc(now ?? '')}"${more}${k.busy ? ' disabled' : ''} aria-label="${esc(`${w.key ?? w.title} ${kind}`)}">${(now && !opts.some(([v]) => v === now) ? [[now, now], ...opts] : opts).map(([v, n]) => `<option value="${esc(v)}"${v === pick ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : '';
+  const k = pk(w.chat), L = repickLists(w, o);
+  const sel = (kind, opts, now, pick = now, more = '') => opts.length ? `<label class="set-pick">${kind[0].toUpperCase() + kind.slice(1)}<select data-slot="input" data-sv-r="${kind}" data-now="${esc(now ?? '')}"${more}${k.busy ? ' disabled' : ''} aria-label="${esc(`${w.key ?? w.title} ${kind}`)}">${opts.map(([v, n]) => `<option value="${esc(v)}"${v === pick ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : '';
   // data-now: what it runs on, so Send compares against that, not against a pick kept across a redraw.
-  // A provider profile chat keeps the model it started on (SECURITY.md § Delegate, I3): effort only.
-  const body = (w.profile ? '' : sel('model', flat(o.lastModels[a]?.options ?? []), w.model, k.model ?? w.model))
-    + (ep ? sel('effort', flat(ep.options ?? []), w.effort, k.effort ?? w.effort, ` data-id="${esc(ep.id)}"`) : '');
+  const body = sel('model', L.models, w.model, k.model ?? w.model) + (L.effort ? sel('effort', L.effort.choices, w.effort, k.effort ?? w.effort, ` data-id="${esc(L.effort.id)}"`) : '');
   return `<button type="button" data-slot="button" data-variant="ghost" data-size="sm" data-sv-pick aria-expanded="${!!k.open}" title="Moves this chat to another model or effort from its next turn, with a message from you">Model or effort</button>`
-    + `<div class="sv-repick" data-sv-repick${k.open ? '' : ' hidden'}>${body ? body + `<button type="button" data-slot="button" data-variant="outline" data-size="sm" data-sv-apply${k.busy ? ' disabled' : ''}>Send with a message</button>` : `<span class="hint">Start one ${esc(o.names[a] ?? a)} chat first: its models and efforts are listed here after that.</span>`}<span class="hint" data-sv-rsaid role="status">${esc(k.said ?? '')}</span></div>`;
+    + `<div class="sv-repick" data-sv-repick${k.open ? '' : ' hidden'}>${body ? body + `<button type="button" data-slot="button" data-variant="outline" data-size="sm" data-sv-apply${k.busy ? ' disabled' : ''}>Send with a message</button>` : `<span class="hint">Start one ${esc(o.names[L.a] ?? L.a)} chat first: its models and efforts are listed here after that.</span>`}<span class="hint" data-sv-rsaid role="status">${esc(k.said ?? '')}</span></div>`;
 }
 globalThis.document?.addEventListener('change', e => { const x = e.target.closest?.('[data-sv-r]'), id = x?.closest('li[data-key]')?.dataset.key; if (id) pk(id)[x.dataset.svR] = x.value; });
 globalThis.document?.addEventListener('click', e => {
@@ -56,59 +52,40 @@ globalThis.document?.addEventListener('click', e => {
   // sends nothing. While a send is out the picks are disabled (kept through the redraw by busy), so the 202's clear loses no newer pick.
   const got = x => x && k[x.dataset.svR] !== undefined && x.value !== x.dataset.now ? x.value : '', mx = f.querySelector('[data-sv-r="model"]'), ef = f.querySelector('[data-sv-r="effort"]'), m = got(mx), e2 = got(ef);
   if (!m && !e2) return said('Pick another model or effort first.');
-  const to = [mx?.value, ef?.value].filter(Boolean).join(' · ');
   const lock = on => { b.disabled = k.busy = on; f.querySelectorAll('[data-sv-r]').forEach(x => { x.disabled = on; }); };
   lock(true); said('Sending…');
-  window.p9.chat('prompt', { id: li.dataset.key, placed: true, when: 'queue', text: `You now run on ${to} (changed by the owner in the Sprint View), from this turn on. Carry on with your work.`,
-    ...(m && { model: m }), ...(e2 && { config: { [ef.dataset.id]: e2 } }) })
-    .then(r => r.status === 202 ? (delete k.model, delete k.effort, `Sent: ${to} from its next turn.`) : r.body?.error === 'chat-stopped' ? STALE : `Not sent: ${r.body?.error || r.status}.`, e => `Not sent: ${e?.message || e}.`)
-    .then(t => { said(t); lock(false); });
+  repickPress({ model: m, effort: e2, effortId: ef?.dataset.id, to: [mx?.value, ef?.value].filter(Boolean).join(' · ') }, goFor(li.dataset.key))
+    .then(r => { if (r.ok) { delete k.model; delete k.effort; } said(r.said); lock(false); });
 });
 // I3 worker window, what it reads (look: sprint-hooks.mjs view, kept 15 s per chat): Details under a chat's row opens
 // its role, folder, branch, head and changed files, its items with each review, ready and verdict, a question waiting,
 // its notes file's last lines and its last reply. Open or shut is kept per chat across the 5 s redraws (looking).
 const looking = new Set();
 const lookHtml = (w, s, esc, acts) => {
-  const L = w.look, g = L?.git, mine = s.items.filter(i => i.role && i.role === w.key), p = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-  const where = !w.folder ? 'No folder' : !L ? 'Not read for this record' : !g ? 'Not a git folder, or git did not answer in time'
-    : `${g.branch === null ? 'No branch (detached)' : esc(g.branch)} · ${g.head ? esc(g.head.slice(0, 8)) : 'no commit yet'}`;
-  const ch = g ? (g.changed.count ? `${g.changed.count} not committed: ${g.changed.files.map(esc).join(', ')}${g.changed.count > g.changed.files.length ? ', …' : ''}` : 'Nothing uncommitted') : '';
+  const L = w.look, mine = lookItems(w, s);
   return `<div class="sv-look" data-sv-look${looking.has(w.chat) ? '' : ' hidden'}><dl class="sv-facts">`
-    + p('Role', esc([w.key ?? 'no role', w.profile && `profile ${w.profile}`, w.mode && `mode ${w.mode}`].filter(Boolean).join(' · ')))
-    + p('Folder', esc(w.folder ?? 'none')) + p('Branch', where) + (ch ? p('Changed', ch) : '')
-    + p('Review', w.ready ? `Ready: ${esc(w.ready.item ?? '')} at ${esc(String(w.ready.commit ?? '').slice(0, 8))}` + (w.verdict ? ` · ${esc(w.verdict.result ?? '')}${w.verdict.note ? ': ' + esc(w.verdict.note) : ''}` : '') : w.verdict ? esc(`${w.verdict.result ?? ''}${w.verdict.note ? ': ' + w.verdict.note : ''}`) : 'Nothing sent for review')
-    + p('Tokens used', usedText(w.spent ?? null)) + p('Context', ctxText(w.context))
-    + (w.waiting ? p('Question', 'It is waiting for you: open its chat to answer.') : '') + '</dl>'
-    + `<h4>Its items</h4>${mine.length ? `<ul class="sv-items sv-mine">${mine.map(i => `<li data-sv-litem="${esc(i.id)}"><span class="sv-text">${esc(i.text)}</span><span class="tag">${i.review ? esc((REVIEW[i.review.state] ?? i.review.state) + (i.review.merged ? ', merged' : '') + (i.review.fixes ? ` · ${i.review.fixes} fix${i.review.fixes === 1 ? '' : 'es'}` : '')) : i.ticked ? 'Ticked, not reviewed' : 'Open'}</span></li>`).join('')}</ul>` : '<p class="muted sm">No items in the plan for this role.</p>'}`
+    + lookFacts(w).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('') + '</dl>'
+    + `<h4>Its items</h4>${mine.length ? `<ul class="sv-items sv-mine">${mine.map(([id, text, tag]) => `<li data-sv-litem="${esc(id)}"><span class="sv-text">${esc(text)}</span><span class="tag">${esc(tag)}</span></li>`).join('')}</ul>` : '<p class="muted sm">No items in the plan for this role.</p>'}`
     + `<h4>Notes${L?.notes ? ` <span class="muted sm mono">${esc(L.notes.file)}</span>` : ''}</h4>${L?.notes?.tail.length ? `<pre class="sv-pre" data-sv-notes>${esc(L.notes.tail.join('\n'))}</pre>` : `<p class="muted sm">${L?.notes ? 'The notes file is empty.' : 'No notes file.'}</p>`}`
     + `<h4>Last reply</h4>${L?.reply ? `<pre class="sv-pre" data-sv-reply>${esc(L.reply)}</pre>` : '<p class="muted sm">No reply yet.</p>'}`
     + (acts ? actsHtml(w, esc) : '') + '</div>';
 };
-// I3 worker window, part B: what the owner can do to one chat from its Details, with no lead in between. Each press is a
-// route the chat window already uses (prompt with when steer or queue, cancel), or the owner's note (POST /chat/:id/note).
-// A stopped chat holds no worker place: a message from here would start it again past the sprint's place limit, which
-// only send_chat checks (delegate.mjs take), so it gets none of them. The text, a send going out and what it answered
-// are kept per chat across the 5 s redraws (acting).
+// I3 worker window, part B: what the owner can do to one chat from its Details, with no lead in between
+// (sprint-view-rules.mjs actPress). The text, a send going out and what it answered are kept per chat across the 5 s
+// redraws (acting).
 const acting = new Map(), ak = id => acting.get(id) ?? (acting.set(id, {}), acting.get(id));
-const ACTS = [['steer', 'Steer now', 'Into its running turn now'], ['queue', 'Send after its turn', 'Waits for its running turn to end'], ['note', 'Note', 'Information only: starts no turn; it reads it in its running turn or with its next message'],
-  ['stop', 'Stop turn', 'Stops its running turn; it keeps its folder and its place'], ['restart', 'Restart from notes', 'Stops its running turn, then tells it to read its notes file and carry on'],
-  ['review', 'Send for review', 'Tells it to send its work for review with ready (ready checks it as always)']];
 function actsHtml(w, esc) {
   const k = ak(w.chat), dis = k.busy ? ' disabled' : '', b = (act, label, title, more = '') => `<button type="button" data-slot="button" data-variant="outline" data-size="sm" data-sv-act="${act}" title="${title}"${more}${act === 'copy' ? '' : dis}>${label}</button>`;
   const cp = w.folder ? b('copy', 'Copy path', 'Copies its folder\'s path, to open it in your editor', ` data-path="${esc(w.folder)}"`) : '';
   // data-chat: the same open as a press on its row (projects-view.mjs, the page's click listener); a stopped chat opens too.
   const open = `<button type="button" data-slot="button" data-variant="outline" data-size="sm" data-chat="${esc(w.chat)}" title="Opens this chat, as a press on its row does">Open chat</button>`;
   return `<h4>Do</h4><div class="sv-acts" data-sv-acts>` + (w.state === 'stopped'
-    ? `<p class="hint" data-sv-stopped>Stopped: it holds no worker place, so nothing here starts it again (that would pass the sprint's place limit). Its lead's send_chat starts it under the limit; or open its chat.</p><div class="sv-btns">${open}${cp}</div>`
+    ? `<p class="hint" data-sv-stopped>${STOPPED}</p><div class="sv-btns">${open}${cp}</div>`
     : `<textarea data-slot="input" data-sv-msg rows="2" maxlength="20000"${dis} aria-label="${esc(`Message or note to ${w.key ?? w.title ?? 'this chat'}`)}" placeholder="A message or a note for this chat">${esc(k.text ?? '')}</textarea>`
-      + `<div class="sv-btns">${open}${ACTS.map(([a, l, ti]) => b(a, l, ti, a === 'restart' ? ` data-notes="notes/${esc(w.key ?? w.chat)}.md"` : '')).join('')}${cp}</div>`)
-    + (w.folder ? `<p class="hint" data-sv-noeditor>Opening its folder in Dev Focus is not here: Dev Focus's Open Folder picks the folder itself. Copy path, then pick it there.</p>` : '')
-    + `<p class="hint">Moving an item to another chat is not here: P9 has no route for it. Change the item's role in the plan, or ask the lead.</p><span class="hint" data-sv-asaid role="status">${esc(k.said ?? '')}</span></div>`;
+      + `<div class="sv-btns">${open}${ACTS.map(([a, l, ti]) => b(a, l, ti, a === 'restart' ? ` data-notes="${esc(notesOf(w))}"` : '')).join('')}${cp}</div>`)
+    + (w.folder ? `<p class="hint" data-sv-noeditor>${NO_EDITOR}</p>` : '')
+    + `<p class="hint">${NO_MOVE}</p><span class="hint" data-sv-asaid role="status">${esc(k.said ?? '')}</span></div>`;
 }
-const answerSaid = (act, r) => r.status === 202 || r.status === 200 ? (act === 'stop' ? 'Stopped its turn.' : act === 'note' ? (r.body?.steered ? 'Noted, into its running turn.' : 'Noted: it reads it with its next message.')
-  : r.body?.held ? 'Sent: it gets it when its running turn ends.' : r.body?.steered ? 'Sent into its running turn.' : 'Sent: it started a turn.')
-  : act === 'stop' && r.body?.error === 'no-turn' ? 'It has no turn running.'
-  : r.body?.error === 'chat-stopped' ? STALE : `Not sent: ${r.body?.error || r.status}.`;
 globalThis.document?.addEventListener('input', e => { const x = e.target.closest?.('[data-sv-msg]'), id = x?.closest('li[data-key]')?.dataset.key; if (id) ak(id).text = x.value; });
 globalThis.document?.addEventListener('click', e => {
   const b = e.target.closest?.('[data-sv-act]'), li = b?.closest('li[data-key]'); if (!li) return;
@@ -116,17 +93,13 @@ globalThis.document?.addEventListener('click', e => {
   const said = t => { k.said = t; box.querySelector('[data-sv-asaid]').textContent = t; };
   if (act === 'copy') return copy(b.dataset.path, b);
   if (k.busy) return;
-  const text = (ta?.value ?? '').trim(), go = (what, body) => window.p9.chat(what, { id, ...body }).catch(e => ({ status: 0, body: { error: e?.message || String(e) } }));
-  if (['steer', 'queue', 'note'].includes(act) && !text) return said('Write a message first.');
+  const text = (ta?.value ?? '').trim();
+  if (texted(act) && !text) return said('Write a message first.');
   const lock = on => { k.busy = on; box.querySelectorAll('[data-sv-act]:not([data-sv-act="copy"]), [data-sv-msg]').forEach(x => { x.disabled = on; }); };
   lock(true); said('Sending…');
-  const out = act === 'note' ? go('note', { text }) : act === 'stop' ? go('cancel', { reason: 'sprint-stop' })
-    : act === 'review' ? go('prompt', { placed: true, when: 'queue', text: 'The owner asks you, from the Sprint View, to send your work for review now: call ready with your row id, the commit and each check. If it is not finished, say what is left instead.' })
-    // Restart: its turn stops (none running is fine), then a message waits for the turn's end and starts the next one.
-    : act === 'restart' ? go('cancel', { reason: 'sprint-restart' }).then(r => r.status === 200 || r.body?.error === 'no-turn' ? go('prompt', { placed: true, when: 'queue', text: `The owner restarted you from the Sprint View: read ${b.dataset.notes} in the sprint folder first, then carry on with your work.` }) : r)
-    : go('prompt', { placed: true, text, when: act });
-  out.then(r => { const ok = r.status === 202 || r.status === 200; if (ok && ['steer', 'queue', 'note'].includes(act)) { k.text = ''; const t2 = li.querySelector('[data-sv-msg]'); if (t2) t2.value = ''; }
-    said(act === 'restart' && ok ? 'Restarted: its turn stopped and it reads its notes next.' : answerSaid(act, r)); lock(false); });
+  actPress(act, text, b.dataset.notes, goFor(id)).then(r => {
+    if (r.ok && texted(act)) { k.text = ''; const t2 = li.querySelector('[data-sv-msg]'); if (t2) t2.value = ''; }
+    said(r.said); lock(false); });
 });
 globalThis.document?.addEventListener('click', e => {
   const b = e.target.closest?.('[data-sv-lookbtn]'), li = b?.closest('li[data-key]'); if (!li) return;
