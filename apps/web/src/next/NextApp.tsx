@@ -443,6 +443,7 @@ type ChatThread = {
   sendError?: string | null
   canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
   stopping?: boolean
+  running?: boolean // live: its turn, an ask it waits on, or background tasks past the turn: the status line's count
   canHalt?: boolean // live: anything still running (the turn, background tasks, a worker it started): the header's Stop all
   halting?: boolean
   commands?: { name: string; desc: string }[]
@@ -1623,7 +1624,7 @@ export default function NextApp() {
   const statusLine = (
     <>
       <span data-slot="chat-feed">{!isLive ? "Sample data" : liveOffline ? "Chat offline" : liveReady ? "Chat live" : "Connecting…"}</span>
-      <span data-slot="run-count">{chats.filter((c) => c.state === "running").length} running</span>
+      <span data-slot="run-count">{chats.filter((c) => c.running ?? c.state === "running").length} running</span>
       <span className="flex-1" />
       {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
       {daemon?.remote && (

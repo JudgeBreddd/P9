@@ -274,6 +274,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let profiles = [];
   const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
+  // What the chat itself still runs: the turn, an ask it waits on, or background tasks past the turn. The header's Stop all
+  // shows for it and the status line counts it as running.
+  const runs = s => s.state !== 'stopped' && !!(s.working || s.pending || s.tasks);
   const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
   // The worker report shown above the composer: the newest, unless it was closed here or on the old screen (the same kept
   // keys) or its worker was archived. Its line in the chat is left out while it shows there.
@@ -293,7 +296,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null,
     canStop: !!(s.loaded && (s.working || s.pending)), stopping: stops.has(s.id), // Stop: on a turn the daemon confirmed
     // The header's Stop all: anything still running (the turn, background tasks past it, a worker it started) ends.
-    canHalt: s.state !== 'stopped' && !!(s.working || s.pending || s.tasks || s.id === active && [...chats.values()].some(c => c.parent === s.id && (busy(c) || c.tasks) && c.state !== 'stopped')), halting: halts.has(s.id),
+    running: state(s) === 'running' || runs(s), canHalt: runs(s) || s.state !== 'stopped' && s.id === active && [...chats.values()].some(c => c.parent === s.id && (busy(c) || c.tasks) && c.state !== 'stopped'), halting: halts.has(s.id),
     // The agent's slash commands (name and what it does), or the last list this agent kind sent before this chat sends its
     // own, as the old screen's lastCommands: the list above the box, and a command goes without the box's quotes.
     commands: s.commands ?? lastCommands[s.agent],
