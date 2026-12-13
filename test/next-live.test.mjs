@@ -4774,6 +4774,23 @@ test('/next live: a picture opens centred on desktop and phone; arrows and swipe
   assert.equal(await desk.page.getByRole('dialog').getByText('Sent picture, 3 of 3').count(), 1, 'on to the later message\'s picture, and no further');
   await desk.page.keyboard.press('ArrowLeft');
   await shows(desk.page, src.b, 'the left arrow goes back');
+  await desk.page.keyboard.press('Alt+ArrowLeft');
+  await desk.page.waitForTimeout(200);
+  assert.equal(await desk.big.getAttribute('src'), src.b, 'an arrow with a modifier is left to the browser');
+  // A mouse drag sideways steps too, and the click that ends it does not close the viewer.
+  const box = await desk.big.boundingBox();
+  await desk.page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2);
+  await desk.page.mouse.down();
+  for (const f of [0.6, 0.4, 0.2]) await desk.page.mouse.move(box.x + box.width * f, box.y + box.height / 2);
+  await desk.page.mouse.up();
+  await desk.page.getByRole('dialog').getByText('Sent picture, 3 of 3').waitFor({ state: 'attached', timeout: 5000 });
+  await desk.page.waitForTimeout(300);
+  assert.equal(await desk.page.locator('[data-slot="picture-view"][data-open]').count(), 1, 'still open after a drag');
+  await desk.page.keyboard.press('Escape');
+  await desk.page.locator('[data-slot="picture-view"]').waitFor({ state: 'detached' });
+  // A later picture opens as itself.
+  await desk.page.getByRole('button', { name: 'Show the picture full size' }).nth(1).click();
+  await shows(desk.page, src.b, 'the second thumbnail opens the second picture');
   await desk.page.keyboard.press('Escape');
   await desk.page.locator('[data-slot="picture-view"]').waitFor({ state: 'detached' });
   assert.deepEqual(desk.errors, []);
@@ -4790,7 +4807,8 @@ test('/next live: a picture opens centred on desktop and phone; arrows and swipe
   await phone.page.getByRole('button', { name: 'Show the picture full size' }).first().tap();
   await phone.big.waitFor();
   await centred(phone.page, phone.big, 'phone, wide');
-  await swipe(320, 80);
+  // A swipe on the dark space above the wide picture counts too.
+  await swipe(320, 80, 150);
   await shows(phone.page, src.b, 'a swipe left goes to the next picture');
   await centred(phone.page, phone.big, 'phone, tall');
   await swipe(80, 320);
@@ -4802,6 +4820,9 @@ test('/next live: a picture opens centred on desktop and phone; arrows and swipe
   await swipe(320, 80);
   assert.equal(await phone.big.getAttribute('src'), src.a, 'a zoomed picture is not switched by a swipe');
   assert.ok((await phone.big.boundingBox()).x < was.x - 100, 'it pans with the finger instead');
+  for (let k = 0; k < 4; k++) await swipe(380, 10);
+  const far = await phone.big.boundingBox();
+  assert.ok(far.x <= 195 && far.x + far.width >= 195, `panned as far as it goes, it still covers the middle: ${JSON.stringify(far)}`);
   await phone.page.locator('[data-slot="picture-view"]').waitFor();
   assert.deepEqual(phone.errors, []);
 });

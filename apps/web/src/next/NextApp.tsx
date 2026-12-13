@@ -1461,16 +1461,15 @@ export default function NextApp() {
       <Tag className="shrink-0 text-[10.5px]">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</Tag>
     </Button>
   )
-  // A message's pictures, any sender's: a click opens one full size, among every drawn picture of the chat in order; one
-  // still reading (or gone) is a "picture" tag.
+  // A message's pictures, any sender's: a click opens one full size, among every picture of the chat in order; one
+  // still reading (or gone) is a "picture" tag here and a note in the viewer.
   const pictures = (keys: string[] | undefined, alt: string) => keys && keys.length > 0 && (
     <div className="mt-2 flex flex-wrap gap-1.5">
       {keys.map((key, k) => {
         const src = store.imageOf?.(activeId, key)
         const open = () => {
-          const all = (activeChat?.messages ?? []).flatMap((m) => (m.images ?? []).map((i, j) => ({ src: store.imageOf?.(activeId, i) ?? "", mine: m.images === keys && j === k })))
-          const drawn = all.filter((p) => p.src)
-          setPicture({ list: drawn.map((p) => p.src), at: Math.max(0, drawn.findIndex((p) => p.mine)), open: true })
+          const all = (activeChat?.messages ?? []).flatMap((m) => (m.images ?? []).map((i, j) => ({ key: i, isClicked: m.images === keys && j === k })))
+          setPicture({ keys: all.map((p) => p.key), at: Math.max(0, all.findIndex((p) => p.isClicked)), open: true })
         }
         return src ? (
           <Button key={`${key.slice(0, 80)}-${k}`} type="button" variant="ghost" aria-label="Show the picture full size" onClick={open} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
@@ -2865,7 +2864,7 @@ export default function NextApp() {
           </DialogContent>
         </Dialog>
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
-        <PictureView at={picture} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} />
+        <PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} />
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
         <Dialog open={!!artifact?.open} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
           <DialogContent data-slot="artifact-view" initialFocus={artifactTitle} className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
