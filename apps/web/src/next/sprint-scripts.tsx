@@ -55,7 +55,7 @@ export default function SprintScripts({ project, lead, read, close }: {
     const r = await read(project).catch(() => ({} as Answer))
     const got = r.status === 200 ? r.body?.project?.sprints?.find((x: Sprint) => x.lead === lead) : undefined
     if (open.current && n === sprintRead.current && r.status === 200) setSp((was) => keep(was, got || null))
-    return !!got
+    return got ? "" : r.status === 200 ? "the sprint is gone" : "P9 did not answer" // why it did not load, or ""
   }, [read, project, lead])
   const readStands = React.useCallback(async () => {
     const n = ++standsRead.current
@@ -65,17 +65,19 @@ export default function SprintScripts({ project, lead, read, close }: {
     setForm((f) => (f.point ? f : { ...f, point: r.body.points[0] }))
     return r
   }, [lead])
+  // The first read says why it did not load. A timed read says the sprint is gone once it is (its rows go), and one that
+  // loads both takes the not-loaded line away; what a press said stays.
+  const both = React.useCallback((first: boolean) => Promise.all([readSprint(), readStands()]).then(([why, r]) => {
+    if (!open.current) return
+    const no = why || (r.status === 200 ? "" : r.body?.detail || r.body?.error || "P9 did not answer")
+    if (no && (first || why === "the sprint is gone")) setSaid((s) => (s.text === NOT_LOADED + no + "." ? s : { text: NOT_LOADED + no + ".", bad: true }))
+    else if (!no) setSaid((s) => (s.text.startsWith(NOT_LOADED) ? { text: "", bad: false } : s))
+  }), [readSprint, readStands])
   React.useEffect(() => {
-    Promise.all([readSprint(), readStands()]).then(([found, r]) => {
-      if (!open.current) return
-      if (!found || r.status !== 200) setSaid({ text: NOT_LOADED + (found ? r.body?.detail || r.body?.error || "P9 did not answer" : "the sprint is gone") + ".", bad: true })
-    })
-    // A later read that loads both takes the not-loaded line away; what a press said stays.
-    const t = setInterval(() => Promise.all([readSprint(), readStands()]).then(([found, r]) => {
-      if (open.current && found && r.status === 200) setSaid((s) => (s.text.startsWith(NOT_LOADED) ? { text: "", bad: false } : s))
-    }), READ_MS)
+    void both(true)
+    const t = setInterval(() => void both(false), READ_MS)
     return () => clearInterval(t)
-  }, [readSprint, readStands])
+  }, [both])
 
   const canBlock = !!lib?.blocking.includes(form.point)
   const edit = (s: Script) => { setForm({ name: s.name, command: s.command, point: s.point, blocking: s.blocking === true, every: String(s.every ?? "") }); setSaid({ text: "", bad: false }) }
