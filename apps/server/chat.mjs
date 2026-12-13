@@ -2117,8 +2117,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // until it ends. The row then holds the real outcome; cleanup-failed keeps refusing prompts until a later Stop
   // confirms the scope is empty.
   // quiet: a handoff or a Send to remote, whose work goes on there: no settle hook.
+  // by: why P9 stopped it when the user did not (idle-stop.mjs: { by: 'idle', minutes } or { by: 'memory' }); the
+  // stopped event carries it, so every screen can say which chat P9 stopped and why.
   const idling = new Set(), idleFailed = new Set(); // #646: chats the idle stop is stopping (idle-stop.mjs), and those it left cleanup-failed
-  function stopConversation(id, { quiet = false } = {}) {
+  function stopConversation(id, { quiet = false, by } = {}) {
     if (stops.has(id)) return stops.get(id);
     bump(id, 'stop'); // a hook run still in preflight is refused at its claim
     const session = live.get(id), proc = session?.proc ?? failed.get(id), wasFailed = row(id)?.state === 'cleanup-failed';
@@ -2129,7 +2131,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     stops.set(id, (async () => {
       const result = session ? await stopSession(id, session) : proc ? await endTree(proc) : wasFailed ? await sweep() : 'stopped';
       settle(id, proc, result);
-      emit(id, 'stopped', { result, ...((ended?.turn || ended?.tasks) && { ended }) });
+      emit(id, 'stopped', { result, ...((ended?.turn || ended?.tasks) && { ended }), ...by });
       // U11 hooks: a real Stop (not shutdown's, nor a quiet one) runs the settle macro (macros.mjs).
       if (result === 'stopped' && !closing && !quiet) { try { macroHook?.settle(id); } catch {} }
       return result;
@@ -3442,7 +3444,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
     idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
-    stopIdle: (id) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
+    stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
     // Which Settings row a worker started on (0 is the first); kept so a row frees only when its worker stops.
     slot: (id) => { const n = Number(db.prepare('SELECT value FROM prefs WHERE key = ?').get('slot:' + id)?.value ?? NaN); return Number.isInteger(n) ? n : -1; },
     setSlot: (id, n) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('slot:' + id, String(n)); },
@@ -3531,7 +3533,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         });
         events = ledger.after(after);
       }
-      return { status: 200, ...out({ events }), cursor: events.length ? events.at(-1).cursor : after, projects: projectsSeen };
+      // closing: this daemon is shutting down (a restart, an update or a stop), so a screen can say so before it goes.
+      return { status: 200, ...out({ events }), cursor: events.length ? events.at(-1).cursor : after, projects: projectsSeen, ...(closing && { closing: true }) };
     },
     // Daemon shutdown: wake every long poll so the server can close, stop every session, and return 'cleanup-failed'
     // if any scope may still hold work (the next start stops leftover scopes again).

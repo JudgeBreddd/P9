@@ -103,13 +103,18 @@ test('memory guard: a daemon past 80% of its slice stops the least recently used
   assert.ok(first.live.some((c) => c.id === older) && typeof first.loopDelayMs === 'number', JSON.stringify(first));
   for (let i = 0; i < 50 && (await state(older)) !== 'stopped'; i += 1) await pause(100);
   assert.equal(await state(older), 'stopped');
+  // Its stopped event says P9 stopped it for memory, so a screen names that chat in a notice.
+  assert.equal((await events(instance, older)).findLast((e) => e.type === 'stopped')?.data.by, 'memory');
 
   // Every screen's feed carries the notice; the daemon answers meanwhile.
   const feed = await call(instance, '/chat/events?after=0&wait=0&shots=1');
   assert.equal(feed.status, 200);
   assert.equal(feed.body.memory?.level, 'warn', JSON.stringify(feed.body.memory));
   assert.match(feed.body.memory.txt, /near its memory limit: it uses 3\.4 GB of its 4\.0 GB memory cap\. It stopped an idle chat/);
-  assert.equal((await call(instance, '/health')).status, 200);
+  // The live feed names this daemon's start, as /health does, so a screen sees a restart; it is not shutting down.
+  const health = await call(instance, '/health');
+  assert.equal(health.status, 200);
+  assert.deepEqual([feed.body.boot, feed.body.closing], [health.body.boot.started, undefined]);
   const memory = (await call(instance, '/memory')).body;
   assert.equal(memory.state.level, 'warn');
   assert.ok(memory.history.length >= 1 && memory.history.every((h) => 'working' in h && 'pressure' in h && 'loopDelayMs' in h), JSON.stringify(memory.history));

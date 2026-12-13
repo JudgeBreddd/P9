@@ -1510,6 +1510,17 @@ test('daemon shutdown with a long poll open stops the agent scope and exits clea
   console.log(`PASS shutdown: exit 0 in ${took} ms with a long poll open; setsid child ${pid} gone`);
 });
 
+test('a long poll open at shutdown is answered saying P9 is going down, so a screen can say it is restarting', async (t) => {
+  const instance = await start(t);
+  const latest = (await json(call(instance, '/chat/events?after=0'))).body.cursor;
+  const poll = json(call(instance, `/chat/events?after=${latest}&wait=8000`));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  instance.child.kill('SIGTERM');
+  const page = await poll;
+  assert.deepEqual([page.status, page.body.closing], [200, true], JSON.stringify(page.body));
+  await once(instance.child, 'exit');
+});
+
 // A daemon killed outright with a setsid child still running in its agent's scope.
 async function crashed(t) {
   const instance = await start(t, { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS });
