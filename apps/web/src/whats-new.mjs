@@ -1,16 +1,15 @@
-// What the window lists after an update, one short line per change. Each change that a user sees appends its line here,
-// with version left at package.json's (test/whats-new.test.mjs). A nightly build carries only the lines added since the
-// last published nightly, under its own version (scripts/nightly.mjs); the popup links to the release page for the rest.
+// Written by the nightly for this build only (scripts/nightly.mjs); the repo's copy lists what is coming.
 export const WHATS_NEW = {
-  version: '0.1.9-beta.22',
-  changes: [
-    "Antigravity (agy) is a chat agent: install agy and sign in once in a terminal; P9 shows its models, modes and usage.",
-    "Antigravity's default mode is Default (asks before editing) for your chats, and Accept edits for sprint workers.",
-    "Bento: a fourth focus mode (Ctrl 4), off by default: tiles you drag, resize, hide and group into layouts.",
-    "Bento's layouts are kept in the space file, so they follow the space and agents can arrange them.",
-    "Bento > Add widget > Community lists community widgets: Clock, Focus timer, Moon, This month and Time left.",
-    "Mission and Bento: archive a listed file, attach a file (up to 8 MiB) to a Quick note, link an app's repo and folder.",
-    "Linux: a chat that runs without its memory cap (no session bus) says so once, with the fix; install.sh can warn too.",
-    "Agents that support it reach P9's tools over loopback HTTP, with no helper process per chat (less memory).",
-  ],
+  "version": "0.1.9-beta.42",
+  "changes": [
+    "Top search now finds words said in chats and opens the chat right at that message",
+    "Sprint page now shows chat details, worker actions and model or effort changes on the new screen",
+    "Sprint Setup now lists and edits all sprint files without going to the old screen",
+    "Long lines now wrap in files opened from a chat or the Files panel",
+    "The running count now includes chats with background tasks or waiting on your answer",
+    "The bell now lists waiting cards newest first",
+    "The Sprint scripts window now shows scripts agents add while it is open",
+    "P9 now frees cached memory before reaching its limit, with a minimum limit for small machines"
+  ]
 };
+
