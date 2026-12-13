@@ -364,7 +364,7 @@ export function setupRoutes(outer) {
   // script. No phone route. An agent has the tools instead (sprint_script_save, _remove, _add, run_sprint_script).
   const scriptStatus = (r) => (!r.error ? 200 : r.error === 'unknown-sprint' || r.error === 'unknown-script' ? 404 : ['script-not-approved', 'sprint-file-changed', 'scripts-changed', 'sprint-not-started', 'too-many-scripts'].includes(r.error) ? 409 : r.error === 'not-saved' ? 500 : 400);
   // Sprint View's numbers, desktop only: the answer the sprint_status tool gives an agent.
-  // O233: a closed sprint's page also gets its copy's change and the yes's digest; the tool's answer does not.
+  // A closed sprint's page also gets its copy's change and the yes's digest; the tool's answer does not.
   outer.app.get('/sprints/:id/status', async (c) => { const id = c.req.param('id'), result = await outer.mcp.ownerScripts.status(id);
     if (result?.closed) result.copy = await outer.chat.workers.change(id, (result.items ?? []).map((i) => i.review?.commit)).catch(() => ({ applied: false, refused: 'copy-unreadable' }));
     return c.json(result, scriptStatus(result)); });

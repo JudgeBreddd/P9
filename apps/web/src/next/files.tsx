@@ -28,6 +28,8 @@ export type Files = {
   save: (name: string, hash: string, content: string) => Promise<{ hash: string; content?: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
   // Which folder the names are in, when it can change under the same names (the phone's outside folder): drafts are kept per place.
   place?: string
+  // A name that opens read-only (P9's own records, a closed sprint's files).
+  readOnly?: (name: string) => boolean
   // New file or folder, rename and delete of one file, through the daemon's guarded routes (error: the refusal in words); move gives a file a new name in its folder.
   // Absent where the place cannot change files.
   edit?: {
@@ -257,6 +259,8 @@ const saving = new Set<string>()
 // PhoneFiles puts them back over the version they were read as, so Save still refuses a file changed on disk meanwhile.
 const KEPT = "p9-next-file-drafts" // NextApp reads it too (the Files tab opens on it)
 let shown: string | null = null
+// A draft typed in place and not saved yet, for a list that marks it.
+export const drafted = (place: string, name: string) => { const d = docs.get(place + "\0" + name); return !!d && d.text !== d.saved }
 beforeLogin.add(() => {
   const drafts = [...docs].filter(([, d]) => d.text !== d.saved)
   if (drafts.length) localStorage.setItem(KEPT, JSON.stringify({ drafts, shown }))
@@ -271,7 +275,7 @@ function takeKept(): string | null {
 }
 
 // The modal editor for name: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
-// read-only, and so is a project's own file. readMd: a Markdown file opens rendered, with Edit and Preview to switch (the phone's).
+// read-only, and so is a project's own file or one files.readOnly names. readMd: a Markdown file opens rendered, with Edit and Preview to switch (the phone's).
 // line: open with the cursor on that line, scrolled to it (a `file:line` path from a reply), once per open.
 export function FileEditor({ files, name, line, onClose, readMd }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
@@ -285,6 +289,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const project = name ? PROJECT.exec(name) : null
   const shownName = project ? project[2] ?? "" : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
+  const fixed = !!project || (!!name && !!files.readOnly?.(name))
   const isMd = !!readMd && !!name && /\.md$/i.test(name)
   const [reading, setReading] = React.useState(isMd)
   const key = name && (files.place ?? "") + "\0" + name
@@ -348,7 +353,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent data-slot="file-editor" className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-4 max-sm:h-[70dvh] max-sm:translate-y-0 sm:max-w-4xl">
         <DialogTitle className="truncate pr-8 font-mono text-sm">{shownName}</DialogTitle>
-        <DialogDescription className="sr-only">{project || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
+        <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
         {conflict && (
           <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-lg border border-border bg-muted/50 p-3 text-xs">
             {conflict.diskHash !== undefined ? (
@@ -389,7 +394,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
                 data-slot="file-text"
                 aria-label={shownName}
                 value={d.text}
-                readOnly={!!project}
+                readOnly={fixed}
                 spellCheck={false}
                 onChange={(e) => { d.text = e.target.value; redraw() }}
                 onScroll={(e) => { if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop }}
@@ -402,7 +407,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
         <div data-slot="file-foot" className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="min-w-0 truncate font-mono">{shownName}</span>
           <span className="flex-1" />
-          {project || isImage ? <span>Read-only</span> : d && (
+          {fixed || isImage ? <span>Read-only</span> : d && (
             <>
               <span className="max-sm:hidden">Ctrl S</span>
               {isMd && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Edit" : "Preview"}</Button>}

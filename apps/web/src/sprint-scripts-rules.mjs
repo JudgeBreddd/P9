@@ -10,6 +10,19 @@ export const SETUP_ABOUT = 'Everything before Start: the plan, the roles and eac
 // The roles a sprint starts with, read from its roles.json, the same file the lead's tools write. null: the file is missing
 // or not a roles list; then it shows only as its file, never rewritten from the rows.
 export const rolesOf = sp => { try { const d = JSON.parse(sp.files.find(f => f.name === 'roles.json')?.text ?? ''); return Array.isArray(d?.roles) && d.roles.every(r => r && typeof r.key === 'string') ? d.roles : null; } catch { return null; } };
+// A sprint's files as Setup lists them: its own, and each one listed before anyone writes it (unmade: empty, made by its
+// first save): every role's instructions, rules and work file, hooks.json, and a prep's rules.md (none yet: Start sends
+// P9's default rules) and roles.json, so all of prep can be done by hand. The plan, rules, roles and scripts first.
+export const roleFiles = sp => (sp.prep ? ['rules.md', 'roles.json'] : []).concat((rolesOf(sp) ?? []).flatMap(r => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(r.key) ? ['instructions', 'rules', 'work'].map(k => `roles/${r.key}.${k}.md`) : []));
+const FIRST = ['sprint.md', 'rules.md', 'roles.json', 'hooks.json'], rank = n => FIRST.includes(n) ? FIRST.indexOf(n) : FIRST.length;
+export const setupFiles = sp => [...sp.files, ...[...roleFiles(sp), 'hooks.json'].filter(n => !sp.files.some(f => f.name === n)).map(name => ({ name, text: '', hash: '', unmade: true }))]
+  .sort((x, y) => rank(x.name) - rank(y.name) || (rank(x.name) < FIRST.length ? 0 : x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+// P9's own records, and every file of a closed sprint: shown, never written from a page.
+export const readOnlyFile = (sp, name) => !!sp.closed || name === 'hooks.log' || name === 'review-trail.md';
+const ABOUT = { 'sprint.md': 'the plan', 'rules.md': 'sent with every message the lead sends a worker', 'roles.json': 'the roles above', 'hooks.json': 'the sprint\'s scripts: P9 runs only what you approved at Start', 'hooks.log': 'P9\'s log of script runs, read only', 'review-trail.md': 'P9\'s record of reviews, read only' };
+// What a file is for, and where it stands. gone: deleted since a draft was typed; draft: typed and not saved.
+export const fileNote = (f, draft) => (ABOUT[f.name] || (/\.instructions\.md$/.test(f.name) ? 'this role gets it at its start' : /\.rules\.md$/.test(f.name) ? 'sent to this role with the sprint rules' : /\.work\.md$/.test(f.name) ? 'its first message at Start' : 'the worker keeps it itself'))
+  + (f.gone ? ' · deleted, your text not saved' : draft ? ' · not saved' : f.unmade && f.name === 'rules.md' ? ' · none yet, P9\'s defaults are sent' : f.unmade || f.text === '' ? ' · empty' : '');
 // A new worker's name: what the daemon takes as a role key; a chat id's shape is refused so the two never mix.
 export const workerKey = key => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(key) && !/^[0-9a-f]{8}-/.test(key);
 export const KEY_SAID = 'A worker\'s name is 1 to 64 of a-z, 0-9, dot, dash and underscore, starting with a letter or digit.';

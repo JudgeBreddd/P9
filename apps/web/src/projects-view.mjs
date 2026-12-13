@@ -4,7 +4,7 @@
 // beside #chats; o.S.view says which shows ({ kind: 'project', id }, { kind: 'archived' } or null for the chats).
 // Every change goes through the daemon's project routes (p9:chat); nothing here reads or writes a folder.
 import { svg, esc, profileModel } from './helpers.mjs';
-import { scriptsOf, scriptLine, SETUP_ABOUT, rolesOf, workerKey, KEY_SAID, ROLES_CHANGED, startLabel, startTitle, startText, HOOKS_MOVED, pauseWords, APPROVED, UNREAD, scriptsAsk } from './sprint-scripts-rules.mjs';
+import { scriptsOf, scriptLine, SETUP_ABOUT, rolesOf, workerKey, KEY_SAID, ROLES_CHANGED, startLabel, startTitle, startText, HOOKS_MOVED, pauseWords, APPROVED, UNREAD, scriptsAsk, roleFiles, setupFiles, readOnlyFile, fileNote } from './sprint-scripts-rules.mjs';
 import { PANEL_ICONS, LABEL, listedChats, stateOf } from './panel.mjs';
 
 // #607 r1 #6: daemon-outdated is a remote P9 older than this app (scripts/teh.mjs failedReply: its plain-text 404), e.g. Pin.
@@ -155,21 +155,16 @@ export function installProjects(o, api) {
   }
   // D1, D3, D4: a sprint's files, kept in P9; its lead and workers edit them too. One open at a time, saved as you type.
   function sprintHtml(sp) {
-    const about = { 'sprint.md': 'the plan', 'rules.md': 'sent with every message the lead sends a worker', 'roles.json': 'the roles above', 'hooks.json': 'the sprint\'s scripts: P9 runs only what you approved at Start', 'hooks.log': 'P9\'s log of script runs, read only', 'review-trail.md': 'P9\'s record of reviews, read only' };
-    const what = n => about[n] || (/\.instructions\.md$/.test(n) ? 'this role gets it at its start' : /\.rules\.md$/.test(n) ? 'sent to this role with the sprint rules' : /\.work\.md$/.test(n) ? 'its first message at Start' : 'the worker keeps it itself');
-    const roles = rolesOf(sp), shut = sp.closed, files = [...sp.files, ...[...roleFiles(sp), 'hooks.json'].filter(n => !sp.files.some(f => f.name === n)).map(name => ({ name, text: '', hash: '', unmade: true }))];
-    const fixed = ['sprint.md', 'rules.md', 'roles.json', 'hooks.json'], rank = n => fixed.includes(n) ? fixed.indexOf(n) : fixed.length;
-    files.sort((x, y) => rank(x.name) - rank(y.name) || (rank(x.name) < fixed.length ? 0 : x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+    const roles = rolesOf(sp), shut = sp.closed, files = setupFiles(sp);
     return `<section class="sec" data-sprint="${esc(sp.lead)}" aria-label="Sprint files: ${esc(sp.title)}"><div class="sh2"><h2>${esc(sp.title)}</h2>${sp.prep ? '<span class="tag" data-sp-prep>Prep</span><span class="muted">not started: its chats are made at Start sprint</span>' : '<span class="muted">its files, kept in P9</span>'}${sp.paused ? '<span class="tag" data-sp-paused>Paused</span>' : ''}<span class="saved" data-sp-saved role="status">Saved</span>${startBtn(sp)}${pauseBtn(sp)}${svMod?.mergeHtml(sp, esc) ?? ''}${shut ? '' : `<button data-slot="button" data-variant="ghost" data-size="sm" data-pj="spscripts" data-lead="${esc(sp.lead)}" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one.">Sprint scripts</button>`}${sp.prep ? '' : `<button data-slot="button" data-variant="ghost" data-size="sm" data-pj="spclean" data-lead="${esc(sp.lead)}">Clean up worker folders</button>`}</div>
       ${sp.prep ? '' : '<p class="hint" data-sp-ignored>Clean up removes a finished worker\'s whole folder, including files git ignores, such as build output or a local .env.</p>'}
       ${startedHtml(sp)}${shut ? '' : scriptsHtml(sp)}${startSaid.has(sp.lead) ? `<p class="hint" data-sp-start role="status">${esc(startSaid.get(sp.lead))}</p>` : ''}
       ${cleaned.has(sp.lead) ? `<p class="hint" data-sp-clean role="status">${esc(cleaned.get(sp.lead))}</p>` : ''}
       ${shut ? '' : rolesHtml(sp, roles)}
       ${[...files, ...goneDrafts(sp)].map(f => { const on = sprintOpen === sp.lead + ' ' + f.name;
-        const sz = what(f.name) + (f.gone ? ' · deleted, your text not saved' : drafts.has(sp.lead + ' ' + f.name) ? ' · not saved'
-          : f.unmade && f.name === 'rules.md' ? ' · none yet, P9\'s defaults are sent' : f.unmade || f.text === '' ? ' · empty' : '');
+        const sz = fileNote(f, drafts.has(sp.lead + ' ' + f.name));
         return `<button class="crow file" data-key="f:${esc(f.name)}" data-pj="spfile" data-lead="${esc(sp.lead)}" data-name="${esc(f.name)}" aria-expanded="${on}">${svg.files}<span class="t mono">${esc(f.name)}</span><span class="sz" title="${esc(sz)}">${esc(sz)}</span></button>`
-          + (on ? `<textarea data-slot="textarea" class="sp-box" data-sp-box data-lead="${esc(sp.lead)}" data-name="${esc(f.name)}" aria-label="${esc(f.name)}" maxlength="32000" spellcheck="false"${shut || f.name === 'hooks.log' || f.name === 'review-trail.md' ? ' readonly' : ''}>${esc(drafts.get(sprintOpen)?.text ?? f.text)}</textarea><p class="hint" data-sp-note role="alert">${spNoteHtml(sprintOpen)}</p>` : ''); }).join('')}</section>`;
+          + (on ? `<textarea data-slot="textarea" class="sp-box" data-sp-box data-lead="${esc(sp.lead)}" data-name="${esc(f.name)}" aria-label="${esc(f.name)}" maxlength="32000" spellcheck="false"${readOnlyFile(sp, f.name) ? ' readonly' : ''}>${esc(drafts.get(sprintOpen)?.text ?? f.text)}</textarea><p class="hint" data-sp-note role="alert">${spNoteHtml(sprintOpen)}</p>` : ''); }).join('')}</section>`;
   }
   // H1-H3: the roles a sprint starts with (sprint-scripts-rules.mjs rolesOf).
   // O110: a roles.json read between an outside writer's truncate and its write comes back empty or cut short. The page
@@ -213,9 +208,6 @@ export function installProjects(o, api) {
     }
     cur = next;
   }
-  // Each role's instructions, rules and work file: listed (empty) before anyone writes one, made by its first save.
-  // A prep lists the sprint's rules.md too (none yet: Start sends P9's default rules), so all of prep can be done by hand.
-  const roleFiles = sp => (sp.prep ? ['rules.md', 'roles.json'] : []).concat((rolesOf(sp) ?? []).flatMap(r => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(r.key) ? ['instructions', 'rules', 'work'].map(k => `roles/${r.key}.${k}.md`) : []));
   // The Roles rows are drawn by sprint-view.mjs, loaded on first use: until it is in, the heading alone. Then each waiting
   // heading is swapped for its rows on its own, since renderPage leaves the page alone while a file box has the focus.
   let svMod = null, svP = null;

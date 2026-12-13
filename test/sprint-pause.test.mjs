@@ -85,6 +85,7 @@ test('Pause sprint: a paused sprint\'s workers start no turn for what agents sen
   await until(instance, (e) => told(e, '[p9] The user paused'));
   assert.equal((await notices('[p9] The user paused')).length, 1, 'the lead was not told once');
   assert.equal((await call(instance, '/projects/' + project)).body.project.sprints.find((s) => s.lead === sprint).paused, true);
+  assert.equal((await call(instance, `/sprints/${sprint}/status`)).body.paused, true, 'the Sprint page reads Paused from its status');
   const marked = Object.fromEntries((await rows(instance)).map((c) => [c.id, !!c.paused]));
   assert.deepEqual([marked[sprint], marked[id.w1], marked[id.w2], marked[first]], [true, true, true, false]);
   // O141 review 13: the lead sees it in list_chats (its usage watch settles no hold while paused).
@@ -128,6 +129,7 @@ test('Pause sprint: a paused sprint\'s workers start no turn for what agents sen
   assert.deepEqual(await notices('[p9] The user resumed'), ['[p9] The user resumed this sprint. 2 kept messages sent in order.']);
   assert.equal((await rows(instance)).find((c) => c.id === id.w1).paused, undefined);
   assert.equal((await call(instance, '/projects/' + project)).body.project.sprints.find((s) => s.lead === sprint).paused, undefined);
+  assert.equal((await call(instance, `/sprints/${sprint}/status`)).body.paused, false);
   assert.deepEqual((await call(instance, `/sprints/${sprint}/resume`, 'POST', {})).body, { paused: false, already: true });
 
   // The lead's own tools from here (its old MCP client went with the restart). O271: this restart is P9's second start, so
