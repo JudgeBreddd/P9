@@ -14,17 +14,26 @@
 // the cap (the kernel throttles P9 while it reclaims; only the stop rule above counts the working set), and the event
 // loop SLOW (the log's slow mark) in two checks in a row, so one long task alone says nothing; plus P9's one-off failures
 // (failures.mjs).
+// Before the cap: past RECLAIM of it, the total with its cache, the guard writes the overshoot down to SHED to the slice's
+// memory.reclaim, so the kernel drops file cache then and P9 never reaches the cap's throttle. It asks for no more than the
+// inactive file cache (not tmpfs, which cannot be dropped, nor the hot cache P9 is using), with swappiness=0: file cache
+// only, never program memory; an older kernel without that key gets the bare amount, which its reclaim takes from that
+// inactive cache first. Each reclaim is a P9_MEMORY line with reclaimed; a total still at the
+// cap after it is the total notice above, said once. No memory.reclaim (a kernel before 5.19): nothing; a write the
+// kernel refuses: logged once; either way the kernel is left to it as before.
 // ponytail: one family per check (15 s), so a fill faster than that reaches the cap first; no request timer, only the
-// event loop's delay; the cache it can drop (WAL checkpoint, the heaviest helpers) is left to the kernel.
-import { readFile } from 'node:fs/promises';
+// event loop's delay; on a kernel without swappiness= the kernel may still swap a little idle program memory.
+import { readFile, open } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { failures } from './failures.mjs';
 
-export const NEAR = 0.8, AT = 0.95, RING = 1440, MINUTE = 60_000, SLOW = 1000;
+export const NEAR = 0.8, AT = 0.95, RECLAIM = 0.85, SHED = 0.7, RING = 1440, MINUTE = 60_000, SLOW = 1000;
 const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
 
-// One reading of the slice folder, or null when it has no memory.stat. cap: memory.high, else memory.max ('max' = none).
+// One reading of the slice folder, or null when it has no memory.stat. cap: the lower of memory.high and memory.max
+// ('max' = none), so a MemoryHigh set above MemoryMax still acts before the kernel's kill.
 export async function readSlice(dir) {
   const read = (name) => readFile(path.join(dir, name), 'utf8').catch(() => null);
   const [stat, current, high, max, swapped, pressure] = await Promise.all(['memory.stat', 'memory.current', 'memory.high', 'memory.max', 'memory.swap.current', 'memory.pressure'].map(read));
@@ -32,15 +41,25 @@ export async function readSlice(dir) {
   const count = (text) => (/^\d+$/.test(text?.trim() ?? '') ? Number(text.trim()) : null);
   const field = (key) => Number(new RegExp(`^${key} (\\d+)$`, 'm').exec(stat)?.[1] ?? 0);
   const anon = field('anon'), swap = count(swapped) ?? 0;
-  return { working: anon, anon, swap, file: field('file'), current: count(current), cap: count(high) ?? count(max),
+  const caps = [count(high), count(max)].filter((n) => n != null);
+  return { working: anon, anon, swap, file: field('file'), inactive: field('inactive_file'), current: count(current), cap: caps.length ? Math.min(...caps) : null,
     pressure: Number(/^some avg10=([\d.]+)/m.exec(pressure ?? '')?.[1] ?? NaN) };
+}
+
+// Asks the kernel to drop bytes of the slice's memory: file cache only when keyed (swappiness=0). Throws the write's error
+// (EAGAIN: it dropped less than asked).
+export async function writeReclaim(dir, bytes, keyed) {
+  const file = await open(path.join(dir, 'memory.reclaim'), constants.O_WRONLY);
+  try { await file.write(keyed ? `${bytes} swappiness=0` : String(bytes)); } finally { await file.close(); }
 }
 
 // act(): stops the oldest quiet chat family, returns { stopped: [{ id, title }], live: [{ id, state }] }.
 // lag(): the event loop's longest delay since the last check, in ms (null: not measured); a test passes its own.
-export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, log = (line) => console.error(JSON.stringify(line)), lag }) {
+// reclaim(bytes, keyed): writeReclaim on the slice; a test passes its own.
+export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, log = (line) => console.error(JSON.stringify(line)), lag,
+  reclaim = (bytes, keyed) => writeReclaim(dir, bytes, keyed) }) {
   const ring = [], health = {};
-  let shown = null, level = 'fine', logged = 0, timer = null, loop = null, busy = false, slow = 0, quick = 0;
+  let keyed = true, reclaimOff = false, shown = null, level = 'fine', logged = 0, timer = null, loop = null, busy = false, slow = 0, quick = 0;
   // One episode of a reading: its notice is made once when on() and once more (back) when off(); a reading in between
   // changes nothing. A wrong that bad() leaves unsaid is held quietly and asked again next reading; its return says nothing.
   const episode = (key, on, off, bad, back) => {
@@ -52,7 +71,24 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
     if (busy) return;
     busy = true;
     try {
-      const r = dir ? await readSlice(dir) : null;
+      let r = dir ? await readSlice(dir) : null, reclaimed = null;
+      // The total past RECLAIM of the cap: the cache down to SHED, before the kernel throttles P9 to free it (header).
+      if (r?.cap && r.current != null && !reclaimOff && r.current >= RECLAIM * r.cap) {
+        const before = r.current, want = before - Math.round(SHED * r.cap);
+        let asked = 0, error = null;
+        const ask = async () => { asked = Math.min(want, r.inactive); if (asked > 0) await reclaim(asked, keyed); };
+        try { await ask(); } catch (e) {
+          // A kernel without swappiness= refuses the key: the bare amount from then on.
+          if (e.code === 'EINVAL' && keyed) { keyed = false; await ask().catch((e2) => { error = e2.code || 'failed'; }); }
+          else error = e.code || 'failed';
+        }
+        // EAGAIN: it dropped less than asked. ENOENT: no memory.reclaim, off quietly. Anything else: off, logged once.
+        if (error && error !== 'EAGAIN') reclaimOff = true;
+        if (error !== 'ENOENT' && (asked > 0 || reclaimOff)) {
+          r = (await readSlice(dir)) ?? r;
+          reclaimed = { reclaimed: before - r.current, reclaimAsked: asked, ...(!keyed && { reclaimKeyed: false }), ...(reclaimOff && { reclaimError: error }) };
+        }
+      }
       const at = now(), delay = lag ? lag() : loop ? Math.round(loop.max / 1e6) : null;
       loop?.reset();
       // The event loop, on every install (no slice too): late by SLOW or more in two checks in a row is slow; under it in
@@ -69,11 +105,12 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       level = share >= AT ? 'at' : share >= NEAR ? 'near' : 'fine';
       const { stopped = [], live = [] } = level === 'fine' ? {} : (() => { try { return act(); } catch { return {}; } })();
       if (!ring.length || at - ring.at(-1).at >= MINUTE) { ring.push({ at, ...r, loopDelayMs: delay }); if (ring.length > RING) ring.shift(); }
-      // The log: every change of level and every stop at once, else once a minute while near the cap or the loop is slow.
-      if (level !== was || stopped.length || ((level !== 'fine' || delay >= SLOW) && at - logged >= MINUTE)) {
+      // The log: every change of level, every stop and a refused reclaim at once, else once a minute while near the cap,
+      // reclaiming or the loop is slow (a cache the kernel cannot drop is asked for on every check).
+      if (level !== was || stopped.length || reclaimed?.reclaimError || ((level !== 'fine' || reclaimed || delay >= SLOW) && at - logged >= MINUTE)) {
         logged = at;
         log({ event: 'P9_MEMORY', level, working: r.working, anon: r.anon, swap: r.swap, file: r.file, current: r.current, cap: r.cap,
-          pressure: r.pressure, loopDelayMs: delay, live: live.slice(0, 20), stopped: stopped.map((c) => c.id) });
+          pressure: r.pressure, loopDelayMs: delay, live: live.slice(0, 20), stopped: stopped.map((c) => c.id), ...reclaimed });
       }
       if (level === 'fine') shown = null;
       else if (level !== was || stopped.length || !shown) {

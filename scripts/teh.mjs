@@ -110,6 +110,15 @@ export function missingLibrary(text) {
   return file ? LIBRARY_PACKAGES[file] ?? file : null;
 }
 
+// p9.slice's caps (install-service.mjs): MemoryHigh a quarter of RAM, MemoryMax a third, with a floor so a small machine's
+// P9 holds its daemon and three running chats (about 1.9 GB measured: anon plus kernel memory) with room for their cache:
+// 3 GiB high and 4 GiB max, but never past 40% and 50% of RAM. The floor is written in megabytes; above it the shares stay
+// shares, so systemd follows a change of RAM.
+export function sliceLimits(total = os.totalmem()) {
+  const pick = (share, floor, most) => { const least = Math.min(floor * 2 ** 30, most * total); return share * total >= least ? Math.round(share * 100) + '%' : Math.floor(least / 2 ** 20) + 'M'; };
+  return { high: pick(0.25, 3, 0.4), max: pick(0.33, 4, 0.5) };
+}
+
 // O72: some chats' Claude engines hold one inotify watch per folder under the chat's git root (O46: about 5,400 in a
 // large workspace), so on a machine with a small limit (8,192 on some setups) two chats use it up and other programs
 // that watch files fail with "no space left". Linux only; the file is a parameter so a test can stand one in.
