@@ -468,6 +468,8 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
       running_ms: ms,
       // H2: the owner's standing-merge switch. true: the lead may merge what passed review; false: merge is the owner's.
       standing_merge: chat.projects.merge(sprint),
+      // paused: the page's Pause or Resume reads it here, so it reads this one answer and not the whole project.
+      paused: Boolean(chat.paused?.(sprint)),
       // O162: PRs an hour, the items merged per hour since Start (perHour); null before Start.
       prs_per_hour: ms === null ? null : perHour(merged, ms),
       spent: spentOf(s.workers),

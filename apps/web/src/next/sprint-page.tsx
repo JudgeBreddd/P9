@@ -2,7 +2,7 @@
 // its plan, Close sprint, and once closed its record with the folder copy's yes. It draws one answer, GET /sprints/<id>/status,
 // what sprint_status gives an agent; the words are sprint-view-rules.mjs's, shared with the old screen. Read again every
 // 5 s while shown, once when closed (a closed record does not change). The merge switch and Pause or Resume are Sprint
-// Setup's (sprint-setup.tsx), drawn from the same answer (this route adds paused to it). Its roles, files and Start again
+// Setup's (sprint-setup.tsx), drawn from the same answer (with its paused). Its roles, files and Start again
 // are its Setup (onSetup); each chat's Details and Clean up worker folders stay on the old screen for now. NextApp loads it
 // lazily; the desktop only, as the daemon serves these routes to the desktop alone.
 import * as React from "react"
