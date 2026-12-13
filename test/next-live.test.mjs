@@ -4716,6 +4716,96 @@ test('/next live: a sent picture opens full size, and Esc, a click on it or a cl
   assert.deepEqual(errors, []);
 });
 
+test('/next live: a picture opens centred on desktop and phone; arrows and swipes step through the chat\'s pictures, and a pinched one pans instead', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // A wide picture, a tall one, and a wide one in a later message: pictures far bigger than the screen.
+  const WIDE = 'iVBORw0KGgoAAAANSUhEUgAABkAAAAPoAQMAAAC8taDAAAAAA1BMVEUAAACnej3aAAAA2UlEQVR42u3BMQEAAADCoPVP7W8GoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDcRVQABr+DkXQAAAABJRU5ErkJggg==';
+  const TALL = 'iVBORw0KGgoAAAANSUhEUgAAA4QAAAV4AQMAAADCAIEgAAAAA1BMVEUAAACnej3aAAAAsklEQVR42u3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg1wBvjgABVQIx+QAAAABJRU5ErkJggg==';
+  const PICS = { a: WIDE, b: TALL, c: WIDE };
+  const EVS = [...HISTORY,
+    ev(9, A, 'user', { text: 'Look at these', images: [{ hash: 'a', mimeType: 'image/png' }, { hash: 'b', mimeType: 'image/png' }] }),
+    ev(10, A, 'user', { text: 'And this one', images: [{ hash: 'c', mimeType: 'image/png' }] })];
+  const src = { a: 'data:image/png;base64,' + WIDE, b: 'data:image/png;base64,' + TALL };
+  const open = async (width, height, touch) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+    const page = await ctx.newPage();
+    const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+    await page.addInitScript(({ LIST, EVS, PICS }) => {
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 10 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: EVS.filter(e => body.only.includes(e.conversation)), cursor: 10 } };
+        if (action === 'image' && PICS[body.hash]) return { status: 200, body: { data: PICS[body.hash], mimeType: 'image/png' } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, EVS, PICS });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByText('And this one', { exact: true }).waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('img[alt="Sent picture"]')].filter(i => i.complete && i.naturalWidth > 0).length === 3, null, { timeout: 15000 });
+    return { page, ctx, errors, big: page.locator('[data-slot="picture-view"] img') };
+  };
+  // Centred: the picture's middle is the screen's middle, and all of it is on the screen.
+  const centred = async (page, big, what) => {
+    const b = await big.boundingBox(), v = page.viewportSize();
+    assert.ok(Math.abs(b.x + b.width / 2 - v.width / 2) < 2 && Math.abs(b.y + b.height / 2 - v.height / 2) < 2, `${what}: centred, ${JSON.stringify(b)}`);
+    assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= v.width && b.y + b.height <= v.height, `${what}: all on the screen, ${JSON.stringify(b)}`);
+  };
+  // A step redraws after the key or touch is taken: wait for it rather than read once.
+  const shows = (page, s, what) => page.waitForFunction(s => document.querySelector('[data-slot="picture-view"] img')?.getAttribute('src') === s, s, { timeout: 5000 }).catch(() => assert.fail(what));
+  const desk = await open(1440, 900, false);
+  await desk.page.getByRole('button', { name: 'Show the picture full size' }).first().click();
+  await desk.big.waitFor();
+  await centred(desk.page, desk.big, 'desktop, wide');
+  assert.equal(await desk.big.getAttribute('src'), src.a);
+  await desk.page.keyboard.press('ArrowRight');
+  await shows(desk.page, src.b, 'the right arrow goes to the next picture');
+  await centred(desk.page, desk.big, 'desktop, tall');
+  await desk.page.keyboard.press('ArrowRight');
+  await desk.page.getByRole('dialog').getByText('Sent picture, 3 of 3').waitFor({ state: 'attached', timeout: 5000 });
+  await desk.page.keyboard.press('ArrowRight');
+  assert.equal(await desk.page.getByRole('dialog').getByText('Sent picture, 3 of 3').count(), 1, 'on to the later message\'s picture, and no further');
+  await desk.page.keyboard.press('ArrowLeft');
+  await shows(desk.page, src.b, 'the left arrow goes back');
+  await desk.page.keyboard.press('Escape');
+  await desk.page.locator('[data-slot="picture-view"]').waitFor({ state: 'detached' });
+  assert.deepEqual(desk.errors, []);
+  await desk.ctx.close();
+
+  const phone = await open(390, 844, true);
+  const cdp = await phone.ctx.newCDPSession(phone.page);
+  const touch = async (steps) => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: steps[0] });
+    for (const p of steps.slice(1)) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: p });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const swipe = (from, to, y = 422) => touch([0, 0.25, 0.5, 0.75, 1].map(f => [{ x: from + (to - from) * f, y, id: 1 }]));
+  await phone.page.getByRole('button', { name: 'Show the picture full size' }).first().tap();
+  await phone.big.waitFor();
+  await centred(phone.page, phone.big, 'phone, wide');
+  await swipe(320, 80);
+  await shows(phone.page, src.b, 'a swipe left goes to the next picture');
+  await centred(phone.page, phone.big, 'phone, tall');
+  await swipe(80, 320);
+  await shows(phone.page, src.a, 'a swipe right goes back');
+  // Two fingers apart zoom in; one finger then pans the zoomed picture and does not switch to the next.
+  await touch([10, 40, 70, 100].map(d => [{ x: 195 - d, y: 422, id: 1 }, { x: 195 + d, y: 422, id: 2 }]));
+  assert.ok(Number(await phone.big.getAttribute('data-zoom')) > 2, 'pinched: zoomed in');
+  const was = await phone.big.boundingBox();
+  await swipe(320, 80);
+  assert.equal(await phone.big.getAttribute('src'), src.a, 'a zoomed picture is not switched by a swipe');
+  assert.ok((await phone.big.boundingBox()).x < was.x - 100, 'it pans with the finger instead');
+  await phone.page.locator('[data-slot="picture-view"]').waitFor();
+  assert.deepEqual(phone.errors, []);
+});
+
 // The chat row's ⋯ menu: each item asks the daemon's route the old screen asks, applies the answer, and says a refusal.
 test('/next live: the agent\'s /command list above the box filters, fills in on Tab, Enter or a click, and a filled command sends alone', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {

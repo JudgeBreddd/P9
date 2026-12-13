@@ -35,6 +35,7 @@ import { AskCard } from "@/components/ui/ask-card"
 import { QuestionForm, type QuestionField } from "./question-form"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { PictureView, type PictureAt } from "./picture-view"
 import {
   Composer,
 } from "@/components/ui/composer"
@@ -1431,8 +1432,8 @@ export default function NextApp() {
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
   const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
-  // A sent picture shown full size; its address stays while the dialog fades out.
-  const [picture, setPicture] = React.useState<{ src: string; open: boolean } | null>(null)
+  // A picture shown full size, with the chat's others to step through; it stays while the dialog fades out.
+  const [picture, setPicture] = React.useState<PictureAt | null>(null)
   // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
   const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean } | null>(null)
   // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
@@ -1460,13 +1461,19 @@ export default function NextApp() {
       <Tag className="shrink-0 text-[10.5px]">{(KIND_NAMES as Record<string, string>)[a.kind] ?? a.kind}</Tag>
     </Button>
   )
-  // A message's pictures, any sender's: a click opens one full size; one still reading (or gone) is a "picture" tag.
+  // A message's pictures, any sender's: a click opens one full size, among every drawn picture of the chat in order; one
+  // still reading (or gone) is a "picture" tag.
   const pictures = (keys: string[] | undefined, alt: string) => keys && keys.length > 0 && (
     <div className="mt-2 flex flex-wrap gap-1.5">
       {keys.map((key, k) => {
         const src = store.imageOf?.(activeId, key)
+        const open = () => {
+          const all = (activeChat?.messages ?? []).flatMap((m) => (m.images ?? []).map((i, j) => ({ src: store.imageOf?.(activeId, i) ?? "", mine: m.images === keys && j === k })))
+          const drawn = all.filter((p) => p.src)
+          setPicture({ list: drawn.map((p) => p.src), at: Math.max(0, drawn.findIndex((p) => p.mine)), open: true })
+        }
         return src ? (
-          <Button key={`${key.slice(0, 80)}-${k}`} type="button" variant="ghost" aria-label="Show the picture full size" onClick={() => setPicture({ src, open: true })} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
+          <Button key={`${key.slice(0, 80)}-${k}`} type="button" variant="ghost" aria-label="Show the picture full size" onClick={open} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
             <img src={src} alt={alt} className="max-h-40 max-w-[240px] rounded-md border border-border object-contain" />
           </Button>
         ) : (
@@ -2857,13 +2864,8 @@ export default function NextApp() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        {/* A sent picture full size, as the old screen opens it: a click anywhere or Esc closes it. */}
-        <Dialog open={!!picture?.open} onOpenChange={(open) => { if (!open) setPicture((p) => p && { ...p, open: false }) }}>
-          <DialogContent data-slot="picture-view" showCloseButton={false} onClick={() => setPicture((p) => p && { ...p, open: false })} className="w-auto max-w-[96vw] bg-transparent p-0 ring-0 sm:max-w-[96vw]">
-            <DialogTitle className="sr-only">Sent picture</DialogTitle>
-            {picture && <img src={picture.src} alt="Sent picture, full size" className="max-h-[92svh] max-w-[96vw] cursor-zoom-out rounded-md object-contain" />}
-          </DialogContent>
-        </Dialog>
+        {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
+        <PictureView at={picture} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} />
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
         <Dialog open={!!artifact?.open} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
           <DialogContent data-slot="artifact-view" initialFocus={artifactTitle} className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
