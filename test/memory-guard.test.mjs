@@ -8,7 +8,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readSlice, startMemoryGuard, RING, MINUTE } from '../apps/server/memory-guard.mjs';
 import { start, call, pause, events, rows } from './delegate-helpers.mjs';
-import { reportFailure, failures } from '../apps/server/failures.mjs';
+import { reportFailure, failures, clearFailures } from '../apps/server/failures.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { createChat } from '../apps/server/chat.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
@@ -128,7 +128,8 @@ test('memory guard: health says once when the total memory reaches the cap, when
   guard.close();
 });
 
-test('memory guard: with no slice (Windows, macOS, Linux without the service) a slow P9 is still said once, and memory is not; P9\'s own failures ride in health', async () => {
+test('memory guard: with no slice (Windows, macOS, Linux without the service) a slow P9 is still said once, and memory is not; P9\'s own failures ride in health', async (t) => {
+  t.after(clearFailures);
   let clock = 1_000_000, lag = 5200;
   const lines = [], guard = startMemoryGuard({ dir: undefined, everyMs: 0, now: () => clock, log: (l) => lines.push(l), lag: () => lag, act: () => { throw new Error('acted'); } });
   const tick = async () => { clock += 15_000; await guard.check(); return guard.health(); };
@@ -139,7 +140,9 @@ test('memory guard: with no slice (Windows, macOS, Linux without the service) a 
   assert.deepEqual((await tick()).loop, slow, 'the same notice: a screen says it once');
   lag = 20; await tick();
   const h = await tick();
-  assert.deepEqual([h.loop.level, h.working, h.total, guard.state(), guard.history(), lines], ['ok', undefined, undefined, null, [], []]);
+  assert.deepEqual([h.loop.level, h.working, h.total, guard.state(), guard.history()], ['ok', undefined, undefined, null, []]);
+  // No P9_MEMORY line without a slice: one P9_SLOW line when it went slow and one when it was back, for the service log.
+  assert.deepEqual(lines, [{ event: 'P9_SLOW', back: false, loopDelayMs: 5200 }, { event: 'P9_SLOW', back: true, loopDelayMs: 20 }]);
   // A failure reported twice is one notice, its first words and time kept.
   reportFailure('test-failure', 'first', 'warn');
   const first = guard.health()['test-failure'];
@@ -151,6 +154,7 @@ test('memory guard: with no slice (Windows, macOS, Linux without the service) a 
 
 // The failures the daemon only logged (failures.mjs), reported where they happen; the guard's health() above carries them.
 test('P9\'s own failures are notices said once: a chat event not saved (every write failing is one notice), the memory and the telemetry worker gone', async (t) => {
+  t.after(clearFailures);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-failures-'));
   const ledger = openLedger(path.join(dir, 'ledger.db'));
   const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'),

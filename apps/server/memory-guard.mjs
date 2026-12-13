@@ -58,11 +58,13 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       // The event loop, on every install (no slice too): late by SLOW or more in two checks in a row is slow; under it in
       // two in a row is back.
       slow = delay >= SLOW ? slow + 1 : 0; quick = delay != null && delay < SLOW ? quick + 1 : 0;
+      const loopWas = health.loop;
       episode('loop', slow >= 2, quick >= 2, () => ({ at, kind: 'P9', level: 'warn',
         txt: `P9 is answering slowly: it fell up to ${(delay / 1000).toFixed(1)} s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (p9 doctor).` }),
       () => ({ at, kind: 'P9', level: 'ok', txt: 'P9 is answering at normal speed again.' }));
-      // Memory only where P9 has its own slice with a cap.
-      if (!r) return;
+      // Memory only where P9 has its own slice with a cap. Without one there is no P9_MEMORY line, so the service log gets
+      // one P9_SLOW line when the slow notice is made and one when it is back.
+      if (!r) { if (health.loop !== loopWas && !health.loop?.quiet) log({ event: 'P9_SLOW', back: !!health.loop?.back, loopDelayMs: delay }); return; }
       const was = level, share = r.cap ? r.working / r.cap : 0;
       level = share >= AT ? 'at' : share >= NEAR ? 'near' : 'fine';
       const { stopped = [], live = [] } = level === 'fine' ? {} : (() => { try { return act(); } catch { return {}; } })();
