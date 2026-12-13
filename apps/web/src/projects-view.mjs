@@ -345,7 +345,7 @@ export function installProjects(o, api) {
     // The page is read again after, so the sprint shows as closed everywhere; a refusal is said beside the button.
     if (k === 'spclose') { const lead = b.dataset.lead, id = cur.id; if (svClosing || !svMod) return;
       const said = await svMod.closePress(b, confirmIt, call, () => { svClosing = lead; svSaid = ''; renderPage(); },
-        r => { const c = r.body?.cleaned; if (c) cleaned.set(lead, c.skipped ?? cleanText({ status: 200, body: c })); }); // what Close cleaned up, as Clean up says it
+        r => { const c = r.body?.cleaned; if (c) cleaned.set(lead, c.skipped ?? svMod.cleanText({ status: 200, body: c })); }); // what Close cleaned up, as Clean up says it
       svClosing = ''; if (said === null) return; svSaid = said;
       await back(id, lead); o.loadProjects(); renderPage(); if (spPage === lead) loadView(); return; }
     // O233: a closed sprint's Save press (sprint-view.mjs, applyPress), then its page is read again.
