@@ -456,10 +456,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // pieces: one saying's events, oldest first ({ cursor, text }), joined; who: 'you' for a prompt, 'agent' for a reply;
     // by: the sender of a prompt that another chat or P9 sent. Matched from the end, as the sayings come newest first, so a
     // chat's first HITS_PER_CHAT are its newest; a full chat is only looked at until more is known.
-    const check = (id, pieces, who, by) => {
-      const joined = pieces.map((p) => p.text).join(''), low = joined.toLowerCase();
-      if (full(id)) { more ||= low.includes(want); return; }
-      for (let i = low.lastIndexOf(want), k = pieces.length - 1, at = joined.length - pieces[k].text.length; i >= 0;
+    // kept: how much of the end is the newer part's start, already matched (a match starting there is not counted again).
+    const check = (id, pieces, who, by, kept = 0) => {
+      const joined = pieces.map((p) => p.text).join(''), low = joined.toLowerCase(), end = joined.length - kept;
+      const last = end > 0 ? low.lastIndexOf(want, end - 1) : -1;
+      if (full(id)) { more ||= last >= 0; return; }
+      for (let i = last, k = pieces.length - 1, at = joined.length - pieces[k].text.length; i >= 0;
         i = i >= want.length ? low.lastIndexOf(want, i - want.length) : -1) {
         if (full(id)) { more = true; return; }
         while (k > 0 && at > i) at -= pieces[--k].text.length;
@@ -478,7 +480,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (more && full(id)) { replies.delete(id); continue; }
         if (type !== 'update') {
           const reply = replies.get(id);
-          if (reply) { check(id, reply.pieces, 'agent'); replies.delete(id); }
+          if (reply) { check(id, reply.pieces, 'agent', null, reply.kept); replies.delete(id); }
           let d = null;
           try { d = type === 'user' && JSON.parse(data); } catch {}
           // Not the user's own words: the sender, as the chat names it (chat-events.mjs senderName).
@@ -489,12 +491,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (typeof text !== 'string') continue;
         const reply = replies.get(id) ?? { pieces: [], size: 0 };
         reply.pieces.unshift({ cursor, text }); reply.size += text.length; replies.set(id, reply);
-        // A long reply is matched in parts. The next part keeps only the first want.length - 1 characters of this one, so a
-        // word across the cut still matches and no match fits wholly in what is kept (none counts twice).
+        // A long reply is matched in parts. The next part keeps the start of this one (a word across the cut still matches, with
+        // the lines after it), and skips the matches that start in it (each counts once).
         if (reply.size > 65536) {
-          check(id, reply.pieces, 'agent');
-          reply.pieces = [{ cursor: reply.pieces[0].cursor, text: reply.pieces.map((p) => p.text).join('').slice(0, want.length - 1) }];
-          reply.size = reply.pieces[0].text.length;
+          check(id, reply.pieces, 'agent', null, reply.kept);
+          const head = reply.pieces.map((p) => p.text).join('').slice(0, want.length - 1 + SIDE);
+          reply.pieces = [{ cursor: reply.pieces[0].cursor, text: head }]; reply.size = reply.kept = head.length;
         }
       }
       if (page.length < SEARCH_PAGE) break;
@@ -503,7 +505,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await new Promise((resolve) => setImmediate(resolve));
       if (run !== searches) { partial = true; break; }
     }
-    for (const [id, reply] of replies) check(id, reply.pieces, 'agent');
+    for (const [id, reply] of replies) check(id, reply.pieces, 'agent', null, reply.kept);
     hits.sort((a, b) => b.cursor - a.cursor || b.i - a.i);
     return { status: 200, matches: [...found].map(([chat, snippet]) => ({ chat, snippet })),
       hits: hits.slice(0, HITS).map(({ i, ...h }) => h), ...((more || hits.length > HITS) && { more: true }), ...(partial && { partial }) };

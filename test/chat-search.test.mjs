@@ -51,6 +51,16 @@ test('O200 search: a word across the 64 KB cut of a long reply still matches', a
   assert.ok(found(await chat.search('kumquat'))[id(1)], 'the word that straddles the cut');
 });
 
+test('chat search hits: a word across the 64 KB cut keeps the lines after it, and counts once', async (t) => {
+  const { chat, chatOf, user, say, add } = await setup(t);
+  chatOf(1);
+  user(id(1), 'go'); say(id(1), 'go kum'); say(id(1), 'quat jam tastes sweet\n' + 'b'.repeat(65537)); add(id(1), 'turn-end', {});
+  const r = await chat.search('kumquat');
+  assert.equal(r.hits.length, 1);
+  assert.match(r.hits[0].text, /kumquat jam tastes sweet/);
+  assert.equal((await chat.search('jam')).hits.length, 1, 'a word in what the next part keeps counts once');
+});
+
 test('O200 search: the end of a reply and the next prompt are not joined into one match', async (t) => {
   const { chat, chatOf, user, say } = await setup(t);
   chatOf(1);
