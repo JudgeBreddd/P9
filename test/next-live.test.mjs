@@ -10570,7 +10570,7 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   assert.deepEqual(errors, []);
 });
 
-test('/next: the Usage page shows each agent\'s sign-in in its plan card, and Sign in starts the agent\'s own sign-in', { timeout: 60000 }, async (t) => {
+test('/next: the Usage page shows every agent\'s sign-in in one group below the limits, totals and tabs, and Sign in starts the agent\'s own sign-in', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -10616,15 +10616,33 @@ test('/next: the Usage page shows each agent\'s sign-in in its plan card, and Si
   await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
   const usage = page.locator('[data-page="usage"]');
   const card = agent => `[data-slot="usage-sign-in"][data-agent="${agent}"]`;
-  // Each sign-in sits in its own plan card, under the limits it affects.
-  const claude = usage.locator('article[data-agent="claude"]').locator(card('claude'));
+  // Every sign-in sits in one group at the bottom, none inside a plan card, each below every limit, the totals and the tabs.
+  const group = usage.locator('[data-slot="sign-in-cards"]');
+  const claude = group.locator(card('claude'));
   await claude.waitFor({ timeout: 15000 });
+  await usage.locator('[data-slot="usage-totals"]').waitFor();
   assert.match(await claude.innerText(), /✓ Signed in/);
   await claude.getByRole('button', { name: 'Sign in again to Claude' }).waitFor();
-  const codex = usage.locator('article[data-agent="codex"]').locator(card('codex'));
-  assert.match(await usage.locator('article[data-agent="codex"]').innerText(), /Codex not logged in[\s\S]*Not signed in/);
-  // An agent with no plan card gets a card of its own; one that signs in only in its own program has no button.
-  const agy = usage.locator('[data-slot="sign-in-card"]').locator(card('agy'));
+  const codex = group.locator(card('codex'));
+  assert.match(await usage.locator('article[data-agent="codex"]').innerText(), /Codex not logged in/);
+  assert.match(await codex.innerText(), /Not signed in/);
+  assert.equal(await usage.locator('article [data-slot="usage-sign-in"]').count(), 0);
+  const below = async (width) => {
+    await page.setViewportSize({ width, height: 900 });
+    // Measured in one go once the page has settled at the new width (a resize can redraw it).
+    const { last, first } = await (await page.waitForFunction(() => {
+      const shown = (sel) => [...document.querySelectorAll('[data-page="usage"] ' + sel)].map(e => e.getBoundingClientRect()).filter(b => b.height > 0);
+      const stats = shown('article[data-agent], [data-slot="usage-totals"], [role="tablist"]'), cards = shown('[data-slot="usage-sign-in"]');
+      // Two plan cards and the totals (no history here, so no tabs), and all three sign-ins.
+      return stats.length === 3 && cards.length === 3 && { last: Math.max(...stats.map(b => b.bottom)), first: Math.min(...cards.map(b => b.top)) };
+    }, null, { timeout: 10000 })).jsonValue();
+    assert.ok(first >= last, `at ${width} px the first sign-in (${first}) starts below the last usage stat (${last})`);
+  };
+  await below(390);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT usage-sign-in-390 ' + (await page.screenshot({ type: 'png', fullPage: true })).toString('base64'));
+  await below(1440);
+  // One that signs in only in its own program has no button.
+  const agy = group.locator(card('agy'));
   assert.match(await agy.innerText(), /AGY[\s\S]*Sign in once in a terminal\.[\s\S]*Not signed in/);
   assert.equal(await agy.getByRole('button').count(), 0);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT usage-sign-in ' + (await page.screenshot({ type: 'png' })).toString('base64'));

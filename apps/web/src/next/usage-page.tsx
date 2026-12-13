@@ -1,13 +1,13 @@
 // The Usage page on /next: the desktop footer's Usage and the phone's, one page. Limits are
 // each agent's plan windows with the pace mark (helpers.mjs planWindows, the old screens' rows); Tokens and Cost are the old
 // Usage window's history (usage-history.mjs, loaded the first time one opens). Each agent's sign-in (agent-sign-in.tsx,
-// the wizard's own) sits in its plan card, so a signed-out agent says so beside the limits it stops. Reads: the desktop's bridge (p9.usage,
+// the wizard's own) sits in one group at the bottom, below every limit, total and tab, so a button never splits the numbers. Reads: the desktop's bridge (p9.usage,
 // p9.usageTurns), else on a phone this origin's /usage routes, which the daemon serves the phone page.
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { esc, limitAgents, limitLines, paceRow, planWindows } from "../helpers.mjs"
+import { esc, limitLines, paceRow, planWindows } from "../helpers.mjs"
 import { WIZ_ERR } from "../wiz-err.mjs"
 import { phoneRequest, toLogin } from "./phone-chat.mjs"
 import { loadSetup, setupStore } from "./setup-open"
@@ -104,7 +104,7 @@ function useSignIns() {
   return { entries, card, read }
 }
 
-function Limits({ data, names, signIn, rest }: { data: any; names: Record<string, string>; signIn: (id: string) => React.ReactNode; rest: React.ReactNode }) {
+function Limits({ data, names }: { data: any; names: Record<string, string> }) {
   const now = Date.now()
   const lines = data.limits ? limitLines(data.limits, names, now) : []
   return (
@@ -116,20 +116,15 @@ function Limits({ data, names, signIn, rest }: { data: any; names: Record<string
           : "Last read " + l.text.split(" · ").at(-1).replace(/ old$/, " ago") + (l.shared ? " · shared plan with " + l.shared : "")) + l.spent
         const rows = off ? "" : planWindows(data.limits[l.id]).map(([label, w, mins]: [string, any, number]) => paceRow(label, w, mins, now)).join("")
         return (
-          <article key={l.id} data-agent={l.id} data-stale={l.stale ? "" : undefined} className="flex flex-col gap-2.5 rounded-xl border border-border p-3">
-            {/* An old reading is dimmed; its sign-in is not, as that is what to do about it. */}
-            <div className={cn("flex flex-col gap-2.5", l.stale && "opacity-70")}>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-                <h3 className="text-sm font-medium">{l.name} plan</h3>
-                <span className="text-xs text-muted-foreground">{note}</span>
-              </div>
-              {rows && <div dangerouslySetInnerHTML={{ __html: rows }} />}
+          <article key={l.id} data-agent={l.id} data-stale={l.stale ? "" : undefined} className={cn("flex flex-col gap-2.5 rounded-xl border border-border p-3", l.stale && "opacity-70")}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+              <h3 className="text-sm font-medium">{l.name} plan</h3>
+              <span className="text-xs text-muted-foreground">{note}</span>
             </div>
-            {signIn(l.id)}
+            {rows && <div dangerouslySetInnerHTML={{ __html: rows }} />}
           </article>
         )
       })}
-      {rest}
       {data.state === "unavailable" ? (
         <p className="text-xs text-muted-foreground">No chat token records yet. Token counts arrive when a P9 chat turn ends.</p>
       ) : (
@@ -150,16 +145,6 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
   const signIns = useSignIns()
   const [data, setData] = React.useState<any>(null)
   const [failed, setFailed] = React.useState(false)
-  // Each agent's sign-in sits in its plan card, under the windows it affects.
-  const planned: string[] = data?.limits ? limitAgents(data.limits) : []
-  const inPlan = (id: string) => {
-    const e = signIns.entries?.find((x) => x.id === id)
-    return e && <div className="border-t border-border">{signIns.card(e)}</div>
-  }
-  // An agent with no plan line (one that reports no limits) gets its sign-in on a card of its own.
-  const rest = signIns.entries?.filter((e) => !planned.includes(e.id)).map((e) => (
-    <section key={e.id} data-slot="sign-in-card" className="rounded-xl border border-border px-3 py-1">{signIns.card(e)}</section>
-  ))
   const [tab, setTab] = React.useState<Tab>("limits")
   const [hist, setHist] = React.useState<{ days: number; by: string; page: any }>({ days: 7, by: "model", page: null })
   const [draw, setDraw] = React.useState<{ html?: (u: unknown, e: typeof esc, n: Record<string, string>) => string; failed?: boolean }>({})
@@ -237,11 +222,8 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
           )}
           <div id="upanel" role={tabsShown ? "tabpanel" : undefined} aria-labelledby={tabsShown ? "utab-" + tab : undefined} className="mt-3">
             {tab === "limits" || !tabsShown ? (
-              data ? <Limits data={data} names={names} signIn={inPlan} rest={rest} />
-                : <div className="flex flex-col gap-3">
-                  <p className="text-xs text-muted-foreground">{failed ? "Usage unavailable: P9 did not answer. It is read again in 20 seconds." : "Loading…"}</p>
-                  {rest}
-                </div>
+              data ? <Limits data={data} names={names} />
+                : <p className="text-xs text-muted-foreground">{failed ? "Usage unavailable: P9 did not answer. It is read again in 20 seconds." : "Loading…"}</p>
             ) : draw.html ? (
               <div className="next-usage" onClick={onHistoryClick} dangerouslySetInnerHTML={{ __html: draw.html({ ...hist, tab }, esc, names) }} />
             ) : draw.failed ? (
@@ -249,6 +231,11 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
                 <Button type="button" variant="link" size="xs" onClick={() => location.reload()}>Reload</Button></p>
             ) : <p className="text-xs text-muted-foreground">Loading…</p>}
           </div>
+          {!!signIns.entries?.length && (
+            <section data-slot="sign-in-cards" aria-label="Sign-ins" className="mt-3 flex flex-col divide-y divide-border rounded-xl border border-border px-3 py-1">
+              {signIns.entries.map((e) => signIns.card(e))}
+            </section>
+          )}
         </>
       )}
     </div>
