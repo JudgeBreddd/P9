@@ -18,12 +18,13 @@ import { startTelemetry } from '../apps/server/telemetry.mjs';
 const GiB = 2 ** 30;
 const slice = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-slice-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 // One reading's files: memory.high is the cap; anon and file are memory.stat's lines.
-const fill = (dir, { anon, file = 0, swap = 0, high = String(4 * GiB), pressure = 12.5 }) => {
-  [anon, file, swap] = [anon, file, swap].map(Math.round); // the kernel writes whole bytes
+// inactive: memory.stat's inactive_file, all of file unless a test says less.
+const fill = (dir, { anon, file = 0, inactive = file, swap = 0, high = String(4 * GiB), max = 'max', pressure = 12.5 }) => {
+  [anon, file, inactive, swap] = [anon, file, inactive, swap].map(Math.round); // the kernel writes whole bytes
   const w = (name, text) => fs.writeFileSync(path.join(dir, name), text);
-  w('memory.stat', `anon ${anon}\nfile ${file}\ninactive_file ${file}\n`);
+  w('memory.stat', `anon ${anon}\nfile ${file}\ninactive_file ${inactive}\n`);
   w('memory.current', String(anon + file + 4096));
-  w('memory.high', high + '\n'); w('memory.max', 'max\n'); w('memory.swap.current', String(swap));
+  w('memory.high', high + '\n'); w('memory.max', max + '\n'); w('memory.swap.current', String(swap));
   w('memory.pressure', `some avg10=${pressure} avg60=1.00 avg300=0.50 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
 };
 
@@ -38,6 +39,9 @@ test('memory guard: the working set is anon against memory.high; the page cache 
   const guard = startMemoryGuard({ dir, everyMs: 0, act: () => { acted += 1; return {}; }, log: (l) => lines.push(l) });
   await guard.check();
   assert.deepEqual([acted, guard.state(), lines.length], [0, null, 0]);
+  // memory.high above memory.max: the lower is the cap, so the guard acts before the kernel's kill.
+  fill(dir, { anon: 1 * GiB, high: String(5 * GiB), max: String(4 * GiB) });
+  assert.equal((await readSlice(dir)).cap, 4 * GiB);
   // memory.high 'max': memory.max is the cap; both 'max': no cap, never acts.
   fill(dir, { anon: 3.5 * GiB, high: 'max' });
   await guard.check();
@@ -150,6 +154,11 @@ test('memory guard: past 85% of the cap it asks the kernel to drop file cache do
   asks.length = 0; fill(dir, { anon: 3.5 * GiB, file: 0 });
   await tick();
   assert.deepEqual(asks, []);
+  // Program memory at 75% with 0.5 GB of cache, 0.1 GB of it inactive (the rest hot, or tmpfs): only the inactive part.
+  drop = () => {}; fill(dir, { anon: 3 * GiB, file: 0.5 * GiB, inactive: 0.1 * GiB });
+  await tick();
+  assert.deepEqual(asks, [[Math.round(0.1 * GiB), true]]);
+  asks.length = 0;
   // The cache could not be dropped (the kernel's EAGAIN: less than asked): a total still at the cap is said once.
   drop = () => {}; refuse = ['EAGAIN', 'EAGAIN', 'EAGAIN'];
   fill(dir, { anon: 1 * GiB, file: 3 * GiB });

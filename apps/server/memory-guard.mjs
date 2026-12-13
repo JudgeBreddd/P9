@@ -15,9 +15,10 @@
 // loop SLOW (the log's slow mark) in two checks in a row, so one long task alone says nothing; plus P9's one-off failures
 // (failures.mjs).
 // Before the cap: past RECLAIM of it, the total with its cache, the guard writes the overshoot down to SHED to the slice's
-// memory.reclaim, so the kernel drops file cache then and P9 never reaches the cap's throttle. swappiness=0 asks for file
-// cache only, never program memory; an older kernel without that key gets the bare amount, no more than the
-// inactive cache, which its reclaim drops first. Each reclaim is a P9_MEMORY line with reclaimed; a total still at the
+// memory.reclaim, so the kernel drops file cache then and P9 never reaches the cap's throttle. It asks for no more than the
+// inactive file cache (not tmpfs, which cannot be dropped, nor the hot cache P9 is using), with swappiness=0: file cache
+// only, never program memory; an older kernel without that key gets the bare amount, which its reclaim takes from that
+// inactive cache first. Each reclaim is a P9_MEMORY line with reclaimed; a total still at the
 // cap after it is the total notice above, said once. No memory.reclaim (a kernel before 5.19): nothing; a write the
 // kernel refuses: logged once; either way the kernel is left to it as before.
 // ponytail: one family per check (15 s), so a fill faster than that reaches the cap first; no request timer, only the
@@ -31,7 +32,8 @@ import { failures } from './failures.mjs';
 export const NEAR = 0.8, AT = 0.95, RECLAIM = 0.85, SHED = 0.7, RING = 1440, MINUTE = 60_000, SLOW = 1000;
 const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
 
-// One reading of the slice folder, or null when it has no memory.stat. cap: memory.high, else memory.max ('max' = none).
+// One reading of the slice folder, or null when it has no memory.stat. cap: the lower of memory.high and memory.max
+// ('max' = none), so a MemoryHigh set above MemoryMax still acts before the kernel's kill.
 export async function readSlice(dir) {
   const read = (name) => readFile(path.join(dir, name), 'utf8').catch(() => null);
   const [stat, current, high, max, swapped, pressure] = await Promise.all(['memory.stat', 'memory.current', 'memory.high', 'memory.max', 'memory.swap.current', 'memory.pressure'].map(read));
@@ -39,7 +41,8 @@ export async function readSlice(dir) {
   const count = (text) => (/^\d+$/.test(text?.trim() ?? '') ? Number(text.trim()) : null);
   const field = (key) => Number(new RegExp(`^${key} (\\d+)$`, 'm').exec(stat)?.[1] ?? 0);
   const anon = field('anon'), swap = count(swapped) ?? 0;
-  return { working: anon, anon, swap, file: field('file'), inactive: field('inactive_file'), current: count(current), cap: count(high) ?? count(max),
+  const caps = [count(high), count(max)].filter((n) => n != null);
+  return { working: anon, anon, swap, file: field('file'), inactive: field('inactive_file'), current: count(current), cap: caps.length ? Math.min(...caps) : null,
     pressure: Number(/^some avg10=([\d.]+)/m.exec(pressure ?? '')?.[1] ?? NaN) };
 }
 
@@ -73,7 +76,7 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       if (r?.cap && r.current != null && !reclaimOff && r.current >= RECLAIM * r.cap) {
         const before = r.current, want = before - Math.round(SHED * r.cap);
         let asked = 0, error = null;
-        const ask = async () => { asked = Math.min(want, keyed ? r.file : r.inactive); if (asked > 0) await reclaim(asked, keyed); };
+        const ask = async () => { asked = Math.min(want, r.inactive); if (asked > 0) await reclaim(asked, keyed); };
         try { await ask(); } catch (e) {
           // A kernel without swappiness= refuses the key: the bare amount from then on.
           if (e.code === 'EINVAL' && keyed) { keyed = false; await ask().catch((e2) => { error = e2.code || 'failed'; }); }
