@@ -5910,6 +5910,49 @@ test('/next status bar: chats live, the running count, the daemon or remote line
   assert.deepEqual(errors, []);
 });
 
+// A chat whose turn ended with background work still going runs: Stop all shows in its header and the status line counts
+// it, for Claude and Codex alike; a chat with nothing left running is not counted.
+test('/next desktop: a chat idle after its turn with a background task counts as running and shows Stop all, Claude and Codex', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
+  const list = [{ ...LIST[0], tasks: 1 }, LIST[1],
+    { id: D, provider: 'codex', title: 'Codex watcher', folder: '/w', project: 'p1', created: T0, used: T0 + 7000, state: 'idle', tasks: 1 },
+    { id: E, provider: 'codex', title: 'Codex quiet', folder: '/w', project: 'p1', created: T0, used: T0 + 6000, state: 'idle' }];
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  await page.addInitScript(({ list, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { list, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const count = page.locator('[data-slot="run-count"]'), halt = page.locator('[data-slot="chat-halt"]');
+  assert.equal(await count.innerText(), '2 running', 'the Claude and the Codex chat with a background task; not the quiet or the stopped one');
+  await halt.waitFor({ timeout: 5000 });
+  assert.equal(await halt.innerText(), 'Stop all');
+  const shot = async name => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
+  await shot('stop-all-desktop-claude-1440');
+  await page.getByText('Codex watcher', { exact: true }).first().click();
+  await halt.waitFor({ timeout: 5000 });
+  await shot('stop-all-desktop-codex-1440');
+  await page.getByText('Codex quiet', { exact: true }).first().click();
+  await halt.waitFor({ state: 'hidden', timeout: 5000 });
+  assert.equal(await count.innerText(), '2 running');
+  assert.deepEqual(errors, []);
+});
+
 // Remote mode on /next: the old screen's connecting layer and asks, drawn from the status bar's getStatus poll. Each
 // password goes to main once and its field is empty when its window opens again; the chunk loads only in remote mode.
 test('/next remote connect: the connecting layer, the ssh and admin password windows, the window after connecting and the Keep note', { timeout: 90000 }, async (t) => {
