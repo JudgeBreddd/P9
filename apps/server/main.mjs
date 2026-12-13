@@ -263,6 +263,7 @@ function stop(signal) {
   setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 10000).unref();
   if (server.remote) { server.remote.close(); server.remote.closeAllConnections(); }
   if (server.mcp.listening) server.mcp.close(); // its connections end with the others below, inside the guarded cleanup
+  server.closeTerminals();
   // W2: the Claude usage poll's SDK process (claude) would outlive the daemon; Codex's app server ends with its stdin.
   const usage = Promise.all([...Object.values(polls).map((poll) => poll.close()), server.closeAccountUsage?.()].filter(Boolean));
   server.editor?.stop(); // Server mode's editor runs as its own systemd service, so it would outlive the daemon

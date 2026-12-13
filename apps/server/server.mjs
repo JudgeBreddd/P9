@@ -1212,6 +1212,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // A connection over the cap is closed with no answer; the log says so, as the client sees only a dropped request.
   server.on('drop', () => console.error(JSON.stringify({ event: 'P9_CONNECTION_DROPPED', server: 'local', max: server.maxConnections })));
   Object.assign(server, { chat, mission, terminals, lifecycle, auth, macros });
+  // Daemon stop: an upgraded socket is outside closeAllConnections, so an open terminal window would hold server.close until
+  // the forced exit. Its tmux session keeps running; the window reattaches to the next daemon.
+  server.closeTerminals = () => { for (const ws of wss.clients) ws.terminate(); };
   if (history) server.on('close', () => history.close());
   server.closeAccountUsage = () => accountUsage.close();
   server.on('close', () => { void accountUsage.close(); });
