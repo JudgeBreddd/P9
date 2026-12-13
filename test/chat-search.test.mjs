@@ -20,7 +20,7 @@ const setup = async (t, file = ':memory:') => {
   const db = ledger.db, event = db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
   const conversation = db.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)');
   const add = (c, type, data) => event.run(c, type, JSON.stringify(data), Date.now());
-  return { db, chat, add, chatOf: (n, title = 'Chat ' + n) => conversation.run(id(n), 'claude', title, 'idle', Date.now()),
+  return { db, chat, add, chatOf: (n, title = 'Chat ' + n, provider = 'claude') => conversation.run(id(n), provider, title, 'idle', Date.now()),
     user: (c, text) => add(c, 'user', { text }), say: (c, text) => add(c, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }) };
 };
 const found = (result) => Object.fromEntries((result.matches ?? []).map((m) => [m.chat, m.snippet]));
@@ -30,7 +30,7 @@ test('O200 search: a word split across two reply chunks still finds the chat, wi
   chatOf(1); chatOf(2);
   user(id(1), 'what should we bake'); say(id(1), 'A pine'); say(id(1), 'apple tart, I think.');
   user(id(2), 'what should we bake'); say(id(2), 'Bread.');
-  const result = chat.search('Pineapple');
+  const result = await chat.search('Pineapple');
   assert.equal(result.status, 200);
   const hits = found(result);
   assert.deepEqual(Object.keys(hits), [id(1)]);
@@ -41,26 +41,72 @@ test('O200 search: a word only in a prompt finds the chat, whatever its case', a
   const { chat, chatOf, user, say } = await setup(t);
   chatOf(1);
   user(id(1), 'Fix the Zanzibar build please'); say(id(1), 'Done.');
-  assert.match(found(chat.search('zanzibar'))[id(1)] ?? '', /Zanzibar build/);
+  assert.match(found(await chat.search('zanzibar'))[id(1)] ?? '', /Zanzibar build/);
 });
 
 test('O200 search: a word across the 64 KB cut of a long reply still matches', async (t) => {
   const { chat, chatOf, user, say } = await setup(t);
   chatOf(1);
   user(id(1), 'go'); say(id(1), 'a'.repeat(65537) + ' kum'); say(id(1), 'quat jam');
-  assert.ok(found(chat.search('kumquat'))[id(1)], 'the word that straddles the cut');
+  assert.ok(found(await chat.search('kumquat'))[id(1)], 'the word that straddles the cut');
 });
 
 test('O200 search: the end of a reply and the next prompt are not joined into one match', async (t) => {
   const { chat, chatOf, user, say } = await setup(t);
   chatOf(1);
   user(id(1), 'one'); say(id(1), 'pine'); user(id(1), 'apple');
-  assert.deepEqual(found(chat.search('pineapple')), {});
+  assert.deepEqual(found(await chat.search('pineapple')), {});
 });
 
 test('O200 search: an empty, one-letter or over-long query is refused', async (t) => {
   const { chat } = await setup(t);
-  for (const q of [undefined, '', ' a ', 'x'.repeat(201)]) assert.equal(chat.search(q).status, 400, JSON.stringify(q));
+  for (const q of [undefined, '', ' a ', 'x'.repeat(201)]) assert.equal((await chat.search(q)).status, 400, JSON.stringify(q));
+});
+
+test('chat search hits: every match, newest first, Claude and Codex, each with the event it starts in, who said it and two lines either side', async (t) => {
+  const { chat, chatOf, user, say, add } = await setup(t);
+  chatOf(1); chatOf(2, 'Chat 2', 'codex');
+  const asked = user(id(1), 'where is the wombat').lastInsertRowid;
+  const first = say(id(1), 'line one\nline two\nline three\nThe Wom').lastInsertRowid;
+  say(id(1), 'bat sleeps here\nline five\nline six\nline seven'); add(id(1), 'turn-end', {});
+  const codex = user(id(2), 'a wombat for codex').lastInsertRowid;
+  const r = await chat.search('wombat');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.hits.map((h) => [h.chat, h.cursor, h.who]), [[id(2), Number(codex), 'you'], [id(1), Number(first), 'agent'], [id(1), Number(asked), 'you']]);
+  const reply = r.hits[1];
+  assert.equal(reply.text, '…line two\nline three\nThe Wombat sleeps here\nline five\nline six…', 'two lines either side, cut marked');
+  assert.equal(reply.text.slice(reply.at, reply.at + 6), 'Wombat');
+  assert.equal(r.hits[0].text.slice(r.hits[0].at, r.hits[0].at + 6), 'wombat');
+  assert.equal(r.more, undefined);
+  assert.deepEqual(Object.keys(found(r)).sort(), [id(1), id(2)], 'the panel keeps one line per chat');
+});
+
+test('chat search hits: at most 5 a chat and 50 in all, more says some were left out; a long line is cut around the words', async (t) => {
+  const { chat, chatOf, user } = await setup(t);
+  chatOf(1); for (let k = 0; k < 8; k++) user(id(1), 'otter ' + k);
+  for (let n = 2; n <= 70; n++) { chatOf(n); user(id(n), 'x'.repeat(1000) + ' otter ' + 'y'.repeat(1000)); }
+  const r = await chat.search('otter');
+  assert.equal(r.hits.length, 50);
+  assert.equal(r.more, true);
+  assert.equal((await chat.search('otter 7')).hits.length, 1);
+  const own = (await setup(t)); own.chatOf(1); for (let k = 0; k < 8; k++) own.user(id(1), 'otter ' + k);
+  const one = await own.chat.search('otter');
+  assert.deepEqual(one.hits.map((h) => h.text), ['otter 7', 'otter 6', 'otter 5', 'otter 4', 'otter 3'], 'the newest 5 of one chat');
+  assert.equal(one.more, true);
+  const long = r.hits.find((h) => h.chat === id(70));
+  assert.ok(long.text.length < 700 && long.text.startsWith('…') && long.text.endsWith('…'), long.text.length);
+  assert.equal(long.text.slice(long.at, long.at + 5), 'otter');
+});
+
+test('chat search: a long history is read in pages and lets the daemon do other work between them', async (t) => {
+  const { db, chat, chatOf, user } = await setup(t);
+  chatOf(1);
+  db.exec('BEGIN'); for (let k = 0; k < 5000; k++) user(id(1), 'prompt ' + k); db.exec('COMMIT');
+  let ticked = false;
+  setImmediate(() => { ticked = true; });
+  const r = await chat.search('prompt 4999');
+  assert.ok(ticked, 'something else ran during the search');
+  assert.equal(r.hits[0].text, 'prompt 4999');
 });
 
 test('O200 search timed: 36 chats over 200 MB, a word said once in the last chat', { timeout: 300000 }, async (t) => {
@@ -80,7 +126,7 @@ test('O200 search timed: 36 chats over 200 MB, a word said once in the last chat
   db.exec('COMMIT');
   const times = [];
   let result;
-  for (let k = 0; k < 3; k++) { const start = performance.now(); result = chat.search('quoll'); times.push(Math.round(performance.now() - start)); }
+  for (let k = 0; k < 3; k++) { const start = performance.now(); result = await chat.search('quoll'); times.push(Math.round(performance.now() - start)); }
   console.log('O200 search ms (36 chats, 230 turns each, 3 runs): ' + times.join(' '));
   assert.deepEqual(Object.keys(found(result)), [id(36)]);
 });
@@ -90,8 +136,8 @@ test('O200 FIX1 search: replies of separate turns with no prompt between are not
   const ends = ['turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'];
   ends.forEach((type, n) => { chatOf(n + 1); user(id(n + 1), 'what fruit'); say(id(n + 1), 'A pine'); add(id(n + 1), type, {}); say(id(n + 1), 'apple, later.'); });
   chatOf(9); user(id(9), 'and you'); say(id(9), 'A pine'); add(id(9), 'turn-end', {}); say(id(9), 'cone'); say(id(9), 'pineapple in one reply');
-  assert.deepEqual(Object.keys(found(chat.search('pineapple'))), [id(9)], 'a word across a turn boundary is not a match');
-  assert.equal(Object.keys(found(chat.search('apple, later'))).length, ends.length, 'the reply after the boundary is still searched');
+  assert.deepEqual(Object.keys(found(await chat.search('pineapple'))), [id(9)], 'a word across a turn boundary is not a match');
+  assert.equal(Object.keys(found(await chat.search('apple, later'))).length, ends.length, 'the reply after the boundary is still searched');
 });
 
 test('O200 FIX1 panel search: only the newest answer is used (same words after new activity, Q then R then Q, a cleared box)', async () => {

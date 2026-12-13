@@ -605,15 +605,16 @@ test('review #683 r1b #2: the side-card toggle hides and restores the whole stac
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
 });
 
-test('review #683 r1b #3: a hidden search field never keeps filtering chats', { timeout: 30000 }, async (t) => {
+test('review #683 r1b #3: the top search never filters the chat list; its results open in a dropdown under it', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
   const all = await page.locator('[data-slot="sidebar-thread-card"]').count();
   await page.fill('input[aria-label="Search chats"]', 'Sandbox');
-  await page.waitForTimeout(150);
-  assert.ok(await page.locator('[data-slot="sidebar-thread-card"]').count() < all, 'search filters at 1440');
+  await page.locator('[data-slot="command-item"]').first().waitFor();
+  assert.ok(await page.locator('[data-slot="command-item"]').count() > 0, 'the dropdown lists the matching chats');
+  assert.equal(await page.locator('[data-slot="sidebar-thread-card"]').count(), all, 'the list keeps every chat at 1440');
   await page.setViewportSize({ width: 900, height: 800 });
   await page.waitForTimeout(300);
-  assert.equal(await page.locator('[data-slot="sidebar-thread-card"]').count(), all, 'every chat is back once the field is gone');
+  assert.equal(await page.locator('[data-slot="sidebar-thread-card"]').count(), all, 'and below 64rem');
 });
 
 test('review #683 r1b #4: a dragged sidebar width survives a trip below phone width', { timeout: 40000 }, async (t) => {

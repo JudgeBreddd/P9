@@ -1,0 +1,108 @@
+// The top search ("Search chats and projects…"): a dropdown under the box, never a filter on the chat list. Chats whose
+// title or project holds the words come first, then every place the words were said in a chat, Claude's and Codex's
+// alike (the daemon's GET /chat/search hits, chat.mjs search): its chat, project and agent, an Archived mark, and the
+// lines around it with the words marked. Picking one hands it to pick, which opens that chat at that message.
+import * as React from "react"
+import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
+import { cn } from "@/lib/utils"
+
+type Chat = { id: string; title: string; agent: string; projectName: string; archived: boolean }
+export type SearchHit = { chat: string; cursor?: number; who?: "you" | "agent"; text?: string; at?: number }
+type Answer = { status?: number; body?: { hits?: SearchHit[]; more?: boolean; partial?: boolean } }
+
+const marked = (text: string, at: number, n: number) =>
+  at < 0 ? text : <>{text.slice(0, at)}<mark className="rounded-sm bg-primary/30 text-foreground">{text.slice(at, at + n)}</mark>{text.slice(at + n)}</>
+
+export function ChatSearch({ chats, search, pick, className, autoFocus, onClose }: {
+  chats: Chat[]
+  search?: (q: string) => Promise<Answer>
+  pick: (hit: SearchHit, words: string) => void
+  className?: string
+  autoFocus?: boolean
+  onClose?: () => void
+}) {
+  const [q, setQ] = React.useState("")
+  const [open, setOpen] = React.useState(false)
+  const [found, setFound] = React.useState<{ words: string; hits: SearchHit[]; note: string } | null>(null)
+  const asked = React.useRef(0) // only the newest answer is shown
+  const box = React.useRef<HTMLDivElement>(null)
+  const words = q.trim(), lower = words.toLowerCase()
+
+  React.useEffect(() => {
+    const n = ++asked.current
+    if (words.length < 2 || !search) return
+    const t = setTimeout(() => {
+      void search(words).catch(() => ({} as Answer)).then((r) => {
+        if (n !== asked.current) return
+        const b = r?.status === 200 ? r.body : undefined
+        setFound({ words, hits: b?.hits ?? [], note: !b ? "Search did not answer; only titles are shown." : b.partial ? "Stopped early, so older chats may match too." : b.more ? "Only the newest matches are shown." : "" })
+      })
+    }, 250)
+    return () => clearTimeout(t)
+  }, [words, search])
+
+  React.useEffect(() => {
+    if (!open) return
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener("pointerdown", away)
+    return () => document.removeEventListener("pointerdown", away)
+  }, [open])
+
+  const byId = new Map(chats.map((c) => [c.id, c]))
+  const named: SearchHit[] = !words ? [] : chats.filter((c) => c.title.toLowerCase().includes(lower) || c.projectName.toLowerCase().includes(lower)).slice(0, 8).map((c) => ({ chat: c.id }))
+  const fresh = found?.words === words ? found : null
+  const said = fresh ? fresh.hits.filter((h) => byId.has(h.chat)) : []
+  const entries = [...named, ...said]
+  const waiting = !!search && words.length >= 2 && !fresh
+  const choose = (h: SearchHit) => { setOpen(false); pick(h, words) }
+
+  // Arrows, Enter and the list's roles are the shared Command's (cmdk); its own filter is off, the entries are already found.
+  return (
+    <div ref={box} className={cn("relative w-full", className)}>
+      <Command shouldFilter={false} loop className="size-auto overflow-visible bg-transparent p-0"
+        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); if (open && words) setOpen(false); else onClose?.() } }}>
+        <CommandInput
+          value={q}
+          autoFocus={autoFocus}
+          onValueChange={(v) => { setQ(v); setOpen(true) }}
+          onFocus={() => setOpen(true)}
+          placeholder="Search chats and projects..."
+          aria-label="Search chats"
+          className="text-xs placeholder:text-muted-foreground/75 max-md:text-base"
+        />
+        {open && !!words && (
+          <CommandList aria-label="Search results"
+            className="absolute inset-x-1 top-full z-50 mt-1 max-h-[70vh] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+            {entries.map((h, i) => {
+              const c = byId.get(h.chat)!, title = c.title || "New chat", project = c.projectName || "No project"
+              return (
+                <CommandItem key={i} value={String(i)} data-search-hit={h.cursor ?? ""} onSelect={() => choose(h)} className="cursor-pointer items-start">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      <span className="truncate font-medium text-foreground">{h.text === undefined ? marked(title, title.toLowerCase().indexOf(lower), words.length) : title}</span>
+                      <span className="shrink-0">·</span>
+                      <span className="truncate">{h.text === undefined ? marked(project, (c.projectName || "").toLowerCase().indexOf(lower), words.length) : project}</span>
+                      <span className="shrink-0">· {c.agent}</span>
+                      {c.archived && <span className="ml-auto shrink-0 rounded border border-border px-1">Archived</span>}
+                    </div>
+                    {h.text !== undefined && (
+                      <div className="mt-0.5 break-words whitespace-pre-wrap text-xs text-foreground/90">
+                        <span className="text-muted-foreground">{h.who === "you" ? "You: " : c.agent + ": "}</span>
+                        {marked(h.text, h.at ?? -1, words.length)}
+                      </div>
+                    )}
+                  </div>
+                </CommandItem>
+              )
+            })}
+            {(waiting || !entries.length || fresh?.note) && (
+              <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                {waiting ? "Searching what was said…" : !entries.length ? (words.length < 2 && search ? "Type one more letter to search what was said." : "No chat says that.") : fresh?.note}
+              </div>
+            )}
+          </CommandList>
+        )}
+      </Command>
+    </div>
+  )
+}

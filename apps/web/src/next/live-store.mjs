@@ -116,8 +116,8 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
       // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
       const who = e.ask || e.info || e.from, by = who ? senderName(who, e.fromTitle, titleOf) : null;
-      out.push({ id, role: 'user', text: e.text ?? '', ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(parts && { parts }), ...(e.at && { time: hhmm(e.at) }), ...(e.images?.length && { images: e.images }) }); }
+      out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && { time: hhmm(e.at) }), ...(e.images?.length && { images: e.images }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
@@ -834,6 +834,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return true;
     },
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
+    // The top bar's search: the daemon's matches in what was said in every chat (chat.mjs search), { status, body }.
+    searchChats: q => call('search', { q }),
+    // A search result opened: the chat shown, then paged back as Show earlier does until the event at cursor is loaded.
+    // False when another chat was opened meanwhile, a page failed, or it is still not loaded after 100 pages.
+    async reveal(chatId, cursor) {
+      if (!chats.has(chatId)) return false;
+      show(chatId);
+      for (let n = 0, pages = 0; n < 600 && pages < 100 && !stopped; n++) {
+        const s = chats.get(chatId);
+        if (!s || active !== chatId || s.earlierError) return false;
+        if (s.loaded && (s.more === undefined || s.more <= cursor)) return true;
+        if (s.loaded && !s.fetching) { pages++; await earlier(s); } else await pause(100);
+      }
+      return false;
+    },
     listChats: () => order().map(thread),
     listProjects: () => projects.map(p => ({ ...p })),
     readProject: id => call('project', { id }),
