@@ -324,17 +324,17 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   }
   const lines = d ? d.text.split("\n").length : 0
   // Long lines wrap, as on the old screen: the gutter keeps each line's number on its first row (null: not measured yet).
-  const [rows, setRows] = React.useState<string | null>(null)
+  // The textarea is kept in state too: the dialog can put it on the page a render after its text is known (a reopened draft).
+  const [rows, setRows] = React.useState<string | null>(null), [ta, setTa] = React.useState<HTMLTextAreaElement | null>(null)
+  const areaRef = React.useCallback((t: HTMLTextAreaElement | null) => { area.current = t; setTa(t) }, [])
   const wrapText = d && !reading ? d.text : null
-  React.useLayoutEffect(() => {
-    const t = area.current
-    if (wrapText === null || !t) return
-    const fit = () => setRows(wrapRows(t))
-    fit()
-    const seen = new ResizeObserver(fit)
-    seen.observe(t)
+  React.useLayoutEffect(() => { if (wrapText !== null && ta) setRows(wrapRows(ta)) }, [wrapText, ta])
+  React.useEffect(() => {
+    if (!ta) return
+    const seen = new ResizeObserver(() => setRows(wrapRows(ta)))
+    seen.observe(ta)
     return () => seen.disconnect()
-  }, [wrapText])
+  }, [ta])
   React.useEffect(() => {
     const t = area.current, at = key + ":" + line
     if (!line || !t || !d || jumped.current === at) return
@@ -385,7 +385,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
                 {rows ?? Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
               </pre>
               <Textarea
-                ref={area}
+                ref={areaRef}
                 data-slot="file-text"
                 aria-label={shownName}
                 value={d.text}

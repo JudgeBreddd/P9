@@ -10337,7 +10337,7 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
 
 // A long line in a file opened from a chat wraps, as on the old screen: no sideways scroll, and the gutter keeps one number per
 // line, on the first row of each wrapped line, on the desktop and at a phone's width.
-test('/next: a file opened from a chat wraps its long lines, with each line number on its first row, at 1440 and 390 wide', { timeout: 60000 }, async (t) => {
+test('/next: a file opened from a chat wraps its long lines, with each line number on its first row, at 1440 and 390 wide and for a reopened draft', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -10365,11 +10365,12 @@ test('/next: a file opened from a chat wraps its long lines, with each line numb
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const link = page.locator('[data-reply]').first().locator('[data-path-link][data-path="docs/wide.txt"]');
   await link.waitFor({ timeout: 15000 });
-  const fits = async (shot) => {
+  const fits = async (shot, value = wide) => {
     await link.click();
-    await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, wide);
+    await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, value);
     const ed = page.locator('[data-slot="file-editor"]');
-    // The gutter is measured after the textarea is laid out; wait for its wrapped rows.
+    // The gutter is measured after the textarea is laid out; wait for its wrapped rows. A timeout falls through to the asserts
+    // below, which say what is wrong (sideways overflow, or which gutter rows did not wrap).
     await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"] pre').textContent.split('\n').length > 5, null, { timeout: 5000 }).catch(() => {});
     const got = await ed.evaluate((e) => {
       const ta = e.querySelector('[data-slot="file-text"]'), rows = e.querySelector('pre').textContent.split('\n');
@@ -10386,6 +10387,15 @@ test('/next: a file opened from a chat wraps its long lines, with each line numb
   await fits('chat-file-wrap-desktop');
   await page.setViewportSize({ width: 390, height: 844 });
   await fits('chat-file-wrap-phone');
+  // A draft reopened: its text is there at once, and the gutter still wraps.
+  await link.click();
+  const text = page.locator('[data-slot="file-text"]');
+  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, wide);
+  await text.press('ControlOrMeta+End');
+  await text.pressSequentially('!');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached' });
+  await fits('chat-file-wrap-draft', wide + '!');
   assert.deepEqual(errors, []);
 });
 
