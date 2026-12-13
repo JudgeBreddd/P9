@@ -8,6 +8,12 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readSlice, startMemoryGuard, RING, MINUTE } from '../apps/server/memory-guard.mjs';
 import { start, call, pause, events, rows } from './delegate-helpers.mjs';
+import { reportFailure, failures, clearFailures } from '../apps/server/failures.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
+import { createChat } from '../apps/server/chat.mjs';
+import { createLifecycle } from '../apps/server/lifecycle.mjs';
+import { startMemory } from '../apps/server/memory.mjs';
+import { startTelemetry } from '../apps/server/telemetry.mjs';
 
 const GiB = 2 ** 30;
 const slice = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-slice-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
@@ -21,7 +27,7 @@ const fill = (dir, { anon, file = 0, swap = 0, high = String(4 * GiB), pressure 
   w('memory.pressure', `some avg10=${pressure} avg60=1.00 avg300=0.50 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
 };
 
-test('memory guard: the working set is anon against memory.high; the page cache and swap alone never act; no slice does nothing', async (t) => {
+test('memory guard: the working set is anon against memory.high; the page cache and swap alone never act; no slice reads no memory', async (t) => {
   const dir = slice(t);
   fill(dir, { anon: 1 * GiB, swap: 2 * GiB, file: 3 * GiB });
   const r = await readSlice(dir);
@@ -120,6 +126,60 @@ test('memory guard: health says once when the total memory reaches the cap, when
   lag = 1000; await tick();
   assert.ok((await tick()).loop.at > quick.at);
   guard.close();
+});
+
+test('memory guard: with no slice (Windows, macOS, Linux without the service) a slow P9 is still said once, and memory is not; P9\'s own failures ride in health', async (t) => {
+  t.after(clearFailures);
+  let clock = 1_000_000, lag = 5200;
+  const lines = [], guard = startMemoryGuard({ dir: undefined, everyMs: 0, now: () => clock, log: (l) => lines.push(l), lag: () => lag, act: () => { throw new Error('acted'); } });
+  const tick = async () => { clock += 15_000; await guard.check(); return guard.health(); };
+  assert.equal((await tick())?.loop, undefined, 'one slow check alone');
+  const slow = (await tick()).loop;
+  assert.deepEqual([slow.kind, slow.level], ['P9', 'warn']);
+  assert.match(slow.txt, /^P9 is answering slowly: it fell up to 5\.2 s behind\./);
+  assert.deepEqual((await tick()).loop, slow, 'the same notice: a screen says it once');
+  lag = 20; await tick();
+  const h = await tick();
+  assert.deepEqual([h.loop.level, h.working, h.total, guard.state(), guard.history()], ['ok', undefined, undefined, null, []]);
+  // No P9_MEMORY line without a slice: one P9_SLOW line when it went slow and one when it was back, for the service log.
+  assert.deepEqual(lines, [{ event: 'P9_SLOW', back: false, loopDelayMs: 5200 }, { event: 'P9_SLOW', back: true, loopDelayMs: 20 }]);
+  // A failure reported twice is one notice, its first words and time kept.
+  reportFailure('test-failure', 'first', 'warn');
+  const first = guard.health()['test-failure'];
+  reportFailure('test-failure', 'second');
+  assert.deepEqual([first.kind, first.level, first.txt], ['P9', 'warn', 'first']);
+  assert.deepEqual(guard.health()['test-failure'], first);
+  guard.close();
+});
+
+// The failures the daemon only logged (failures.mjs), reported where they happen; the guard's health() above carries them.
+test('P9\'s own failures are notices said once: a chat event not saved (every write failing is one notice), the memory and the telemetry worker gone', async (t) => {
+  t.after(clearFailures);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-failures-'));
+  const ledger = openLedger(path.join(dir, 'ledger.db'));
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'),
+    instance: 'failures-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  const id = '00000000-0000-4000-8000-000000000001';
+  ledger.db.prepare("INSERT INTO conversations (id, provider, title, state, created) VALUES (?, 'claude', 'A', 'idle', ?)").run(id, Date.now());
+  assert.equal(failures().ledger, undefined, 'nothing failed yet');
+  // Every write to the ledger fails from here on.
+  ledger.db.exec("CREATE TRIGGER no_room BEFORE INSERT ON events BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
+  chat.unpin(id, 'card-1');
+  const said = failures().ledger;
+  assert.deepEqual([said?.kind, said?.level], ['P9', 'bad'], JSON.stringify(failures()));
+  assert.equal(said.txt, 'P9 could not save part of a chat (database or disk is full), so chat history may have gaps. Check the disk has free space, then restart P9 (p9 doctor).');
+  chat.unpin(id, 'card-2'); chat.unpin(id, 'card-3');
+  assert.deepEqual(failures().ledger, said, 'the same notice: one, not one per failed write');
+  // A worker that cannot run (here its start data cannot be sent to it) takes the same path as one that died.
+  const memory = startMemory({ ledgerFile: path.join(dir, 'ledger.db'), file: path.join(dir, 'memory.db'), workspace: () => {} });
+  t.after(() => memory.close());
+  assert.match(failures()['memory-worker']?.txt ?? '', /^P9's chat memory stopped recording \(.+\): new turns are not remembered until P9 restarts\. Restart P9 \(p9 doctor\)\.$/);
+  assert.equal(failures()['memory-worker'].level, 'warn');
+  const telemetry = startTelemetry({ ledgerFile: path.join(dir, 'ledger.db'), file: path.join(dir, 'telemetry.db'), cgroup: { self: () => {} }, sampleMs: 0 });
+  t.after(() => telemetry.close());
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true })); // last: after hooks run in the order they were added
+  assert.match(failures()['telemetry-worker']?.txt ?? '', /^P9's usage watcher stopped \(.+\): Usage does not count new turns until P9 restarts\. Restart P9 \(p9 doctor\)\.$/);
 });
 
 test('memory guard: a daemon past 80% of its slice stops the least recently used idle chat first, logs it, says it on the chat feed and keeps answering', { timeout: 120000 }, async (t) => {

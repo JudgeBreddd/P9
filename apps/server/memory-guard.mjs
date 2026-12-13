@@ -8,16 +8,18 @@
 // the app, /next and the phone all read it) and writes a P9_MEMORY line to the service log with the pressure, what ran and
 // the event loop's delay. It keeps a once-a-minute history of the same figures, the last 24 h (history(),
 // GET /memory), so a stall that has passed can still be read. No slice (not under systemd, Windows, macOS): it
-// does nothing.
+// watches only the event loop.
 // health(): every reading that is wrong, for the screens to say once when it goes wrong and once when it is back
 // (/chat/events carries it as health): the working set past NEAR (the notice above), the total with its cache at AT of
 // the cap (the kernel throttles P9 while it reclaims; only the stop rule above counts the working set), and the event
-// loop SLOW (the log's slow mark) in two checks in a row, so one long task alone says nothing.
+// loop SLOW (the log's slow mark) in two checks in a row, so one long task alone says nothing; plus P9's one-off failures
+// (failures.mjs).
 // ponytail: one family per check (15 s), so a fill faster than that reaches the cap first; no request timer, only the
 // event loop's delay; the cache it can drop (WAL checkpoint, the heaviest helpers) is left to the kernel.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { failures } from './failures.mjs';
 
 export const NEAR = 0.8, AT = 0.95, RING = 1440, MINUTE = 60_000, SLOW = 1000;
 const GB = (n) => (n / 2 ** 30).toFixed(1) + ' GB';
@@ -47,13 +49,22 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
     else if (wrong && off) { if (was.quiet) delete health[key]; else health[key] = { ...back(), back: true }; }
   };
   const check = async () => {
-    if (!dir || busy) return;
+    if (busy) return;
     busy = true;
     try {
-      const r = await readSlice(dir);
-      if (!r) return;
+      const r = dir ? await readSlice(dir) : null;
       const at = now(), delay = lag ? lag() : loop ? Math.round(loop.max / 1e6) : null;
       loop?.reset();
+      // The event loop, on every install (no slice too): late by SLOW or more in two checks in a row is slow; under it in
+      // two in a row is back.
+      slow = delay >= SLOW ? slow + 1 : 0; quick = delay != null && delay < SLOW ? quick + 1 : 0;
+      const loopWas = health.loop;
+      episode('loop', slow >= 2, quick >= 2, () => ({ at, kind: 'P9', level: 'warn',
+        txt: `P9 is answering slowly: it fell up to ${(delay / 1000).toFixed(1)} s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (p9 doctor).` }),
+      () => ({ at, kind: 'P9', level: 'ok', txt: 'P9 is answering at normal speed again.' }));
+      // Memory only where P9 has its own slice with a cap. Without one there is no P9_MEMORY line, so the service log gets
+      // one P9_SLOW line when the slow notice is made and one when it is back.
+      if (!r) { if (health.loop !== loopWas && !health.loop?.quiet) log({ event: 'P9_SLOW', back: !!health.loop?.back, loopDelayMs: delay }); return; }
       const was = level, share = r.cap ? r.working / r.cap : 0;
       level = share >= AT ? 'at' : share >= NEAR ? 'near' : 'fine';
       const { stopped = [], live = [] } = level === 'fine' ? {} : (() => { try { return act(); } catch { return {}; } })();
@@ -80,19 +91,15 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       episode('total', total >= AT, total < NEAR, () => level === 'fine' && { at, kind: 'memory', level: 'warn',
         txt: `P9's total memory is at its limit: ${GB(r.current)} of ${GB(r.cap)}, ${GB(r.file)} of it file cache the system can free. P9 slows down while it frees it. If P9 feels slow, stop chats you are not using or restart P9 (p9 doctor).` },
       () => ({ at, kind: 'memory', level: 'ok', txt: `P9's total memory is back under its limit: ${GB(r.current)} of ${GB(r.cap)}.` }));
-      // The event loop: late by SLOW or more in two checks in a row is slow; under it in two in a row is back.
-      slow = delay >= SLOW ? slow + 1 : 0; quick = delay != null && delay < SLOW ? quick + 1 : 0;
-      episode('loop', slow >= 2, quick >= 2, () => ({ at, kind: 'P9', level: 'warn',
-        txt: `P9 is answering slowly: it fell up to ${(delay / 1000).toFixed(1)} s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (p9 doctor).` }),
-      () => ({ at, kind: 'P9', level: 'ok', txt: 'P9 is answering at normal speed again.' }));
     } finally { busy = false; }
   };
-  if (dir && everyMs > 0) {
+  if (everyMs > 0) {
     try { loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable(); } catch { loop = null; }
     timer = setInterval(() => { check().catch(() => {}); }, everyMs);
     timer.unref();
   }
   // A screen says a notice whose at it has not seen, and a back notice only after it said that reading's wrong one.
-  const said = () => { const out = Object.fromEntries(Object.entries(health).filter(([, n]) => !n.quiet)); return Object.keys(out).length ? out : null; };
+  // P9's own one-off failures (failures.mjs) ride along, each said once the same way.
+  const said = () => { const out = { ...failures(), ...Object.fromEntries(Object.entries(health).filter(([, n]) => !n.quiet)) }; return Object.keys(out).length ? out : null; };
   return { check, state: () => shown, health: said, history: () => ring.slice(), close() { clearInterval(timer); loop?.disable(); } };
 }
