@@ -325,16 +325,16 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const lines = d ? d.text.split("\n").length : 0
   // Long lines wrap, as on the old screen: the gutter keeps each line's number on its first row (null: not measured yet).
   const [rows, setRows] = React.useState<string | null>(null)
-  const shown = d && !reading ? d.text : null
+  const wrapText = d && !reading ? d.text : null
   React.useLayoutEffect(() => {
     const t = area.current
-    if (shown === null || !t) return
+    if (wrapText === null || !t) return
     const fit = () => setRows(wrapRows(t))
     fit()
     const seen = new ResizeObserver(fit)
     seen.observe(t)
     return () => seen.disconnect()
-  }, [shown])
+  }, [wrapText])
   React.useEffect(() => {
     const t = area.current, at = key + ":" + line
     if (!line || !t || !d || jumped.current === at) return
