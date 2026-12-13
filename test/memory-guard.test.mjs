@@ -72,6 +72,56 @@ test('memory guard: past 80% it acts and says so with the pressure, what ran and
   assert.deepEqual(Object.keys(history[0]).filter((k) => ['working', 'anon', 'swap', 'pressure', 'loopDelayMs', 'cap'].includes(k)).sort(), ['anon', 'cap', 'loopDelayMs', 'pressure', 'swap', 'working']);
 });
 
+test('memory guard: health says once when the total memory reaches the cap, when P9 runs slow two checks in a row, and once when each is back; never on every reading', async (t) => {
+  const dir = slice(t);
+  let clock = 1_000_000, lag = 0;
+  const guard = startMemoryGuard({ dir, everyMs: 0, now: () => clock, log: () => {}, lag: () => lag, act: () => ({}) });
+  const tick = async () => { clock += 15_000; await guard.check(); return guard.health(); };
+  fill(dir, { anon: 1 * GiB });
+  assert.equal(await tick(), null, 'all fine: nothing');
+  // The total at the cap with 3 GB of cache, the working set fine: said once, the same notice on the next readings.
+  fill(dir, { anon: 1 * GiB, file: 3 * GiB });
+  const total = (await tick()).total;
+  assert.deepEqual([total.kind, total.level], ['memory', 'warn']);
+  assert.match(total.txt, /^P9's total memory is at its limit: 4\.0 GB of 4\.0 GB, 3\.0 GB of it file cache the system can free\. .*restart P9 \(p9 doctor\)\.$/);
+  assert.deepEqual((await tick()).total, total, 'the same notice: a screen says it once');
+  assert.equal(guard.state(), null, 'the working set notice and the stop rule are untouched');
+  // Between 80% and 95% it is still the same episode; under 80% it is back, once.
+  fill(dir, { anon: 1 * GiB, file: 2.4 * GiB });
+  assert.deepEqual((await tick()).total, total);
+  fill(dir, { anon: 1 * GiB, file: 1 * GiB });
+  const back = (await tick()).total;
+  assert.deepEqual([back.level, back.txt], ['ok', "P9's total memory is back under its limit: 2.0 GB of 4.0 GB."]);
+  assert.deepEqual((await tick()).total, back);
+  // The working set near the cap already says it: a total reaching the cap then is not said, nor its return; once the
+  // working set is back and the total still at the cap, the total is said.
+  fill(dir, { anon: 3.4 * GiB, file: 0.6 * GiB });
+  let h = await tick();
+  assert.deepEqual([h.working.level, h.total], ['warn', undefined]);
+  assert.equal(h.working, guard.state());
+  fill(dir, { anon: 1 * GiB, file: 3 * GiB });
+  h = await tick();
+  assert.deepEqual([h.working.level, h.total.level], ['ok', 'warn']);
+  assert.match(h.working.txt, /^P9's memory in use is back under its limit: 1\.0 GB of 4\.0 GB\.$/);
+  fill(dir, { anon: 1 * GiB });
+  await tick();
+  // The event loop: one slow check (a long task) says nothing; two in a row do, once; two quick in a row are back.
+  lag = 5200; h = await tick();
+  assert.equal(h.loop, undefined, 'one slow check alone');
+  const slow = (await tick()).loop;
+  assert.deepEqual([slow.kind, slow.level], ['P9', 'warn']);
+  assert.match(slow.txt, /^P9 is answering slowly: it fell up to 5\.2 s behind\. .*restart P9 \(p9 doctor\)\.$/);
+  lag = 4000; assert.deepEqual((await tick()).loop, slow, 'still slow: the same notice');
+  lag = 20; assert.deepEqual((await tick()).loop, slow, 'one quick check alone');
+  lag = 5000; await tick(); lag = 20; await tick();
+  const quick = (await tick()).loop;
+  assert.deepEqual([quick.level, quick.txt], ['ok', 'P9 is answering at normal speed again.']);
+  // Slow again: a new notice (a new at), said again.
+  lag = 1000; await tick();
+  assert.ok((await tick()).loop.at > quick.at);
+  guard.close();
+});
+
 test('memory guard: a daemon past 80% of its slice stops the least recently used idle chat first, logs it, says it on the chat feed and keeps answering', { timeout: 120000 }, async (t) => {
   const dir = slice(t);
   fill(dir, { anon: 0.5 * GiB, file: 3.8 * GiB }); // a big page cache: memory.current is near the cap, the working set is not
@@ -111,6 +161,8 @@ test('memory guard: a daemon past 80% of its slice stops the least recently used
   assert.equal(feed.status, 200);
   assert.equal(feed.body.memory?.level, 'warn', JSON.stringify(feed.body.memory));
   assert.match(feed.body.memory.txt, /near its memory limit: it uses 3\.4 GB of its 4\.0 GB memory cap\. It stopped an idle chat/);
+  // /next reads it from health, with every other reading that went wrong, by name.
+  assert.deepEqual(feed.body.health?.working, feed.body.memory, JSON.stringify(feed.body.health));
   // The live feed names this daemon's start, as /health does, so a screen sees a restart; it is not shutting down.
   const health = await call(instance, '/health');
   assert.equal(health.status, 200);

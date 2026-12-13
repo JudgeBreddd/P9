@@ -198,9 +198,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000, halts = new Set();
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
-  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, memoryAt;
-  // P9's own events as bottom-right notices that stay in the bell (say.ts, loaded only when one is said): memory, a chat
-  // P9 stopped, P9 going down, not answering and back up. boot: the daemon's start its feed last named; down: what was
+  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, heard = {};
+  // P9's own events as bottom-right notices that stay in the bell (say.ts, loaded only when one is said): its health
+  // readings and their return (heard: each one's last notice), a chat P9 stopped, P9 going down, not answering and back
+  // up. boot: the daemon's start its feed last named; down: what was
   // said about it going away ('closing' or 'lost'), and fails: polls failed in a row.
   let boot = null, down = null, fails = 0;
   const tell = n => { import('./say').then(({ say }) => say(n), () => {}); };
@@ -682,8 +683,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // first reply reads once too: a change between the first read and it has no other sign.
       if (r.body.projects !== projectsSeen) loadProjects();
       projectsSeen = r.body.projects;
-      // P9 near its memory cap (server memory-guard.mjs): a new notice is said once.
-      const mem = r.body.memory; if (mem?.at !== memoryAt && (memoryAt = mem?.at)) tell(mem);
+      // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,
+      // and a back to normal only in a window that heard that reading go wrong.
+      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at !== was && (n.level !== 'ok' || was !== undefined)) tell(n); }
       cursor = r.body.cursor;
       if (r.body.events.length || was) emit();
     }
