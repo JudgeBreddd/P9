@@ -255,6 +255,32 @@ test('live card: a PR with running checks is read again on returning to its chat
   assert.equal(prReads(), 2, 'read on returning to the chat');
 });
 
+test('live card: a PR re-read for the same commit keeps the last answer on the card; one for a moved commit shows none until it lands', async () => {
+  const timers = [], later = fn => { timers.push(fn); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
+  const ST = { root: '/w', branch: 'feat/x', head: 'abc1234', remote: 'origin', upBranch: 'feat/x', ahead: 0, behind: 0, files: [] };
+  const waiting = [];
+  const answer = head => ({ status: 200, body: { root: '/w', remote: 'origin', branch: 'feat/x', local: 'feat/x', head, gh: 'ok',
+    pr: { number: 7, url: 'https://github.com/o/r/pull/7', title: 'T', checksWord: '1 running', detail: { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', checks: 'PENDING', methods: ['squash'], base: 'main', headOid: head } } } });
+  const call = async action => action === 'gitPr' ? new Promise(r => waiting.push(() => r(answer(ST.head))))
+    : { gitStatus: { status: 200, body: { ...ST } }, macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } }, chatFolder: { status: 200, body: { folder: '/w', cursor: 1 } } }[action];
+  const a = { id: 'a', loaded: true, project: 'p', agent: 'x', folder: '/w', events: [] };
+  const card = liveCard({ call, usage: null, chat: () => a, emit() {}, later });
+  card.view(a); await tick(); await tick();
+  waiting.splice(0).forEach(f => f()); await tick();
+  const first = card.view(a).git.pr;
+  assert.equal(first?.pr?.number, 7, 'the answer shows');
+  timers.splice(0).forEach(f => f()); await tick();
+  assert.equal(waiting.length, 1, 'the 30 s timer read it again');
+  assert.equal(card.view(a).git.pr, first, 'while that read is out, the last answer for the same commit stays');
+  waiting.splice(0).forEach(f => f()); await tick();
+  assert.equal(card.view(a).git.pr, first, 'the same answer again keeps the old object, so nothing drawn from it changes');
+  ST.head = 'def5678'; card.turnEnded(a); card.view(a); await tick(); await tick();
+  assert.equal(waiting.length, 1, 'a moved commit reads the PR again');
+  assert.equal(card.view(a).git.pr, null, 'and shows none until GitHub answers for it');
+  waiting.splice(0).forEach(f => f()); await tick();
+  assert.equal(card.view(a).git.pr?.head, 'def5678');
+});
+
 test('live card: a failed re-read stays due until one lands, a turn\'s end re-reads every chat\'s git, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {
   const timers = [], later = fn => { timers.push(fn); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
   let up = true; const calls = [];
@@ -6454,6 +6480,76 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   await said.filter({ hasText: 'Already up to date with main\'s upstream.' }).waitFor();
   assert.deepEqual((await sent())[4], { action: 'pull', root: '/w', branch: 'main', head: 'def5678' });
   assert.deepEqual(errors, []);
+});
+
+// An idle chat whose PR checks are running: the 30 s re-read of the PR changes nothing on screen while GitHub answers
+// the same thing. The row stays, the cards under it do not move, and the thread is not touched and keeps its place.
+test('/next: an idle chat stays still while its running PR checks are read again', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const LONG = [{ ...LIST[0], used: T0 + 200000 }];
+  const LONG_HISTORY = Array.from({ length: 30 }, (_, i) => [ev(3 * i + 1, A, 'user', { text: 'Question ' + i }),
+    ev(3 * i + 2, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Answer ${i}: ` + 'some words to read '.repeat(30) }, messageId: 'm' + i }),
+    ev(3 * i + 3, A, 'turn-end', { stopReason: 'end_turn' })]).flat();
+  // Desktop, then the phone (the card is not on the phone's chat screen; its thread must stay still all the same).
+  for (const [name, viewport] of [['desk', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
+    const page = await browser.newPage({ viewport });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.clock.install();
+    await page.addInitScript(({ LIST, HISTORY }) => {
+      const ST = { root: '/w', branch: 'feat/x', isDefault: false, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/feat/x', upRemote: 'origin', upBranch: 'feat/x', ahead: 0, behind: 0, stamp: 's1', files: [] };
+      const pr = { number: 7, url: 'https://github.com/o/r/pull/7', title: 'Add the thing', isDraft: false, checksWord: '3 running', detail: { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', checks: 'PENDING', methods: ['squash'], base: 'main', headOid: 'abc1234' } };
+      // Each PR read waits for the test to answer it, as GitHub takes its time.
+      window.prReads = 0; window.prAnswers = [];
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 90 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 90 } };
+        if (action === 'events') return new Promise(r => setTimeout(() => r({ status: 200, body: { events: [], cursor: 90 } }), body.wait));
+        if (action === 'gitStatus') return { status: 200, body: ST };
+        if (action === 'gitPr') { window.prReads++; return new Promise(r => window.prAnswers.push(() => r({ status: 200, body: { root: '/w', remote: 'origin', branch: 'feat/x', local: 'feat/x', head: 'abc1234', gh: 'ok', pr } }))); }
+        if (action === 'macros') return { status: 200, body: { macros: [] } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'feat/x', cursor: 90 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST: LONG, HISTORY: LONG_HISTORY });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const answer = () => page.evaluate(() => window.prAnswers.splice(0).forEach(f => f()));
+    await page.waitForFunction(() => window.prReads === 1);
+    await answer();
+    const row = page.locator('[data-slot="git-pr"]');
+    if (name === 'desk') await row.filter({ hasText: '3 running' }).waitFor();
+    await page.getByText('Answer 29:').waitFor();
+    await page.locator('[data-slot="thread-scroll"]').evaluate(e => { e.scrollTop = Math.round((e.scrollHeight - e.clientHeight) / 2); });
+    const watch = () => page.evaluate(() => {
+      const thread = document.querySelector('[data-slot="thread-scroll"]'), card = document.querySelector('[data-slot="git-actions"]');
+      window.seen = { thread: 0, row: 0, top: thread.scrollTop };
+      new MutationObserver(l => { window.seen.thread += l.length; }).observe(thread, { subtree: true, childList: true, attributes: true, characterData: true });
+      if (card) new MutationObserver(l => { window.seen.row += l.filter(m => [...m.removedNodes].some(n => n.dataset?.slot === 'git-pr')).length; }).observe(card, { childList: true });
+    });
+    await watch();
+    // The re-read's timer fires: one read goes out, and while GitHub has not answered the row should still be there.
+    await page.clock.runFor(30001);
+    await page.waitForFunction(() => window.prReads === 2);
+    await page.waitForTimeout(100);
+    if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-jump-' + name + '-during-reread ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+    const during = await row.count();
+    await answer();
+    await page.waitForTimeout(100);
+    const seen = await page.evaluate(() => ({ ...window.seen, now: document.querySelector('[data-slot="thread-scroll"]').scrollTop }));
+    // The row is on the desktop's card only; the phone's chat screen has no card.
+    assert.deepEqual({ ...seen, during }, { thread: 0, row: 0, top: seen.top, now: seen.top, during: name === 'desk' ? 1 : 0 }, name + ': the row stayed while its checks were read again, nothing in the thread changed, and the reader is where they were');
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });
 
 // The Workspace card's PR row on a live chat: Ready on a draft, Fix puts the failing checks in the chat's box, Merge
