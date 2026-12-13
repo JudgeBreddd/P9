@@ -24,6 +24,11 @@ const p9 = () => (window as any).p9
 const call = (action: string, body: object): Promise<Answer> =>
   liveCall((a: string, b: object) => p9().chat(a, b), action, body).then((x: { r: Answer }) => x.r, () => ({}))
 const stands = (b: any): Stands => ({ allowed: b.allowed === true, additional: b.additional ?? [], waiting: b.waiting ?? [], hash: b.hash ?? "" })
+// An agent's tools write these rows too (sprint_script_save, _add, request_sprint_scripts) and no event says so, so the
+// window reads again every few seconds while open, as Sprint Setup does. A read equal to the last keeps the old object.
+const READ_MS = 5000
+const NOT_LOADED = "This sprint's scripts did not load: "
+const keep = <T,>(was: T, now: T): T => (JSON.stringify(was) === JSON.stringify(now) ? was : now)
 
 export default function SprintScripts({ project, lead, read, close }: {
   project: string
@@ -42,25 +47,37 @@ export default function SprintScripts({ project, lead, read, close }: {
   React.useEffect(() => () => { open.current = false }, [])
 
   // The sprint's files (hooks.json, what Start approved) from the project; what stands and the library from the daemon.
+  // Only the newest read of each is drawn, so a slow timed read never puts back rows a press already read again; a failed
+  // read keeps what is drawn.
+  const sprintRead = React.useRef(0), standsRead = React.useRef(0)
   const readSprint = React.useCallback(async () => {
+    const n = ++sprintRead.current
     const r = await read(project).catch(() => ({} as Answer))
-    const got = r.status === 200 && r.body?.project?.sprints?.find((x: Sprint) => x.lead === lead)
-    if (open.current) setSp(got || null)
-    return !!got
+    const got = r.status === 200 ? r.body?.project?.sprints?.find((x: Sprint) => x.lead === lead) : undefined
+    if (open.current && n === sprintRead.current && r.status === 200) setSp((was) => keep(was, got || null))
+    return got ? "" : r.status === 200 ? "the sprint is gone" : "P9 did not answer" // why it did not load, or ""
   }, [read, project, lead])
   const readStands = React.useCallback(async () => {
+    const n = ++standsRead.current
     const r = await call("scriptLibrary", { sprint: lead })
-    if (r.status !== 200 || !open.current) return r
-    setLib({ library: r.body.library, points: r.body.points, blocking: r.body.blocking }); setSt(stands(r.body))
+    if (r.status !== 200 || !open.current || n !== standsRead.current) return r
+    setLib((was) => keep(was, { library: r.body.library, points: r.body.points, blocking: r.body.blocking })); setSt((was) => keep(was, stands(r.body)))
     setForm((f) => (f.point ? f : { ...f, point: r.body.points[0] }))
     return r
   }, [lead])
+  // The first read says why it did not load. A timed read says the sprint is gone once it is (its rows go), and one that
+  // loads both takes the not-loaded line away; what a press said stays.
+  const both = React.useCallback((first: boolean) => Promise.all([readSprint(), readStands()]).then(([why, r]) => {
+    if (!open.current) return
+    const no = why || (r.status === 200 ? "" : r.body?.detail || r.body?.error || "P9 did not answer")
+    if (no && (first || why === "the sprint is gone")) setSaid((s) => (s.text === NOT_LOADED + no + "." ? s : { text: NOT_LOADED + no + ".", bad: true }))
+    else if (!no) setSaid((s) => (s.text.startsWith(NOT_LOADED) ? { text: "", bad: false } : s))
+  }), [readSprint, readStands])
   React.useEffect(() => {
-    Promise.all([readSprint(), readStands()]).then(([found, r]) => {
-      if (!open.current) return
-      if (!found || r.status !== 200) setSaid({ text: "This sprint's scripts did not load: " + (found ? r.body?.detail || r.body?.error || "P9 did not answer" : "the sprint is gone") + ".", bad: true })
-    })
-  }, [readSprint, readStands])
+    void both(true)
+    const t = setInterval(() => void both(false), READ_MS)
+    return () => clearInterval(t)
+  }, [both])
 
   const canBlock = !!lib?.blocking.includes(form.point)
   const edit = (s: Script) => { setForm({ name: s.name, command: s.command, point: s.point, blocking: s.blocking === true, every: String(s.every ?? "") }); setSaid({ text: "", bad: false }) }

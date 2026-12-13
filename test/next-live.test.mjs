@@ -2790,7 +2790,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, the m
   assert.deepEqual(errors, []);
 });
 
-test('/next: Sprint scripts opens from a sprint row: approve a waiting script, Allow asks first, save one to the sprint, run an approved one', { timeout: 60000 }, async (t) => {
+test('/next: Sprint scripts opens from a sprint row: approve a waiting script, Allow asks first, save one to the sprint, run an approved one, show one an agent adds', { timeout: 90000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -2806,7 +2806,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
     sprints: [{ lead: 's-run', title: 'Phase 9', prep: false, started: { at, scripts: [lint] }, files: hooks([lint, fmt]) }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at }, files: [] }] };
   await page.addInitScript(({ project, LIST, HISTORY, lint, fmt }) => {
-    window.calls = [];
+    window.calls = []; window.libDown = 1; // the window's first read of what stands gets no answer
     const st = { library: [{ name: 'backup', command: '/usr/bin/backup now', point: 'after-close' }], allowed: false, additional: [], waiting: [fmt], hash: 'h1' };
     const points = ['before-start', 'before-new-worker', 'before-merge', 'before-close', 'sprint-start', 'before-ready', 'every'];
     window.p9 = { chat: async (action, body) => {
@@ -2814,8 +2814,8 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
       const sp = project.sprints[0], file = () => JSON.parse(sp.files[0].text).scripts;
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
-      if (action === 'project') return { status: 200, body: { project } };
-      if (action === 'scriptLibrary') return { status: 200, body: { ...st, points, blocking: points.slice(0, 4) } };
+      if (action === 'project') return window.down ? { status: 500, body: {} } : { status: 200, body: { project } };
+      if (action === 'scriptLibrary') return window.libDown-- > 0 ? { status: 500, body: {} } : { status: 200, body: { ...st, points, blocking: points.slice(0, 4) } };
       if (action === 'approveScripts') { const got = st.waiting.filter(w => !body.names || body.names.includes(w.name)); st.waiting = st.waiting.filter(w => !got.includes(w)); st.additional.push(...got); st.hash = 'h2'; return { status: 200, body: { approved: got } }; }
       if (action === 'saveScript' && body.sprint) { sp.files[0].text = JSON.stringify({ scripts: [...file(), body.script] }); st.waiting.push(body.script); return { status: 200, body: { pending: true } }; }
       if (action === 'runSprintScript') return { status: 200, body: { exit: 0, ms: 12, line: 'ok' } };
@@ -2825,6 +2825,9 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       return new Promise(() => {});
     } };
+    // An agent's sprint_script_save in the daemon: hooks.json and what waits change, and no event says so.
+    window.agentSaves = (row) => { const sp = project.sprints[0]; sp.files[0].text = JSON.stringify({ scripts: [...JSON.parse(sp.files[0].text).scripts, row] }); st.waiting.push(row); st.hash = 'h3'; };
+    window.dropSprint = () => { project.sprints = project.sprints.slice(1); };
   }, { project, LIST, HISTORY, lint, fmt });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
@@ -2837,7 +2840,10 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   const rows = (where) => dlg.locator(`[data-slot="script-row"][data-where="${where}"] .font-mono`).allInnerTexts();
   const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, { op, ...b }]) => b), a);
   const said = dlg.locator('[data-slot="scripts-said"]');
-  await dlg.locator('[data-slot="script-row"]').first().waitFor();
+  // The first read of what stands gets no answer: it says so (not "gone"), and the next timed read draws the rows and takes the line away.
+  await said.filter({ hasText: "This sprint's scripts did not load: P9 did not answer." }).waitFor();
+  await dlg.locator('[data-slot="script-row"]').first().waitFor({ timeout: 10000 });
+  assert.equal(await said.innerText(), '');
   assert.deepEqual(await rows('approved'), ['lint (before-merge, blocking): pnpm lint']);
   assert.deepEqual(await rows('waiting'), ['fmt (before-ready): pnpm fmt']);
   assert.deepEqual(await rows('sprint'), ['lint (before-merge, blocking): pnpm lint', 'fmt (before-ready): pnpm fmt'], 'hooks.json, in the shared scriptLine words');
@@ -2869,8 +2875,24 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   await dlg.locator('[data-where="approved"]').getByRole('button', { name: 'Run now' }).click();
   await said.filter({ hasText: 'Ran lint: exit 0 in 12 ms, it said: ok. The run is in hooks.log.' }).waitFor();
   assert.deepEqual(await sent('runSprintScript'), [{ sprint: 's-run', name: 'lint' }]);
+  // An agent adds a script while the window is open: it shows with no press, waiting, and Approve sends the new hash.
+  await page.evaluate(() => window.agentSaves({ name: 'docs', command: 'pnpm docs', point: 'before-close' }));
+  await dlg.locator('[data-where="waiting"]', { hasText: 'docs (before-close): pnpm docs' }).waitFor({ timeout: 10000 });
+  await dlg.locator('[data-where="sprint"]', { hasText: 'docs (before-close): pnpm docs' }).waitFor({ timeout: 10000 });
+  assert.match(await said.innerText(), /^Ran lint/, 'a read on its own leaves what the last press said');
   await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-scripts ' + (await page.screenshot()).toString('base64'));
+  await dlg.locator('[data-where="waiting"]', { hasText: 'docs' }).getByRole('button', { name: 'Approve' }).click();
+  await said.filter({ hasText: 'Approved: docs.' }).waitFor();
+  assert.deepEqual((await sent('approveScripts')).at(-1), { sprint: 's-run', hash: 'h3', names: ['docs'] });
+  // A timed read of the project that fails keeps what is drawn.
+  const reads = () => page.evaluate(() => window.calls.filter(([x]) => x === 'project').length);
+  const before = await reads(); await page.evaluate(() => { window.down = true; });
+  await page.waitForFunction((n) => window.calls.filter(([x]) => x === 'project').length > n + 1, before, { timeout: 15000 });
+  assert.deepEqual(await rows('sprint'), ['lint (before-merge, blocking): pnpm lint', 'fmt (before-ready): pnpm fmt', 'smoke (repeats every 30 minutes): pnpm smoke', 'docs (before-close): pnpm docs']);
+  // The sprint leaves the project while the window is open: the window says so instead of going blank.
+  await page.evaluate(() => { window.down = false; window.dropSprint(); });
+  await page.locator('[data-slot="scripts-said"]', { hasText: "This sprint's scripts did not load: the sprint is gone." }).waitFor({ timeout: 10000 });
   assert.deepEqual(errors, []);
 });
 
