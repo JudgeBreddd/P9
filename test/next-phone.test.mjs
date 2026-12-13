@@ -432,7 +432,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
 });
 
 // A phone's Usage page signs in through the daemon's /phone/sign-in routes (no main on a phone): the daemon hands over the
-// checked vendor page as a link and the one-time code; each agent's sign-in sits in its plan card.
+// checked vendor page as a link and the one-time code; every sign-in sits in one group below the limits, totals and tabs.
 test('a phone\'s /next Usage page shows each agent\'s sign-in and starts Codex\'s through the phone routes', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const browser = await chromium.launch();
@@ -451,13 +451,21 @@ test('a phone\'s /next Usage page shows each agent\'s sign-in and starts Codex\'
   await page.reload();
   await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Usage', exact: true }).click();
   const usage = page.locator('[data-page="usage"]');
-  const codex = usage.locator('article[data-agent="codex"] [data-slot="usage-sign-in"][data-agent="codex"]');
+  const codex = usage.locator('[data-slot="sign-in-cards"] [data-slot="usage-sign-in"][data-agent="codex"]');
   await codex.getByText('Not signed in').waitFor({ timeout: 30000 });
+  const { last, first } = await (await page.waitForFunction(() => {
+    const shown = (sel) => [...document.querySelectorAll('[data-page="usage"] ' + sel)].map(e => e.getBoundingClientRect()).filter(b => b.height > 0);
+    const stats = shown('article[data-agent], [data-slot="usage-totals"], [role="tablist"]'), cards = shown('[data-slot="usage-sign-in"]');
+    return stats.length > 1 && cards.length === 3 && { last: Math.max(...stats.map(b => b.bottom)), first: Math.min(...cards.map(b => b.top)) };
+  }, null, { timeout: 30000 })).jsonValue();
+  assert.ok(first >= last, `the first sign-in (${first}) starts below the last usage stat (${last})`);
+  assert.equal(await usage.locator('article [data-slot="usage-sign-in"]').count(), 0);
   // AGY signs in only in its own program: it says how, with no button.
   const agy = usage.locator('[data-slot="usage-sign-in"][data-agent="agy"]');
   await agy.getByText('Not signed in').waitFor();
   assert.equal(await agy.getByRole('button').count(), 0);
   await usage.locator('[data-slot="usage-sign-in"][data-agent="claude"]').getByRole('button', { name: 'Sign in to Claude' }).waitFor();
+  await usage.locator('[data-slot="sign-in-cards"]').scrollIntoViewIfNeeded();
   await shot(page, 'phone-next-usage-sign-in');
   await codex.getByRole('button', { name: 'Sign in to Codex' }).click();
   await codex.locator('[data-slot="wiz-device-code"]').filter({ hasText: 'ABCD-12345' }).waitFor({ timeout: 30000 });
