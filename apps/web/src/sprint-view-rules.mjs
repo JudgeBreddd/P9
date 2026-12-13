@@ -1,8 +1,8 @@
 // The Sprint View's words for one status answer (GET /sprints/<id>/status, what sprint_status gives an agent), shared by the
 // old screen's sprint-view.mjs and /next's Sprint page (next/sprint-page.tsx). Nothing here counts on its own: every
 // number is in that answer. Its own module, not helpers.mjs, so the shell's startup bundle does not carry it.
-// Usage: compact counts, the cost only when one was reported; a field not reported counts as 0.
 import { bytes } from './helpers.mjs';
+// Usage: compact counts, the cost only when one was reported; a field not reported counts as 0.
 const k = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 export const usedText = u => u === null ? 'Nothing reported yet' : `${k.format(u.inputTokens || 0)} in · ${k.format(u.outputTokens || 0)} out · ${k.format(u.cachedTokens || 0)} cached${u.costUsd > 0 ? ` · $${u.costUsd.toFixed(2)}` : ''}`;
 // A chat's context is its newest usage_update's used of size (chat.mjs gauge), so its limit is the size; null until reported.
