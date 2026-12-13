@@ -388,7 +388,8 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       items.push({ name: entry.name, project, title, age: age(entry.mtimeMs), updated: entry.mtimeMs, hash: file.hash,
         content: file.content, answerable: EMPTY_ANSWER.test(file.content) });
     }
-    return items;
+    // Newest first by file time, for every screen and the MCP list alike; equal times keep listDirectory's name order.
+    return items.sort((a, b) => b.updated - a.updated);
   }
   async function primary() {
     if (settings.primary === undefined) return null;

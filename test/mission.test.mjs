@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile, readdir, access, chmod, unlink } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, access, chmod, unlink, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -409,6 +409,18 @@ test('an "Answer: (not answered)" line is answerable and the answer keeps the An
   assert.equal(saved.status, 200, saved.text);
   assert.equal(await readFile(path.join(instance.workspace, BUILDER.waiting, 'nas.md'), 'utf8'), '# Which NAS?\n\nAnswer: Synology\n');
   assert.equal(JSON.parse((await call(instance, '/mission')).text).queue.some((q) => q.name === 'nas.md'), false);
+});
+
+test('waiting items list newest first by file time, not by name', async (t) => {
+  const instance = await start(t, BUILDER);
+  const folder = path.join(instance.workspace, BUILDER.waiting), now = Date.now() / 1000;
+  await writeFile(path.join(folder, 'a-old.md'), question('Old one?'));
+  await writeFile(path.join(folder, 'z-new.md'), question('New one?'));
+  await utimes(path.join(folder, 'a-old.md'), now - 7200, now - 7200);
+  await utimes(path.join(folder, 'editor-pick.md'), now - 3600, now - 3600);
+  await utimes(path.join(folder, 'z-new.md'), now - 60, now - 60);
+  const names = JSON.parse((await call(instance, '/mission')).text).queue.map((q) => q.name);
+  assert.deepEqual(names, ['z-new.md', 'editor-pick.md', 'a-old.md']);
 });
 
 // ---- v0.1.5 chunk 3: Mission live (M1, M2/M3, M5, M6) ----
