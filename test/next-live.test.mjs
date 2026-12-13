@@ -2790,7 +2790,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, the m
   assert.deepEqual(errors, []);
 });
 
-test('/next: Sprint scripts opens from a sprint row: approve a waiting script, Allow asks first, save one to the sprint, run an approved one', { timeout: 60000 }, async (t) => {
+test('/next: Sprint scripts opens from a sprint row: approve a waiting script, Allow asks first, save one to the sprint, run an approved one, show one an agent adds', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -2825,6 +2825,8 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       return new Promise(() => {});
     } };
+    // An agent's sprint_script_save in the daemon: hooks.json and what waits change, and no event says so.
+    window.agentSaves = (row) => { const sp = project.sprints[0]; sp.files[0].text = JSON.stringify({ scripts: [...JSON.parse(sp.files[0].text).scripts, row] }); st.waiting.push(row); st.hash = 'h3'; };
   }, { project, LIST, HISTORY, lint, fmt });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
@@ -2869,8 +2871,16 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   await dlg.locator('[data-where="approved"]').getByRole('button', { name: 'Run now' }).click();
   await said.filter({ hasText: 'Ran lint: exit 0 in 12 ms, it said: ok. The run is in hooks.log.' }).waitFor();
   assert.deepEqual(await sent('runSprintScript'), [{ sprint: 's-run', name: 'lint' }]);
+  // An agent adds a script while the window is open: it shows with no press, waiting, and Approve sends the new hash.
+  await page.evaluate(() => window.agentSaves({ name: 'docs', command: 'pnpm docs', point: 'before-close' }));
+  await dlg.locator('[data-where="waiting"]', { hasText: 'docs (before-close): pnpm docs' }).waitFor({ timeout: 10000 });
+  await dlg.locator('[data-where="sprint"]', { hasText: 'docs (before-close): pnpm docs' }).waitFor({ timeout: 10000 });
+  assert.match(await said.innerText(), /^Ran lint/, 'a read on its own leaves what the last press said');
   await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-scripts ' + (await page.screenshot()).toString('base64'));
+  await dlg.locator('[data-where="waiting"]', { hasText: 'docs' }).getByRole('button', { name: 'Approve' }).click();
+  await said.filter({ hasText: 'Approved: docs.' }).waitFor();
+  assert.deepEqual((await sent('approveScripts')).at(-1), { sprint: 's-run', hash: 'h3', names: ['docs'] });
   assert.deepEqual(errors, []);
 });
 
