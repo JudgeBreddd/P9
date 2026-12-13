@@ -1,4 +1,4 @@
-// A chat's pictures full size, centred on the screen. A click or tap on it (not zoomed), a click beside it, or Esc closes
+// A chat's pictures full size, centred on the screen. A click or tap on it or beside it (not zoomed), or Esc, closes
 // it. The arrow keys, or a swipe anywhere on the screen, go to the chat's next or previous picture; two fingers zoom
 // about the point between them, and a zoomed picture pans under one finger instead of switching. Pointer events only, so
 // a mouse, a pen and a touch screen all work.
@@ -90,8 +90,8 @@ export function PictureView({ at, srcOf, onAt, onClose }: { at: PictureAt | null
     const last = fingers.current.get(e.pointerId), g = gesture.current
     if (!fingers.current.delete(e.pointerId) || !g) return
     if (fingers.current.size > 0) return start() // one finger of two lifted: the other carries on from here
-    // A tap closes: anywhere when unzoomed, only beside the picture when zoomed (a tap on it is part of looking).
-    isTap.current = !g.hasMoved && !g.wasPinch && (g.view.s === 1 || e.target !== img.current)
+    // A tap closes when unzoomed; while zoomed a tap is part of looking, and pinching back out or Esc closes.
+    isTap.current = !g.hasMoved && !g.wasPinch && g.view.s === 1
     // A one-finger move that was never a pinch, on an unzoomed picture, is a swipe.
     if (last && g.hasMoved && !g.wasPinch && g.view.s === 1) {
       const dx = last.x - g.at.x, dy = last.y - g.at.y

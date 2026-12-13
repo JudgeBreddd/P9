@@ -4816,6 +4816,10 @@ test('/next live: a picture opens centred on desktop and phone; arrows and swipe
   // Two fingers apart zoom in; one finger then pans the zoomed picture and does not switch to the next.
   await touch([10, 40, 70, 100].map(d => [{ x: 195 - d, y: 422, id: 1 }, { x: 195 + d, y: 422, id: 2 }]));
   assert.ok(Number(await phone.big.getAttribute('data-zoom')) > 2, 'pinched: zoomed in');
+  // A tap on a zoomed picture is part of looking at it, not a close.
+  await touch([[{ x: 195, y: 422, id: 1 }]]);
+  await phone.page.waitForTimeout(500);
+  assert.equal(await phone.page.locator('[data-slot="picture-view"][data-open]').count(), 1, 'a tap on a zoomed picture leaves it open');
   const was = await phone.big.boundingBox();
   await swipe(320, 80);
   assert.equal(await phone.big.getAttribute('src'), src.a, 'a zoomed picture is not switched by a swipe');
