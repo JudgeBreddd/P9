@@ -258,8 +258,8 @@ test('live card: a PR with running checks is read again on returning to its chat
 test('live card: a PR re-read for the same commit keeps the last answer on the card; one for a moved commit shows none until it lands', async () => {
   const timers = [], later = fn => { timers.push(fn); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
   const ST = { root: '/w', branch: 'feat/x', head: 'abc1234', remote: 'origin', upBranch: 'feat/x', ahead: 0, behind: 0, files: [] };
-  const waiting = [];
-  const answer = head => ({ status: 200, body: { root: '/w', remote: 'origin', branch: 'feat/x', local: 'feat/x', head, gh: 'ok',
+  const waiting = []; let fail = false;
+  const answer = head => fail ? { status: 500, body: {} } : ({ status: 200, body: { root: '/w', remote: 'origin', branch: 'feat/x', local: 'feat/x', head, gh: 'ok',
     pr: { number: 7, url: 'https://github.com/o/r/pull/7', title: 'T', checksWord: '1 running', detail: { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', checks: 'PENDING', methods: ['squash'], base: 'main', headOid: head } } } });
   const call = async action => action === 'gitPr' ? new Promise(r => waiting.push(() => r(answer(ST.head))))
     : { gitStatus: { status: 200, body: { ...ST } }, macros: { status: 200, body: { macros: [] } }, macroRuns: { status: 200, body: { runs: [] } }, chatFolder: { status: 200, body: { folder: '/w', cursor: 1 } } }[action];
@@ -274,11 +274,19 @@ test('live card: a PR re-read for the same commit keeps the last answer on the c
   assert.equal(card.view(a).git.pr, first, 'while that read is out, the last answer for the same commit stays');
   waiting.splice(0).forEach(f => f()); await tick();
   assert.equal(card.view(a).git.pr, first, 'the same answer again keeps the old object, so nothing drawn from it changes');
-  ST.head = 'def5678'; card.turnEnded(a); card.view(a); await tick(); await tick();
+  fail = true; timers.splice(0).forEach(f => f()); await tick(); waiting.splice(0).forEach(f => f()); await tick();
+  assert.equal(card.view(a).git.pr, first, 'a failed re-read keeps the last answer for the same commit');
+  assert.equal(timers.length, 1, 'and reads it again in 30 s');
+  fail = false; ST.head = 'def5678'; card.turnEnded(a); card.view(a); await tick(); await tick();
   assert.equal(waiting.length, 1, 'a moved commit reads the PR again');
   assert.equal(card.view(a).git.pr, null, 'and shows none until GitHub answers for it');
   waiting.splice(0).forEach(f => f()); await tick();
   assert.equal(card.view(a).git.pr?.head, 'def5678');
+  fail = true; ST.head = 'fed9876'; card.turnEnded(a); card.view(a); await tick(); await tick(); waiting.splice(0).forEach(f => f()); await tick();
+  const err = card.view(a).git.pr;
+  assert.equal(err?.gh, 'error', 'a new commit whose PR read fails says so');
+  card.gitPr(a); card.view(a); await tick(); await tick(); waiting.splice(0).forEach(f => f()); await tick();
+  assert.equal(card.view(a).git.pr, err, 'the same failure again keeps the old object');
 });
 
 test('live card: a failed re-read stays due until one lands, a turn\'s end re-reads every chat\'s git, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {

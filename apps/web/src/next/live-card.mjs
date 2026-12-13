@@ -84,15 +84,16 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // The PR, apart from the status (gh asks GitHub; the rows never wait on it): when the menu opened, when the last read
     // answers another folder, remote, branch or commit, and at most once a minute otherwise (git-card.mjs's rule).
     const p = prOne(id);
-    if (ok && (p.wanted || !prFor(r.body, p.pr) || p.pr.head !== r.body.head || Date.now() - (p.at ?? 0) > 60000)) { p.wanted = false; readPr(id); }
+    if (ok && (p.wanted || !prFor(r.body, p.pr) || p.pr.head !== r.body.head || Date.now() - (p.at ?? 0) > 60000)) { const asked = p.wanted; p.wanted = false; readPr(id, asked); }
     const s = chat(id); if (r.body?.error === 'folder-unavailable' && s && s.cwd !== 'Folder unavailable') s.folderAsked = false;
     return true;
   });
   // The branch's open PR (git-card.mjs readPr). The answer names what it answers and prFor shows it only while the status
   // still matches; while a read is out only the last answer for the same commit shows (prShown). Asked while one is out:
-  // read again when it ends, for the status then.
-  const readPr = async id => {
+  // read again when it ends, for the status then. asked: the user asked (the menu opened, View PR), so a failure is said.
+  const readPr = async (id, asked) => {
     const p = prOne(id), st = git.get(id)?.st; if (!st || st.error || !st.remote || !st.branch) return;
+    if (asked) p.asked = true;
     if (p.reading) { p.again = true; return; }
     p.reading = true; p.again = false; emit();
     const r = await call('gitPr', { id }).catch(() => null); p.reading = false; p.at = Date.now();
@@ -101,7 +102,10 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     if (r?.status === 200 && r.body?.root) keep(r.body);
     // The checkout moved while GitHub answered: no answer holds; the status is read again, and with it the PR.
     else if (r?.status === 409 && r.body?.error === 'branch-moved') { p.pr = null; p.moved = true; gitStale.add(id); }
-    else if (r?.status !== 403) keep({ root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, head: st.head, gh: 'error', pr: null });
+    // A failed re-read nobody asked for keeps the last answer for the same commit, so one slow GitHub answer neither drops
+    // the row nor stops the 30 s re-read of running checks; an asked read, or a commit with no answer yet, says it failed.
+    else if (r?.status !== 403 && (p.asked || !(p.pr?.pr && p.pr.head === st.head))) keep({ root: st.root, remote: st.remote, branch: (!st.upLocal && st.upBranch) || st.branch, local: st.branch, head: st.head, gh: 'error', pr: null });
+    p.asked = false;
     if (p.again) return readPr(id);
     emit();
     // Checks still running: read again in 30 s while this chat is shown, one timer per chat; due when it fires elsewhere,
@@ -232,7 +236,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // the old repository's PR, and a checkout switched while GitHub answers opens nothing (git-card.mjs viewPull).
     async viewPr(s) {
       const id = s.id, p = prOne(id), was = prKey(git.get(id)?.st), seen = viewPr(git.get(id)?.st, prShown(id)).url; p.moved = false;
-      await readPr(id); while (p.reading) await new Promise(r => later(r, 100));
+      await readPr(id, true); while (p.reading) await new Promise(r => later(r, 100));
       const st = git.get(id)?.st;
       if (p.moved || prKey(st) !== was) return { why: 'The branch changed while GitHub answered. Nothing was opened; look again.' };
       const v = viewPr(st, p.pr);
