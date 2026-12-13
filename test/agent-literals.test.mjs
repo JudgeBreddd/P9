@@ -21,7 +21,9 @@ const ALLOW = {
   'apps/web/src/chat-view.mjs': 9, 'apps/web/src/phone.ts': 10, 'apps/web/src/controller.mjs': 3,
   'apps/web/src/onboarding.mjs': 2,
   // helpers.mjs: + the cache clock's Claude-only rule (cacheFrom), moved from chat-view so /next shares it.
-  'apps/web/src/helpers.mjs': 2, 'apps/web/src/mission-view.mjs': 1, 'apps/web/src/sprint-view.mjs': 1,
+  'apps/web/src/helpers.mjs': 2, 'apps/web/src/mission-view.mjs': 1,
+  // sprint-view-rules.mjs: a provider profile chat runs Claude (repickLists), shared by both Sprint pages.
+  'apps/web/src/sprint-view-rules.mjs': 1,
 };
 // ponytail: a count per file, not per line, so a literal moved inside an allowed file passes; the count still stops a new one.
 const LITERAL = /(['"`])(?:claude|codex)\1/g;

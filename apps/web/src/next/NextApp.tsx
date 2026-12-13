@@ -775,7 +775,7 @@ export default function NextApp() {
   const addProjectFile = React.useCallback((id: string, name: string, data: string) => (store as unknown as { addProjectFile: (id: string, name: string, data: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).addProjectFile(id, name, data), [store])
   const removeProjectFile = React.useCallback((id: string, name: string) => (store as unknown as { removeProjectFile: (id: string, name: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).removeProjectFile(id, name), [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
-  // A sprint on the old screen (each chat's Details there): P9 starts again there and opens that sprint (panel.mjs reads
+  // A sprint on the old screen, for the project page where it has no Sprint page here: P9 starts again there and opens that sprint (panel.mjs reads
   // p9-open-sprint once its projects are in). Only in the app, where the switch is.
   const nextChat = (window as { p9?: { nextChat?: (on: boolean) => Promise<unknown> } }).p9?.nextChat
   const openSprint = nextChat && projectPage ? (lead: string) => {
@@ -2166,7 +2166,6 @@ export default function NextApp() {
                     onBack={() => setSprintOpen(null)}
                     onOpenChat={handleSelectThread}
                     onSetup={() => setSprintOpen({ lead: sprintLead, prep: false, setup: true })}
-                    onOld={openSprint && (() => openSprint(sprintLead))}
                     onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
                   />
                 )}

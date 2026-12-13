@@ -82,10 +82,13 @@ export const NEXT_ACTIONS = [
   'allowScripts',
   'approveScripts',
   'runSprintScript',
-  // The Sprint page (next/sprint-page.tsx): its status, Close, and closing an owner's item.
+  // The Sprint page (next/sprint-page.tsx): its status, Close, closing an owner's item, a note to one of its chats
+  // (Details) and Clean up worker folders.
   'sprintStatus',
   'closeSprint',
   'ownerDone',
+  'note',
+  'cleanSprint',
   // Sprint Setup (next/sprint-setup.tsx) and the Sprint page's switches: the old screen's calls. The merge switch stays the
   // owner's: these routes are the desktop's alone, and no agent tool sets it.
   'sprintFile',

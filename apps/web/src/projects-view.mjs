@@ -3,7 +3,7 @@
 // the hooks panel.mjs asks for (o.openProject, o.newProject, o.chatMenuItems, o.renderPage). The page lives in #projPage
 // beside #chats; o.S.view says which shows ({ kind: 'project', id }, { kind: 'archived' } or null for the chats).
 // Every change goes through the daemon's project routes (p9:chat); nothing here reads or writes a folder.
-import { svg, esc, profileModel } from './helpers.mjs';
+import { svg, esc, profileModel, bytes } from './helpers.mjs';
 import { scriptsOf, scriptLine, SETUP_ABOUT, rolesOf, workerKey, KEY_SAID, ROLES_CHANGED, startLabel, startTitle, startText, HOOKS_MOVED, pauseWords, APPROVED, UNREAD, scriptsAsk, roleFiles, setupFiles, readOnlyFile, fileNote } from './sprint-scripts-rules.mjs';
 import { PANEL_ICONS, LABEL, listedChats, stateOf } from './panel.mjs';
 
@@ -13,7 +13,6 @@ const ERR = { 'daemon-outdated': 'The P9 on this server is older than this app a
   'locating': 'This project is being changed right now (a new folder, its settings, or a macro starting). Try again in a moment.' };
 const where = f => f === '' ? 'Workspace' : f;
 const slug = s => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'project';
-const size = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 const when = s => s.used || s.created || 0;
 const fmt = t => { if (!t) return ''; const m = Math.floor((Date.now() - t) / 60000), D = 1440;
   return m < 1 ? 'now' : m < 60 ? m + 'm' : m < D ? Math.floor(m / 60) + 'h' : m < 7 * D ? Math.floor(m / D) + 'd' : new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }); };
@@ -56,9 +55,6 @@ export function installProjects(o, api) {
   const startBtn = sp => sp.closed ? '' : `<button data-slot="button" data-variant="${sp.started ? 'ghost' : 'default'}" data-size="sm" data-pj="spstart" data-lead="${esc(sp.lead)}" data-hooks="${esc(sp.files.find(f => f.name === 'hooks.json')?.hash ?? '')}"${starting.has(sp.lead) ? ' disabled' : ''} title="${startTitle(sp)}">${startLabel(sp, starting.has(sp.lead))}</button>`;
   // S13 (SECURITY.md § Pause sprint): Pause or Resume on a started sprint's row.
   const pauseBtn = sp => { if (sp.prep || sp.closed) return ''; const [label, title] = pauseWords(sp); return `<button data-slot="button" data-variant="ghost" data-size="sm" data-pj="${sp.paused ? 'spresume' : 'sppause'}" data-lead="${esc(sp.lead)}" title="${title}">${label}</button>`; };
-  const cleanText = r => r.status === 200 ? (r.body.removed.length || r.body.kept.length
-    ? [r.body.removed.length && 'Removed: ' + r.body.removed.join(', ') + '.', r.body.kept.length && 'Kept: ' + r.body.kept.map(k => `${k.item} (${k.why}, ${size(k.bytes)})`).join(', ') + '.'].filter(Boolean).join(' ')
-    : 'No worker folders to clean up.') : 'Not cleaned: ' + (r.body?.detail || r.body?.error || r.status);
   const drafts = new Map(), spNote = new Map(); let spSaving = Promise.resolve(true);
   // The sprint whose own page is open (its lead's id), '' for the project page. Each sprint is one button on the project
   // page; the button opens the sprint's page: Sprint Setup until it is started.
@@ -141,7 +137,7 @@ export function installProjects(o, api) {
       <section class="sec" aria-labelledby="pjInstrH"><div class="sh2"><h2 id="pjInstrH">Instructions</h2><span class="muted">every chat in this project gets these</span><span class="saved" id="pjSaved" role="status">Saved</span><button data-slot="button" data-variant="ghost" data-size="sm" data-pj="edit">${edit ? 'Done' : 'Edit'}</button></div>
         ${own}${instr}</section>
       <section class="sec" data-drop-files aria-labelledby="pjFilesH"><div class="sh2"><h2 id="pjFilesH">${mine ? 'Files' : 'Added files'}</h2><span class="muted">${mine ? 'handed to every chat in this project' : 'kept in P9, handed to every chat in this project'}</span><button data-slot="button" data-variant="ghost" data-size="sm" data-pj="add">${svg.plus}Add files</button></div>
-        ${files.map(x => `<div class="crow file" data-key="${esc(x.name)}">${svg.files}<span class="t" title="${esc(x.name)}">${esc(x.name)}</span><span class="sz">${size(x.size)}</span><button class="rm" data-pj="rm" data-name="${esc(x.name)}" title="Remove ${esc(x.name)}" aria-label="Remove ${esc(x.name)}">${svg.x}</button></div>`).join('')
+        ${files.map(x => `<div class="crow file" data-key="${esc(x.name)}">${svg.files}<span class="t" title="${esc(x.name)}">${esc(x.name)}</span><span class="sz">${bytes(x.size)}</span><button class="rm" data-pj="rm" data-name="${esc(x.name)}" title="Remove ${esc(x.name)}" aria-label="Remove ${esc(x.name)}">${svg.x}</button></div>`).join('')
           || '<p class="hint">Drop files here, or Add files. Every chat in this project gets them.</p>'}</section>
       ${window.p9 && p.sprint ? `<section class="sec" aria-labelledby="pjSprintH"><div class="sh2"><h2 id="pjSprintH">Sprints</h2><span class="muted">each opens on its own page</span><button data-slot="button" data-variant="outline" data-size="sm" data-pj="spnew">${svg.plus}New sprint</button></div>
         ${sprintRows || '<p class="hint">No sprint yet. New sprint makes one to prepare; nothing starts until you press Start sprint on its page.</p>'}
@@ -349,7 +345,7 @@ export function installProjects(o, api) {
     // The page is read again after, so the sprint shows as closed everywhere; a refusal is said beside the button.
     if (k === 'spclose') { const lead = b.dataset.lead, id = cur.id; if (svClosing || !svMod) return;
       const said = await svMod.closePress(b, confirmIt, call, () => { svClosing = lead; svSaid = ''; renderPage(); },
-        r => { const c = r.body?.cleaned; if (c) cleaned.set(lead, c.skipped ?? cleanText({ status: 200, body: c })); }); // what Close cleaned up, as Clean up says it
+        r => { const c = r.body?.cleaned; if (c) cleaned.set(lead, c.skipped ?? svMod.cleanText({ status: 200, body: c })); }); // what Close cleaned up, as Clean up says it
       svClosing = ''; if (said === null) return; svSaid = said;
       await back(id, lead); o.loadProjects(); renderPage(); if (spPage === lead) loadView(); return; }
     // O233: a closed sprint's Save press (sprint-view.mjs, applyPress), then its page is read again.
@@ -360,7 +356,9 @@ export function installProjects(o, api) {
       if (r.status !== 200) failed(r);
       await back(id, b.dataset.lead);
       renderPage(); return fillBox(false); }
-    if (k === 'spclean') { b.disabled = true; cleaned.set(b.dataset.lead, cleanText(await call('cleanSprint', { lead: b.dataset.lead }, { quiet: true }))); renderPage(); return fillBox(); }
+    // Its words are sprint-view-rules.mjs's (cleanText), shared with /next's Sprint page, loaded with the press.
+    if (k === 'spclean') { b.disabled = true; const [r, m] = await Promise.all([call('cleanSprint', { lead: b.dataset.lead }, { quiet: true }), loadSv()]);
+      cleaned.set(b.dataset.lead, m ? m.cleanText(r) : r.status === 200 ? 'Cleaned.' : 'Not cleaned.'); renderPage(); return fillBox(); }
     if (k === 'spretry' || k === 'spmine') { clearTimeout(saveT); return saveSprint(k === 'spmine'); }
     if (k === 'sptheirs') { const gone = isGone(sprintOpen); drafts.delete(sprintOpen); spNote.delete(sprintOpen); if (gone) sprintOpen = ''; renderPage(); return fillBox(); }
     if (k === 'rm') { const r = await call('removeProjectFile', { id: cur.id, name: b.dataset.name }); if (r.status !== 200) return failed(r); cur = { ...cur, files: r.body.files }; return renderPage(); }
