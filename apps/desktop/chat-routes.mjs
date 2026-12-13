@@ -89,6 +89,7 @@ export const NEXT_ACTIONS = [
   // Sprint Setup (next/sprint-setup.tsx) and the Sprint page's switches: the old screen's calls. The merge switch stays the
   // owner's: these routes are the desktop's alone, and no agent tool sets it.
   'sprintFile',
+  'sprintSeen',
   'startSprint',
   'pauseSprint',
   'resumeSprint',

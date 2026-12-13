@@ -2,9 +2,9 @@
 // its plan, Close sprint, and once closed its record with the folder copy's yes. It draws one answer, GET /sprints/<id>/status,
 // what sprint_status gives an agent; the words are sprint-view-rules.mjs's, shared with the old screen. Read again every
 // 5 s while shown, once when closed (a closed record does not change). The merge switch and Pause or Resume are Sprint
-// Setup's (sprint-setup.tsx), drawn from the project's sprint row, as the status does not say paused. Its roles and files,
-// Start again and each chat's Details stay on the old screen for now. NextApp loads it lazily; the desktop only, as the
-// daemon serves these routes to the desktop alone.
+// Setup's (sprint-setup.tsx), drawn from the same answer (this route adds paused to it). Its roles, files and Start again
+// are its Setup (onSetup); each chat's Details and Clean up worker folders stay on the old screen for now. NextApp loads it
+// lazily; the desktop only, as the daemon serves these routes to the desktop alone.
 import * as React from "react"
 import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -38,17 +38,16 @@ function Ring({ done, total, label, big }: { done: number; total: number; label:
 const heading = (text: string) => <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{text}</h3>
 const pill = (text: string) => <span className="shrink-0 rounded-sm border border-border px-1.5 text-xs text-muted-foreground">{text}</span>
 
-export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup, onScripts, readSprint }: {
+export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup, onOld, onScripts }: {
   lead: string
   project: string // the project's name, for the way back
   onBack: () => void
   onOpenChat: (id: string) => void
-  onSetup?: () => void // the old screen's Sprint Setup; missing where there is no old screen to switch to
+  onSetup: () => void // its Sprint Setup, in this place
+  onOld?: () => void // the old screen, for each chat's Details; missing where there is no old screen to switch to
   onScripts?: () => void
-  readSprint?: () => Promise<Sprint | undefined> // its row on the project page, for the merge switch and Pause or Resume
 }) {
   const [s, setS] = React.useState<any>(null)
-  const [row, setRow] = React.useState<Sprint | undefined>()
   const [err, setErr] = React.useState("")
   const [asking, setAsking] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
@@ -57,11 +56,10 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
 
   const read = React.useCallback(async () => {
     const mine = ++n.current
-    const [r, sp]: [Answer, Sprint | undefined] = await Promise.all([p9().chat("sprintStatus", { sprint: lead }).catch(() => ({})), readSprint?.().catch(() => undefined)])
+    const r: Answer = await p9().chat("sprintStatus", { sprint: lead }).catch(() => ({}))
     if (mine !== n.current) return
-    if (sp) setRow(sp)
     if (r.status === 200) { setS(r.body); setErr("") } else setErr(r.body?.detail || r.body?.error || "P9 did not answer")
-  }, [lead, readSprint])
+  }, [lead])
   // Read now, then every 5 s until its record says closed.
   const closed = !!s?.closed
   React.useEffect(() => {
@@ -85,6 +83,7 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
   const apply = (shown: string) => press(async () => applySaid(await Promise.resolve().then(() => p9().mission("sprintApply", { id: lead, shown })).catch((e: Error) => ({ body: { error: e?.message } }))))
 
   const t = s && tally(s), end = s?.closed, c = end && s.copy
+  const row: Sprint | null = s && { lead, title: "", prep: false, paused: !!s.paused, merge: !!s.standing_merge, closed: end, files: [] }
   const itemRow = (i: Item) => (
     <li key={i.id} data-slot="sprint-item" data-review={i.review?.state ?? ""} className="flex items-start gap-2 px-2 py-1 text-sm">
       <span aria-hidden="true" className="text-muted-foreground">{i.ticked ? "☑" : "☐"}</span>
@@ -107,7 +106,8 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
             : "Where this sprint stands, read again every few seconds; an agent reads the same with sprint_status."}</p>
         </div>
         {!end && onScripts && <Button type="button" variant="ghost" size="sm" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={onScripts}>Sprint scripts</Button>}
-        {onSetup && <Button type="button" variant="ghost" size="sm" title="Its roles and files, Start again, and each chat's Details: on the old screen for now. P9 restarts; running chats carry on." onClick={onSetup}>{end ? "Open on the old screen" : "Setup on the old screen"}</Button>}
+        <Button type="button" variant="ghost" size="sm" title={end ? "Its files, read only." : "Its roles and files, and Start again."} onClick={onSetup}>{end ? "Files" : "Setup"}</Button>
+        {onOld && <Button type="button" variant="ghost" size="sm" title="Each chat's Details and Clean up worker folders: on the old screen for now. P9 restarts; running chats carry on." onClick={onOld}>Details on the old screen</Button>}
       </div>
 
       {err && <p role="alert" className="text-sm text-destructive">{s ? "Not read again: " : "Not read: "}{err}.</p>}

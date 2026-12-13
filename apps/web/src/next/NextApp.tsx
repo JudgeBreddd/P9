@@ -119,7 +119,6 @@ import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
 import { Box, SettingsWindow, settings, type Runners, type SettingsAt } from "./settings"
 const ChatPet = React.lazy(() => import("./pets"))
-import type { Sprint } from "./sprint-setup"
 import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
@@ -640,9 +639,9 @@ export default function NextApp() {
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
   const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string } | null>(null)
-  // The sprint whose Setup (prep, not started yet) or page shows in the project page's place; leaving or changing the
-  // project page leaves it too.
-  const [sprintOpen, setSprintOpen] = React.useState<{ lead: string; prep: boolean } | null>(null)
+  // The sprint whose Setup (prep: not started yet; setup: a started one's, opened from its page) or page shows in the
+  // project page's place; leaving or changing the project page leaves it too.
+  const [sprintOpen, setSprintOpen] = React.useState<{ lead: string; prep: boolean; setup?: boolean } | null>(null)
   const sprintLead = sprintOpen?.lead
   React.useEffect(() => setSprintOpen(null), [projectPage])
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
@@ -776,19 +775,13 @@ export default function NextApp() {
   const addProjectFile = React.useCallback((id: string, name: string, data: string) => (store as unknown as { addProjectFile: (id: string, name: string, data: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).addProjectFile(id, name, data), [store])
   const removeProjectFile = React.useCallback((id: string, name: string) => (store as unknown as { removeProjectFile: (id: string, name: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).removeProjectFile(id, name), [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
-  // A sprint row on the project page: the old screen has the Sprint Setup and Sprint View, so P9 starts again there
-  // and opens that sprint (panel.mjs reads p9-open-sprint once its projects are in). Only in the app, where the switch is.
+  // A sprint on the old screen (each chat's Details there): P9 starts again there and opens that sprint (panel.mjs reads
+  // p9-open-sprint once its projects are in). Only in the app, where the switch is.
   const nextChat = (window as { p9?: { nextChat?: (on: boolean) => Promise<unknown> } }).p9?.nextChat
   const openSprint = nextChat && projectPage ? (lead: string) => {
     localStorage.setItem("p9-open-sprint", JSON.stringify({ project: projectPage, lead }))
     nextChat(false).catch(() => localStorage.removeItem("p9-open-sprint"))
   } : undefined
-  // The open sprint's row on its project page: what Setup draws, and the Sprint page's merge switch and Pause or Resume.
-  const readSprint = React.useCallback(async () => {
-    if (!projectPage || !sprintLead) return undefined
-    const r = await readProject(projectPage)
-    return r.status === 200 ? (r.body?.project as { sprints?: Sprint[] } | undefined)?.sprints?.find((x) => x.lead === sprintLead) : undefined
-  }, [readProject, projectPage, sprintLead])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
   // A phone has no Sprint View: a sprint's Start or Close ask goes in the box of the project's newest chat that is no
   // sprint's (a new one when it has none), as the old phone sheet did; sending it is the ask.
@@ -2155,17 +2148,16 @@ export default function NextApp() {
           >
             {projectPage && isLive && !page && sprintLead ? (
               <React.Suspense fallback={null}>
-                {sprintOpen?.prep ? (
+                {sprintOpen?.prep || sprintOpen?.setup ? (
                   <SprintSetup
                     project={projectPage}
-                    name={snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
+                    name={sprintOpen.setup ? "Sprint View" : snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
                     lead={sprintLead}
                     read={readProject}
                     runners={runners}
-                    onBack={() => setSprintOpen(null)}
+                    onBack={() => setSprintOpen(sprintOpen.setup ? { lead: sprintLead, prep: false } : null)}
                     onStarted={() => setSprintOpen({ lead: sprintLead, prep: false })}
                     onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
-                    onFiles={openSprint && (() => openSprint(sprintLead))}
                   />
                 ) : (
                   <SprintPage
@@ -2173,9 +2165,9 @@ export default function NextApp() {
                     project={snap.projects.find((x: { id: string }) => x.id === projectPage)?.name ?? "Project"}
                     onBack={() => setSprintOpen(null)}
                     onOpenChat={handleSelectThread}
-                    onSetup={openSprint && (() => openSprint(sprintLead))}
+                    onSetup={() => setSprintOpen({ lead: sprintLead, prep: false, setup: true })}
+                    onOld={openSprint && (() => openSprint(sprintLead))}
                     onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}
-                    readSprint={readSprint}
                   />
                 )}
               </React.Suspense>
