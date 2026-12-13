@@ -1,5 +1,5 @@
 // The file tree, Send files and the small editor. Split out of controller.mjs's mountShell (F9) with no change in behaviour; names that stay in mountShell come in through outer.
-import { esc, saveWords, filesRoot } from './helpers.mjs';
+import { esc, saveWords, filesRoot, wrapRows } from './helpers.mjs';
 
 export function installFiles(outer) {
 // MC-18 (N1 point 11): Current project is the project page's work folder, else the shown chat's project's, else the chat's own
@@ -128,13 +128,9 @@ function doc(name) {
 }
 const dirty = name => outer.S.docs[name] && outer.S.docs[name].text !== outer.S.docs[name].saved;
 function fitGut(ta, gut) {
-  if (!ta.clientWidth) return; // hidden focus: the ResizeObserver runs this again when it shows
-  const cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight);
-  outer.mirror.style.cssText = `position:absolute;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;font:${cs.font};letter-spacing:${cs.letterSpacing};tab-size:${cs.tabSize};width:${ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)}px`;
-  outer.mirror.innerHTML = ta.value.split('\n').map(l => `<div>${esc(l) || ' '}</div>`).join('');
-  document.body.append(outer.mirror);
-  gut.textContent = [...outer.mirror.children].map((r, i) => (i + 1) + '\n'.repeat(Math.max(1, Math.round(r.offsetHeight / lh)) - 1)).join('\n');
-  outer.mirror.remove();
+  const rows = wrapRows(ta);
+  if (rows === null) return; // hidden focus: the ResizeObserver runs this again when it shows
+  gut.textContent = rows;
   gut.scrollTop = ta.scrollTop;
 }
 const lines = s => Array.from({ length: s.split('\n').length }, (_, i) => i + 1).join('\n');
