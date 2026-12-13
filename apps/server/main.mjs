@@ -29,6 +29,7 @@ import { createCodexUsage, readOnce } from './codex-usage.mjs';
 import { createAgyUsage } from './agy-usage.mjs';
 import { CATALOG } from './agents.mjs';
 import { watchIdle } from './idle.mjs';
+import { reportFailure } from './failures.mjs';
 
 const windowsHost = fileURLToPath(new URL('../../scripts/windows-host.ps1', import.meta.url));
 
@@ -230,7 +231,11 @@ try {
     await (Number.isInteger(last) && last > 1023 && last < 65536 ? bind(last).catch(() => bind(0)) : bind(0));
     await writeFile(portFile, String(server.mcp.address().port), { mode: 0o600 }).catch(() => {});
     server.chat.mcpUrl('http://127.0.0.1:' + server.mcp.address().port + '/mcp');
-  } catch (error) { console.error(JSON.stringify({ event: 'P9_MCP_LISTEN_FAILED', code: String(error?.code ?? 'unknown').slice(0, 40) })); }
+  } catch (error) {
+    const code = String(error?.code ?? 'unknown').slice(0, 40);
+    console.error(JSON.stringify({ event: 'P9_MCP_LISTEN_FAILED', code }));
+    reportFailure('tools-server', `P9's tools server could not start (${code}), so agents reach P9's tools through the relay instead. Restarting P9 (p9 doctor) tries again.`, 'warn');
+  }
   if (!windows) await chmod(socketPath, 0o600);
   else lockPipe({ host: windowsHost, pipe: socketPath, env: childEnv() });
   // A second process must bind successfully before it may create credentials.

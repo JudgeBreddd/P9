@@ -7660,7 +7660,7 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   assert.deepEqual(errors, []);
 });
 
-test('/next: P9\'s health readings are notices said once each way: total memory at the cap, P9 answering slowly, and back to normal; a back notice the window never heard go wrong says nothing', { timeout: 60000 }, async (t) => {
+test('/next: P9\'s health readings are notices said once each way: total memory at the cap, P9 answering slowly, and back to normal; a back notice the window never heard go wrong says nothing; P9\'s own failures too', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -7694,16 +7694,19 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
   const toasts = page.locator('[data-slot="toast"]'), toast = text => toasts.filter({ hasText: text }).first().waitFor();
   const TOTAL = { at: 5, kind: 'memory', level: 'warn', txt: 'P9\'s total memory is at its limit: 8.1 GB of 8.1 GB, 5.0 GB of it file cache the system can free. P9 slows down while it frees it. If P9 feels slow, stop chats you are not using or restart P9 (p9 doctor).' };
   const SLOW = { at: 6, kind: 'P9', level: 'warn', txt: 'P9 is answering slowly: it fell up to 5.2 s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (p9 doctor).' };
+  const FAILED = { at: 6, kind: 'P9', level: 'bad', txt: 'P9 could not save part of a chat (database or disk is full), so chat history may have gaps. Check the disk has free space, then restart P9 (p9 doctor).' };
   // The stale back notice on the first replies: this window never heard memory go wrong, so nothing is said.
   await page.evaluate(() => { window.poll(); window.poll(); });
   await page.waitForTimeout(500);
   assert.equal(await toasts.count(), 0, 'a back notice alone says nothing');
   // Both go wrong; three more replies carry the same notices: each is said once.
-  await page.evaluate(([a, b]) => { window.health = { ...window.health, total: a, loop: b }; window.poll(); window.poll(); window.poll(); }, [TOTAL, SLOW]);
+  // A failure P9 only logged (failures.mjs: a chat event not saved) rides the same way, said once.
+  await page.evaluate(([a, b, c]) => { window.health = { ...window.health, total: a, loop: b, ledger: c }; window.poll(); window.poll(); window.poll(); }, [TOTAL, SLOW, FAILED]);
   await toast('P9\'s total memory is at its limit');
   await toast('P9 is answering slowly');
+  await toast('P9 could not save part of a chat');
   await page.waitForTimeout(500);
-  assert.deepEqual([await toasts.filter({ hasText: 'total memory is at' }).count(), await toasts.filter({ hasText: 'answering slowly' }).count()], [1, 1], 'once each, not on every reply');
+  assert.deepEqual([await toasts.filter({ hasText: 'total memory is at' }).count(), await toasts.filter({ hasText: 'answering slowly' }).count(), await toasts.filter({ hasText: 'could not save' }).count()], [1, 1, 1], 'once each, not on every reply');
   if (!process.env.GITHUB_ACTIONS) {
     console.log('P9_SHOT health-desktop ' + (await page.screenshot()).toString('base64'));
     await page.setViewportSize({ width: 390, height: 844 });
@@ -7718,7 +7721,7 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
   const kept = page.locator('[data-slot="notification-center"] [data-slot="center-notice"]');
   await page.locator('[data-slot="bell"]').click();
   await kept.first().waitFor();
-  assert.deepEqual((await kept.allInnerTexts()).sort(), [TOTAL.txt + '\nmemory', SLOW.txt + '\nP9',
+  assert.deepEqual((await kept.allInnerTexts()).sort(), [TOTAL.txt + '\nmemory', SLOW.txt + '\nP9', FAILED.txt + '\nP9',
     'P9\'s total memory is back under its limit: 3.9 GB of 8.1 GB.\nmemory', 'P9 is answering at normal speed again.\nP9'].sort(), 'each kept once in the bell; the stale back notice is not');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT health-center ' + (await page.screenshot()).toString('base64')); }
   assert.deepEqual(errors, []);

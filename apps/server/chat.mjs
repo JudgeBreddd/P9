@@ -30,6 +30,7 @@ import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
 import { createWorkerFolders, WORKER } from './worker-folders.mjs';
+import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { readPiece } from './pieces.mjs';
@@ -329,6 +330,9 @@ function trim(update) {
   const { _meta, rawOutput, rawInput, ...rest } = update;
   return { ...rest, ...(rawInput !== undefined && { rawInput: inputKept(rawInput) }), truncated: text.length };
 }
+
+// A chat event the ledger could not write (P9_LEDGER_FAILED) is a notice too, said once (failures.mjs).
+const ledgerFailed = (error) => reportFailure('ledger', `P9 could not save part of a chat (${short(error)}), so chat history may have gaps. Check the disk has free space, then restart P9 (p9 doctor).`);
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
 export function createChat({ ledger, workspace, adapterOverride, share = SHARED, instance, lifecycle, socketPath, state, ownership }) {
@@ -780,7 +784,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (Array.isArray(data.pickers)) kept.effort = data.pickers.find((o) => o.category === 'thought_level')?.current ?? null;
     } else if (kept && type === 'update' && data.sessionUpdate === 'usage_update') kept.context = contextOf(data) ?? kept.context;
     if (type === 'turn-end' || type === 'user') { const said = live.get(conversation)?.heard?.at(-1); if (said) said.over = true; } // repeated(), below
-    const failed = (error, what = type) => console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation, type: what, error: String(error.code ?? error.message).slice(0, 200) }));
+    const failed = (error, what = type) => { console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation, type: what, error: String(error.code ?? error.message).slice(0, 200) })); ledgerFailed(error); };
     let written = false;
     if (also) try { // a savepoint, so it works inside a caller's transaction too
       db.exec('SAVEPOINT emit_also');
@@ -3137,7 +3141,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
       try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
-      catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); return refused(500, 'not-saved'); }
+      catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); ledgerFailed(error); return refused(500, 'not-saved'); }
       item.body.text = text; delete item.body.macro; // U11: edited, it is no longer its macro's text
       const steered = goal ? session.held.indexOf(item) : -1;
       if (steered >= 0) { session.held.splice(steered, 1); session.queued.unshift(item); }

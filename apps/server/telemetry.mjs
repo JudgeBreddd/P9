@@ -18,6 +18,7 @@ import { open as openFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { AGENT_IDS } from './agents.mjs';
+import { reportFailure, short } from './failures.mjs';
 
 export const SCHEMA = 4; // PRAGMA user_version of telemetry.db; another value is set aside and rebuilt
 // A new turns file keeps user_version 0 until its first replay has finished, so a reader can tell a rebuild part-way from
@@ -308,6 +309,7 @@ export function startTelemetry({ ledgerFile, file, samplesFile = path.join(path.
   const dead = (error) => {
     counts.workerError = String(error?.message ?? error);
     console.error(JSON.stringify({ event: 'P9_TELEMETRY_STOPPED', error: counts.workerError }));
+    reportFailure('telemetry-worker', `P9's usage watcher stopped (${short(error)}): Usage does not count new turns until P9 restarts. Restart P9 (p9 doctor).`, 'warn');
     worker = null; busy = false; pending = false; settle();
   };
   const track = (promise) => { inflight.add(promise); promise.finally(() => inflight.delete(promise)); };

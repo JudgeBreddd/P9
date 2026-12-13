@@ -16,6 +16,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import SECRETS from './secret-rules.mjs';
 import { AGENT_IDS } from './agents.mjs';
+import { reportFailure, short } from './failures.mjs';
 
 export const SCHEMA = 2; // PRAGMA user_version of memory.db; another value is set aside and rebuilt
 export const CAPTURE = 3; // bump when capture() changes what it writes: the next start rebuilds from the ledger
@@ -411,6 +412,7 @@ export function startMemory({ ledgerFile, file, workspace, always = false }) {
   const dead = (error) => {
     counts.workerError = String(error?.message ?? error);
     console.error(JSON.stringify({ event: 'P9_MEMORY_STOPPED', error: counts.workerError }));
+    reportFailure('memory-worker', `P9's chat memory stopped recording (${short(error)}): new turns are not remembered until P9 restarts. Restart P9 (p9 doctor).`, 'warn');
     worker = null; busy = false; pending = false; settle();
   };
   try {
