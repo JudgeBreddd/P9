@@ -1,3 +1,4 @@
+import { bytes } from './helpers.mjs';
 // The Sprint View's words for one status answer (GET /sprints/<id>/status, what sprint_status gives an agent), shared by the
 // old screen's sprint-view.mjs and /next's Sprint page (next/sprint-page.tsx). Nothing here counts on its own: every
 // number is in that answer. Its own module, not helpers.mjs, so the shell's startup bundle does not carry it.
@@ -137,7 +138,6 @@ export function lookFacts(w) {
 }
 export const lookItems = (w, s) => s.items.filter(i => i.role && i.role === w.key).map(i => [i.id, i.text, i.review ? (REVIEW[i.review.state] ?? i.review.state) + (i.review.merged ? ', merged' : '') + (i.review.fixes ? ` · ${n(i.review.fixes, 'fix', 'fixes')}` : '') : i.ticked ? 'Ticked, not reviewed' : 'Open']);
 // Clean up worker folders (SECURITY.md § Worker folders, "Who cleans up"): what its answer removed and kept.
-const bytes = b => b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
 export const cleanText = r => r.status === 200 ? (r.body.removed.length || r.body.kept.length
   ? [r.body.removed.length && 'Removed: ' + r.body.removed.join(', ') + '.', r.body.kept.length && 'Kept: ' + r.body.kept.map(k => `${k.item} (${k.why}, ${bytes(k.bytes)})`).join(', ') + '.'].filter(Boolean).join(' ')
-  : 'No worker folders to clean up.') : 'Not cleaned: ' + (r.body?.detail || r.body?.error || r.status);
+  : 'No worker folders to clean up.') : 'Not cleaned: ' + (r.body?.detail || r.body?.error || r.status || 'P9 did not answer');

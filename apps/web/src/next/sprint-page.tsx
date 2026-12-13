@@ -70,6 +70,8 @@ function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boo
   }
   const lists = repickLists(w, { lastModels, lastPickers, pickerKind }) as { models: [string, string][]; effort: { id: string; choices: [string, string][] } | null }
   const model = pick.model ?? w.model ?? "", effort = pick.effort ?? w.effort ?? ""
+  // A chat whose model or effort is not in the status answer shows that, rather than an empty picker.
+  const orNone = (v: string, c: [string, string][]): [string, string][] => v ? c : [["", "Not reported"], ...c]
   // Only what was picked and differs from what it runs on is sent; the picks wait (busy) until it answers.
   const repick = async () => {
     if (busy) return
@@ -101,8 +103,8 @@ function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boo
       {picking && !end && (
         <div data-slot="sprint-repick" className="flex flex-wrap items-center gap-2 text-xs sm:ml-12">
           {lists.models.length || lists.effort ? <>
-            {lists.models.length > 0 && <Pick label={`${name} model`} value={model} choices={lists.models} off={busy} change={(v) => setPick((p) => ({ ...p, model: v }))} />}
-            {lists.effort && <Pick label={`${name} effort`} value={effort} choices={lists.effort.choices} off={busy} change={(v) => setPick((p) => ({ ...p, effort: v }))} />}
+            {lists.models.length > 0 && <Pick label={`${name} model`} value={model} choices={orNone(model, lists.models)} off={busy} change={(v) => setPick((p) => ({ ...p, model: v }))} />}
+            {lists.effort && <Pick label={`${name} effort`} value={effort} choices={orNone(effort, lists.effort.choices)} off={busy} change={(v) => setPick((p) => ({ ...p, effort: v }))} />}
             <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => void repick()}>Send with a message</Button>
           </> : <span className="text-muted-foreground">Start one chat of its agent first: its models and efforts are listed here after that.</span>}
           {rsaid && <span role="status" data-slot="repick-said" className="text-muted-foreground">{rsaid}</span>}

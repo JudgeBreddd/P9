@@ -3,7 +3,7 @@
 // the hooks panel.mjs asks for (o.openProject, o.newProject, o.chatMenuItems, o.renderPage). The page lives in #projPage
 // beside #chats; o.S.view says which shows ({ kind: 'project', id }, { kind: 'archived' } or null for the chats).
 // Every change goes through the daemon's project routes (p9:chat); nothing here reads or writes a folder.
-import { svg, esc, profileModel } from './helpers.mjs';
+import { svg, esc, profileModel, bytes } from './helpers.mjs';
 import { scriptsOf, scriptLine, SETUP_ABOUT, rolesOf, workerKey, KEY_SAID, ROLES_CHANGED, startLabel, startTitle, startText, HOOKS_MOVED, pauseWords, APPROVED, UNREAD, scriptsAsk, roleFiles, setupFiles, readOnlyFile, fileNote } from './sprint-scripts-rules.mjs';
 import { PANEL_ICONS, LABEL, listedChats, stateOf } from './panel.mjs';
 
@@ -13,7 +13,6 @@ const ERR = { 'daemon-outdated': 'The P9 on this server is older than this app a
   'locating': 'This project is being changed right now (a new folder, its settings, or a macro starting). Try again in a moment.' };
 const where = f => f === '' ? 'Workspace' : f;
 const slug = s => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'project';
-const size = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 const when = s => s.used || s.created || 0;
 const fmt = t => { if (!t) return ''; const m = Math.floor((Date.now() - t) / 60000), D = 1440;
   return m < 1 ? 'now' : m < 60 ? m + 'm' : m < D ? Math.floor(m / 60) + 'h' : m < 7 * D ? Math.floor(m / D) + 'd' : new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }); };
@@ -138,7 +137,7 @@ export function installProjects(o, api) {
       <section class="sec" aria-labelledby="pjInstrH"><div class="sh2"><h2 id="pjInstrH">Instructions</h2><span class="muted">every chat in this project gets these</span><span class="saved" id="pjSaved" role="status">Saved</span><button data-slot="button" data-variant="ghost" data-size="sm" data-pj="edit">${edit ? 'Done' : 'Edit'}</button></div>
         ${own}${instr}</section>
       <section class="sec" data-drop-files aria-labelledby="pjFilesH"><div class="sh2"><h2 id="pjFilesH">${mine ? 'Files' : 'Added files'}</h2><span class="muted">${mine ? 'handed to every chat in this project' : 'kept in P9, handed to every chat in this project'}</span><button data-slot="button" data-variant="ghost" data-size="sm" data-pj="add">${svg.plus}Add files</button></div>
-        ${files.map(x => `<div class="crow file" data-key="${esc(x.name)}">${svg.files}<span class="t" title="${esc(x.name)}">${esc(x.name)}</span><span class="sz">${size(x.size)}</span><button class="rm" data-pj="rm" data-name="${esc(x.name)}" title="Remove ${esc(x.name)}" aria-label="Remove ${esc(x.name)}">${svg.x}</button></div>`).join('')
+        ${files.map(x => `<div class="crow file" data-key="${esc(x.name)}">${svg.files}<span class="t" title="${esc(x.name)}">${esc(x.name)}</span><span class="sz">${bytes(x.size)}</span><button class="rm" data-pj="rm" data-name="${esc(x.name)}" title="Remove ${esc(x.name)}" aria-label="Remove ${esc(x.name)}">${svg.x}</button></div>`).join('')
           || '<p class="hint">Drop files here, or Add files. Every chat in this project gets them.</p>'}</section>
       ${window.p9 && p.sprint ? `<section class="sec" aria-labelledby="pjSprintH"><div class="sh2"><h2 id="pjSprintH">Sprints</h2><span class="muted">each opens on its own page</span><button data-slot="button" data-variant="outline" data-size="sm" data-pj="spnew">${svg.plus}New sprint</button></div>
         ${sprintRows || '<p class="hint">No sprint yet. New sprint makes one to prepare; nothing starts until you press Start sprint on its page.</p>'}

@@ -2638,7 +2638,9 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   const workers = [worker('A', 'builder', 'codex', 'model-a', 'working', { folder: '/w/sprint/builder', ready: { item: 'A2', commit: '1234567890' }, verdict: { result: 'fix', note: 'one more test' },
       look: { git: { branch: 'sprint/s-run/builder', head: 'abcdef1234567', changed: { count: 2, files: ['src/a.ts', 'src/b.ts'] } }, notes: { file: 'notes/builder.md', tail: ['did A1', 'on A2'] }, reply: 'A2 is half done.' } }),
     worker('B', 'reviewer', 'claude', 'model-b', 'stopped', { work: { done: 0, total: 1, next: 'B1' } }),
-    worker('C', 'helper', 'claude', 'p-model', 'idle', { profile: 'cheap', effort: 'low', folder: '/w/sprint/helper', look: { git: null, notes: null, reply: null }, work: null })];
+    worker('C', 'helper', 'claude', 'p-model', 'idle', { profile: 'cheap', effort: 'low', folder: '/w/sprint/helper', look: { git: null, notes: null, reply: null }, work: null }),
+    // A chat whose model and effort the status answer does not carry.
+    worker('D', 'tester', 'codex', null, 'idle', { effort: null, work: null })];
   const run = { sprint: { id: 's-run', title: 'Phase 9' }, closed: null, paused: false, done: { merged: 1, ticked: 2, total: 3 }, running_ms: 3725000, items, phases: [], owner: null, workers, scripts: { running: 0, waiting: 0 } };
   const done = { ...run, sprint: { id: 's-done', title: 'Phase 8' }, closed: { at, by: 'owner' }, workers: [workers[0]] };
   const lists = { codex: { state: 'ok', at: 1, model: { options: [{ value: 'model-a', name: 'Model A' }, { value: 'model-c', name: 'Model C' }] }, pickers: [{ id: 'reasoning_effort', name: 'Effort', category: 'thought_level', options: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] }] },
@@ -2657,6 +2659,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
         if (action === 'prompt') return { status: 202, body: body.when === 'steer' ? { steered: true } : { held: true } };
         if (action === 'cancel') return { status: 200, body: {} };
         if (action === 'note') return { status: 200, body: {} };
+        if (action === 'cleanSprint' && window.cleanFails) throw new Error('no answer');
         if (action === 'cleanSprint') return { status: 200, body: { removed: ['builder'], kept: [{ item: 'helper', why: 'unsaved', bytes: 2048 }] } };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }, { id: 'codex', name: 'Codex', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -2738,6 +2741,10 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   await bl.locator('[data-slot="acts-stopped"]').waitFor();
   assert.deepEqual([await bl.getByRole('textbox').count(), await bl.locator('[data-act]').count(), await bl.getByRole('button', { name: 'Copy path' }).count()], [0, 0, 0]);
   assert.deepEqual(await text(bl.locator('[data-look="Folder"], [data-look="Branch"]')), ['none', 'No folder']);
+  // Not reported: its pickers say so, never an empty button.
+  await chat('D').locator('[data-slot="sprint-repick-btn"]').click();
+  assert.deepEqual(await text(chat('D').getByRole('button', { name: /^tester (model|effort)$/ })), ['Not reported', 'Not reported']);
+  await chat('D').locator('[data-slot="sprint-repick-btn"]').click();
 
   // Clean up worker folders: what it removed and what it kept, with why.
   await sp.getByRole('button', { name: 'Clean up worker folders' }).click();
@@ -2763,6 +2770,10 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   await look.locator('[data-slot="sprint-acts"]').scrollIntoViewIfNeeded();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-page-acts-phone ' + (await page.screenshot()).toString('base64'));
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'nothing wider than the phone');
+  // Clean up with no answer from P9 says so in words.
+  await page.evaluate(() => { window.cleanFails = true; });
+  await sp.getByRole('button', { name: 'Clean up worker folders' }).click();
+  await sp.locator('[data-slot="sprint-cleaned"]').filter({ hasText: 'Not cleaned: P9 did not answer' }).waitFor();
 
   // A closed sprint: Details read only, no Do and no Model or effort.
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -2973,9 +2984,11 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.equal(await su.getByRole('button', { name: /on the old screen/ }).count(), 0, 'nothing here sends the user to the old screen');
   await fileRow('roles/review.work.md').scrollIntoViewIfNeeded();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup-files ' + (await page.screenshot()).toString('base64'));
+  // A narrow window draws the page again: scroll only once that is done, not into the old copy as it goes.
   await page.setViewportSize({ width: 390, height: 844 });
-  await su.locator('[data-slot="sprint-marks"]').scrollIntoViewIfNeeded();
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await su.locator('[data-slot="sprint-marks"]').waitFor();
+  await su.locator('[data-slot="sprint-marks"]').scrollIntoViewIfNeeded();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup-phone ' + (await page.screenshot({ fullPage: true })).toString('base64'));
   await page.setViewportSize({ width: 1440, height: 900 });
   // The plan, edited in the Files panel's editor and saved with P9's hash check.
