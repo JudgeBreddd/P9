@@ -117,6 +117,7 @@ const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
+import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, SettingsWindow, settings, type Runners, type SettingsAt } from "./settings"
 const ChatPet = React.lazy(() => import("./pets"))
 import { SetupHost, firstStart } from "./setup-open"
@@ -250,6 +251,7 @@ type ChatMessage = {
   time?: string
   divider?: string
   text?: string
+  cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
   attached?: string[]
   parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
@@ -629,7 +631,9 @@ export default function NextApp() {
     if (mobileDrawer && !navOpen) setMobileDrawer(null)
   }, [mobileDrawer, navOpen])
 
-  const [searchQuery, setSearchQuery] = React.useState("")
+  const [phoneSearch, setPhoneSearch] = React.useState(false) // the search box under the header, below 64rem
+  React.useEffect(() => { if (isWide) setPhoneSearch(false) }, [isWide]) // the header's own box takes over
+  const searchChats = (store as { searchChats?: React.ComponentProps<typeof ChatSearch>["search"] }).searchChats
   const [fileQuery, setFileQuery] = React.useState("")
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
@@ -1113,18 +1117,46 @@ export default function NextApp() {
     if (!at) return setAttachSay("The quoted reply is not on screen. Show earlier may bring it back.")
     at.scrollIntoView({ block: "center", behavior: "smooth" })
     const { nodes, full } = replyNodes(at), want = q.text.endsWith("…") ? q.text.slice(0, -1) : q.text
-    const i = nearestAt(full, want, q.at ?? 0)
+    flash(nodes, nearestAt(full, want, q.at ?? 0), want.length, 1100)
+  }
+  // The words at i in a message's text (replyNodes) flash for ms.
+  const flash = (nodes: { n: Text; at: number }[], i: number, size: number, ms: number) => {
     if (i < 0 || typeof Highlight === "undefined") return
     const range = document.createRange()
     let started = false
     for (const { n, at: seen } of nodes) {
       const len = n.data.length
       if (!started && i < seen + len) { range.setStart(n, Math.max(0, i - seen)); started = true }
-      if (started && i + want.length <= seen + len) { range.setEnd(n, Math.max(0, i + want.length - seen)); break }
+      if (started && i + size <= seen + len) { range.setEnd(n, Math.max(0, i + size - seen)); break }
     }
     const mark = new Highlight(range)
     CSS.highlights.set("p9-quote-flash", mark)
-    setTimeout(() => { if (CSS.highlights.get("p9-quote-flash") === mark) CSS.highlights.delete("p9-quote-flash") }, 1100)
+    setTimeout(() => { if (CSS.highlights.get("p9-quote-flash") === mark) CSS.highlights.delete("p9-quote-flash") }, ms)
+  }
+  // A search pick (chat-search.tsx): the chat opens in Chat focus and earlier pages load until its message is in (live-store
+  // reveal); the message scrolls to the middle with the words flashing. A title match just opens the chat.
+  const pickHit = async (h: SearchHit, words: string) => {
+    store.setFocus("chat"); setProjectPage(null); setMobileDrawer(null); setPhoneSearch(false)
+    const reveal = (store as { reveal?: (id: string, cursor: number) => Promise<boolean | "left"> }).reveal
+    if (h.cursor === undefined || !reveal) return void store.selectChat(h.chat)
+    const shown = await reveal(h.chat, h.cursor)
+    if (shown === "left") return // another chat was opened meanwhile
+    if (!shown) return setAttachSay("That message could not be loaded. Show earlier may bring it back.")
+    const cursor = h.cursor
+    for (let k = 0; k < 120; k++) { // about two seconds for the chat to draw
+      await new Promise((r) => requestAnimationFrame(r))
+      const view = threadScrollRef.current
+      if (view?.dataset.threadChat !== h.chat) continue
+      let el: HTMLElement | null = null, best = -1
+      for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
+      if (!el) continue
+      el.scrollIntoView({ block: "center" })
+      // The words where the hit's lines are, else their first place in the message (Markdown may have changed the lines).
+      const { nodes, full } = replyNodes(el), low = full.toLowerCase(), said = h.text ?? "", lead = said.startsWith("…") ? 1 : 0
+      const lines = low.indexOf(said.slice(lead).replace(/…$/, "").toLowerCase())
+      flash(nodes, lines >= 0 && said ? lines + (h.at ?? 0) - lead : low.indexOf(words.toLowerCase()), words.length, 2000)
+      return
+    }
   }
 
   // Text selected inside one reply gets a Comment button over its first line. The selection is left alone until the
@@ -1402,13 +1434,10 @@ export default function NextApp() {
     }, 240)
   }, [hasRightPanel, computeSteadyColumn])
 
-  // The search field shows from 64rem; below it no hidden filter may keep hiding chats
-  const q = isWide ? searchQuery.trim().toLowerCase() : ""
-  const matchesQuery = (c: ChatThread) => !q || c.title.toLowerCase().includes(q) || c.projectName.toLowerCase().includes(q)
   const matchesProject = (c: ChatThread) =>
     snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
 
-  const visibleChats = chats.filter((c) => matchesProject(c) && matchesQuery(c))
+  const visibleChats = chats.filter(matchesProject) // the top search opens a dropdown (chat-search.tsx); it never filters this list
   // One list in the store's order (pinned first, then the last message sent). A chat another chat started sits right
   // under it, one step in, so a child is never listed above its parent (the old screen's panel.mjs nested()). A chat
   // whose parent is not listed here (archived, another project, filtered out) stands on its own.
@@ -2124,6 +2153,7 @@ export default function NextApp() {
           <div
             ref={threadScrollRef}
             data-slot="thread-scroll"
+            data-thread-chat={activeChat?.id}
             onPointerDown={(e) => { touchRef.current = e.pointerType === "touch" }}
             onMouseUp={readSel}
             onKeyUp={readSel}
@@ -2305,7 +2335,7 @@ export default function NextApp() {
                           })()}
                           </div>
                         </div>
-                        <div className="whitespace-pre-wrap">{msg.text}</div>
+                        <div className="whitespace-pre-wrap" data-cur={msg.cur}>{msg.text}</div>
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -2339,7 +2369,7 @@ export default function NextApp() {
                         />
                       )}
                     </div>
-                    <div data-reply={msg.ask ? undefined : msg.id} className={cn("text-[14px] leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
+                    <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <Markdown key={k} text={p.text} chat={activeChat?.id} />)) : <Markdown text={msg.text ?? ""} chat={activeChat?.id} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
@@ -2685,7 +2715,7 @@ export default function NextApp() {
       className="fixed inset-x-0 top-[var(--vvtop,0px)] flex h-[var(--vvh,100dvh)] w-screen flex-col overflow-hidden bg-background text-foreground"
     >
       {/* Calm 48px borderless top bar */}
-      <header className="next-topbar flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
+      <header className="next-topbar relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-primary-foreground">
@@ -2707,20 +2737,21 @@ export default function NextApp() {
           )}
         </div>
 
-        <div className="relative hidden w-full max-w-sm items-center lg:flex">
-          <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
-          <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search chats and projects..."
-            aria-label="Search chats"
-            className="h-8 rounded-lg border-border bg-panel pr-3 pl-8 text-[12px] placeholder:text-muted-foreground/75"
-          />
-        </div>
+        {isWide && <ChatSearch className="max-w-sm" chats={chats} search={searchChats} pick={pickHit} />}
+        {!isWide && phoneSearch && (
+          <ChatSearch className="absolute inset-x-2 top-full w-auto z-50 mt-1 rounded-lg border border-border bg-popover pb-1 shadow-lg" autoFocus chats={chats} onClose={() => setPhoneSearch(false)}
+            search={searchChats} pick={pickHit} />
+        )}
 
         {/* Right side: the bell, and one toggle for the side cards (the Workspace card, Files, Artifacts) */}
         <div className="flex shrink-0 items-center gap-1">
         {(window as any).p9?.anymouse && <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" title="Anymouse: a note to P9's makers (an idea, a bug or a gripe)" onClick={() => setAmOpen(true)}>Anymouse</Button>}
+        {!isWide && (
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Search chats" aria-pressed={phoneSearch} title="Search chats"
+            onClick={() => setPhoneSearch((on) => !on)} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
+            <SearchIcon className="size-4" />
+          </Button>
+        )}
         <SetupHost />
         {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />

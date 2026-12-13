@@ -16,6 +16,7 @@ export const NEXT_ACTIONS = [
   'withdrawAsk',
   'asksSetting',
   'events',
+  'search',
   'notes',
   'projects',
   'project',

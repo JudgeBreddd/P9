@@ -422,33 +422,93 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const line = String(text ?? '').trim().split('\n')[0].trim();
     return line.length > 100 ? line.slice(0, 99) + '…' : line;
   };
-  // O200: the panel's search also finds a chat by what was said in it, not only by its title. One pass over the prompts and
-  // reply chunks in cursor order; a reply's chunks are joined before matching, so a word split across two chunks matches.
-  // ponytail: a scan of the whole ledger per search (timed in the PR); an FTS index if a long history makes it slow.
-  // A reply ends at the next prompt or at the end of its turn (an unprompted turn has no prompt after it), never joined to the next.
+  // Search finds a chat by what was said in it (prompts and the agent's replies, every agent: the ledger holds them
+  // all), not only by its title. A reply's chunks are joined before matching, so a word split across two chunks matches; a
+  // reply ends at its prompt or at the end of a turn (an unprompted turn has no prompt), never joined to the one before.
+  // matches: one per chat, the old panel's line under its row. hits: every match for the top bar's list, newest first,
+  // each with the event it starts in (cursor, so the chat opens there) and a few lines either side (text, the words at at).
+  // Read newest first in pages, yielding between them, so a long history never holds the daemon; past SEARCH_MS the search
+  // stops with partial. ponytail: a scan per search (36 chats, 200 MB timed in the test); an FTS index if it gets slow.
   const ENDS = "'turn-end', 'interrupted', 'exited', 'stopped', 'closed', 'error'";
-  const sayings = db.prepare(`SELECT conversation AS id, type, CASE type WHEN 'user' THEN json_extract(${valid}, '$.text')
-    ELSE json_extract(${valid}, '$.content.text') END AS text FROM events WHERE type IN ('user', ${ENDS})
-    OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk') ORDER BY cursor`);
-  const search = (q) => {
+  // A prompt comes whole (data: who sent it as well as its text); a warning chunk is not a hit, the chat draws it as a notice.
+  const sayings = db.prepare(`SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN ${valid} END AS data,
+    CASE type WHEN 'update' THEN json_extract(${valid}, '$.content.text') END AS text FROM events WHERE cursor < ? AND (type IN ('user', ${ENDS})
+    OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
+    AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%')) ORDER BY cursor DESC LIMIT ?`);
+  const SEARCH_PAGE = 2000, SEARCH_MS = 3000, HITS = 50, HITS_PER_CHAT = 5, LINES = 2, SIDE = 300;
+  let searches = 0; // the newest search's number: an older one still reading stops at its next page
+  // The lines around text[i, i + n): LINES either side, at most SIDE characters either side; at is where the words start in it.
+  const around = (text, i, n) => {
+    let from = text.lastIndexOf('\n', i - 1) + 1, to = text.indexOf('\n', i + n);
+    if (to < 0) to = text.length;
+    for (let k = 0; k < LINES && from > 0; k++) from = text.lastIndexOf('\n', from - 2) + 1;
+    for (let k = 0; k < LINES && to < text.length; k++) { const next = text.indexOf('\n', to + 1); to = next < 0 ? text.length : next; }
+    from = Math.max(from, i - SIDE); to = Math.min(to, i + n + SIDE);
+    const lead = text.slice(from, i).replace(/^\s+/, ''), head = from > 0 ? '…' : '';
+    return { text: head + lead + text.slice(i, to).replace(/\s+$/, '') + (to < text.length ? '…' : ''), at: head.length + lead.length };
+  };
+  const search = async (q) => {
     const want = typeof q === 'string' ? q.trim().toLowerCase() : '';
     if (want.length < 2 || want.length > 200) return { status: 400, error: 'bad-query' };
-    const found = new Map(), replies = new Map();
-    const check = (id, text) => {
-      const i = typeof text === 'string' ? text.toLowerCase().indexOf(want) : -1;
-      if (i < 0) return;
-      const from = Math.max(0, i - 30), cut = text.slice(from, i + want.length + 50).replace(/\s+/g, ' ').trim();
-      found.set(id, (from ? '…' : '') + cut + (i + want.length + 50 < text.length ? '…' : ''));
+    const found = new Map(), replies = new Map(), per = new Map(), hits = [], start = Date.now(), run = ++searches;
+    let more = false; // a chat said it more than HITS_PER_CHAT times, or more than HITS hits in all
+    const full = (id) => (per.get(id) ?? 0) >= HITS_PER_CHAT;
+    // pieces: one saying's events, oldest first ({ cursor, text }), joined; who: 'you' for a prompt, 'agent' for a reply;
+    // by: the sender of a prompt that another chat or P9 sent. Matched from the end, as the sayings come newest first, so a
+    // chat's first HITS_PER_CHAT are its newest; a full chat is only looked at until more is known.
+    // kept: how much of the end is the newer part's start, already matched (a match starting there is not counted again).
+    const check = (id, pieces, who, by, kept = 0) => {
+      const joined = pieces.map((p) => p.text).join(''), low = joined.toLowerCase(), end = joined.length - kept;
+      const last = end > 0 ? low.lastIndexOf(want, end - 1) : -1;
+      if (full(id)) { more ||= last >= 0; return; }
+      for (let i = last, k = pieces.length - 1, at = joined.length - pieces[k].text.length; i >= 0;
+        i = i >= want.length ? low.lastIndexOf(want, i - want.length) : -1) {
+        if (full(id)) { more = true; return; }
+        while (k > 0 && at > i) at -= pieces[--k].text.length;
+        per.set(id, (per.get(id) ?? 0) + 1);
+        if (!found.has(id)) {
+          const from = Math.max(0, i - 30), cut = joined.slice(from, i + want.length + 50).replace(/\s+/g, ' ').trim();
+          found.set(id, (from ? '…' : '') + cut + (i + want.length + 50 < joined.length ? '…' : ''));
+        }
+        hits.push({ chat: id, cursor: pieces[k].cursor, i, who, ...by, ...around(joined, i, want.length) });
+      }
     };
-    for (const { id, type, text } of sayings.iterate()) {
-      if (found.has(id)) continue;
-      if (type !== 'update') { check(id, replies.get(id)); replies.delete(id); if (type === 'user' && !found.has(id)) check(id, text); continue; }
-      const joined = (replies.get(id) ?? '') + (typeof text === 'string' ? text : '');
-      // A long reply is matched in pieces, each keeping the end of the last so a word across the cut still matches.
-      if (joined.length > 65536) { check(id, joined); replies.set(id, joined.slice(-want.length)); } else replies.set(id, joined);
+    let before = Number.MAX_SAFE_INTEGER, partial = false;
+    for (;;) {
+      const page = sayings.all(before, SEARCH_PAGE);
+      for (const { cursor, id, type, data, text } of page) {
+        if (more && full(id)) { replies.delete(id); continue; }
+        if (type !== 'update') {
+          const reply = replies.get(id);
+          if (reply) { check(id, reply.pieces, 'agent', null, reply.kept); replies.delete(id); }
+          let d = null;
+          try { d = type === 'user' && JSON.parse(data); } catch {}
+          // Not the user's own words: the sender, as the chat names it (chat-events.mjs senderName).
+          const from = d?.ask || d?.info ? (d.from ?? true) : d?.from;
+          if (typeof d?.text === 'string') check(id, [{ cursor, text: d.text }], 'you', from != null && { from, ...(d.fromTitle && { fromTitle: d.fromTitle }) });
+          continue;
+        }
+        if (typeof text !== 'string') continue;
+        const reply = replies.get(id) ?? { pieces: [], size: 0 };
+        reply.pieces.unshift({ cursor, text }); reply.size += text.length; replies.set(id, reply);
+        // A long reply is matched in parts. The next part keeps the start of this one (a word across the cut still matches, with
+        // the lines after it), and skips the matches that start in it (each counts once).
+        if (reply.size > 65536) {
+          check(id, reply.pieces, 'agent', null, reply.kept);
+          const head = reply.pieces.map((p) => p.text).join('').slice(0, want.length - 1 + SIDE);
+          reply.pieces = [{ cursor: reply.pieces[0].cursor, text: head }]; reply.size = reply.kept = head.length;
+        }
+      }
+      if (page.length < SEARCH_PAGE) break;
+      before = page.at(-1).cursor;
+      if (Date.now() - start > SEARCH_MS) { partial = true; break; }
+      await new Promise((resolve) => setImmediate(resolve));
+      if (run !== searches) { partial = true; break; }
     }
-    for (const [id, text] of replies) if (!found.has(id)) check(id, text);
-    return { status: 200, matches: [...found].map(([chat, snippet]) => ({ chat, snippet })) };
+    for (const [id, reply] of replies) check(id, reply.pieces, 'agent', null, reply.kept);
+    hits.sort((a, b) => b.cursor - a.cursor || b.i - a.i);
+    return { status: 200, matches: [...found].map(([chat, snippet]) => ({ chat, snippet })),
+      hits: hits.slice(0, HITS).map(({ i, ...h }) => h), ...((more || hits.length > HITS) && { more: true }), ...(partial && { partial }) };
   };
   let closing = false; // set by shutdown: no adapter may start after its cleanup snapshot
   // CP3 (threat model row 43): a sent photo is kept as <ownership>/images/<sha256>.<ext>, so the chat can show it again; the

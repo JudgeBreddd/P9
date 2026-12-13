@@ -147,6 +147,7 @@
   "move-progress.test.mjs": 1,
   "next-asks.test.mjs": 3,
   "next-chat-layout.test.mjs": 35,
+  "next-chat-search.test.mjs": 11,
   "next-controller.test.mjs": 3,
   "next-live.test.mjs": 23,
   "next-phone.test.mjs": 44,
