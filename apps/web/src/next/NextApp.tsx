@@ -2366,7 +2366,7 @@ export default function NextApp() {
                         />
                       )}
                     </div>
-                    <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-[14px] leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
+                    <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? chip(p.artifact, k) : <Markdown key={k} text={p.text} chat={activeChat?.id} />)) : <Markdown text={msg.text ?? ""} chat={activeChat?.id} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}

@@ -422,7 +422,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const line = String(text ?? '').trim().split('\n')[0].trim();
     return line.length > 100 ? line.slice(0, 99) + '…' : line;
   };
-  // O200: search finds a chat by what was said in it (prompts and the agent's replies, every agent: the ledger holds them
+  // Search finds a chat by what was said in it (prompts and the agent's replies, every agent: the ledger holds them
   // all), not only by its title. A reply's chunks are joined before matching, so a word split across two chunks matches; a
   // reply ends at its prompt or at the end of a turn (an unprompted turn has no prompt), never joined to the one before.
   // matches: one per chat, the old panel's line under its row. hits: every match for the top bar's list, newest first,
