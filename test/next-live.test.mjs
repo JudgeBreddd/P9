@@ -10335,6 +10335,70 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
   assert.deepEqual(errors, []);
 });
 
+// A long line in a file opened from a chat wraps, as on the old screen: no sideways scroll, and the gutter keeps one number per
+// line, on the first row of each wrapped line, on the desktop and at a phone's width.
+test('/next: a file opened from a chat wraps its long lines, with each line number on its first row, at 1440 and 390 wide and for a reopened draft', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const history = [ev(1, A, 'user', { text: 'Where is it?' }), chunk(2, A, 'See `docs/wide.txt`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  const wide = ['short one', 'a long line ' + 'that keeps going and going '.repeat(30) + 'end', 'third', 'x'.repeat(600), 'last'].join('\n');
+  await page.addInitScript(({ list, history, wide }) => {
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+        if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter(p => p === 'docs/wide.txt').map(p => ({ text: p, real: '/w/' + p, type: 'text', rel: p })) } };
+        return new Promise(() => {});
+      },
+      mission: async (action, body) => action === 'read' && body.path === 'docs/wide.txt' ? { status: 200, body: { content: wide, hash: 'h' } } : new Promise(() => {}),
+    };
+  }, { list: LIST, history, wide });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const link = page.locator('[data-reply]').first().locator('[data-path-link][data-path="docs/wide.txt"]');
+  await link.waitFor({ timeout: 15000 });
+  const fits = async (shot, value = wide) => {
+    await link.click();
+    await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, value);
+    const ed = page.locator('[data-slot="file-editor"]');
+    // The gutter is measured after the textarea is laid out; wait for its wrapped rows. A timeout falls through to the asserts
+    // below, which say what is wrong (sideways overflow, or which gutter rows did not wrap).
+    await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"] pre').textContent.split('\n').length > 5, null, { timeout: 5000 }).catch(() => {});
+    const got = await ed.evaluate((e) => {
+      const ta = e.querySelector('[data-slot="file-text"]'), rows = e.querySelector('pre').textContent.split('\n');
+      return { over: ta.scrollWidth - ta.clientWidth, numbers: rows.filter(Boolean), at: [2, 3, 4, 5].map(n => rows.indexOf(String(n))) };
+    });
+    assert.equal(got.over, 0, 'no sideways scroll: ' + JSON.stringify(got));
+    assert.deepEqual(got.numbers, ['1', '2', '3', '4', '5'], 'one number per line, none added');
+    assert.ok(got.at[1] > got.at[0] + 1 && got.at[3] > got.at[2] + 1, 'lines 2 and 4 wrap onto blank gutter rows: ' + JSON.stringify(got.at));
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished))); // the dialog fades in
+    if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + shot + ' ' + (await page.screenshot()).toString('base64'));
+    await page.keyboard.press('Escape');
+    await ed.waitFor({ state: 'detached' });
+  };
+  await fits('chat-file-wrap-desktop');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits('chat-file-wrap-phone');
+  // A draft reopened: its text is there at once, and the gutter still wraps.
+  await link.click();
+  const text = page.locator('[data-slot="file-text"]');
+  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, wide);
+  await text.press('ControlOrMeta+End');
+  await text.pressSequentially('!');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached' });
+  await fits('chat-file-wrap-draft', wide + '!');
+  assert.deepEqual(errors, []);
+});
+
 // A folder in a reply opens the Files panel on Workspace with every folder down to it open; a pdf or another kind goes to
 // main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
 // browser) a pdf or another kind comes over in pieces and is shared, opened or downloaded there.

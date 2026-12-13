@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords } from "../helpers.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords, wrapRows } from "../helpers.mjs"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 import { toast } from "@/components/ui/toast"
@@ -323,13 +323,26 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
     redraw()
   }
   const lines = d ? d.text.split("\n").length : 0
+  // Long lines wrap, as on the old screen: the gutter keeps each line's number on its first row (null: not measured yet).
+  // The textarea is kept in state too: the dialog can put it on the page a render after its text is known (a reopened draft).
+  const [rows, setRows] = React.useState<string | null>(null), [ta, setTa] = React.useState<HTMLTextAreaElement | null>(null)
+  const areaRef = React.useCallback((t: HTMLTextAreaElement | null) => { area.current = t; setTa(t) }, [])
+  const wrapText = d && !reading ? d.text : null
+  React.useLayoutEffect(() => { if (wrapText !== null && ta) setRows(wrapRows(ta)) }, [wrapText, ta])
+  React.useEffect(() => {
+    if (!ta) return
+    const seen = new ResizeObserver(() => setRows(wrapRows(ta)))
+    seen.observe(ta)
+    return () => seen.disconnect()
+  }, [ta])
   React.useEffect(() => {
     const t = area.current, at = key + ":" + line
     if (!line || !t || !d || jumped.current === at) return
     jumped.current = at
     const i = d.text.split("\n", line - 1).join("\n").length + (line > 1 ? 1 : 0)
     t.focus(); t.setSelectionRange(i, i)
-    t.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(t).lineHeight))
+    const row = wrapRows(t)?.split("\n").indexOf(String(line)) ?? -1
+    t.scrollTop = Math.max(0, (row < 0 ? line - 3 : row - 2) * parseFloat(getComputedStyle(t).lineHeight))
   })
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
@@ -369,20 +382,19 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
           ) : (
             <>
               <pre ref={gutter} aria-hidden className="m-0 overflow-hidden border-r border-border bg-muted/30 px-2 py-2 text-right font-mono text-xs leading-5 text-muted-foreground select-none">
-                {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
+                {rows ?? Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
               </pre>
               <Textarea
-                ref={area}
+                ref={areaRef}
                 data-slot="file-text"
                 aria-label={shownName}
                 value={d.text}
                 readOnly={!!project}
                 spellCheck={false}
-                wrap="off"
                 onChange={(e) => { d.text = e.target.value; redraw() }}
                 onScroll={(e) => { if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop }}
                 onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void save() } }}
-                className="field-sizing-fixed min-h-0 min-w-0 flex-1 resize-none overflow-auto rounded-none border-0 bg-transparent px-2 py-2 font-mono text-xs leading-5 text-foreground focus-visible:ring-0 md:text-xs dark:bg-transparent"
+                className="field-sizing-fixed min-h-0 min-w-0 flex-1 resize-none overflow-auto whitespace-pre-wrap wrap-anywhere rounded-none border-0 bg-transparent px-2 py-2 font-mono text-xs leading-5 text-foreground focus-visible:ring-0 md:text-xs dark:bg-transparent"
               />
             </>
           )}

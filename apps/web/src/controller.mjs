@@ -79,7 +79,7 @@ const $ = s => document.querySelector(s);
     get leave() { return leave; }, get lifetime() { return lifetime; }, get live() { return live; }, get liveChat() { return liveChat; },
     get loadMission() { return loadMission; }, get loadPetLook() { return loadPetLook; }, get loadSetup() { return loadSetup; },
     get looseOk() { return looseOk; }, get maintain() { return maintain; }, get mdOf() { return mdOf; }, get mdl() { return mdl; },
-    get mirror() { return mirror; }, get missionFiles() { return missionFiles; }, set missionFiles(v) { missionFiles = v; setEdits++; },
+    get missionFiles() { return missionFiles; }, set missionFiles(v) { missionFiles = v; setEdits++; },
     get missionLive() { return missionLive; }, get modals() { return modals; }, get morph() { return morph; },
     get moveDlg() { return moveDlg; }, get moveReloaded() { return moveReloaded; }, get names() { return names; },
     get needsLabel() { return needsLabel; }, get newSession() { return newSession; }, get lastAgent() { return lastAgent; }, noteModal,
@@ -527,9 +527,6 @@ $('#fileScope').innerHTML = Object.entries(fileScopes).map(([v, label]) => `<opt
 $('#fileScope').onchange = e => { files.scope = e.target.value; files.dirs = {}; try { localStorage.setItem('eh-file-scope', files.scope); } catch {} renderTree(); };
 window.p9?.onXfer?.(p => { if (p.id !== xfer.id || !$('#xferDlg').open) return; const bar = $('#xferBar'); if (bar) { bar.max = p.total || 1; bar.value = p.sent; $('#xferNum').textContent = bytes(p.sent) + ' of ' + bytes(p.total); } });
 $('#xferBtn').onclick = sendFiles;
-// line numbers for wrapped text: each number, then one blank row per extra row its line wraps onto
-// ponytail: re-measures the whole file on every keystroke; fine for mock files, the real IDE engine owns this
-const mirror = document.createElement('div');
 // D7: Ctrl+S saves the editor on screen wherever the focus is in its window: a Save click re-renders the modal and drops the
 // focus to the page, which used to leave Ctrl+S doing nothing at all.
 let edSave = null;
