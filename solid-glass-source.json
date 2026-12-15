@@ -96,7 +96,7 @@
     {
       "path": "apps/web/src/components/ui/focus-switcher.tsx",
       "source": "p9/composed/focus-switcher",
-      "sha256": "0ae5f81463676d38f4ed7f1511d0fabb2f3555dc9d5956f0b69d40cfa354c695"
+      "sha256": "5d7d32d948058a5e5990ec0d679f43389bce0d47b4233425c96f066b32cc3150"
     },
     {
       "path": "apps/web/src/components/ui/goal-bar.tsx",

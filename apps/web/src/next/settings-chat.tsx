@@ -89,7 +89,7 @@ function Chats() {
   }
   const asking = async (on: boolean) => {
     const r = await p9().chat("asksSetting", { on }).catch(() => null)
-    if (r?.status === 200) { setAsks(r.body.on); setAsksNote("") } else setAsksNote(CHATS.notSaved)
+    if (r?.status === 200) { setAsks(r.body.on); setAsksNote(""); dispatchEvent(new Event("p9:asks")) } else setAsksNote(CHATS.notSaved)
   }
   return (
     <div data-slot="settings-chats" className="flex flex-col divide-y divide-border">

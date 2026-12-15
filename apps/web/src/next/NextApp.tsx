@@ -136,6 +136,7 @@ const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.L
 const PhoneFiles = React.lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
 const PhoneTerminal = React.lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
 const PhoneBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
+const DeskBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
 const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
@@ -2236,10 +2237,15 @@ export default function NextApp() {
                 </div>
                 <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
               </div>
+            ) : snap.focus === "bento" || snap.focus === "mission" ? (
+              // Bento replaces Mission (MIGRATION-PLAN Phase 6): a Mission focus left from before shows Bento too. A phone
+              // shows its read-only board, as its Bento tab does.
+              isPhone ? <React.Suspense fallback={null}><PhoneBento /></React.Suspense> : <React.Suspense fallback={null}><DeskBento openChat={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }}
+                openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true) }} /></React.Suspense>
             ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
                 <div className="text-[14px] font-medium text-foreground">
-                  {snap.focus === "dev" ? "Dev Focus opens in the P9 desktop app" : "Mission / Bento migrates in a later phase"}
+                  Dev Focus opens in the P9 desktop app
                 </div>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
                   Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
@@ -2726,7 +2732,7 @@ export default function NextApp() {
             </span>
           </div>
           <FocusSwitcher
-            value={snap.focus as FocusMode}
+            value={(snap.focus === "mission" ? "bento" : snap.focus) as FocusMode}
             onValueChange={(next) => store.setFocus(next)}
           />
           {sidebarShut !== null && (

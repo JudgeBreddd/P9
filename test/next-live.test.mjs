@@ -1438,7 +1438,7 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
     await footerPage(name);
     assert.equal(await top(), before, `${name} opened and closed keeps the place`);
   }
-  // A round trip to Dev (the chat hidden beside the editor) or Mission (its page in the chat's scroller) and back to Chat
+  // A round trip to Dev (the chat hidden beside the editor) or Bento (its board in the chat's scroller) and back to Chat
   // is the same chat still open: the reader is put back where they were.
   const focusTrip = async (name, last = 'Question 39') => {
     const modes = page.getByRole('group', { name: 'Focus mode' });
@@ -1448,7 +1448,7 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
     await page.getByText(last, { exact: true }).waitFor();
     await page.waitForTimeout(300);
   };
-  for (const name of ['Dev', 'Mission']) {
+  for (const name of ['Dev', 'Bento']) {
     await focusTrip(name);
     assert.equal(await top(), before, `${name} and back keeps the place`);
   }
@@ -1459,7 +1459,7 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
     await footerPage(name);
     assert.ok(await bottomGap() < 48, `following the bottom, ${name} comes back to the bottom`);
   }
-  for (const name of ['Dev', 'Mission']) {
+  for (const name of ['Dev', 'Bento']) {
     await focusTrip(name);
     assert.ok(await bottomGap() < 48, `following the bottom, ${name} and back comes back to the bottom`);
   }
@@ -1476,7 +1476,7 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
   await page.waitForTimeout(500);
   const codexAt = await top();
   assert.ok(await bottomGap() > 1000, 'the Codex chat read from the middle');
-  for (const name of ['Dev', 'Mission']) {
+  for (const name of ['Dev', 'Bento']) {
     await focusTrip(name, 'Codex question 39');
     assert.equal(await top(), codexAt, `the Codex chat: ${name} and back keeps the place`);
   }
@@ -1485,6 +1485,52 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
   await page.getByText('Question 39', { exact: true }).waitFor();
   await page.waitForTimeout(500);
   assert.ok(await bottomGap() < 48, 'the first chat opened again is at its newest line');
+  assert.deepEqual(errors, []);
+});
+
+// L145: Bento replaces Mission on the desktop. The focus switch offers Chat, Dev and Bento; Bento draws the full, editable
+// board from the space file (window.p9.mission), as the old screen's Bento; back on Chat the board stops and leaves.
+test('/next: the desktop Bento focus draws the editable widget board, and the switch has no Mission', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const section = { id: 'ops', title: 'Ops', text: 'The desk board note.', logs: [], folders: [], refs: [] };
+    window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), setSettings: async s => s,
+      mission: async (action) => action === 'overview' ? { status: 200, body: { space: [section], scripts: [], apps: [], pages: [], queue: [], invalid: [], spaces: [], spaceName: null, board: null, waiting: '', icmFiles: false, primary: null, mainFile: true, empty: false } } : { status: 404, body: {} },
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true, bento: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [] } };
+        if (action === 'setup') return { status: 200, body: { workspace: '/w', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false, tmux: null, found: {} } }; // Bento's agent list (k9/omakase.mjs loadAgents) waits on it
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 999 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 999 } };
+        return new Promise(() => {});
+      } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const modes = page.getByRole('group', { name: 'Focus mode' });
+  await modes.getByRole('button', { name: 'Bento', exact: true }).waitFor({ timeout: 15000 });
+  assert.deepEqual(await modes.getByRole('button').allInnerTexts(), ['Chat', 'Dev', 'Bento']);
+  await modes.getByRole('button', { name: 'Bento', exact: true }).click();
+  assert.equal(await modes.getByRole('button', { name: 'Bento', exact: true }).getAttribute('aria-pressed'), 'true');
+  const board = page.locator('[data-slot="desk-bento"]');
+  await board.getByText('The desk board note.').waitFor({ timeout: 20000 });
+  assert.ok(await board.locator('[data-k9="edit"]').count() > 0, 'editable: Edit layout is there (the phone has none)');
+  assert.equal(await page.getByText('migrates in a later phase').count(), 0, 'the placeholder is gone');
+  await page.waitForTimeout(800);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-desk ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  await modes.getByRole('button', { name: 'Chat', exact: true }).click();
+  await board.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 
