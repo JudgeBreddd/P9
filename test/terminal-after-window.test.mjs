@@ -121,7 +121,11 @@ test('O118: a terminal chunk that failed to load loads on the next open', { skip
     const cdp = await page.context().newCDPSession(page); await cdp.send('Network.enable'); await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     await block(true);
     await page.reload(); await page.locator('#rChat svg').waitFor({ timeout: 20000 });
+    // The idle load fails first, then the press's own load: unblocking while one is still on its way let it load (CI, 2 of 2).
+    const failedAt = async (n) => { for (let i = 0; i < 100 && ((await counts()).failed ?? 0) < n; i++) await new Promise((r) => setTimeout(r, 100)); };
+    await failedAt(1);
     await page.click('#rTerm');
+    await failedAt(2);
     await page.locator('#dState', { hasText: 'Terminal did not load' }).waitFor({ timeout: 10000 }).catch(async (error) => {
       const at = await page.evaluate(() => ({ state: document.querySelector('#dState')?.textContent, dock: document.querySelector('#dock')?.hidden, xterm: !!document.querySelector('#termView .xterm') }));
       throw new Error('O118 retry: ' + JSON.stringify({ ...await counts(), at }), { cause: error });
