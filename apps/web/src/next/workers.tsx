@@ -25,7 +25,7 @@ export function WorkersSection({ workers, onOpen, onClear, className }: {
         {asked > 0 && <span className="normal-case tracking-normal text-foreground">{asked} need you</span>}
       </div>
       {workers.map((w) => (
-        <div key={w.id} data-slot="workspace-worker-row" data-state={w.state} className="flex items-center gap-1">
+        <div key={w.id} data-key={w.id} data-slot="workspace-worker-row" data-state={w.state} className="flex items-center gap-1">
           <Button type="button" variant="ghost" size="sm" title={`Open ${w.title}`} onClick={() => onOpen(w.id)}
             className="h-8 min-w-0 flex-1 justify-start gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-normal">
             {w.state === "running" ? <StatusGlyph activity="running" /> : null}
