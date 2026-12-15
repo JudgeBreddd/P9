@@ -769,7 +769,8 @@ export default function NextApp() {
         if (!open) return
         if (!("dir" in open)) return setReplyFile(open)
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 }))
-        if (isPhone) setPage("files"); else setShowFiles(true)
+        // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
+        if (isPhone) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
       })
     }
     document.addEventListener("click", go); document.addEventListener("keydown", go)
@@ -2241,7 +2242,7 @@ export default function NextApp() {
               // Bento replaces Mission (MIGRATION-PLAN Phase 6): a Mission focus left from before shows Bento too. A phone
               // shows its read-only board, as its Bento tab does.
               isPhone ? <React.Suspense fallback={null}><PhoneBento /></React.Suspense> : <React.Suspense fallback={null}><DeskBento openChat={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }}
-                openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true) }} /></React.Suspense>
+                openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
             ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
                 <div className="text-[14px] font-medium text-foreground">
