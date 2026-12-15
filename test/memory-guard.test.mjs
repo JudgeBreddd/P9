@@ -93,7 +93,7 @@ test('memory guard: health says once when the total memory reaches the cap, when
   fill(dir, { anon: 1 * GiB, file: 3 * GiB });
   const total = (await tick()).total;
   assert.deepEqual([total.kind, total.level], ['memory', 'warn']);
-  assert.match(total.txt, /^P9's total memory is at its limit: 4\.0 GB of 4\.0 GB, 3\.0 GB of it file cache the system can free\. .*restart P9 \(p9 doctor\)\.$/);
+  assert.match(total.txt, /^P9's total memory is at its limit: 4\.0 GB of 4\.0 GB, 3\.0 GB of it file cache the system can free\. .*restart P9 \(Settings > Maintenance > Restart daemon\)\.$/);
   assert.deepEqual((await tick()).total, total, 'the same notice: a screen says it once');
   assert.equal(guard.state(), null, 'the working set notice and the stop rule are untouched');
   // Between 80% and 95% it is still the same episode; under 80% it is back, once.
@@ -120,7 +120,7 @@ test('memory guard: health says once when the total memory reaches the cap, when
   assert.equal(h.loop, undefined, 'one slow check alone');
   const slow = (await tick()).loop;
   assert.deepEqual([slow.kind, slow.level], ['P9', 'warn']);
-  assert.match(slow.txt, /^P9 is answering slowly: it fell up to 5\.2 s behind\. .*restart P9 \(p9 doctor\)\.$/);
+  assert.match(slow.txt, /^P9 is answering slowly: it fell up to 5\.2 s behind\. .*restart P9 \(Settings > Maintenance > Restart daemon\)\.$/);
   lag = 4000; assert.deepEqual((await tick()).loop, slow, 'still slow: the same notice');
   lag = 20; assert.deepEqual((await tick()).loop, slow, 'one quick check alone');
   lag = 5000; await tick(); lag = 20; await tick();
@@ -233,19 +233,19 @@ test('P9\'s own failures are notices said once: a chat event not saved (every wr
   ledger.db.exec("CREATE TRIGGER no_room BEFORE INSERT ON events BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
   chat.unpin(id, 'card-1');
   const said = failures().ledger;
-  assert.deepEqual([said?.kind, said?.level], ['P9', 'bad'], JSON.stringify(failures()));
-  assert.equal(said.txt, 'P9 could not save part of a chat (database or disk is full), so chat history may have gaps. Check the disk has free space, then restart P9 (p9 doctor).');
+  assert.deepEqual([said?.kind, said?.level, said?.restart], ['P9', 'bad', true], JSON.stringify(failures()));
+  assert.equal(said.txt, 'P9 could not save part of a chat (database or disk is full), so chat history may have gaps. Check the disk has free space, then restart P9 (Settings > Maintenance > Restart daemon).');
   chat.unpin(id, 'card-2'); chat.unpin(id, 'card-3');
   assert.deepEqual(failures().ledger, said, 'the same notice: one, not one per failed write');
   // A worker that cannot run (here its start data cannot be sent to it) takes the same path as one that died.
   const memory = startMemory({ ledgerFile: path.join(dir, 'ledger.db'), file: path.join(dir, 'memory.db'), workspace: () => {} });
   t.after(() => memory.close());
-  assert.match(failures()['memory-worker']?.txt ?? '', /^P9's chat memory stopped recording \(.+\): new turns are not remembered until P9 restarts\. Restart P9 \(p9 doctor\)\.$/);
+  assert.match(failures()['memory-worker']?.txt ?? '', /^P9's chat memory stopped recording \(.+\): new turns are not remembered until P9 restarts\. Restart P9 \(Settings > Maintenance > Restart daemon\)\.$/);
   assert.equal(failures()['memory-worker'].level, 'warn');
   const telemetry = startTelemetry({ ledgerFile: path.join(dir, 'ledger.db'), file: path.join(dir, 'telemetry.db'), cgroup: { self: () => {} }, sampleMs: 0 });
   t.after(() => telemetry.close());
   t.after(() => fs.rmSync(dir, { recursive: true, force: true })); // last: after hooks run in the order they were added
-  assert.match(failures()['telemetry-worker']?.txt ?? '', /^P9's usage watcher stopped \(.+\): Usage does not count new turns until P9 restarts\. Restart P9 \(p9 doctor\)\.$/);
+  assert.match(failures()['telemetry-worker']?.txt ?? '', /^P9's usage watcher stopped \(.+\): Usage does not count new turns until P9 restarts\. Restart P9 \(Settings > Maintenance > Restart daemon\)\.$/);
 });
 
 test('memory guard: a daemon past 80% of its slice stops the least recently used idle chat first, logs it, says it on the chat feed and keeps answering', { timeout: 120000 }, async (t) => {

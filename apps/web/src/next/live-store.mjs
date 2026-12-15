@@ -671,14 +671,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // A second failed poll in a row (not one blip) says P9 stopped answering, unless it already said it was going down.
       if (r?.status !== 200 || !Array.isArray(r.body?.events)) {
         if (error !== why(r)) { error = why(r); emit(); }
-        if (++fails === 2 && !down) { down = 'lost'; tell({ kind: 'P9', level: 'bad', txt: 'P9 stopped answering. This window keeps trying and says when it is back.' }); }
+        if (++fails === 2 && !down) { down = 'lost'; tell({ key: 'up', kind: 'P9', level: 'bad', txt: 'P9 stopped answering. This window keeps trying and says when it is back.' }); }
         await pause(2000); continue;
       }
       fails = 0;
       // The daemon says it is going down (server chat.mjs closing), or answers again: under a new boot, it restarted.
       const b = r.body.boot, again = boot != null && b != null && b !== boot; if (b != null) boot = b;
-      if (r.body.closing) { if (down !== 'closing') { down = 'closing'; tell({ kind: 'P9', level: 'warn', txt: 'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.' }); } }
-      else if (down || again) { down = null; tell({ kind: 'P9', level: 'ok', txt: again ? 'P9 restarted and is back up.' : 'P9 is answering again.' }); }
+      if (r.body.closing) { if (down !== 'closing') { down = 'closing'; tell({ key: 'up', kind: 'P9', level: 'warn', txt: 'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.' }); } }
+      else if (down || again) { down = null; tell({ key: 'up', kind: 'P9', level: 'ok', txt: again ? 'P9 restarted and is back up.' : 'P9 is answering again.' }); }
       if (r.body.events.length >= PAGE) { await catchUp(); if (error) await pause(2000); continue; }
       const was = error; error = null;
       for (const ev of r.body.events) take(ev);
@@ -688,7 +688,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       projectsSeen = r.body.projects;
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,
       // and a back to normal only in a window that heard that reading go wrong.
-      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at !== was && (n.level !== 'ok' || was !== undefined)) tell(n); }
+      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at !== was && (n.level !== 'ok' || was !== undefined)) tell({ ...n, key: 'health:' + k }); }
       cursor = r.body.cursor;
       if (r.body.events.length || was) emit();
     }

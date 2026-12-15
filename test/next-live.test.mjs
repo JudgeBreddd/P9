@@ -8160,7 +8160,7 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
   await kept.waitFor();
   assert.deepEqual(await chats.allInnerTexts(), ['Claude needs you\nDeploy check', 'Codex failed\nLint run', 'Codex finished\nOld chat'], 'chats that need you first, then failed, then finished ones');
   assert.equal(await kept.getAttribute('data-level'), 'warn');
-  assert.match(await kept.innerText(), /git$/, 'the notice keeps its kind');
+  assert.match(await kept.innerText(), /\ngit · just now$/, 'the notice keeps its kind, and when it was said');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT center ' + (await page.screenshot()).toString('base64')); }
   await kept.getByRole('button', { name: 'Dismiss' }).click();
   await kept.waitFor({ state: 'detached' });
@@ -8207,7 +8207,7 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
   const toast = text => page.locator('[data-slot="toast"]', { hasText: text }).first().waitFor();
   // A Claude chat stopped for idle time, a Codex one for memory, an archived one (done with: nothing said), and the memory notice.
-  const MEM = { at: 5, kind: 'memory', level: 'warn', txt: 'P9 is near its memory limit: it uses 6.6 GB of its 8.0 GB memory cap.' };
+  const MEM = { at: Date.now(), kind: 'memory', level: 'warn', txt: 'P9 is near its memory limit: it uses 6.6 GB of its 8.0 GB memory cap.' };
   await page.evaluate(([e, x]) => window.push(e, x), [[ev(9, A, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 }),
     ev(10, B, 'stopped', { result: 'stopped', by: 'memory' }), ev(11, C, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 })], { health: { working: MEM } }]);
   await toast('Claude chat “Deploy check” stopped after 61 minutes unused');
@@ -8227,14 +8227,12 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   const center = page.locator('[data-slot="notification-center"]'), kept = center.locator('[data-slot="center-notice"]');
   await page.locator('[data-slot="bell"]').click();
   await kept.first().waitFor();
+  // L88: P9 down, closing and back are one reading: the newest replaces the one before, so the bell keeps only where it is now.
   assert.deepEqual((await kept.allInnerTexts()).sort(), [
-    'Claude chat “Deploy check” stopped after 61 minutes unused, to free its agent. A message resumes it.\nchat stopped',
-    'Codex chat “Old chat” stopped to free memory: P9 is near its memory limit. A message resumes it.\nchat stopped',
-    MEM.txt + '\nmemory',
-    'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.\nP9',
-    'P9 restarted and is back up.\nP9',
-    'P9 stopped answering. This window keeps trying and says when it is back.\nP9',
-    'P9 is answering again.\nP9'].sort(), 'each said once and kept in the bell; the archived chat says nothing');
+    'Claude chat “Deploy check” stopped after 61 minutes unused, to free its agent. A message resumes it.\nchat stopped · just now',
+    'Codex chat “Old chat” stopped to free memory: P9 is near its memory limit. A message resumes it.\nchat stopped · just now',
+    MEM.txt + '\nmemory · just now',
+    'P9 is answering again.\nP9 · just now'].sort(), 'each said once and kept in the bell, P9\'s own state only as it is now; the archived chat says nothing');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT notices-center ' + (await page.screenshot()).toString('base64')); }
   assert.deepEqual(errors, []);
 });
@@ -8271,9 +8269,10 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
   const toasts = page.locator('[data-slot="toast"]'), toast = text => toasts.filter({ hasText: text }).first().waitFor();
-  const TOTAL = { at: 5, kind: 'memory', level: 'warn', txt: 'P9\'s total memory is at its limit: 8.1 GB of 8.1 GB, 5.0 GB of it file cache the system can free. P9 slows down while it frees it. If P9 feels slow, stop chats you are not using or restart P9 (p9 doctor).' };
-  const SLOW = { at: 6, kind: 'P9', level: 'warn', txt: 'P9 is answering slowly: it fell up to 5.2 s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (p9 doctor).' };
-  const FAILED = { at: 6, kind: 'P9', level: 'bad', txt: 'P9 could not save part of a chat (database or disk is full), so chat history may have gaps. Check the disk has free space, then restart P9 (p9 doctor).' };
+  const NOW = Date.now(), MIN = 60000;
+  const TOTAL = { at: NOW - 3 * MIN, restart: true, kind: 'memory', level: 'warn', txt: 'P9\'s total memory is at its limit: 8.1 GB of 8.1 GB, 5.0 GB of it file cache the system can free. P9 slows down while it frees it. If P9 feels slow, stop chats you are not using or restart P9 (Settings > Maintenance > Restart daemon).' };
+  const SLOW = { at: NOW - 2 * MIN, restart: true, kind: 'P9', level: 'warn', txt: 'P9 is answering slowly: it fell up to 5.2 s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (Settings > Maintenance > Restart daemon).' };
+  const FAILED = { at: NOW - 2 * MIN, restart: true, kind: 'P9', level: 'bad', txt: 'P9 could not save part of a chat (database or disk is full), so chat history may have gaps. Check the disk has free space, then restart P9 (Settings > Maintenance > Restart daemon).' };
   // The stale back notice on the first replies: this window never heard memory go wrong, so nothing is said.
   await page.evaluate(() => { window.poll(); window.poll(); });
   await page.waitForTimeout(500);
@@ -8294,16 +8293,31 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
     await page.setViewportSize({ width: 1440, height: 900 });
   }
   // Back to normal: once each.
-  await page.evaluate(() => { window.health = { ...window.health, total: { at: 7, kind: 'memory', level: 'ok', txt: 'P9\'s total memory is back under its limit: 3.9 GB of 8.1 GB.' }, loop: { at: 8, kind: 'P9', level: 'ok', txt: 'P9 is answering at normal speed again.' } }; window.poll(); window.poll(); });
+  await page.evaluate(() => { window.health = { ...window.health, total: { at: Date.now(), kind: 'memory', level: 'ok', txt: 'P9\'s total memory is back under its limit: 3.9 GB of 8.1 GB.' }, loop: { at: Date.now() + 1, kind: 'P9', level: 'ok', txt: 'P9 is answering at normal speed again.' } }; window.poll(); window.poll(); });
   await toast('P9\'s total memory is back under its limit');
   await toast('P9 is answering at normal speed again.');
   const kept = page.locator('[data-slot="notification-center"] [data-slot="center-notice"]');
   await page.locator('[data-slot="bell"]').click();
   await kept.first().waitFor();
-  assert.deepEqual((await kept.allInnerTexts()).sort(), [TOTAL.txt + '\nmemory', SLOW.txt + '\nP9', FAILED.txt + '\nP9',
-    'P9\'s total memory is back under its limit: 3.9 GB of 8.1 GB.\nmemory', 'P9 is answering at normal speed again.\nP9'].sort(), 'each kept once in the bell; the stale back notice is not');
-  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT health-center ' + (await page.screenshot()).toString('base64')); }
-  assert.deepEqual(errors, []);
+  // A reading's return replaces its warning in the bell; each row says how long ago it happened.
+  assert.deepEqual((await kept.allInnerTexts()).sort(), [FAILED.txt + '\nP9 · 2m ago',
+    'P9\'s total memory is back under its limit: 3.9 GB of 8.1 GB.\nmemory · just now', 'P9 is answering at normal speed again.\nP9 · just now'].sort(), 'each kept once in the bell, the newer of one reading replacing the older; the stale back notice is not');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT bell-times-center ' + (await page.screenshot()).toString('base64')); }
+  // A notice that asks for a restart opens with its time and a Restart P9 button, which runs Settings' restart.
+  await page.evaluate(() => { window.restarts = 0; window.p9.restartService = async () => (window.restarts += 1, { restarted: true }); });
+  await kept.filter({ hasText: 'could not save' }).locator('[data-slot="center-notice-open"]').click();
+  const win = page.locator('[data-slot="alert-window"]');
+  assert.match(await win.locator('[data-slot="alert-when"]').innerText(), /\(2m ago\)$/);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT bell-restart-window ' + (await page.screenshot()).toString('base64')); }
+  await win.getByRole('button', { name: 'Restart P9' }).click();
+  await toast('P9 restarted.');
+  assert.equal(await page.evaluate(() => window.restarts), 1);
+  // A back notice asks for nothing: no Restart P9 in its window.
+  await page.locator('[data-slot="bell"]').click();
+  await kept.filter({ hasText: 'normal speed again' }).locator('[data-slot="center-notice-open"]').click();
+  await win.getByText('just now').waitFor();
+  assert.equal(await win.getByRole('button', { name: 'Restart P9' }).count(), 0);
+    assert.deepEqual(errors, []);
 });
 
 test('/next: a notice opens its one-notice window from its toast or its row in the center; Back and Dismiss return to the center', { timeout: 60000 }, async (t) => {

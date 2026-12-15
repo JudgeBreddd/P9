@@ -309,7 +309,7 @@ export function startTelemetry({ ledgerFile, file, samplesFile = path.join(path.
   const dead = (error) => {
     counts.workerError = String(error?.message ?? error);
     console.error(JSON.stringify({ event: 'P9_TELEMETRY_STOPPED', error: counts.workerError }));
-    reportFailure('telemetry-worker', `P9's usage watcher stopped (${short(error)}): Usage does not count new turns until P9 restarts. Restart P9 (p9 doctor).`, 'warn');
+    reportFailure('telemetry-worker', `P9's usage watcher stopped (${short(error)}): Usage does not count new turns until P9 restarts. Restart P9 (Settings > Maintenance > Restart daemon).`, 'warn');
     worker = null; busy = false; pending = false; settle();
   };
   const track = (promise) => { inflight.add(promise); promise.finally(() => inflight.delete(promise)); };

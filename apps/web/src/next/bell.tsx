@@ -1,17 +1,28 @@
 // The bell and the Notification Center (the old screen's #rBell and its center window, controller.mjs): chats that need
 // you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
 // opens and shuts it, as the old palette's key. A chat row opens that chat in Chat focus; a notice row opens its
-// one-notice window (the old kind 'alert'), whose Back and Dismiss return here.
+// one-notice window (the old kind 'alert'), whose Back and Dismiss return here. A notice says how long ago it happened
+// (its clock time on hover); one that asks for a restart of P9 has a Restart P9 button where this window can restart it.
 import * as React from "react"
 import { BellIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { alertWindow, notices, type Notice } from "./say"
+import { alertWindow, notices, say, type Notice } from "./say"
 import { ReviewWindow, waiting, type Review } from "./waiting"
 import { openSetup, useSetupRow } from "./setup-open"
+import { ago } from "./live-store.mjs"
+import { serviceNote } from "../wiz-err.mjs"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
+const when = (a: Notice) => { const t = ago(a.at); return t === "now" ? "just now" : t + " ago" }
+const clock = (a: Notice) => (a.at ? new Date(a.at).toLocaleString() : "")
+const p9 = () => (window as any).p9
+// The Settings Maintenance restart (serviceNote): main asks first and answers once the new P9 answers.
+const restart = async () => {
+  const note = serviceNote(await p9().restartService().catch(() => ({ error: "restart-failed" })), false)
+  if (note) say(note, true)
+}
 
 export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id: string) => void; cmds?: { set: (group: string, entries: unknown[]) => void } }) {
   const [shown, setShown] = React.useState(false)
@@ -115,8 +126,8 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
                   >
                     <span aria-hidden className={"mt-1.5 size-2 shrink-0 rounded-full " + (LEVEL[a.level ?? ""] ?? "bg-muted-foreground")} />
                     <span className="flex min-w-0 flex-col">
-                      <span className="text-[13px]">{a.txt}</span>
-                      <span className="text-[12px] text-muted-foreground">{a.kind}</span>
+                      <span className="text-sm">{a.txt}</span>
+                      <span className="text-xs text-muted-foreground" title={clock(a)}>{a.kind} · {when(a)}</span>
                     </span>
                   </Button>
                   <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={() => notices.dismiss(a)}>
@@ -136,10 +147,12 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
               <span aria-hidden className={"size-2 rounded-full " + (LEVEL[win.a.level ?? ""] ?? "bg-muted-foreground")} />
               {win.a.kind}
             </DialogTitle>
-            <DialogDescription className="text-[13px] whitespace-pre-wrap text-foreground">{win.a.txt}</DialogDescription>
+            <DialogDescription className="text-sm whitespace-pre-wrap text-foreground">{win.a.txt}</DialogDescription>
+            <span data-slot="alert-when" className="text-xs text-muted-foreground">{clock(win.a)} ({when(win.a)})</span>
             <div className="flex items-center gap-2">
               {win.back && <Button variant="outline" size="sm" onClick={() => leave(true)}>Back</Button>}
               <span className="flex-1" />
+              {win.a.restart && p9()?.restartService && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); restart() }}>Restart P9</Button>}
               <Button variant="outline" size="sm" onClick={() => { notices.dismiss(win.a); leave(win.back) }}>Dismiss</Button>
             </div>
           </DialogContent>

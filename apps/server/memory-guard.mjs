@@ -96,7 +96,7 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       slow = delay >= SLOW ? slow + 1 : 0; quick = delay != null && delay < SLOW ? quick + 1 : 0;
       const loopWas = health.loop;
       episode('loop', slow >= 2, quick >= 2, () => ({ at, kind: 'P9', level: 'warn',
-        txt: `P9 is answering slowly: it fell up to ${(delay / 1000).toFixed(1)} s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (p9 doctor).` }),
+        txt: `P9 is answering slowly: it fell up to ${(delay / 1000).toFixed(1)} s behind. Screens and chats lag. Stop chats you are not using; if it goes on, restart P9 (Settings > Maintenance > Restart daemon).`, restart: true }),
       () => ({ at, kind: 'P9', level: 'ok', txt: 'P9 is answering at normal speed again.' }));
       // Memory only where P9 has its own slice with a cap. Without one there is no P9_MEMORY line, so the service log gets
       // one P9_SLOW line when the slow notice is made and one when it is back.
@@ -116,9 +116,9 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       else if (level !== was || stopped.length || !shown) {
         const use = `${GB(r.working)} of its ${GB(r.cap)} memory cap`;
         const did = stopped.length ? ` It stopped ${stopped.length === 1 ? 'an idle chat' : stopped.length + ' idle chats'} to free memory (${stopped.map((c) => c.title || 'untitled').join(', ')}); a message resumes it.`
-          : ' Stop chats you are not using, or restart P9 (p9 doctor).';
+          : ' Stop chats you are not using, or restart P9 (Settings > Maintenance > Restart daemon).';
         // A screen toasts a notice whose at is new: only a change of level is new, a later stop at the same level updates the text.
-        shown = { at: level !== was || !shown ? at : shown.at, kind: 'memory', level: level === 'at' ? 'bad' : 'warn', txt: (level === 'at' ? `P9 is at its memory limit and slows down: it uses ${use}.` : `P9 is near its memory limit: it uses ${use}.`) + did };
+        shown = { at: level !== was || !shown ? at : shown.at, kind: 'memory', level: level === 'at' ? 'bad' : 'warn', txt: (level === 'at' ? `P9 is at its memory limit and slows down: it uses ${use}.` : `P9 is near its memory limit: it uses ${use}.`) + did, ...(!stopped.length && { restart: true }) };
       }
       if (shown) health.working = shown;
       else if (health.working && !health.working.back) health.working = { at, kind: 'memory', level: 'ok', back: true, txt: `P9's memory in use is back under its limit: ${GB(r.working)} of ${GB(r.cap)}.` };
@@ -126,7 +126,7 @@ export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, l
       // While the working set's notice stands it says the same, so a total that goes wrong then is not said (nor its return).
       const total = r.cap && r.current != null ? r.current / r.cap : 0;
       episode('total', total >= AT, total < NEAR, () => level === 'fine' && { at, kind: 'memory', level: 'warn',
-        txt: `P9's total memory is at its limit: ${GB(r.current)} of ${GB(r.cap)}, ${GB(r.file)} of it file cache the system can free. P9 slows down while it frees it. If P9 feels slow, stop chats you are not using or restart P9 (p9 doctor).` },
+        txt: `P9's total memory is at its limit: ${GB(r.current)} of ${GB(r.cap)}, ${GB(r.file)} of it file cache the system can free. P9 slows down while it frees it. If P9 feels slow, stop chats you are not using or restart P9 (Settings > Maintenance > Restart daemon).`, restart: true },
       () => ({ at, kind: 'memory', level: 'ok', txt: `P9's total memory is back under its limit: ${GB(r.current)} of ${GB(r.cap)}.` }));
     } finally { busy = false; }
   };

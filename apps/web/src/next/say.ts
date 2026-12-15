@@ -2,9 +2,11 @@
 // toast.tsx. A notice fades after 6 s (the old --toast-life); hovering the stack holds it. done: the old toast's second
 // argument; a notice not done also waits in the Notification Center (kept) until dismissed there, as the old S.alerts.
 // Every notice opens its one-notice window (shown, drawn by bell.tsx) from its toast's Open or its row in the center.
+// at: when it happened (the daemon's reading, else when said), shown in the center. key: what it is about; a newer notice
+// with the same key replaces the kept one (a reading's return replaces its warning). restart: it asks for a restart of P9.
 import { toast } from "@/components/ui/toast"
 
-export type Notice = { kind: string; txt: string; level?: string }
+export type Notice = { kind: string; txt: string; level?: string; at?: number; key?: string; restart?: boolean }
 const TYPE: Record<string, string> = { ok: "success", warn: "warning", bad: "error" }
 
 let kept: Notice[] = []
@@ -24,8 +26,9 @@ export const alertWindow = {
   close: () => { shown = null; changed() },
 }
 
-export function say(a: Notice, done = false) {
+export function say(said: Notice, done = false) {
+  const a = { ...said, at: said.at ?? Date.now() }
   toast.add({ title: a.txt, description: a.kind, type: a.level && TYPE[a.level], timeout: 6000, data: { ...a, done },
     actionProps: { children: "Open", onClick: () => alertWindow.show(a) } })
-  if (!done) { kept = [...kept, a]; changed() }
+  if (!done) { kept = [...kept.filter((x) => !a.key || x.key !== a.key), a]; changed() }
 }
