@@ -66,6 +66,7 @@ import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
+import { WorkersSection } from "./workers"
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -467,18 +468,15 @@ const CARD_SECTIONS = [
   { id: "machine", label: "Machine and folder" },
   { id: "dev", label: "Open in Dev" },
   { id: "tasks", label: "Background tasks" },
-  { id: "scripts", label: "Project scripts" },
   { id: "git", label: "Git" },
   { id: "macros", label: "Macros" },
-  { id: "session", label: "Session" },
+  { id: "workers", label: "Workers" },
   { id: "artifacts", label: "Artifacts" },
   { id: "usage", label: "Usage (5h, 7d)" },
   { id: "context", label: "Context" },
 ] as const
 type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
-// Sections the daemon has no source for yet: on a live chat they stay in the checklist, greyed, marked Coming soon.
-const CARD_SOON: CardSection[] = ["tasks", "scripts", "session"]
 // A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone git and the
 // plan windows, so those sections leave its card and its checklist.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
@@ -704,7 +702,7 @@ export default function NextApp() {
   const gitSnap = "live" in snap ? (snap as { git?: { st: GitStatus | null; run: string | null; pr: GitPr } }).git : undefined
   const gitLive = !!gitSnap?.st
   // Shown: the Git section is one the person keeps on the card (a hidden or not-yet-live one has no card to run in).
-  gitNow.current = gitSnap ? { ...gitSnap, shown: !cardHidden.includes("git") && !CARD_SOON.includes("git") } : null
+  gitNow.current = gitSnap ? { ...gitSnap, shown: !cardHidden.includes("git") } : null
   React.useEffect(() => {
     if (!gitLive) return void cmds.set("git", [])
     let on = true
@@ -1799,8 +1797,9 @@ export default function NextApp() {
       ? "rounded-[20px] border border-glass-rim bg-panel/90 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
       : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     const live = "live" in snap
-    const soon = (id: CardSection) => live && CARD_SOON.includes(id)
-    const on = (id: CardSection) => !cardHidden.includes(id) && !soon(id) && !(isPhone && PHONE_OFF.includes(id))
+    const on = (id: CardSection) => !cardHidden.includes(id) && !(isPhone && PHONE_OFF.includes(id))
+    // The chats this one started, under it in the list: the card's Workers.
+    const workers = on("workers") ? snap.chats.filter((c: ChatThread) => c.parentId && c.parentId === snap.activeChatId && !c.archived) : []
     const showUsage = on("usage") || on("context")
     // One checklist, opened by right-clicking the card or by the button in its header (keyboard users).
     const cardChecklist = (M: {
@@ -1817,13 +1816,11 @@ export default function NextApp() {
             <M.CheckboxItem
               key={c.id}
               checked={on(c.id)}
-              disabled={soon(c.id)}
               closeOnClick={false}
               onCheckedChange={(v: boolean) => setCardSection(c.id, v)}
               className="text-[12.5px]"
             >
               {c.label}
-              {soon(c.id) && <Tag className="ml-auto text-[10px]">Coming soon</Tag>}
             </M.CheckboxItem>
           ))}
         </M.Group>
@@ -1858,7 +1855,8 @@ export default function NextApp() {
                   </React.Suspense>
                 )}
                 workspace={workspaceInfo}
-                hidden={(["machine", "dev", "tasks", "scripts", "git"] as WorkspaceSection[]).filter((id) => !on(id))}
+                // Project scripts are the Macros below, so the card never shows its own scripts list.
+                hidden={["scripts", ...(["machine", "dev", "tasks", "git"] as const).filter((id) => !on(id))] as WorkspaceSection[]}
                 // A phone has no side panel for Files: its Files tab.
                 onOpenFolder={isPhone ? () => { closeCards(); setPage("files") } : () => setShowFiles((v) => !v)}
                 // A live chat's git actions; the preview's fake rows have none.
@@ -1874,7 +1872,8 @@ export default function NextApp() {
                   </React.Suspense>
                 )}
                 tasks={snap.tasks}
-                onStopTask={(id) => store.stopTask(id)}
+                // No agent takes a stop for one background task; the header's Stop all ends them on a live chat.
+                onStopTask={live ? undefined : (id) => store.stopTask(id)}
                 onOpenDev={() => store.setFocus("dev")}
                 onToggleScript={(id) => store.toggleWorkspaceScript(workspaceProjectId, id)}
                 onAddScript={() =>
@@ -1905,7 +1904,10 @@ export default function NextApp() {
                 }
                 className={panelClass}
               >
-                {(on("macros") || on("session") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
+                <WorkersSection className="border-t border-border pt-3" workers={workers}
+                  onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
+                  onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined} />
+                {(on("macros") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
                   <MacroCard
                     className="border-t border-border pt-3"
                     macros={on("macros") ? snap.macros : undefined}
@@ -1922,7 +1924,6 @@ export default function NextApp() {
                         shortcut: "",
                       })
                     }
-                    sessionLabel={on("session") ? `Session · ${(activeChat?.branch ?? "main").split("·").pop()?.trim()}` : undefined}
                     artifactCount={on("artifacts") ? snap.artifacts.length : undefined}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
                     askCount={openAsks.filter((a) => a.state === "open").length}

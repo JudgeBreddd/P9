@@ -230,25 +230,15 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.click('button[aria-label="Toggle side cards"]');
   await page.waitForTimeout(260);
 
-  // 7b. One Workspace card: macros and usage are sections inside it, not a card of their own; scripts + git, Initialize Git, Open in Dev
+  // 7b. One Workspace card: macros and usage are sections inside it, not a card of their own; git, Initialize Git, Open in Dev
   const wsBox = await page.locator('[data-slot="workspace-panel"]').boundingBox();
   assert.ok(wsBox, 'Workspace panel must open');
   assert.equal(await page.locator('[data-slot="macros-panel"]').count(), 0, 'no separate Usage & Macros card');
   assert.equal(await page.locator('[data-slot="workspace-panel"] [data-slot="macro-card"]').count(), 1, 'macros sit in the Workspace card');
   assert.equal(await page.locator('[data-slot="workspace-panel"] [data-slot="usage-pace"]').count(), 1, 'usage sits in the Workspace card');
-  assert.equal(await page.locator('[data-slot="workspace-panel"] button', { hasText: /^Session/ }).isDisabled(), true, 'Session has nothing to open yet, so it is not a live button');
-  assert.equal(await page.locator('[data-slot="workspace-script-row"]').count(), 3, 'P9 project shows its 3 scripts');
+  // L87: project scripts are the Macros above, so the card has no scripts list of its own; Session became Workers.
+  assert.equal(await page.locator('[data-slot="workspace-scripts"], [data-slot="workspace-script-row"]').count(), 0, 'no scripts list');
   assert.match((await page.locator('[data-slot="workspace-git-status"]').textContent()) || '', /next\/chat-layout/);
-  await page.click('[data-slot="workspace-add-script"]');
-  await page.waitForTimeout(100);
-  assert.equal(await page.locator('[data-slot="workspace-script-row"]').count(), 4, 'Add project script adds a row');
-  // Scripts list is an accordion
-  await page.click('[data-slot="workspace-scripts"] [data-slot="collapsible-trigger"]');
-  await page.waitForTimeout(200);
-  assert.equal(await page.locator('[data-slot="workspace-script-row"]:visible').count(), 0, 'scripts accordion collapses');
-  await page.click('[data-slot="workspace-scripts"] [data-slot="collapsible-trigger"]');
-  await page.waitForTimeout(200);
-  assert.equal(await page.locator('[data-slot="workspace-script-row"]:visible').count(), 4, 'scripts accordion reopens');
 
   // Top bar is calm: no panel pills, no server picker; one side-card toggle
   assert.equal(await page.locator('header [data-slot="panel-toggle-group"], header [data-slot="server-picker"]').count(), 0, 'top bar has no panel pills or server picker');
@@ -708,15 +698,15 @@ test('review #683 r1c #4: no Workspace command that does nothing', { timeout: 30
   assert.equal(await page.locator('button[aria-label="More ways to open workspace"]').count(), 0, 'the open-elsewhere menu waits for a handler');
 });
 
-test('Workspace card: right-click picks its sections, the pick is kept, Reset brings all back, live greys what has no source', { timeout: 45000 }, async (t) => {
+test('Workspace card: right-click picks its sections, the pick is kept, Reset brings all back, live lists every section working', { timeout: 45000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
   const card = page.locator('[data-slot="workspace-panel"]');
   const menu = page.locator('[data-slot="card-sections-menu"]');
   const item = name => menu.getByRole('menuitemcheckbox', { name });
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 10, 'every section is listed');
-  assert.equal(await menu.locator('[aria-checked="true"]').count(), 10, 'all on by default');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 9, 'every section is listed');
+  assert.equal(await menu.locator('[aria-checked="true"]').count(), 9, 'all on by default');
   await item('Macros').click();
   await item('Context').click();
   assert.equal(await menu.isVisible(), true, 'the menu stays open while ticking');
@@ -734,7 +724,7 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   assert.equal(await card.getByText('Run Test Suite').count(), 1, 'Reset brings macros back');
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-workspace-card')), null, 'Reset clears the kept pick');
 
-  // With the window's bridge (a live chat), sections the daemon has no source for stay listed, greyed, Coming soon.
+  // With the window's bridge (a live chat).
   const live = await page.context().newPage();
   await live.addInitScript(() => { window.p9 = { chat: () => new Promise(() => {}) }; });
   await live.goto(page.url());
@@ -745,12 +735,11 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   await liveCard.click({ button: 'right', position: { x: 40, y: 20 } });
   const liveMenu = live.locator('[data-slot="card-sections-menu"]');
   await liveMenu.waitFor();
-  for (const name of ['Background tasks', 'Project scripts', 'Session']) {
-    const row = liveMenu.locator('[data-slot="context-menu-checkbox-item"]', { hasText: name });
-    assert.equal(await row.getAttribute('data-disabled'), '', `${name} is greyed`);
-    assert.match(await row.textContent(), /Coming soon/, `${name} says Coming soon`);
-  }
-  assert.equal(await liveMenu.getByText('Coming soon').count(), 3, 'only those three');
+  // L87: nothing waits on a source any more: every section is a working tick, Background tasks and Workers among them.
+  assert.equal(await liveMenu.getByText('Coming soon').count(), 0, 'no Coming soon');
+  assert.equal(await liveMenu.locator('[data-slot="context-menu-checkbox-item"][data-disabled]').count(), 0, 'nothing greyed');
+  for (const name of ['Background tasks', 'Workers']) assert.equal(await liveMenu.getByRole('menuitemcheckbox', { name }).count(), 1, `${name} is listed`);
+  assert.equal(await liveMenu.getByText(/^(Project scripts|Session)$/).count(), 0, 'Project scripts and Session are gone');
 });
 
 test('Workspace card: its text stays selectable, and the header button opens the same checklist from the keyboard', { timeout: 30000 }, async (t) => {
@@ -763,7 +752,7 @@ test('Workspace card: its text stays selectable, and the header button opens the
   await page.keyboard.press('Enter');
   const menu = page.locator('[data-slot="card-sections-menu"]');
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 10, 'every section is listed');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 9, 'every section is listed');
   await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).focus();
   await page.keyboard.press('Space');
   assert.equal(await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).getAttribute('aria-checked'), 'false', 'Space unticks Macros');

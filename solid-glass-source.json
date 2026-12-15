@@ -106,7 +106,7 @@
     {
       "path": "apps/web/src/components/ui/macro-card.tsx",
       "source": "p9/composed/macro-card",
-      "sha256": "4421aac51b86c2ee0c3d31851f0acad017df6d83b140608969d5ba75d02d5bbd"
+      "sha256": "abb2502abef4e8fa51b3a48d16813b112bd9890291ca4734520177bb0e57ae3c"
     },
     {
       "path": "apps/web/src/components/ui/server-picker.tsx",
@@ -181,7 +181,7 @@
     {
       "path": "apps/web/src/components/ui/workspace-panel.tsx",
       "source": "p9/composed/workspace-panel",
-      "sha256": "b7daa5085c6ac58ff4d29a8fbc7392500300858bc1817dfc9228ff1d73ae9e93"
+      "sha256": "be498ac653c05b90b66c03f355bca9532ab3de214b304295b9bf46119ed7d804"
     },
     {
       "path": "apps/web/src/components/ui/context-menu.tsx",

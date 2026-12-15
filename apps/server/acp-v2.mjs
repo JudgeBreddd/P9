@@ -198,7 +198,8 @@ export function v1Stream(stream) {
       // an async_task update of P9's own, read with Claude's task marks (acp.mjs, chat.mjs marked), so the idle stop
       // leaves a chat with one running. null: the agent is still listing them; nothing is said.
       const ids = Array.isArray(u.background) ? u.background.map((item) => String(item?.terminalId ?? JSON.stringify(item))) : null;
-      const bg = ids ? [{ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'async_task_background', ids } } }] : [];
+      const kinds = ids && u.background.map((item) => String(item?.type ?? ''));
+      const bg = ids ? [{ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'async_task_background', ids, kinds } } }] : [];
       const turn = turns.get(sessionId);
       if (u.state === 'running') { if (turn) turn.live = true; return bg; }
       // An idle with no prompt taken is not a turn's end: both agents send one after session/resume.
