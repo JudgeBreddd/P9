@@ -4,10 +4,10 @@
 // on every write is one notice, not a flood.
 // ponytail: said once per window per daemon run (a window keeps what it said in memory, as with the memory notices, so a
 // reload or a new window says a standing failure again); a failure that stops and starts again in the same run is not
-// said a second time.
+// said a second time. Each one's fix is a restart of P9 (restart: a screen offers its Restart P9 button).
 const reported = {};
 
-export function reportFailure(key, txt, level = 'bad') { reported[key] ??= { at: Date.now(), kind: 'P9', level, txt }; }
+export function reportFailure(key, txt, level = 'bad') { reported[key] ??= { at: Date.now(), kind: 'P9', level, txt, restart: true }; }
 
 export const failures = () => ({ ...reported });
 

@@ -332,7 +332,7 @@ function trim(update) {
 }
 
 // A chat event the ledger could not write (P9_LEDGER_FAILED) is a notice too, said once (failures.mjs).
-const ledgerFailed = (error) => reportFailure('ledger', `P9 could not save part of a chat (${short(error)}), so chat history may have gaps. Check the disk has free space, then restart P9 (p9 doctor).`);
+const ledgerFailed = (error) => reportFailure('ledger', `P9 could not save part of a chat (${short(error)}), so chat history may have gaps. Check the disk has free space, then restart P9 (Settings > Maintenance > Restart daemon).`);
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
 export function createChat({ ledger, workspace, adapterOverride, share = SHARED, instance, lifecycle, socketPath, state, ownership }) {

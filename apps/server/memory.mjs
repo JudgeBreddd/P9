@@ -412,7 +412,7 @@ export function startMemory({ ledgerFile, file, workspace, always = false }) {
   const dead = (error) => {
     counts.workerError = String(error?.message ?? error);
     console.error(JSON.stringify({ event: 'P9_MEMORY_STOPPED', error: counts.workerError }));
-    reportFailure('memory-worker', `P9's chat memory stopped recording (${short(error)}): new turns are not remembered until P9 restarts. Restart P9 (p9 doctor).`, 'warn');
+    reportFailure('memory-worker', `P9's chat memory stopped recording (${short(error)}): new turns are not remembered until P9 restarts. Restart P9 (Settings > Maintenance > Restart daemon).`, 'warn');
     worker = null; busy = false; pending = false; settle();
   };
   try {
