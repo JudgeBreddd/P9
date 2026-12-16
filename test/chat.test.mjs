@@ -631,24 +631,27 @@ test('in Claude bypass a safety check with no reason is answered Yes; a rule, a 
   // Why Claude Code asked, from the patched adapter (_meta.claudeCode). A real Monitor ask in Bypass carries
   // decisionReasonType 'safetyCheck' and no reason text, and is answered; a user's own ask rule or a hook's ask never is.
   const why = (claudeCode, extra) => ({ ...monitor, requestMeta: { claudeCode, ...extra } });
-  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' })), 'auto', "Monitor's real ask: answered Yes");
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck', toolName: 'Monitor' })), 'auto', "Monitor's real ask: answered Yes");
+  // A safety check that could not finish comes in the same shape for any tool: only Monitor's is answered.
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck', toolName: 'Bash' })), 'asked', "another tool's safety check still asks");
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' })), 'asked', 'a safety check naming no tool still asks');
   assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'rule' })), 'asked', 'an ask rule still asks');
   assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'hook' })), 'asked', "a hook's ask still asks");
   // The installed adapter really carries the patch: without it every ask above would come with no _meta.
   const adapter = readFileSync(new URL('./v1/acp-agent.js', import.meta.resolve('@agentclientprotocol/claude-agent-acp')), 'utf8');
-  assert.ok(adapter.includes('claudeCode: { decisionReasonType, matchedAskRule }'), 'claude-agent-acp is installed with patches/ applied');
-  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck', matchedAskRule: { source: 'userSettings', toolName: 'Bash', ruleContent: 'rm:*' } })), 'asked', 'a matched ask rule still asks');
-  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck' }, reason)), 'asked', 'a safety check with a reason still asks');
+  assert.ok(adapter.includes('claudeCode: { decisionReasonType, matchedAskRule, toolName }'), 'claude-agent-acp is installed with patches/ applied');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck', toolName: 'Monitor', matchedAskRule: { source: 'userSettings', toolName: 'Bash', ruleContent: 'rm:*' } })), 'asked', 'a matched ask rule still asks');
+  assert.equal(await perm(claude, 'Bypass permissions', why({ decisionReasonType: 'safetyCheck', toolName: 'Monitor' }, reason)), 'asked', 'a safety check with a reason still asks');
   // Codex's Full access asks nothing of its own (approval 'never'); what still arrives is an MCP server's question with no
   // reason (codex-acp's URL elicitation), which the user must see.
   assert.equal(await perm(codex, 'Full access', { title: 'Open a sign-in page for the docs server', kind: 'other', rawInput: { url: 'https://example.test/login' } }), 'asked', "Codex full access still shows an MCP server's question");
   for (const [id, mode] of [[claude, 'Auto'], [claude, 'Accept edits'], [claude, 'Manual'], [codex, 'Auto review'], [codex, 'Workspace access']])
-    assert.equal(await perm(id, mode, why({ decisionReasonType: 'safetyCheck' })), 'asked', mode + ' still asks');
+    assert.equal(await perm(id, mode, why({ decisionReasonType: 'safetyCheck', toolName: 'Monitor' })), 'asked', mode + ' still asks');
   assert.deepEqual((await json(call(instance, '/agent-lock', 'POST', { on: true }))).body.on, true);
-  assert.equal((await call(instance, `/chat/${claude}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify(why({ decisionReasonType: 'safetyCheck' })), mode: 'Bypass permissions' })).status, 202);
+  assert.equal((await call(instance, `/chat/${claude}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify(why({ decisionReasonType: 'safetyCheck', toolName: 'Monitor' })), mode: 'Bypass permissions' })).status, 202);
   const locked = await until(instance, (e) => e.conversation === claude && ['approval', 'auto-allowed', 'lock-rejected'].includes(e.type), at);
   assert.equal(locked.hit.type, 'lock-rejected', 'the lock wins over bypass');
-  console.log('PASS bypass: safety checks with no reason answered Yes in Claude bypass only; rules, hooks, no _meta, reasons, Codex full access, 5 lower modes and the lock still ask or refuse');
+  console.log('PASS bypass: the Monitor safety check with no reason answered Yes in Claude bypass only; other tools safety checks ask; rules, hooks, no _meta, reasons, Codex full access, 5 lower modes and the lock still ask or refuse');
 });
 
 // The chat said Auto but Claude asked before every command; the picker never reached the agent.
