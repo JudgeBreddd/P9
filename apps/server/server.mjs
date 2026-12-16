@@ -857,9 +857,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/macro-runs', (c) => reply(c, macros.runs(c.req.param('id'))));
   // The Macro card's scheduled prompts (delegate.mjs ownerSchedules): the person's own, and the agent's to pause or remove.
   const planned = (c, { status, ...r }) => c.json(r, status ?? (!r.error ? 200 : /not-found$/.test(r.error) ? 404 : r.error === 'request-refused' ? 400 : 409));
-  // Desktop-only: the phone listener mounts the same api, and a paired phone neither reads nor changes them.
-  api.get('/chat/:id/schedules', (c) => desktop(c, () => planned(c, mcp.ownerSchedules.list(c.req.param('id')))));
-  api.post('/chat/:id/schedules', async (c) => desktop(c, async () => planned(c, mcp.ownerSchedules.save(c.req.param('id'), await json(c).catch(() => null)))));
+  // The phone listener mounts the same api: a paired phone reads them and pauses or resumes one ({id, by?, paused} and
+  // nothing else), so a schedule left running can be stopped away from the desk. Setting, changing and removing are the desktop's.
+  api.get('/chat/:id/schedules', (c) => planned(c, mcp.ownerSchedules.list(c.req.param('id'))));
+  api.post('/chat/:id/schedules', async (c) => {
+    const body = await json(c).catch(() => null);
+    const pause = body && typeof body === 'object' && typeof body.id === 'string' && typeof body.paused === 'boolean'
+      && Object.keys(body).every((k) => ['id', 'by', 'paused'].includes(k));
+    const save = () => planned(c, mcp.ownerSchedules.save(c.req.param('id'), body));
+    return pause ? save() : desktop(c, save);
+  });
   api.delete('/chat/:id/schedules/:sid', (c) => desktop(c, () => planned(c, mcp.ownerSchedules.remove(c.req.param('id'), c.req.param('sid'), c.req.query('by')))));
   // Asks (asks.mjs): the open questions agents put to the user, answered or dismissed here and delivered to the chat that
   // asked. The phone answers as the desktop does; only the desktop turns Asks on or off.

@@ -922,7 +922,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   under Workers per chat (none free: it is not sent). The agent lock or an archived chat stops it. Each due prompt
   is read again just before it goes, so one changed, paused or removed meanwhile goes as it is now, or not at all.
   A restart keeps them; runs missed while P9 was down go once. The person schedules their own on the chat's Macro
-  card (`GET`/`POST /chat/:id/schedules`, `DELETE /chat/:id/schedules/:sid`, the desktop's own sign-in): one goes to
+  card (`GET`/`POST /chat/:id/schedules`, `DELETE /chat/:id/schedules/:sid`, the desktop's own sign-in; a paired phone
+  reads them and may only pause or resume one, a `POST` of `{id, by?, paused}` and nothing else): one goes to
   that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.

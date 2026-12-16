@@ -1079,7 +1079,7 @@ async function phoneWithChat(t, name, contextOptions) {
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
   const { page, errors } = await phonePage(t, server, name, contextOptions);
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
-  return { server, page, errors };
+  return { server, page, errors, chat: created.body.conversation };
 }
 
 test('a phone\'s /next keeps the status line off the chat screen and shows it at the foot of the drawer', { timeout: 120000 }, async (t) => {
@@ -1329,5 +1329,30 @@ test('a chat whose turn ended with a background command still running shows Stop
   await box.fill('after the stop');
   await box.press('Enter');
   await page.getByText('echo:after the stop', { exact: true }).waitFor({ timeout: 30000 });
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next pauses and resumes the chat\'s scheduled prompts, with no Edit, Remove or new one', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-schedules');
+  const at = new Date(Date.now() + 3600000).toISOString();
+  const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
+  const paused = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.id, x.paused]);
+  await page.getByRole('button', { name: 'Scheduled prompts' }).click();
+  const dlg = page.locator('[data-slot="schedule-dialog"]');
+  const row = dlg.locator('[data-slot="schedule-row"]', { hasText: 'Check the nightly and say what broke' });
+  await row.waitFor({ timeout: 10000 });
+  assert.deepEqual(await row.getByRole('button').allInnerTexts(), ['Pause'], 'only Pause on the phone');
+  assert.equal(await dlg.getByRole('button', { name: /^(Schedule|Save)$/ }).count(), 0, 'no form to set or change one');
+  await shot(page, 'phone-next-schedules');
+  await row.getByRole('button', { name: 'Pause' }).click();
+  await row.getByRole('button', { name: 'Resume' }).waitFor({ timeout: 10000 });
+  assert.deepEqual(await paused(), [[sid, true]], 'Pause did not reach the daemon');
+  assert.match(await row.innerText(), /Paused/i);
+  await shot(page, 'phone-next-schedules-paused');
+  await row.getByRole('button', { name: 'Resume' }).click();
+  await row.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 10000 });
+  assert.deepEqual(await paused(), [[sid, false]], 'Resume did not reach the daemon');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await dlg.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
 });

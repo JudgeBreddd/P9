@@ -19,8 +19,9 @@ export type ScheduleCalls = {
 }
 const why = (r: Answer) => r.body?.detail ?? r.body?.error ?? r.status
 
-// chatId: the live chat; start: what was in the box (scheduled, the box is emptied by done(true)).
-export default function ScheduleDialog({ chatId, start, calls, close }: { chatId: string; start: string; calls: ScheduleCalls; close: (sent: boolean) => void }) {
+// chatId: the live chat; start: what was in the box (scheduled, the box is emptied by done(true)). phone: the list with
+// Pause and Resume only, as the daemon lets a phone do no more (server.mjs).
+export default function ScheduleDialog({ chatId, start, calls, close, phone }: { chatId: string; start: string; calls: ScheduleCalls; close: (sent: boolean) => void; phone?: boolean }) {
   const [list, setList] = React.useState<Sched[] | null>(null)
   const [readErr, setReadErr] = React.useState(false)
   const [edit, setEdit] = React.useState<Sched | null>(null)
@@ -67,9 +68,12 @@ export default function ScheduleDialog({ chatId, start, calls, close }: { chatId
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !busy) close(false) }}>
       <DialogContent data-slot="schedule-dialog" showCloseButton={false} className="max-h-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg">
+        {phone && <DialogTitle>Scheduled prompts</DialogTitle>}
+        {phone && <DialogDescription>Pause or resume them here. Set, change or remove them at the desk.</DialogDescription>}
+        {phone && list?.length === 0 && <p className="text-sm text-muted-foreground">None on this chat.</p>}
         {(readErr || !!list?.length) && (
           <section aria-label="Scheduled" className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground uppercase">Scheduled</span>
+            {!phone && <span className="text-xs font-medium text-muted-foreground uppercase">Scheduled</span>}
             {readErr && <span className="text-xs text-muted-foreground">Couldn't read the scheduled prompts; the list may be out of date.</span>}
             <ul className="flex flex-col gap-1">
               {(list ?? []).map((x) => (
@@ -80,9 +84,9 @@ export default function ScheduleDialog({ chatId, start, calls, close }: { chatId
                     {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
                   </span>
                   <span className="flex shrink-0 gap-0.5">
-                    {x.by === "you" && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => pick(x)}>Edit</Button>}
+                    {x.by === "you" && !phone && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => pick(x)}>Edit</Button>}
                     <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.saveSchedule(chatId, { id: x.id, by: x.by, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
-                    <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>
+                    {!phone && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>}
                   </span>
                 </li>
               ))}
@@ -90,7 +94,7 @@ export default function ScheduleDialog({ chatId, start, calls, close }: { chatId
             {rowErr && <p role="alert" className="text-xs text-destructive">{rowErr}</p>}
           </section>
         )}
-        <form noValidate onSubmit={(e) => { e.preventDefault(); void submit() }} className="contents">
+        {phone ? <DialogFooter><Button type="button" variant="ghost" size="sm" onClick={() => close(false)}>Close</Button></DialogFooter> : <form noValidate onSubmit={(e) => { e.preventDefault(); void submit() }} className="contents">
           <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
             <DialogTitle>{edit ? "Edit scheduled prompt" : "Schedule a prompt"}</DialogTitle>
             <DialogDescription>P9 sends it to this chat as your message, after any turn that is running. It goes while P9 runs, even with this window closed.</DialogDescription>
@@ -120,7 +124,7 @@ export default function ScheduleDialog({ chatId, start, calls, close }: { chatId
             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => (edit ? pick(null) : close(false))}>Cancel</Button>
             <Button type="submit" size="sm" disabled={busy}>{edit ? "Save" : "Schedule"}</Button>
           </DialogFooter>
-        </form>
+        </form>}
       </DialogContent>
     </Dialog>
   )
