@@ -6,7 +6,7 @@
 // floating one would be drawn under the view. In a browser there is no view, and the pane says where Dev Focus opens.
 // Loaded on first open.
 import * as React from "react"
-import { ChevronDownIcon, MessageSquareIcon, PanelBottomIcon, PictureInPicture2Icon, PlusIcon, SquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
+import { ArrowLeftRightIcon, ChevronDownIcon, MessageSquareIcon, PanelBottomIcon, PictureInPicture2Icon, PlusIcon, SquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -42,7 +42,7 @@ function wire() {
 
 // clear: how far the floating cards reach in from the stage's right edge. They float only with the chat off (beside the chat
 // they are the drawer), and the pane (its header, the view and the terminal) keeps that clear, as the chat's own header does.
-export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; setFocus: (f: string) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
+export function DevFocus({ chat, setChat, left, setLeft, setFocus, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; left: boolean; setLeft: (left: boolean) => void; setFocus: (f: string) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
   const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
   const [files, setFiles] = React.useState<Shows>(shows)
@@ -112,7 +112,7 @@ export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { ch
   // Files-only changing places the view again without taking it down first.
   const onlyNow = React.useRef(only), kick = React.useRef(() => {})
   onlyNow.current = only
-  React.useEffect(() => kick.current(), [only])
+  React.useEffect(() => kick.current(), [only, left]) // a swap moves the pane without resizing it
   // Placing the view: on every resize, scroll and change to the page; a placement that moved nothing asks nothing.
   React.useEffect(() => {
     const el = area.current
@@ -187,6 +187,12 @@ export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { ch
           onClick={() => setChat(!chat)} className={cn("text-muted-foreground hover:text-foreground", chat && "text-foreground")}>
           <MessageSquareIcon className="size-4" />
         </Button>
+        {chat && (
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Swap the editor and the chat" title="Swap the editor and the chat"
+            onClick={() => setLeft(!left)} className="text-muted-foreground hover:text-foreground">
+            <ArrowLeftRightIcon className="size-4" />
+          </Button>
+        )}
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Terminal" aria-pressed={term} title="Terminal (it keeps running when hidden)"
           disabled={!p9()?.terminalOpen} onClick={() => setTerm(!term)} className={cn("text-muted-foreground hover:text-foreground", term && "text-foreground")}>
           <SquareTerminalIcon className="size-4" />

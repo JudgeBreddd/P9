@@ -3920,6 +3920,23 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.locator('[data-slot="chat-main"]').waitFor();
   await page.locator('[data-slot="chat-dock"]').waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('eh-dan-chat:dev')), 'on', 'the switch is kept where the old screen kept it');
+  // Swap puts the chat on the editor's left, kept under the old screen's side-panel edge key, and the view follows the pane.
+  const swap = pane.getByRole('button', { name: 'Swap the editor and the chat' });
+  const sides = () => page.evaluate(() => { const c = document.querySelector('[data-slot="chat-main"]').getBoundingClientRect(), d = document.querySelector('[data-slot="dev-focus"]').getBoundingClientRect(); return c.right <= d.left + 1 ? 'chat left' : d.right <= c.left + 1 ? 'chat right' : 'overlap'; });
+  const viewOnArea = () => page.waitForFunction(() => { const a = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), l = window.asks.at(-1); return l?.visible === true && Math.abs(l.x - Math.round(a.x)) <= 1 && Math.abs(l.width - Math.round(a.width)) <= 1; }, null, { timeout: 3000 });
+  assert.equal(await sides(), 'chat right');
+  await swap.click();
+  await page.waitForFunction(() => localStorage.getItem('eh-side-edge:dev') === 'left');
+  assert.equal(await sides(), 'chat left');
+  // The delete's note sits at the window's bottom right, now over the editor: the view steps aside until it goes.
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === false, null, { timeout: 3000 });
+  await note.waitFor({ state: 'detached', timeout: 8000 });
+  await viewOnArea();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-chat-left ' + (await page.screenshot()).toString('base64'));
+  await swap.click();
+  await page.waitForFunction(() => localStorage.getItem('eh-side-edge:dev') === 'right');
+  assert.equal(await sides(), 'chat right');
+  await viewOnArea();
   // Beside the chat the cards are the drawer again, closed until asked for: they never float over the chat.
   assert.equal(await column.count(), 0, 'chat beside: no floating cards column');
   await page.evaluate(() => window.sayFiles({ tabs: 0, list: 260, rest: 48 }));
