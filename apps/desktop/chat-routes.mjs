@@ -28,6 +28,7 @@ export const NEXT_ACTIONS = [
   'upload',
   'cancel',
   'stop',
+  'stopAll',
   'unhold',
   'answer',
   'image',

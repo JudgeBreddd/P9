@@ -10,6 +10,7 @@ import {
   FileTextIcon,
   FolderIcon,
   LayoutGridIcon,
+  OctagonXIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -120,7 +121,9 @@ import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
-import { Box, SettingsWindow, focusOn, settings, type Focus, type Runners, type SettingsAt } from "./settings"
+import { Box, MAINTAIN, SettingsWindow, focusOn, settings, type Focus, type Runners, type SettingsAt } from "./settings"
+import { MAINTENANCE } from "../maintenance.mjs"
+import { tellMode } from "./session-mode"
 const ChatPet = React.lazy(() => import("./pets"))
 import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -142,6 +145,7 @@ const DeskBento = React.lazy(() => import("./phone-board").then((m) => ({ defaul
 const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
+const SessionControls = React.lazy(() => import("./session-controls"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -675,6 +679,15 @@ export default function NextApp() {
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
+  const [sessionOpen, setSessionOpen] = React.useState(false)
+  // The desktop's quit keeps or stops the sessions as last chosen (Session controls' Persistent), told once at the start.
+  React.useEffect(tellMode, [])
+  // New Claude or Codex chat from Ctrl K: in the picked project, as the New chat button (none for All projects).
+  const newAgentChat = (agent: string) => {
+    const sel = store.getState().selectedProjectId
+    store.addChat({ agent, projectId: sel === "all" ? null : sel } as Parameters<typeof store.addChat>[0])
+    setPage(null); showChat()
+  }
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
@@ -682,7 +695,12 @@ export default function NextApp() {
       // box has no Ctrl B of its own, so the key works from it too. The phone keeps its drawer, so neither the key nor the row is there.
       ["Chats sidebar", flipSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
         when: (e?: KeyboardEvent) => ["chat", "dev"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
-      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []))
+      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
+      ["Stop all sessions", () => setSessionOpen(true)],
+      // The Files card on a desktop; a phone's Files page.
+      ["Toggle files pane", () => { if (!matchMedia("(min-width: 48rem)").matches) return setPage("files"); setShowFiles((v) => !v); setCardsPref(true) }],
+      // Settings > Maintenance's fixes, each where this window offers it (Refresh Mission: /next has no Mission).
+      ...MAINTENANCE.filter((m) => MAINTAIN[m.id] && m.when()).map((m) => [m.label, () => void MAINTAIN[m.id]()] as const))
     return c
   }, [])
   React.useEffect(() => {
@@ -1643,7 +1661,13 @@ export default function NextApp() {
   // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
   const commandRows = (q: string) => {
     const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
-    return [...cmds.rows(q), ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
+    // This chat's macros, as its card's Run button runs them.
+    const macros = (snap.macros as { id: string; title: string }[]).filter((m) => m.title.toLowerCase().includes(q))
+      .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, "Macro"])
+    // A New chat row for each agent this computer has (the old screen's New Claude and New Codex session).
+    const starts = ((store as { startable?: () => { id: string; name: string }[] }).startable?.() ?? [])
+      .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
+    return [...cmds.rows(q), ...starts, ...macros, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
   }
 
   const handleAttachChip = (label: string) => {
@@ -2787,6 +2811,11 @@ export default function NextApp() {
         )}
         <SetupHost />
         {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop all" title="Session controls: Stop all, and whether sessions keep running when P9 closes"
+          onClick={() => setSessionOpen(true)} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
+          <OctagonXIcon className="size-4" />
+        </Button>
+        {sessionOpen && <React.Suspense fallback={null}><SessionControls open={sessionOpen} close={() => setSessionOpen(false)} stop={(store as { stopAll?: () => void }).stopAll} /></React.Suspense>}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}

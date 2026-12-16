@@ -939,6 +939,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       });
       return true;
     },
+    // The agents a new chat can start on: the daemon's list, the preload's until it answers (as newChat picks from).
+    startable: () => (agentList ?? preload?.agents ?? []).filter(a => /^[a-z0-9-]+$/.test(a?.id)).map(a => ({ id: a.id, name: NAMES[a.id] || a.name || a.id })),
+    // Session controls' Stop sessions: the daemon's Stop all (every P9-owned agent, script and terminal); each chat's own
+    // 'stopped' event draws it. One that did not finish says why in the bell.
+    stopAll() {
+      call('stopAll', {}).then(r => { if (!stopped && r?.status !== 200) tell({ kind: 'stop all', txt: 'Stop all did not finish (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + ').', level: 'bad' }); });
+    },
     // The header's Stop all: the daemon's Stop ends the chat's whole process tree (and the chats it started); its
     // 'stopped' event says what ended. The next message starts the agent again on the same session.
     haltChat(chatId) {
