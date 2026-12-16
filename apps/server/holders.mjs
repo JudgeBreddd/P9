@@ -12,6 +12,9 @@ import path from 'node:path';
 import { hasUserManager } from './process-tree.mjs';
 
 export const HOLDER = fileURLToPath(new URL('../../scripts/chat-holder.mjs', import.meta.url));
+// Measured beside an idle chat: --lite-mode (no optimizing compiler; the holder only passes lines on) keeps about 50 MB
+// instead of 55. A smaller heap (--max-old-space-size, --max-semi-space-size) saved nothing.
+export const HOLDER_FLAGS = ['--lite-mode'];
 // ponytail: 20 minutes, past the swap's longest path (two attempts of about 9 min: restart, active, health; update-swap.mjs).
 export const PASS_MS = 20 * 60_000;
 
@@ -31,7 +34,7 @@ export function createHolders(instance, { runtime = process.env.XDG_RUNTIME_DIR,
     enabled,
     pass,
     // The argv a scope runs instead of the agent's own: the holder, then the agent.
-    argv: (unit, argv) => { ready(); return [process.execPath, HOLDER, '--socket', socketOf(unit), '--pass', pass, '--unit', unit, '--', ...argv]; },
+    argv: (unit, argv) => { ready(); return [process.execPath, ...HOLDER_FLAGS, HOLDER, '--socket', socketOf(unit), '--pass', pass, '--unit', unit, '--', ...argv]; },
     // Only the update calls this, just before its swap.
     grant: (ms = PASS_MS) => { if (enabled) write(pass, { deadline: Date.now() + ms }); },
     passing: () => enabled && deadline() > Date.now(),
