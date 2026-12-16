@@ -112,6 +112,7 @@ test('U2: Trust this folder? with Don\'t ask again, only in Unrestricted mode', 
   r = await open({ picked: '/w/src', folder: { path: '/x', outside: true } });
   assert.deepEqual(r.calls.slice(-3), [['request', 'POST', '/dev/root', { path: null }], ['setFolder', { path: '/w/src', outside: false, tail: '/src' }], ['reopen']]);
   assert.ok(!r.kinds().includes('loose'), 'inside never asks the mode');
+  assert.ok(r.calls.every(c => c[0] !== 'request' || !c[3].check), 'inside: no daemon check');
   assert.deepEqual((await open({ picked: '/w' })).calls.slice(-2), [['setFolder', null], ['reopen']]);
   assert.deepEqual((await open({ picked: '/wider' })).calls.find(c => c[0] === 'ask')?.[1].message, 'Open /wider in Dev Focus?', 'a sibling with the same prefix is outside');
   assert.equal((await open({ picked: '/W/Src', platform: 'win32' })).kinds().includes('ask'), false, 'Windows compares without case');
