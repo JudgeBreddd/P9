@@ -31,10 +31,10 @@ const mission = (): P9Mission => (window as unknown as { p9: { mission: P9Missio
 // The desktop's Bento focus: the full, editable board, as the old screen's (k9-board.mjs startBoard, window.p9 its bridge).
 // openChat shows a chat the board made; openFolder opens the Files panel on that workspace folder; a card's p9open(path)
 // opens its folder file here, as the old screen's file window (mission-view.mjs hubtext). An empty space's setup button
-// says where the setup is: Mission Control on the old screen, as /next has none.
+// says where the setup is: Settings, on the Bento page.
 // startChat makes Build with an agent's chat as New chat does (the saved New chats model, effort and mode, as the old
 // screen's liveChat.create), and sends its prompt as the chat box does.
-const SETUP_WHERE = "Setting up a space is in Mission Control on the old screen: Settings, then Back to the old screen."
+const SETUP_WHERE = "Pick this space's files in Settings, on the Bento page, or ask a chat to build it with the P9 tools."
 type StartChat = (ask: { agent: string; title: string; text: string }) => Promise<{ how: "sent" | "copy"; chat?: string }>
 export function DeskBento({ openChat, openFolder, startChat }: { openChat: (id: string) => void; openFolder: (folder: string) => void; startChat: StartChat }) {
   const pane = React.useRef<HTMLDivElement>(null)

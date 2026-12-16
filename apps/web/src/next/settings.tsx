@@ -22,7 +22,9 @@ const GitPage = React.lazy(() => import("./settings-git"))
 const RemotePage = React.lazy(() => import("./settings-remote"))
 const Profiles = React.lazy(() => import("./settings-profiles"))
 const Pets = React.lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
-export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Mission Control", "Remote Connect"] as const
+const BentoPage = React.lazy(() => import("./settings-bento"))
+// Mission Control's page is Bento's on /next (Bento replaces Mission): its switch and its files (settings-view.mjs missionGroup).
+export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
 // Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
 export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
 type Saved = { zoom: number; name: string } & Record<string, unknown>
@@ -56,15 +58,36 @@ const zoomNow = () => (want ?? saved!).zoom
 const zoomTo = (z: number) => save({ zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 })
 export const cleanName = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 40)
 
-export function Row({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-3 py-2">
       <span className="flex min-w-0 flex-1 basis-48 flex-col">
         <span className="text-sm font-medium">{title}</span>
-        {note && <span className="text-xs text-muted-foreground">{note}</span>}
+        {note && <span className={bad ? "text-xs text-destructive" : "text-xs text-muted-foreground"} role={bad ? "alert" : undefined}>{note}</span>}
       </span>
       {children}
     </div>
+  )
+}
+// The old Focus modes rows (settings-view.mjs), one on each mode's page. /next has no Mission: Bento stands for both, so it
+// shows while either is on (an older file has Mission on and no Bento) and its switch sets both. At least one stays on.
+export type Focus = "chat" | "dev" | "bento"
+export const focusOn = (s: Saved | null, f: Focus) => {
+  const on = s?.focus as Record<string, boolean> | undefined
+  return !on || (f === "bento" ? !!(on.bento || on.mission) : on[f] !== false)
+}
+const FOCUS_ROWS: Record<Focus, [string, string]> = {
+  chat: ["Chat Focus", "Chats with your agents. Off: the Chat button leaves the top bar."],
+  dev: ["Dev Focus", "The editor, its terminal and the file tree. Off: the Dev button leaves the top bar."],
+  bento: ["Bento", "The widget board of your spaces. Off: the Bento button leaves the top bar."],
+}
+export function FocusBox({ f }: { f: Focus }) {
+  const s = React.useSyncExternalStore(settings.subscribe, settings.get)
+  if (!s?.focus) return null
+  const on = focusOn(s, f), last = on && (["chat", "dev", "bento"] as Focus[]).filter((x) => focusOn(s, x)).length === 1
+  return (
+    <Box title={FOCUS_ROWS[f][0]} note={last ? "The last one on stays on." : FOCUS_ROWS[f][1]} on={on} busy={last}
+      change={(v) => save((now) => ({ focus: { ...(now.focus as object), ...(f === "bento" ? { bento: v, mission: v } : { [f]: v }) } }))} />
   )
 }
 export function Box({ title, note, on, busy, change }: { title: string; note: string; on: boolean; busy: boolean; change: (v: boolean) => void }) {
@@ -388,10 +411,11 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
             </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>
+                : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
-                : <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>}
+                : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
             </section>
           </div>
         </DialogContent>

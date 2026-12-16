@@ -35,6 +35,7 @@ export const NEXT_ACTIONS = [
   'agents',
   'setup',
   'missionFiles',
+  'saveMissionFiles',
   'installAgents',
   'create',
   'deleteChat',

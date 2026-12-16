@@ -1654,7 +1654,7 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   await fresh.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await fresh.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Bento', exact: true }).click();
   await fresh.locator('[data-slot="desk-bento"] [data-k9="setup"]').click({ timeout: 20000 });
-  await fresh.getByText('Mission Control on the old screen').first().waitFor({ timeout: 10000 });
+  await fresh.getByText('on the Bento page').first().waitFor({ timeout: 10000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-empty ' + (await fresh.screenshot({ type: 'png' })).toString('base64'));
   assert.deepEqual(errors, []);
 });

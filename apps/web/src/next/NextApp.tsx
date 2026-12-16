@@ -39,7 +39,7 @@ import { PictureView, type PictureAt } from "./picture-view"
 import {
   Composer,
 } from "@/components/ui/composer"
-import { FocusSwitcher, type FocusMode } from "@/components/ui/focus-switcher"
+import { FocusSwitcher, type FocusItem, type FocusMode } from "@/components/ui/focus-switcher"
 import { GoalBar } from "@/components/ui/goal-bar"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
@@ -119,7 +119,7 @@ import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
 import { ChatSearch, type SearchHit } from "./chat-search"
-import { Box, SettingsWindow, settings, type Runners, type SettingsAt } from "./settings"
+import { Box, SettingsWindow, focusOn, settings, type Focus, type Runners, type SettingsAt } from "./settings"
 const ChatPet = React.lazy(() => import("./pets"))
 import { SetupHost, firstStart } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -478,6 +478,8 @@ const CARD_SECTIONS = [
 ] as const
 type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
+// The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
+const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento" }]
 // A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone git and the
 // plan windows, so those sections leave its card and its checklist.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
@@ -537,7 +539,6 @@ function OldScreen() {
     <div className="mt-4 flex flex-col items-center gap-1">
       <Button type="button" variant="outline" size="sm"
         onClick={() => { localStorage.removeItem("p9-next-chat"); location.replace("/phone/") }}>Back to the old screen</Button>
-      <span className="text-xs text-muted-foreground">Terminal and Mission are there.</span>
     </div>
   )
   if (!nextChat) return null
@@ -2051,6 +2052,12 @@ export default function NextApp() {
   // Pets: off until turned on in Settings; a window without pets (a phone) never loads the chunk.
   const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
   const petFocus = (saved?.pet as Record<string, { on?: boolean }> | undefined)?.[dev ? "dev" : "chat"]
+  // The focus modes switched off in Settings leave the top bar; a window left on one goes to the first still on.
+  const foci = FOCUS_ITEMS.filter((f) => focusOn(saved, f.id as Focus))
+  const shownFocus = (snap.focus === "mission" ? "bento" : snap.focus) as Focus
+  // Only when the on/off set changes (or loads): a chat opened later from the Bell, search or Ctrl 1 still shows.
+  const fociKey = foci.map((f) => f.id).join()
+  React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       {dev && (
@@ -2749,8 +2756,8 @@ export default function NextApp() {
               Event Horizon
             </span>
           </div>
-          <FocusSwitcher
-            value={(snap.focus === "mission" ? "bento" : snap.focus) as FocusMode}
+          <FocusSwitcher items={foci}
+            value={shownFocus as FocusMode}
             onValueChange={(next) => store.setFocus(next)}
           />
           {sidebarShut !== null && (
