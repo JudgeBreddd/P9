@@ -81,9 +81,11 @@ export function startBoard(outer, pane, opts = {}) {
     try {
       const widgets = await community().catch((e) => {
         console.error('Bento\'s built-in widgets did not load', e);
-        root.innerHTML = '<div class="k9-error" role="alert"><p>Bento could not load its built-in widgets. Check that P9 is running, then try again.</p>'
-          + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
+        // Reload beside Try again: Safari may keep a failed module and give the same error on every Try again.
+        root.innerHTML = '<div class="k9-error" role="alert"><p>Bento could not load its built-in widgets. Check that P9 is running, then try again. P9 may have been updated: if Try again keeps failing, reload.</p>'
+          + '<button type="button" class="k9-action" data-k9="retry">Try again</button> <button type="button" class="k9-action" data-k9="reload">Reload</button></div>';
         root.querySelector('[data-k9="retry"]').onclick = () => { clearTimeout(retryT); void start(); };
+        root.querySelector('[data-k9="reload"]').onclick = () => location.reload();
         return null;
       });
       const k9 = widgets && await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets, openChat, startChat, openFolder, openFile, openSetup: () => (outer.focusOn('mission') ? (document.getElementById('rMission').click(), true) : 'The setup is in ' + outer.focusNames.mission + ', which is turned off. Turn it on in Settings, Focus modes, to set up this space.'),
