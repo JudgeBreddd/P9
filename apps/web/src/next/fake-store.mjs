@@ -76,6 +76,8 @@ export function createFakeStore(initial = {}) {
     listChats() {
       return structuredClone(state.chats);
     },
+    // quiet: the live store's (a board-made chat that leaves the open chat open); the fake one always opens what it makes.
+    /** @param {{ title?: string, agent?: string, projectId?: string | null, projectName?: string, branch?: string, quiet?: boolean }} [o] */
     addChat({ title = 'New chat', agent = 'default', projectId = /** @type {string | null} */ (null), projectName = 'P9 · Event Horizon', branch = 'main' } = {}) {
       const chat = {
         id: `fake-chat-${seq++}`,

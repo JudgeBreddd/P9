@@ -767,16 +767,20 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // else the first agent; in the project picked in the list (passed as picked, so the daemon refuses one that is gone), none
   // for All projects. Shown once the daemon made it, on the saved New chats defaults its agent offers (the old screen's
   // startDefaults; a pick made in the chat after wins). A refusal says the old screen's words. One at a time: a second
-  // click while one is out makes nothing.
-  const newChat = ({ projectId = null } = {}) => {
+  // click while one is out makes nothing. agent and title: a chat asked for by name (Bento's Build with an agent), made on
+  // that agent, or not at all when it is not one P9 offers. quiet (the board's chats): the open chat stays open and the Chat
+  // screen says nothing; a press while connecting, busy or refused just resolves null (the board offers the prompt to copy).
+  const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false } = {}) => {
     const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
-    const agent = ids.includes(last) ? last : ids[0], project = projectId || null;
+    const agent = asked ?? (ids.includes(last) ? last : ids[0]), project = projectId || null;
     if (stopped || newBusy) return Promise.resolve(null);
-    if (!ready || !agent) {
+    if (!ready || !ids.length) {
+      if (quiet) return Promise.resolve(null);
       newWait?.res(null); newSay = 'Connecting to the P9 daemon. Your new chat opens once it answers.'; emit();
-      return new Promise(res => { newWait = { projectId, res }; });
+      return new Promise(res => { newWait = { projectId, agent: asked, title, res }; });
     }
-    newBusy = true; newSay = null; emit();
+    if (!ids.includes(agent)) return Promise.resolve(null);
+    newBusy = true; if (!quiet) newSay = null; emit();
     // The saved defaults are read first, and the create carries its own op: the daemon's 'created' (which carries op) comes
     // before or after its answer, and whichever comes first applies them, so the row is never sendable without them.
     return call('newChatDefaults', {}).then(d => {
@@ -784,19 +788,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // A failed read keeps the last good one (the old screen keeps its read); with none, the chat starts on its agent's own.
       if (d?.status === 200 && d.body && typeof d.body === 'object') starts = d.body;
       const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null };
-      return call('create', { op, provider: agent, ...(project && { project }) }).then(r => {
+      return call('create', { op, provider: agent, ...(project && { project }), ...(title && { title }) }).then(r => {
         newBusy = false;
         const id = r?.status === 201 && r.body?.conversation;
         if (stopped || !id) making = null;
         if (stopped) return null;
-        if (!id) { newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9') + '.'; emit(); return null; }
+        if (!id) { if (quiet) { emit(); return null; } newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9') + '.'; emit(); return null; }
         // Claimed by its 'created' first: the row is the daemon's, and gone if something removed it since (an agent change's
         // delete); the answer never draws it again.
         if (m.id) { if (!chats.has(id)) return null; } else {
           if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
           claim(m, id);
         }
-        show(id); return id;
+        if (!quiet) show(id); return id;
       });
     });
   };

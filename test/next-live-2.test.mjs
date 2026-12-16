@@ -1751,7 +1751,7 @@ test('store contract: a live store keeps what every /next store promises the pag
 });
 
 test('New chat on a live chat: a press while connecting waits, saved defaults, a gone project, a missing folder, a late create', async (t) => {
-  const D = '66666666-6666-4666-8666-666666666666', E = '77777777-7777-4777-8777-777777777777', F = '88888888-8888-4888-8888-888888888888';
+  const D = '66666666-6666-4666-8666-666666666666', E = '77777777-7777-4777-8777-777777777777', F = '88888888-8888-4888-8888-888888888888', G = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   const kept = new Map(), was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) } });
   t.after(() => { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete globalThis.localStorage; });
@@ -1815,6 +1815,17 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   await store.sendMessage(F, 'more words');
   const sentF = b.calls.find(([a, x]) => a === 'prompt' && x.id === F)[1];
   assert.deepEqual([sentF.model, sentF.config?.effort], ['quick', 'high'], 'the last good defaults are kept through a failed read');
+  // A chat asked for by name (Bento's Build with an agent) is made on that agent, not the last one sent to, with its title,
+  // and takes the saved defaults; an agent P9 does not offer makes nothing.
+  noDefaults = false; made.push(G); kept.set('p9-agent-last', 'codex');
+  assert.equal(await store.addChat({ agent: 'claude', title: 'Build with an agent' }), G);
+  assert.deepEqual([creates().at(-1).provider, creates().at(-1).title], ['claude', 'Build with an agent']);
+  await store.sendMessage(G, 'build it');
+  const sentG = b.calls.find(([a, x]) => a === 'prompt' && x.id === G)[1];
+  assert.deepEqual([sentG.model, sentG.config?.effort], ['quick', 'high'], 'a chat asked for by name takes the saved defaults');
+  const n = creates().length;
+  assert.equal(await store.addChat({ agent: 'gemini' }), null);
+  assert.equal(creates().length, n, 'an agent P9 does not offer makes nothing');
 });
 
 test('New chat beside an agent change: its row shows while the change is out, and a late answer does not bring back a chat the change deleted', async (t) => {

@@ -1629,6 +1629,14 @@ export default function NextApp() {
     setMobileDrawer(null)
     showChat()
   }
+  // Bento's Build with an agent: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box
+  // sends one. Not made or not sent: the board offers the prompt to copy (and the chat to paste it in, if there is one).
+  const startBoardChat = async ({ agent, title, text }: { agent: string; title: string; text: string }) => {
+    const chat = await (store.addChat({ agent, title, quiet: true }) as unknown as Promise<string | null>)
+    if (!chat) return { how: "copy" as const }
+    const sent = store.sendMessage(chat, text) as unknown as Promise<string | null> | null
+    return sent && !(await sent) ? { how: "sent" as const, chat } : { how: "copy" as const, chat }
+  }
   // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
   const commandRows = (q: string) => {
     const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
@@ -2054,7 +2062,7 @@ export default function NextApp() {
         // Beside the chat, as Dev is: the board takes the whole stage, and the hidden chat keeps its place.
         // The cards float over the stage's right side: the board keeps clear of them, as the chat column does.
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto" style={floatStack && hasRightPanel ? { paddingRight: 300 } : undefined}>
-          <React.Suspense fallback={null}><DeskBento openChat={handleSelectThread}
+          <React.Suspense fallback={null}><DeskBento openChat={handleSelectThread} startChat={startBoardChat}
             openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
         </div>
       )}

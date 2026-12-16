@@ -1581,9 +1581,13 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
       mission: async (action) => action === 'overview' ? { status: 200, body: { space: empty ? [] : [section], scripts: [], apps: empty ? [] : [{ id: 'notes', title: 'Notes', folder: 'docs' }], pages: [], queue: [], invalid: [], spaces: [], spaceName: null, board: null, waiting: '', icmFiles: false, primary: null, mainFile: true, empty } } : { status: 404, body: {} },
       getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true, bento: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
       chat: async (action, body) => {
+        (window.calls ??= []).push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
-        if (action === 'agents') return { status: 200, body: { agents: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return { status: 201, body: { conversation: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' } };
+        if (action === 'prompt') return { status: 200, body: {} };
         if (action === 'setup') return { status: 200, body: { workspace: '/w', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false, tmux: null, found: {} } }; // Bento's agent list (k9/omakase.mjs loadAgents) waits on it
         if (action === 'profiles') return { status: 200, body: { profiles: [] } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 999 } };
@@ -1629,6 +1633,19 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   const edge = await board.locator('[data-k9="edit"]').first().boundingBox();
   assert.ok(card && edge && edge.x + edge.width <= card.x, `Edit layout (right edge ${edge && edge.x + edge.width}) is left of the cards (${card && card.x})`);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-wide ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  // Build with an agent makes its chat as New chat does (the store's create, with its op, so the saved New chats defaults
+  // apply), on the agent picked, with the ask as its title, and sends the prompt as the chat box does.
+  const open = await page.locator('[data-thread-chat]').getAttribute('data-thread-chat');
+  await board.locator('.k9-bar [data-k9="omakase"]').click();
+  await page.locator('#k9-ask').fill('the open pull requests');
+  await page.locator('[data-k9="omakase-form"]').evaluate(f => f.requestSubmit());
+  await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'), null, { timeout: 15000 });
+  const made = await page.evaluate(() => ({ create: window.calls.find(([a]) => a === 'create')[1], prompt: window.calls.find(([a]) => a === 'prompt')[1] }));
+  assert.equal(made.create.provider, 'claude');
+  assert.ok(made.create.op, 'made by the New chat path (it carries the op its saved defaults are claimed by)');
+  assert.match(made.create.title, /open pull requests/);
+  assert.equal(made.prompt.id, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+  assert.equal(await page.locator('[data-thread-chat]').getAttribute('data-thread-chat'), open, 'the open chat stays open behind the board');
   // An empty space: /next has no setup of its own, so the button says where it is.
   const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   fresh.on('pageerror', e => errors.push(e.message));
