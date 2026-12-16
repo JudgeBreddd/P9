@@ -889,6 +889,11 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   await where.waitFor({ timeout: 15000 });
   assert.equal(await page.getByText('echo:hello from the desk', { exact: true }).count(), 0, 'the new chat is open, not the old one');
   assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '');
+  // The old screen's welcome: its question, the folder and the hint; the header says the chat is idle.
+  const welcome = page.locator('[data-slot="chat-welcome"]');
+  assert.equal(await welcome.locator('h2').innerText(), 'What are we working on?');
+  assert.equal(await welcome.locator('[data-slot="start-hint"]').innerText(), 'Type your first message below to start.');
+  assert.equal(await page.locator('[data-slot="chat-state"]').count(), 0, 'a phone leaves Idle out of its narrow header');
   let made;
   for (let i = 0; !made && i < 50; i++) { made = (await server.desk('/chat')).body.conversations.find((c) => c.id !== created.body.conversation); if (!made) await page.waitForTimeout(200); }
   assert.ok(made, 'New chat made a chat on the daemon');
@@ -1315,6 +1320,7 @@ test('a chat whose turn ended with a background command still running shows Stop
   await shot(page, 'stop-all-header-390');
   await page.setViewportSize({ width: 1440, height: 900 });
   await halt.waitFor();
+  assert.equal(await page.locator('[data-slot="chat-state"]').innerText(), 'Idle', 'the turn is over: the wide header says Idle beside Stop all');
   await shot(page, 'stop-all-header-1440');
   await halt.click();
   await page.getByText('Stopped 1 background task. Everything this session started has ended.', { exact: true }).waitFor({ timeout: 15000 });
@@ -1329,6 +1335,17 @@ test('a chat whose turn ended with a background command still running shows Stop
   await box.fill('after the stop');
   await box.press('Enter');
   await page.getByText('echo:after the stop', { exact: true }).waitFor({ timeout: 30000 });
+  // The old screen's colours: a warning line amber, an error line red, a plain notice grey.
+  for (const text of ['codex warning', 'rate-limit']) {
+    await box.fill(text);
+    await box.press('Enter');
+    await page.locator('[data-slot="chat-notice"][data-level="' + (text === 'rate-limit' ? 'error' : 'warn') + '"]').last().waitFor({ timeout: 30000 });
+  }
+  const colour = (level) => page.locator('[data-slot="chat-notice"][data-level="' + level + '"]').last().evaluate((el) => getComputedStyle(el).color);
+  const [warn, error, notice] = [await colour('warn'), await colour('error'), await colour('notice')];
+  const text = await page.getByText('Glad she turned out just how you wanted!', { exact: true }).evaluate((el) => getComputedStyle(el).color);
+  assert.equal(new Set([warn, error, notice, text]).size, 4, 'warning, error and notice each have their own colour, none the reply\'s: ' + [warn, error, notice, text]);
+  await shot(page, 'chat-notice-colours-390');
   assert.deepEqual(errors, []);
 });
 
