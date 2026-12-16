@@ -3,6 +3,8 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles/next.css';
 import '../styles/code-colours.css';
+import '../styles/black-hole.css';
+import hole from '../black-hole.html?raw';
 ---
 <!doctype html>
 <html lang="en" class="dark">
@@ -19,7 +21,9 @@ import '../styles/code-colours.css';
   <body class="bg-background text-foreground antialiased">
     <!-- Mounted by a bundled script, not an island: a phone's /next is served under script-src 'self', which refuses
          the island's inline loader. -->
-    <div id="next-root" class="contents"></div>
+    <!-- The P9 black hole from first paint until the app mounts (the phone page's #boot): React's first render replaces
+         what is in the root, and the app's own Loading chats takes over until the list is in. -->
+    <div id="next-root" class="contents"><div id="boot" role="status" aria-label="Loading"><Fragment set:html={hole} /></div></div>
     <script>
       import { createElement } from 'react';
       import { createRoot } from 'react-dom/client';

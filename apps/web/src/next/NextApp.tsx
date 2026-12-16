@@ -854,6 +854,10 @@ export default function NextApp() {
   const liveReady = (snap as { live?: { ready?: boolean } }).live?.ready ?? true
   // Live: the daemon itself not reached (a refused New chat also fills liveError, and is not offline).
   const liveOffline = !!(snap as { live?: { offline?: boolean } }).live?.offline
+  // The phone's own connection gone (navigator.onLine), and P9 near its memory cap: each a banner under the top bar while it
+  // lasts, as on the old phone page (#stale, #memory). Offline, New chat waits too.
+  const liveAway = isPhone && !!(snap as { live?: { away?: boolean } }).live?.away
+  const liveMemory = isPhone ? (snap as { live?: { memory?: string | null } }).live?.memory ?? null : null
   // Live: chats come from the daemon. Add project opens the old screen's New project dialog (next/new-project.tsx).
   const isLive = "live" in snap
   const [newProject, setNewProject] = React.useState(false)
@@ -1961,6 +1965,8 @@ export default function NextApp() {
         type="button"
         variant="default"
         size="sm"
+        disabled={liveAway}
+        title={liveAway ? "Offline: New chat waits until this phone is online" : undefined}
         onClick={() => {
           // Live: the daemon makes it, in the picked project (none for All projects, as the old New button).
           if (isLive) store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId })
@@ -3240,6 +3246,8 @@ export default function NextApp() {
         </Button>
         </div>
       </header>
+      {liveAway && <div data-slot="offline-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">Offline: showing stale data</div>}
+      {liveMemory && <div data-slot="memory-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">{liveMemory}</div>}
 
       {/* Main body: Desktop uses shadcn ResizablePanelGroup; <48rem uses phone drawers */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
