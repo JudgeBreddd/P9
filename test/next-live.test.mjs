@@ -2371,7 +2371,9 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       // The first rename meets the project's lock once (sent again, saved). The first instructions save meets it twice (its
       // retry too), so the typed text must stay and go again.
       // The first line save is refused another way: shown at once, not sent again.
-      if (action === 'updateProject') { if ('name' in body && locked-- > 0 || 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
+      // The first rename's answer is held until the next rename is in (release): then it is refused 409 locating.
+      if (action === 'updateProject' && 'name' in body && locked-- > 0) return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); });
+      if (action === 'updateProject') { if ( 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
         if ('about' in body && busy-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
       if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
@@ -2389,16 +2391,23 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'P9 · Event Horizon');
   const updates = () => page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, { op, ...b }]) => b)); // op: the bridge's own call id
   // Rename: Enter saves, and the box keeps the new name.
-  // The first rename meets the lock; a newer one goes out before its retry, so the retry does not write the older name back.
+  // The first rename meets the lock. The name put back while it is out is still sent, and its retry does not write the
+  // older name over it.
   await name.fill('Event Horizon ap');
   await name.press('Enter');
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.name));
-  await name.fill('  Event   Horizon app ');
+  await name.fill('P9 · Event Horizon');
   await name.press('Enter');
   await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'updateProject' && b.name).length === 2);
+  await page.evaluate(() => window.release());
   await page.waitForTimeout(600);
-  assert.deepEqual(await updates(), [{ id: 'p1', name: 'Event Horizon ap' }, { id: 'p1', name: 'Event Horizon app' }], 'the name, spaces tidied; the older one is not sent again');
-  assert.equal(await pj.getByText('Not saved', { exact: false }).count(), 0, 'a refusal the retry got past is not shown');
+  assert.deepEqual(await updates(), [{ id: 'p1', name: 'Event Horizon ap' }, { id: 'p1', name: 'P9 · Event Horizon' }], 'the older name is not sent again');
+  assert.equal(await name.inputValue(), 'P9 · Event Horizon');
+  assert.equal(await pj.getByText('Not saved', { exact: false }).count(), 0, 'a refusal a newer save got past is not shown');
+  await name.fill('  Event   Horizon app ');
+  await name.press('Enter');
+  await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'updateProject' && b.name).length === 3);
+  assert.deepEqual((await updates()).at(-1), { id: 'p1', name: 'Event Horizon app' }, 'the name, spaces tidied');
   assert.equal(await name.inputValue(), 'Event Horizon app');
   // The rows and the breadcrumb read the new name too (the daemon sends no event for a rename).
   await page.waitForFunction(() => !document.body.innerText.includes('P9 · Event Horizon'));
@@ -2414,7 +2423,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.about));
   await pj.getByText('Not saved: busy.').waitFor();
   await page.waitForTimeout(500);
-  assert.deepEqual((await updates()).length, 3, 'Escape and the empty name sent nothing, and a busy refusal is not sent again');
+  assert.deepEqual((await updates()).length, 4, 'Escape and the empty name sent nothing, and a busy refusal is not sent again');
   assert.equal(await about.inputValue(), 'The app itself', 'the refused line goes back');
   await about.fill('The desktop app');
   await about.press('Enter');
