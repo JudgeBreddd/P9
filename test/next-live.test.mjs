@@ -1124,8 +1124,8 @@ test('live store: a waiting message taken back goes in the box with its files, o
   b.push(ev(19, A, 'held', { id: 'h8', text: 'a note', when: 'queue', info: true, from: B }), ev(20, A, 'held', { id: 'h1', text: 'keep me', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'drop me', when: 'queue' }),
     ev(22, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B }));
   const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'from a worker'))).chats.find(c => c.id === A).messages.filter(m => m.held);
-  assert.deepEqual(held.map(m => [m.text, m.held]), [['a note', { id: 'h8', back: false, at: T0 + 19000, now: false }], ['keep me', { id: 'h1', back: true, at: T0 + 20000, now: true }], ['drop me', { id: 'h2', back: true, at: T0 + 21000, now: true }],
-    ['from a worker', { id: 'h9', back: false, at: T0 + 22000, now: true }]], 'only the user\'s own can be taken back; a note cannot be sent now');
+  assert.deepEqual(held.map(m => [m.text, m.held]), [['a note', { id: 'h8', back: false, at: T0 + 19000, now: false, edit: false }], ['keep me', { id: 'h1', back: true, at: T0 + 20000, now: true, edit: true }], ['drop me', { id: 'h2', back: true, at: T0 + 21000, now: true, edit: true }],
+    ['from a worker', { id: 'h9', back: false, at: T0 + 22000, now: true, edit: false }]], 'only the user\'s own can be taken back or edited; a note cannot be sent now');
   await store.unhold(A, 'h1');
   await store.unhold(A, 'h2', true);
   await store.unhold(A, 'h9', false, true);
@@ -1850,6 +1850,9 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'events') { await new Promise(r => setTimeout(r, 100)); return { status: 200, body: { events: later.splice(0), cursor: cur } }; }
       if (action === 'cancel') { window.unholds.push('cancel'); return { status: 409, body: { error: 'no-turn' } }; }
+      if (action === 'heldText') { const { op, ...b } = body; (window.edits ??= []).push(b); if (window.editAnswer) return window.editAnswer;
+        cur++; later.push({ cursor: cur, conversation: A, type: 'held-text', at: T0 + cur * 1000, data: { id: body.held, text: body.text, op } });
+        if (window.editDelay) await new Promise(r => setTimeout(r, window.editDelay)); return { status: 200, body: { ok: true } }; }
       if (action === 'unhold') { window.unholds.push(body.held + (body.drop ? ':drop' : '') + (body.now ? ':now' : '')); const h = HISTORY.find(e => e.data.id === body.held); cur++; later.push({ cursor: cur, conversation: A, type: 'unheld', at: T0 + cur * 1000, data: { id: body.held, text: h.data.text, why: body.drop ? 'dropped' : 'removed', ...(h.data.from && { from: h.data.from }) } }); return { status: 200, body: { ok: true } }; }
       return new Promise(() => {});
     } };
@@ -1866,18 +1869,70 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('queue-takeback-390');
   await page.setViewportSize({ width: 1440, height: 900 });
+  // The pencil edits one where it waits (the user's own only): Esc cancels, Enter saves; a save another window's beat is
+  // said, keeps the typing and sends it over theirs on the next Enter.
+  const editBtn = page.getByRole('button', { name: 'Edit it where it waits' }), editor = page.getByRole('textbox', { name: 'Edit this queued message (Enter saves, Esc cancels)' });
+  assert.equal(await editBtn.count(), 2, 'Edit on the user\'s own two, not the worker\'s');
+  await editBtn.nth(1).click();
+  assert.equal(await editor.inputValue(), 'and the tests');
+  await editor.press('Escape');
+  await editor.waitFor({ state: 'detached' });
+  await editBtn.nth(1).click();
+  await editor.fill('and the e2e tests');
+  // Another window's save meanwhile leaves the typing alone, and this one's guard still names the words it started from.
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'held-text', at: Date.now(), data: { id: 'h2', text: 'and the unit tests' } }), [A]);
+  await page.waitForTimeout(400);
+  assert.equal(await editor.inputValue(), 'and the e2e tests', 'another window\'s save leaves the typing');
+  await page.evaluate(() => { window.editAnswer = { status: 409, body: { error: 'changed', text: 'and the unit tests' } }; });
+  await editor.press('Enter');
+  await page.getByText('another window changed it to "and the unit tests"', { exact: false }).waitFor({ timeout: 5000 });
+  assert.equal(await editor.inputValue(), 'and the e2e tests', 'the typing stays');
+  if (!process.env.GITHUB_ACTIONS) await shot('held-edit-1440');
+  await page.evaluate(() => { window.editAnswer = null; });
+  await editor.press('Enter');
+  await page.getByText('and the e2e tests', { exact: true }).waitFor({ timeout: 5000 });
+  await editor.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.edits), [
+    { id: A, held: 'h2', text: 'and the e2e tests', was: 'and the tests' }, { id: A, held: 'h2', text: 'and the e2e tests', was: 'and the unit tests' }]);
+  // An edit open when its message is taken back: the box gets the edited words, not the old ones.
+  await editBtn.first().click();
+  await editor.fill('then fix the docs now');
   await page.getByRole('button', { name: 'Take it back into the box' }).first().click();
   await page.waitForFunction(() => window.unholds.length === 1);
-  await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs');
+  await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs now');
+  await editor.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Drop it' }).first().click();
   await page.waitForFunction(() => window.unholds.length === 2);
-  await page.getByText('and the tests', { exact: true }).waitFor({ state: 'detached' });
+  await page.getByText('and the e2e tests', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
-  assert.equal(await box.inputValue(), 'then fix the docs', 'the dropped one did not go in the box');
+  assert.equal(await box.inputValue(), 'then fix the docs now', 'the dropped one did not go in the box');
   await page.getByRole('button', { name: 'Send this now' }).click();
   await page.getByText('from a worker', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop', 'h9:now']);
   assert.equal(await page.locator('[data-slot="queued-status"]').count(), 0, 'nothing waits, no queued line');
+  // A save still out when its message leaves: its own event (its op) settles it, so nothing comes back to the box.
+  const held = (id, text) => page.evaluate(([A, id, text]) => window.push({ conversation: A, type: 'held', at: Date.now(), data: { id, text, when: 'queue' } }), [A, id, text]);
+  const dropped = id => page.evaluate(([A, id]) => window.push({ conversation: A, type: 'unheld', at: Date.now(), data: { id, why: 'dropped' } }), [A, id]);
+  await held('h3', 'one more');
+  await editBtn.first().click();
+  await editor.fill('one more thing');
+  await page.evaluate(() => { window.editDelay = 1500; });
+  await editor.press('Enter');
+  await page.getByText('one more thing', { exact: true }).waitFor({ timeout: 5000 });
+  await dropped('h3');
+  await page.getByText('one more thing', { exact: true }).waitFor({ state: 'detached' });
+  await page.waitForTimeout(1600);
+  assert.equal(await box.inputValue(), 'then fix the docs now', 'a saved edit is not put back in the box');
+  assert.equal(await page.getByText('Your edit of a queued message', { exact: false }).count(), 0, 'and no note');
+  // An open edit whose message leaves before it is saved: the typed words go in the box, and the note says so.
+  await page.evaluate(() => { window.editDelay = 0; });
+  await held('h4', 'last one');
+  await editBtn.first().click();
+  await editor.fill('the last one');
+  await dropped('h4');
+  await editor.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value.includes('the last one'));
+  await page.getByText('the message left first', { exact: false }).waitFor();
   // Up in an empty box brings back the last prompt; Down past the newest empties the box again.
   await box.fill('');
   await box.press('ArrowUp');

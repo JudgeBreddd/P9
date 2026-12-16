@@ -21,6 +21,8 @@ import {
   PanelRightIcon,
   PaperclipIcon,
   PencilIcon,
+  SquarePenIcon,
+  Undo2Icon,
   ZapIcon,
   PinIcon,
   QuoteIcon,
@@ -280,7 +282,7 @@ type ChatMessage = {
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
-  held?: { id: string; back: boolean; at?: number; now?: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box; now, Send now sends it at once
+  held?: { id: string; back: boolean; at?: number; now?: boolean; edit?: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box; now, Send now sends it at once
   userAsk?: UserAsk // an Ask an agent put without stopping (ask-block.tsx), drawn where it was asked
   ask?: {
     question: string
@@ -376,6 +378,31 @@ function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Dra
 }
 
 // How many wait for the turn's end and how long the oldest has (a stuck queue shows), ticking on its own.
+// A queued message edited where it waits (the old screen's pencil): Enter saves, Shift+Enter is a new line, Esc cancels;
+// read-only while its save is out. Drawn again from the store's words when another window's save moves them along.
+type HeldEdits = {
+  heldEdit?: (held: string) => { text: string; was: string; saving: string | null } | null
+  editHeld?: (chat: string, held: string, text: string | null) => void
+  editText?: (held: string, text: string) => void
+  saveHeld?: (held: string) => Promise<void>
+}
+function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
+  const [text, setText] = React.useState(edit.text)
+  const saving = edit.saving != null
+  return (
+    <Textarea data-slot="held-edit" rows={2} autoFocus readOnly={saving} value={saving ? (edit.saving as string) : text}
+      aria-label={saving ? "Saving this edit" : "Edit this queued message (Enter saves, Esc cancels)"} title={saving ? "Saving…" : undefined}
+      className="min-h-0 text-sm"
+      onFocus={(e) => e.currentTarget.setSelectionRange(1e6, 1e6)}
+      onChange={(e) => { setText(e.target.value); store.editText?.(held, e.target.value) }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); store.editHeld?.(chat, held, null) }
+        else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); void store.saveHeld?.(held) }
+      }} />
+  )
+}
+
 function QueuedLine({ held }: { held: { at?: number }[] }) {
   const now = useNow(true), at = Math.min(...held.map((h) => h.at || Infinity))
   return <div data-slot="queued-status" role="status" className="text-center text-xs text-muted-foreground">{held.length} queued{at < Infinity ? `, oldest waiting ${ageOf(at, now)}` : ""}</div>
@@ -2647,9 +2674,16 @@ export default function NextApp() {
                           <div className="flex items-center gap-1">
                           <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}</span>
                           {msg.held && activeChat && (() => {
-                            const { id, back, now } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean, now?: boolean) => Promise<unknown> }).unhold
+                            const { id, back, now, edit } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean, now?: boolean) => Promise<unknown> }).unhold
+                            const edits = store as HeldEdits
                             return (
                               <>
+                                {/* The desktop only: the daemon refuses a phone's edit. */}
+                                {edit && !isPhone && edits.editHeld && !edits.heldEdit?.(id) && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Edit it where it waits" title="Edit it where it waits" onClick={() => edits.editHeld?.(activeChat.id, id, msg.text ?? "")}>
+                                    <SquarePenIcon />
+                                  </Button>
+                                )}
                                 {now && (
                                   <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
                                     <ZapIcon />
@@ -2657,7 +2691,7 @@ export default function NextApp() {
                                 )}
                                 {back && (
                                   <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
-                                    <PencilIcon />
+                                    <Undo2Icon />
                                   </Button>
                                 )}
                                 {(back || !id.startsWith("local:")) && (
@@ -2670,7 +2704,12 @@ export default function NextApp() {
                           })()}
                           </div>
                         </div>
-                        <div className="whitespace-pre-wrap" data-cur={msg.cur}>{msg.text}</div>
+                        {(() => {
+                          const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
+                          return edit && msg.held && activeChat
+                            ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{msg.text}</div>
+                        })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
