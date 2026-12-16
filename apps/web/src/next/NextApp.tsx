@@ -288,6 +288,7 @@ type ChatMessage = {
     sending?: boolean // its answer is on its way: the card takes no other
     chosen?: string
     from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
+    at?: number // when it was asked (the card's Waiting on you says how long)
   }
 }
 
@@ -2127,6 +2128,11 @@ export default function NextApp() {
                 className={panelClass}
               >
                 <WorkersSection className="border-t border-border pt-3" workers={workers}
+                  // Waiting on you (the old card's sp-asks): the workers' open asks, oldest first; a row goes to the ask in this chat.
+                  asks={workers.length ? (activeChat?.messages ?? []).filter((m: ChatMessage) => m.ask?.from && !m.ask.chosen && !m.ask.sending)
+                    .sort((a: ChatMessage, b: ChatMessage) => (a.ask!.at ?? Infinity) - (b.ask!.at ?? Infinity))
+                    .map((m: ChatMessage) => ({ id: m.id, kind: m.ask!.options ? "Approval" : "Question", text: `${m.ask!.from}: ${m.ask!.question}`, at: m.ask!.at })) : []}
+                  onAsk={(id) => document.querySelector(`[data-msg="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined} />
                 {(on("macros") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
@@ -2504,6 +2510,8 @@ export default function NextApp() {
                 onAskSprint={askSprint}
                 onScripts={isPhone ? undefined : (lead) => setSprintScripts({ project: projectPage, lead })}
                 folderSprints={!isPhone}
+                newSprint={"live" in snap && !isPhone ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
+                sprintSettings={"live" in snap && !isPhone ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
@@ -2654,7 +2662,7 @@ export default function NextApp() {
                 }
 
                 return (
-                  <div key={msg.id} className="flex flex-col gap-2">
+                  <div key={msg.id} data-msg={msg.id} className="flex flex-col gap-2">
                     <div className="flex items-baseline gap-2 text-[12px]">
                       <span className="font-medium text-ring">
                         {msg.author ?? "Primary Agent · Model Large"}

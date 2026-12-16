@@ -132,7 +132,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
     // Only open asks are in s.events (answered drops them), drawn last: a subagent's ask leaves the parent working, and
     // later work would push it out of sight (the old screen pins it under the transcript).
-    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) } });
+    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) }), ...(e.at && { at: e.at }) } });
   });
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
@@ -900,6 +900,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     listChats: () => order().map(thread),
     listProjects: () => projects.map(p => ({ ...p })),
     readProject: id => call('project', { id }),
+    // Desktop only (the daemon serves these to the desktop alone): a new sprint to prepare, and every sprint's settings.
+    newSprint: (id, title) => call('newSprint', { id, title }),
+    sprintSettings: (id, source, setup) => call('sprintSettings', { id, source, setup }),
     // The paths the daemon finds in a chat's reply (chat-paths.mjs pathAsk.ask): its found list, or null with no answer.
     paths: (id, list) => call('chatPaths', { id, paths: list }).then(r => r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found : null),
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.

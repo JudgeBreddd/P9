@@ -2605,7 +2605,7 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const at = Date.UTC(2026, 11, 3, 12);
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
-    sprints: [{ lead: 's-prep', title: 'Docs prep', prep: true, files: [] }, { lead: 's-run', title: 'Phase 9', prep: false, started: { at } }, { lead: 's-pause', title: 'Phone pass', prep: false, paused: true, started: { at } }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at } }] };
+    sprint: { source: '', setup: '' }, sprints: [{ lead: 's-prep', title: 'Docs prep', prep: true, files: [] }, { lead: 's-run', title: 'Phase 9', prep: false, started: { at } }, { lead: 's-pause', title: 'Phone pass', prep: false, paused: true, started: { at } }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at } }] };
   await page.addInitScript(({ project, LIST, HISTORY }) => {
     window.calls = []; window.switched = [];
     window.p9 = { nextChat: async (on) => { window.switched.push([on, localStorage.getItem('p9-open-sprint')]); return new Promise(() => {}) }, chat: async (action, body) => {
@@ -2614,6 +2614,8 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') return { status: 200, body: { project } };
       if (action === 'updateProject') { const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
+      if (action === 'sprintSettings') { if (!/^https:/.test(body.source) && body.source) return { status: 400, body: { error: 'source-refused' } }; project.sprint = { source: body.source, setup: body.setup }; return { status: 200, body: { project: { ...project } } }; }
+      if (action === 'newSprint') { project.sprints.unshift({ lead: 's-new', title: body.title, prep: true, files: [] }); return { status: 201, body: { sprint: 's-new', folder: '/sprints/s-new', files: [] } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2633,6 +2635,18 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   assert.match(await pj.getByRole('heading', { name: /Sprints/ }).textContent(), /Sprints\s*4/);
   assert.doesNotMatch(await pj.textContent(), /old screen/, 'every row opens here, so no restart is promised');
   if (!process.env.GITHUB_ACTIONS) { await row.last().scrollIntoViewIfNeeded(); console.log('P9_SHOT project-sprints ' + (await page.screenshot()).toString('base64')); }
+  // Clone from and Setup command, for every sprint, save together (desktop only); a refused address says why and keeps what was typed.
+  const sset = pj.locator('[data-slot="project-sprint-settings"]');
+  await sset.getByRole('textbox', { name: 'Clone from' }).fill('ftp://host/a.git');
+  await sset.getByRole('button', { name: 'Save' }).click();
+  await pj.getByText('P9 clones only from an https:// or ssh:// address', { exact: false }).waitFor();
+  assert.equal(await sset.getByRole('textbox', { name: 'Clone from' }).inputValue(), 'ftp://host/a.git', 'kept to fix');
+  await sset.getByRole('textbox', { name: 'Clone from' }).fill('https://example.com/a.git');
+  await sset.getByRole('textbox', { name: 'Setup command' }).fill('pnpm install');
+  await sset.getByRole('button', { name: 'Save' }).click();
+  await sset.getByText('Saved', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'sprintSettings').map(([, { op, ...b }]) => b)),
+    [{ id: 'p1', source: 'ftp://host/a.git', setup: '' }, { id: 'p1', source: 'https://example.com/a.git', setup: 'pnpm install' }]);
   // A row not started opens its Sprint Setup in the project page's place, with no restart; instructions typed a moment
   // ago are still sent, once.
   await pj.getByRole('button', { name: 'Edit' }).click();
@@ -2642,6 +2656,19 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'updateProject'));
   assert.deepEqual(await page.evaluate(() => window.switched), [], 'no restart onto the old screen');
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, b]) => b.instructions)), ['one, then two'], 'saved on leaving, once');
+  // New sprint: a title, then its Setup opens here; no title, no sprint.
+  await page.reload();
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByRole('button', { name: 'New sprint' }).click();
+  const dlg = page.locator('[data-slot="new-sprint"]');
+  assert.equal(await dlg.getByRole('button', { name: 'Make it' }).isDisabled(), true, 'no title, no sprint');
+  await dlg.getByRole('textbox', { name: 'Sprint title' }).fill('  Phase 10 ');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT new-sprint ' + (await page.screenshot()).toString('base64'));
+  await dlg.getByRole('button', { name: 'Make it' }).click();
+  await page.locator('[data-slot="sprint-setup"]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'newSprint').map(([, { op, ...b }]) => b)), [{ id: 'p1', title: 'Phase 10' }]);
+  assert.deepEqual(await page.evaluate(() => window.switched), [], 'opened here, no restart');
   assert.deepEqual(errors, []);
 });
 

@@ -949,6 +949,12 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await page.getByText('Asked by the worker “Worker one”. Your answer goes to it.', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await page.getByText('Worker needs approval', { exact: true }).count(), 1);
   assert.equal(await page.getByText('Sending a message declines this', { exact: false }).count(), 0, 'a send here does not decline the worker\'s ask');
+  // The card's Waiting on you (the old card's sprint asks): the worker's open ask, how long it has waited, and a press goes to it.
+  const waiting = page.locator('[data-slot="workspace-worker-asks"]');
+  assert.match((await waiting.innerText()).replace(/\s+/g, ' '), /^Waiting on you Approval Worker one: .+ waited \S/i);
+  await page.evaluate(() => document.querySelector('[data-slot="chat-main"] [data-slot="conversation-content"], [data-slot="chat-main"]')?.scrollTo?.(0, 0));
+  await waiting.getByRole('button').click();
+  await page.waitForFunction(() => { const r = document.querySelector('[data-msg$=":ask:r7"]')?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-ask ' + (await page.screenshot()).toString('base64'));
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await step.waitFor({ state: 'detached' });
