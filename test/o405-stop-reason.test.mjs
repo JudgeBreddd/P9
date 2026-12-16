@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { start, call, until, events } from './delegate-helpers.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { escapeDoes, ESC_FRESH, recalled } from '../apps/web/src/composer.mjs';
+import { escapeDoes, ESC_FRESH } from '../apps/web/src/composer.mjs';
+import { recalled } from '../apps/web/src/next/prompt-recall.mjs';
 import { stopSaid } from '../apps/web/src/helpers.mjs';
 
 // P9 stopped running turns with nobody pressing Stop, and the ledger could not say which client sent the cancel. Every
