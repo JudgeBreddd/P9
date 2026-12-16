@@ -24,7 +24,8 @@ test('/next: remote update steps, a dropped connection and a missing setup item 
     window.p9 = {
       chat: async (action, body) => action === 'list' ? { status: 200, body: { conversations: LIST, lists: {} } } : action === 'events' && body.only?.length === 0 ? { status: 200, body: { events: [], cursor: 9 } } : new Promise(() => {}),
       onServerUpdate: fn => { window.__update = fn; },
-      serverUpdate: async () => null,
+      // The last event, as main keeps it for a window that loads after it.
+      serverUpdate: async () => ({ phase: 'app-older', host: 'newbox', server: '0.3.0', app: '0.2.0' }),
     };
   }, LIST);
   const url = `http://127.0.0.1:${server.address().port}/next/`;
@@ -33,6 +34,9 @@ test('/next: remote update steps, a dropped connection and a missing setup item 
   const send = u => page.evaluate(u => window.__update(u), u);
   const bell = page.locator('[data-slot="bell"]');
   const rows = async () => { await bell.click(); const c = page.locator('[data-slot="notification-center"]'); await c.waitFor(); const r = await c.locator('[data-slot="center-notice"]').allInnerTexts(); await page.keyboard.press('Escape'); await c.waitFor({ state: 'detached' }); return r; };
+
+  // The last event, read on load: a server newer than this app waits in the bell.
+  assert.ok((await rows()).some(x => x.includes('The remote runs P9 0.3.0; this app is 0.2.0.')), 'the last event is read on load');
 
   // A step on the way only shows; the end and a dropped connection wait in the bell.
   await send({ phase: 'building', host: 'buildbox', version: '0.2.0' });

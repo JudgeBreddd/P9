@@ -54,7 +54,7 @@ export function sendIpc(outer) {
   // Item 14: the server update's progress (server-update.mjs), and its last event for a window that loads after it.
   outer.tellUpdate = event => { if (!outer.window.isDestroyed()) outer.window.webContents.send('p9:server-update', event); };
   outer.updateWindow = outer.window;
-  ipcMain.handle('p9:server-update', event => { if (!outer.fromApp(event)) throw new Error('ipc-sender-refused'); return outer.serverUpdate; });
+  ipcMain.handle('p9:server-update', event => { if (!(outer.fromApp(event) || outer.fromPage(event))) throw new Error('ipc-sender-refused'); return outer.serverUpdate; });
   // Send files (item 23, xfer.mjs): 'plan' compares a workspace folder here and on the server used last and keeps the plan
   // here by id; the page shows what it asks and answers with 'run', id, choice, deleteToo. The page never sees a path's
   // bytes or the server's credentials. One send at a time; progress comes as p9:xfer events.
