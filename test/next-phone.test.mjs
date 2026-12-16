@@ -357,10 +357,19 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   const tab = (name) => nav.getByRole('button', { name, exact: true });
   assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
-  // Bento or Dev on screen: no tab is the one shown.
-  await page.locator('[data-slot="focus-switcher"]').getByRole('button', { name: 'Bento', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('[data-slot="phone-nav"] [aria-current]'));
-  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 }); // the Bento focus is the phone's board, as its tab
+  // The bottom tabs are the phone's one way around: no top switcher (and so no Dev), and the Chats drawer's foot holds
+  // Settings only, not Usage, Terminal or Split view again.
+  assert.equal(await page.locator('[data-slot="focus-switcher"]').count(), 0, 'no top switcher on a phone');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const foot = page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-footer"]');
+  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings'], 'the drawer foot is Settings only');
+  await shot(page, 'phone-next-nav-drawer');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Chats' }).waitFor({ state: 'detached' });
+  await shot(page, 'phone-next-nav-top');
+  await tab('Bento').click();
+  assert.equal(await tab('Bento').getAttribute('aria-current'), 'page');
+  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
   await shot(page, 'phone-next-nav-bento');
   await tab('Chat').click();
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');

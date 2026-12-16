@@ -2087,7 +2087,15 @@ export default function NextApp() {
         </Collapsible>
       )}
 
-      <SidebarFooter
+      {/* A phone's drawer foot holds Settings only: Usage and Terminal are its bottom tabs, and it has no room to split. */}
+      {isPhone ? (
+        <div data-slot="sidebar-footer" className="flex shrink-0 items-center gap-1 border-t border-border pt-2.5">
+          <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-settings" aria-pressed={settingsOpen}
+            onClick={() => { setSettingsOpen(true); setMobileDrawer(null) }} className="text-muted-foreground">
+            <SettingsIcon />Settings
+          </Button>
+        </div>
+      ) : <SidebarFooter
         active={settingsOpen ? "settings" : page && page !== "files" && page !== "bento" ? page : termHere && term[termFocus(snap.focus)] ? "terminal" : null}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
@@ -2095,7 +2103,7 @@ export default function NextApp() {
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
         }}
-      />
+      />}
       {isPhone && <div data-slot="status-bar" className="next-status px-1">{statusLine}</div>}
     </div>
   )
@@ -2485,6 +2493,8 @@ export default function NextApp() {
   // Only when the on/off set changes (or loads): a chat opened later from the Bell, search or Ctrl 1 still shows.
   const fociKey = foci.map((f) => f.id).join()
   React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  // No Dev on a phone: a phone left on it (a focus saved on a desktop) shows the chat, which its Chat tab marks.
+  React.useEffect(() => { if (isPhone && snap.focus === "dev") store.setFocus("chat") }, [isPhone, snap.focus]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", dev && devChat && devLeft && "flex-row-reverse")}>
@@ -3259,10 +3269,11 @@ export default function NextApp() {
               Event Horizon
             </span>
           </div>
-          <FocusSwitcher items={foci}
+          {/* A phone has no top switcher: its bottom tabs are the one way between Chat, Usage, Files, Terminal and Bento. */}
+          {!isPhone && <FocusSwitcher items={foci}
             value={shownFocus as FocusMode}
             onValueChange={(next) => store.setFocus(next)}
-          />
+          />}
           {sidebarShut !== null && (
             <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title="Chats sidebar (Ctrl B)"
               onClick={flipSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
