@@ -2963,10 +2963,10 @@ export default function NextApp() {
                 }
                 leading={
                   <>
-                  {/* The daemon serves scheduled prompts desktop-only (server.mjs), so a phone gets no Schedule button, as no macro Edit or New. Its own
+                  {/* A phone only pauses or resumes the chat's scheduled prompts (server.mjs), so its button opens the list alone. Its own
                       calendar icon keeps it apart from the cache light's clock. */}
-                  {isLive && activeChat && !isPhone && (
-                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
+                  {isLive && activeChat && (
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label={isPhone ? "Scheduled prompts" : "Schedule a prompt"} title={isPhone ? "Pause or resume this chat's scheduled prompts" : "A prompt P9 sends here later, once or on repeat"} disabled={!!activeChat.loading}
                       onClick={() => setSched({ id: activeChat.id, start: draft })} className="size-7 text-muted-foreground hover:text-foreground">
                       <CalendarClockIcon className="size-3.5" />
                     </Button>
@@ -3327,7 +3327,7 @@ export default function NextApp() {
         )}
         {sched && (
           <React.Suspense fallback={null}>
-            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any}
+            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any} phone={isPhone}
               close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
           </React.Suspense>
         )}
