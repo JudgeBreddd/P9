@@ -250,6 +250,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // chat the first list lacks opens from a later one (emit). Only an exact uuid, as the login page passes on.
   const linked = () => /^#chat=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(globalThis.location?.hash ?? '')?.[1] ?? null;
   let want = linked();
+  // A Continue-on-phone link is used once: when it opens its chat, or a chat you open wins over it, it leaves the address,
+  // so a reload or a restored tab opens what you picked, not the link again.
+  const unlink = () => { want = null; if (linked()) try { history.replaceState(history.state, '', location.pathname + location.search); } catch {} };
+  // A chat you open (a pick, a search result, a notice, New chat).
+  const openChat = id => { unlink(); show(id); };
   const onHash = () => { want = linked(); emit(); };
   globalThis.addEventListener?.('hashchange', onHash);
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
@@ -265,7 +270,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (unseen[s.id] !== 'failed') { unseen[s.id] = 'done'; keepUnseen(); } // failed outranks done, as the old keepUnseen
     if (globalThis.document?.hasFocus?.() !== false || typeof Notification !== 'function') return;
     const n = new Notification((NAMES[s.agent] ?? s.agent) + ' finished', { body: s.title || 'New chat' });
-    n.onclick = () => { window.focus(); base.setFocus('chat'); if (chats.has(s.id)) show(s.id); };
+    n.onclick = () => { window.focus(); base.setFocus('chat'); if (chats.has(s.id)) openChat(s.id); };
   };
   // Live events only (a history replay never deletes the chat it is reading).
   // modes: a chat's report of its agent's mode list; a changed one reads GET /agents again (the old screen's rule), so modes
@@ -425,8 +430,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
   // which can end or drop another chat's pick.
   const emit = () => {
-    // Used once: the link leaves the address, so a reload or a restored tab does not open it again.
-    if (want && ready && chats.has(want)) { const id = want; want = null; try { history.replaceState(history.state, '', location.pathname + location.search); } catch {} return show(id); }
+    if (want && ready && chats.has(want)) { const id = want; unlink(); return show(id); }
     seen(active); for (const c of chats.values()) settle(c); const snap = getState(); for (const fn of listeners) fn(snap);
   };
 
@@ -813,6 +817,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
     const agent = asked ?? (ids.includes(last) ? last : ids[0]), project = projectId || null;
     if (stopped || newBusy) return Promise.resolve(null);
+    if (!quiet) unlink(); // asked for now, so a link still waiting does not take over while it is made
     if (!ready || !ids.length) {
       if (quiet) return Promise.resolve(null);
       newWait?.res(null); newSay = 'Connecting to the P9 daemon. Your new chat opens once it answers.'; emit();
@@ -839,7 +844,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now() }), loaded: true });
           claim(m, id);
         }
-        if (!quiet) { want = null; show(id); } return id;
+        if (!quiet) openChat(id); return id;
       });
     });
   };
@@ -858,8 +863,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     ...base,
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
     getState,
-    // A chat you pick wins over a link still waiting for its chat to be listed.
-    selectChat(chatId) { if (!chats.has(chatId)) return false; want = null; show(chatId); return true; },
+    selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
     // An Ask's answer (the block's buttons, its box, None of these). via: 'chat' from its block, 'list' from the Asks list.
     // One at a time per Ask; the daemon's reply shows at once, its event says the same to every window. False when one is
     // already on its way.
@@ -890,7 +894,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // not loaded after 100 pages. An earlier Show earlier's failure does not stop it: it asks again.
     async reveal(chatId, cursor) {
       if (!chats.has(chatId)) return false;
-      show(chatId);
+      openChat(chatId);
       for (let n = 0, pages = 0, failed = false; n < 600 && pages < 100 && !stopped; n++) {
         const s = chats.get(chatId);
         if (active !== chatId) return 'left';
