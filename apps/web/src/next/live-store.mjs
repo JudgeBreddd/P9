@@ -129,7 +129,8 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
     else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
     // An agent not signed in here: its error has the old screen's Sign in, which opens the setup wizard.
-    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }) });
+    // level colours it (an error red, a warning amber); restart: an agent asked for a restart of P9 (request_restart).
+    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
@@ -344,7 +345,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
-    goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }) } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
+    goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }), agent: { status: s.goal.status ?? 'active', checks: s.goal.iterations ?? 0, lastCheck: s.goal.lastReason ?? null, fixed: !sendable(s) } } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? [...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
@@ -1165,6 +1166,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         else refused.set(s.id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')}).`));
         emit();
       })();
+    },
+    // The agent's goal line's buttons (the old screen's data-goal, server chat.mjs setGoal): set sends the stored goal to the
+    // agent again, clear clears it here and in the agent. The line follows the agent's report; a refusal goes in the chat's
+    // note line, worded as the old screen's notice.
+    async goalAct(id, action) {
+      const r = await call('goal', { id, action });
+      if (r?.status !== 200) { refused.set(id, 'Goal not ' + (action === 'set' ? 'sent' : 'cleared') + ' (' + (r?.body?.error || r?.status || 'no answer from P9') + ')'); emit(); }
+      else if (refused.get(id)?.startsWith('Goal not ')) { refused.delete(id); emit(); }
     },
     // trigger: 'key' when the macro's own key ran it (the daemon records how a run started), else 'click'.
     toggleMacro(macroId, want, trigger = 'click') {

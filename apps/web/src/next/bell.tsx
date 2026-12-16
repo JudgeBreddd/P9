@@ -23,7 +23,7 @@ const drop = (a: Notice) => { notices.dismiss(a); if (a.kind === "remote setup" 
 const clock = (a: Notice) => (a.at ? new Date(a.at).toLocaleString() : "")
 const p9 = () => (window as any).p9
 // The Settings Maintenance restart (serviceNote): main asks first and answers once the new P9 answers.
-const restart = async () => {
+export const restart = async () => {
   const note = serviceNote(await p9().restartService().catch(() => ({ error: "restart-failed" })), false)
   if (note) say(note, true)
 }
