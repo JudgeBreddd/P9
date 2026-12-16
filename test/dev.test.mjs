@@ -646,6 +646,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout:
   await pick(instance.directory);
   assert.deepEqual(await dev.evaluate(() => window.p9dev.openFolder()), { error: 'root-refused', server: false }); // server: the refusal says whose rules refused (#468)
   assert.equal((await dev.evaluate(() => window.p9dev.config())).folder, outside);
+  assert.deepEqual(await asked(), ['Open ' + outside + ' in Dev Focus?'], 'refused before any question');
 
   // p9 edit names a workspace file: Dev Focus goes back to the workspace and opens it there.
   page = nextPage();

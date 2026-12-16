@@ -5,7 +5,7 @@ import { failedReply } from '../scripts/teh.mjs';
 
 const { serverPath, folderError, trusted, setTrust } = folder;
 // main's side of openFolder, faked: each call is logged in calls; replies come from the options.
-function side({ server = null, workspace = '/w', picked = '/w', found, set = { status: 200, body: { root: '/x' } }, loose = false, trustAll = false, answer = { response: 1, checkboxChecked: false }, folder: open = null, platform = 'linux' } = {}) {
+function side({ server = null, workspace = '/w', picked = '/w', found = { status: 200, body: { root: '/x', inside: false } }, set = { status: 200, body: { root: '/x' } }, loose = false, trustAll = false, answer = { response: 1, checkboxChecked: false }, folder: open = null, platform = 'linux' } = {}) {
   const calls = [];
   const o = {
     server, failedReply, platform, sep: '/', folder: open,
@@ -76,7 +76,7 @@ test('U2: Trust this folder? with Don\'t ask again, only in Unrestricted mode', 
   assert.equal(await folder.unrestricted?.(async () => { throw new Error('down'); }, async () => gone.push(true)), false, 'no daemon reads as off');
   assert.deepEqual(gone, [true]);
   // Outside the workspace on this computer: the mode decides which ask, and the flag skips it only while the mode is on.
-  const open = (options) => { const fake = side({ picked: '/x', ...options }); return folder.openFolder?.(fake.o, []).then(reply => ({ reply, ...fake }), error => ({ reply: error, ...fake })); }; // a throw still leaves calls to check
+  const open = (options) => { const fake = side({ picked: '/x', found: { status: 200, body: { root: '/x', inside: false } }, ...options }); return folder.openFolder?.(fake.o, []).then(reply => ({ reply, ...fake }), error => ({ reply: error, ...fake })); }; // a throw still leaves calls to check
   let r = await open({});
   const warning = r.calls.find(c => c[0] === 'ask')[1];
   assert.deepEqual([warning.type, warning.title, warning.message, warning.buttons, warning.defaultId, warning.checkboxLabel], ['warning', 'Open a folder outside the workspace?', 'Open /x in Dev Focus?', ['Cancel', 'Open folder'], 0, undefined], 'mode off: the old confirm');
@@ -88,7 +88,7 @@ test('U2: Trust this folder? with Don\'t ask again, only in Unrestricted mode', 
   r = await open({ loose: true, answer: { response: 1, checkboxChecked: true } });
   const question = r.calls.find(c => c[0] === 'ask')[1];
   assert.deepEqual([question.type, question.title, question.message, question.checkboxLabel, question.checkboxChecked], ['question', 'Trust this folder?', 'Trust /x and open it in Dev Focus?', 'Don\'t ask again', false]);
-  assert.ok(r.kinds().indexOf('trust') < r.kinds().indexOf('request'), 'the box ticked: kept before the open');
+  assert.ok(r.kinds().indexOf('trust') < r.calls.findIndex(c => c[0] === 'request' && !c[3].check), 'the box ticked: kept before the open');
   assert.deepEqual(r.calls.find(c => c[0] === 'trust'), ['trust', true]);
   r = await open({ loose: true });
   assert.ok(!r.kinds().includes('trust'), 'the box left clear: nothing kept');
@@ -97,11 +97,17 @@ test('U2: Trust this folder? with Don\'t ask again, only in Unrestricted mode', 
   for (const loose of [false, true]) {
     r = await open({ loose, answer: { response: 0, checkboxChecked: true } });
     assert.deepEqual(r.reply, { ok: false }, 'Cancel');
-    assert.ok(!['request', 'setFolder', 'reopen', 'trust'].some(k => r.kinds().includes(k)), 'Cancel changes nothing, keeps nothing');
+    assert.ok(!['setFolder', 'reopen', 'trust'].some(k => r.kinds().includes(k)) && r.calls.every(c => c[0] !== 'request' || c[3].check), 'Cancel changes nothing, keeps nothing');
   }
   r = await open({ set: { status: 403, body: { error: 'root-refused' } } });
   assert.deepEqual(r.reply, { error: 'root-refused', server: false });
   assert.ok(!r.kinds().includes('setFolder'), 'a refused root is not opened');
+  // A folder the daemon refuses (one holding the workspace) is refused before the question, with the daemon's reason.
+  r = await open({ picked: '/', found: { status: 403, body: { error: 'root-refused' } } });
+  assert.deepEqual(r.reply, { error: 'root-refused', server: false });
+  assert.deepEqual(r.calls.find(c => c[0] === 'request'), ['request', 'POST', '/dev/root', { path: '/', check: true }]);
+  assert.ok(!['ask', 'setFolder', 'reopen'].some(k => r.kinds().includes(k)), 'refused: no question, nothing opened');
+  assert.deepEqual((await open({ found: new Error('down') })).reply, { error: 'daemon-unavailable', server: false }, 'no daemon: no question');
   // Inside: no ask; an open outside root is unset at the daemon first; the workspace itself is no folder at all.
   r = await open({ picked: '/w/src', folder: { path: '/x', outside: true } });
   assert.deepEqual(r.calls.slice(-3), [['request', 'POST', '/dev/root', { path: null }], ['setFolder', { path: '/w/src', outside: false, tail: '/src' }], ['reopen']]);
