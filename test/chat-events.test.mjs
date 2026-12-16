@@ -54,6 +54,22 @@ test('chat-events: on next an open approval is drawn last, under later work, unt
   assert.deepEqual(toMessages(s).map((m) => m.ask ? 'ask' : m.divider ?? m.role), ['steps', 'assistant', 'Approval cancelled'], 'answered: gone, its note line in its place');
 });
 
+test('chat-events: on next the steps before and after an open ask stay one group while it is drawn last', () => {
+  const s = chat();
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run ls', status: 'completed' }));
+  applyEvent(s, { conversation: 'c1', type: 'approval', data: { request: 'r1', toolCall: { title: 'Write marker' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }, at: 1 });
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Run pwd', status: 'completed' }));
+  const m = toMessages(s);
+  assert.deepEqual(m.map((x) => x.ask ? 'ask' : x.role), ['steps', 'ask'], 'one group, not two side by side');
+  assert.deepEqual(m[0].steps.map((x) => x.label), ['Run ls', 'Run pwd']);
+  // Answered: still one group, under the same id (its node is not redrawn), and the answer's note line after it.
+  applyEvent(s, { conversation: 'c1', type: 'answered', data: { request: 'r1', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } }, at: 2 });
+  const after = toMessages(s);
+  assert.equal(after.filter((x) => x.steps?.length).length, 1, 'one group once answered');
+  assert.equal(after[0].id, m[0].id, 'the group keeps its id');
+  assert.deepEqual(after[0].steps.map((x) => x.label), ['Run ls', 'Run pwd']);
+});
+
 test('chat-events: reply pieces join; a turn end settles the chat, returns it and calls the window hooks', () => {
   const s = chat(), calls = [];
   const on = Object.fromEntries(['turn', 'usage', 'queue', 'deleted', 'lists', 'modes', 'commands', 'macroList'].map((k) => [k, () => calls.push(k)]));

@@ -114,7 +114,8 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       return;
     }
     if (e.t === 'plan') return;
-    steps = null;
+    // An open ask is drawn last (below), so it does not split the steps around its place into two groups side by side.
+    if (e.t !== 'approval' && e.t !== 'question') steps = null;
     if (e.t === 'user') {
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
