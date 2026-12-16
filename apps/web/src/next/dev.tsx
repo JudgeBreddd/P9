@@ -222,7 +222,9 @@ export function TerminalDrawer({ onHide, target, float, onFloat }: { onHide?: ()
   const [note, setNote] = React.useState("")
   const [height, setHeight] = React.useState(240)
   const [pos, setPos] = React.useState<{ left: number; top: number } | null>(null)
-  React.useEffect(() => setPos(null), [float])
+  // The corner's resize leaves an inline width that docking would keep: each flip starts from the class's width.
+  const shell = React.useRef<HTMLElement>(null)
+  React.useEffect(() => { setPos(null); shell.current?.style.removeProperty("width") }, [float])
   // Kept inside its holder, with a bit of the bar always left to grab.
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
     const bar = e.currentTarget, box = bar.parentElement, holder = box?.offsetParent
@@ -293,7 +295,7 @@ export function TerminalDrawer({ onHide, target, float, onFloat }: { onHide?: ()
     return () => stop.abort()
   }, [float])
   return (
-    <section data-slot="dev-terminal" data-float={float || undefined} aria-label="Terminal"
+    <section ref={shell} data-slot="dev-terminal" data-float={float || undefined} aria-label="Terminal"
       className={cn("flex flex-col bg-panel", phone ? "relative min-h-0 flex-1 rounded-xl border border-border" : float
         ? "absolute top-1/2 left-1/2 z-40 h-[22.5rem] max-h-full min-h-40 w-[40rem] max-w-full min-w-80 -translate-x-1/2 -translate-y-1/2 resize overflow-hidden rounded-lg border border-border shadow-2xl"
         : "relative shrink-0 border-t border-border")}

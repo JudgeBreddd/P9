@@ -3784,6 +3784,8 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   const moved = await dock.boundingBox();
   assert.ok(Math.abs(moved.x - (at.x - 200)) < 3 && Math.abs(moved.y - (at.y - 100)) < 3, 'the bar drags it: ' + JSON.stringify([at, moved]));
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-terminal-float ' + (await page.screenshot()).toString('base64'));
+  // Sized from its corner (the browser writes the width inline), then docked: the dock is full width again.
+  await dock.evaluate((el) => { el.style.width = '400px'; });
   await dock.getByRole('button', { name: 'Dock the terminal' }).click();
   await page.waitForFunction(() => !document.querySelector('[data-slot="dev-terminal"]')?.dataset.float);
   const docked = await dock.boundingBox(), main = await page.locator('[data-slot="chat-main"]').boundingBox();

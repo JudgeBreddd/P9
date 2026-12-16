@@ -1779,7 +1779,7 @@ export default function NextApp() {
       )}
 
       <SidebarFooter
-        active={settingsOpen ? "settings" : termHere && term[termFocus(snap.focus)] ? "terminal" : page === "files" || page === "bento" ? null : page}
+        active={settingsOpen ? "settings" : page && page !== "files" && page !== "bento" ? page : termHere && term[termFocus(snap.focus)] ? "terminal" : null}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
           else if (action === "terminal" && termHere) toggleTerm()
