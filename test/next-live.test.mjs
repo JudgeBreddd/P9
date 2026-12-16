@@ -2608,6 +2608,7 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
     sprint: { source: '', setup: '' }, sprints: [{ lead: 's-prep', title: 'Docs prep', prep: true, files: [] }, { lead: 's-run', title: 'Phase 9', prep: false, started: { at } }, { lead: 's-pause', title: 'Phone pass', prep: false, paused: true, started: { at } }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at } }] };
   await page.addInitScript(({ project, LIST, HISTORY }) => {
     window.calls = []; window.switched = [];
+    if (localStorage.getItem('t-no-sprints')) project.sprints = [];
     window.p9 = { nextChat: async (on) => { window.switched.push([on, localStorage.getItem('p9-open-sprint')]); return new Promise(() => {}) }, chat: async (action, body) => {
       window.calls.push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -2615,6 +2616,7 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
       if (action === 'project') return { status: 200, body: { project } };
       if (action === 'updateProject') { const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
       if (action === 'sprintSettings') { if (!/^https:/.test(body.source) && body.source) return { status: 400, body: { error: 'source-refused' } }; project.sprint = { source: body.source, setup: body.setup }; return { status: 200, body: { project: { ...project } } }; }
+      if (action === 'newSprint' && body.title === 'Refuse me') return { status: 400, body: { error: 'sprint-test-refusal' } };
       if (action === 'newSprint') { project.sprints.unshift({ lead: 's-new', title: body.title, prep: true, files: [] }); return { status: 201, body: { sprint: 's-new', folder: '/sprints/s-new', files: [] } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -2639,11 +2641,11 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   const sset = pj.locator('[data-slot="project-sprint-settings"]');
   await sset.getByRole('textbox', { name: 'Clone from' }).fill('ftp://host/a.git');
   await sset.getByRole('button', { name: 'Save' }).click();
-  await pj.getByText('P9 clones only from an https:// or ssh:// address', { exact: false }).waitFor();
+  await sset.getByText('P9 clones only from an https:// or ssh:// address', { exact: false }).waitFor(); // beside Save, not in the header scrolled away
   assert.equal(await sset.getByRole('textbox', { name: 'Clone from' }).inputValue(), 'ftp://host/a.git', 'kept to fix');
   await sset.getByRole('textbox', { name: 'Clone from' }).fill('https://example.com/a.git');
   await sset.getByRole('textbox', { name: 'Setup command' }).fill('pnpm install');
-  await sset.getByRole('button', { name: 'Save' }).click();
+  await sset.getByRole('textbox', { name: 'Setup command' }).press('Enter'); // Enter saves, as the old page
   await sset.getByText('Saved', { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'sprintSettings').map(([, { op, ...b }]) => b)),
     [{ id: 'p1', source: 'ftp://host/a.git', setup: '' }, { id: 'p1', source: 'https://example.com/a.git', setup: 'pnpm install' }]);
@@ -2656,18 +2658,26 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'updateProject'));
   assert.deepEqual(await page.evaluate(() => window.switched), [], 'no restart onto the old screen');
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, b]) => b.instructions)), ['one, then two'], 'saved on leaving, once');
-  // New sprint: a title, then its Setup opens here; no title, no sprint.
+  // New sprint, in a project with none yet: the section is there with the hint, and makes the first. No title, no sprint;
+  // a refusal says why inside the dialog and keeps the title; then its Setup opens here.
+  await page.evaluate(() => localStorage.setItem('t-no-sprints', '1'));
   await page.reload();
   await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
   await page.getByTitle("Open this project's page").click();
+  await pj.getByText('No sprint yet.', { exact: false }).waitFor();
+  assert.equal(await row.count(), 0);
   await pj.getByRole('button', { name: 'New sprint' }).click();
   const dlg = page.locator('[data-slot="new-sprint"]');
   assert.equal(await dlg.getByRole('button', { name: 'Make it' }).isDisabled(), true, 'no title, no sprint');
+  await dlg.getByRole('textbox', { name: 'Sprint title' }).fill('Refuse me');
+  await dlg.getByRole('button', { name: 'Make it' }).click();
+  await dlg.getByRole('alert').getByText('sprint-test-refusal', { exact: false }).waitFor();
+  assert.equal(await dlg.getByRole('textbox', { name: 'Sprint title' }).inputValue(), 'Refuse me', 'kept to fix');
   await dlg.getByRole('textbox', { name: 'Sprint title' }).fill('  Phase 10 ');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT new-sprint ' + (await page.screenshot()).toString('base64'));
   await dlg.getByRole('button', { name: 'Make it' }).click();
   await page.locator('[data-slot="sprint-setup"]').waitFor();
-  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'newSprint').map(([, { op, ...b }]) => b)), [{ id: 'p1', title: 'Phase 10' }]);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'newSprint').map(([, { op, ...b }]) => b)), [{ id: 'p1', title: 'Refuse me' }, { id: 'p1', title: 'Phase 10' }]);
   assert.deepEqual(await page.evaluate(() => window.switched), [], 'opened here, no restart');
   assert.deepEqual(errors, []);
 });

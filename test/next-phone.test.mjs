@@ -760,6 +760,8 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
   const ask = page.getByRole('button', { name: 'Ask to start', exact: true });
   await ask.waitFor({ timeout: 10000 });
   await shot(page, 'phone-next-project-sprint');
+  assert.equal(await page.getByRole('button', { name: 'New sprint' }).count(), 0, 'sprints are made on the desktop');
+  assert.equal(await page.locator('[data-slot="project-sprint-settings"]').count(), 0, 'Clone from and Setup command are set on the desktop');
   await ask.click();
   await page.waitForFunction((want) => document.querySelector('[data-slot="chat-dock"] textarea')?.value === want, `first this\nStart the sprint "Ship" (sprint ${lead}) with start_sprint.`, { timeout: 10000 });
   assert.equal(await page.locator('[data-slot="pinned-fold"]').count(), 1, 'back in the chat that pinned the card');

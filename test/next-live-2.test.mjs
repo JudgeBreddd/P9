@@ -952,10 +952,16 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   // The card's Waiting on you (the old card's sprint asks): the worker's open ask, how long it has waited, and a press goes to it.
   const waiting = page.locator('[data-slot="workspace-worker-asks"]');
   assert.match((await waiting.innerText()).replace(/\s+/g, ' '), /^Waiting on you Approval Worker one: .+ waited \S/i);
-  await page.evaluate(() => document.querySelector('[data-slot="chat-main"] [data-slot="conversation-content"], [data-slot="chat-main"]')?.scrollTo?.(0, 0));
+  // Scrolled to the top first, with the ask out of view, so the press is what brings it back.
+  const inView = () => page.evaluate(() => { const r = document.querySelector('[data-msg$=":ask:r7"]')?.getBoundingClientRect(), v = document.querySelector('[data-slot="chat-main"] .next-gutter-stable')?.getBoundingClientRect(); return !!r && !!v && r.top >= v.top && r.bottom <= v.bottom; });
+  // The thread here is shorter than the window: a tall space above it makes it scroll.
+  await page.evaluate(() => { const el = document.querySelector('[data-slot="chat-main"] .next-gutter-stable'); el.style.paddingTop = '2000px'; el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-main"] .next-gutter-stable').scrollTop === 0);
+  assert.equal(await inView(), false, 'the ask is out of view before the press');
   await waiting.getByRole('button').click();
-  await page.waitForFunction(() => { const r = document.querySelector('[data-msg$=":ask:r7"]')?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; });
+  await page.waitForFunction(() => { const r = document.querySelector('[data-msg$=":ask:r7"]')?.getBoundingClientRect(), v = document.querySelector('[data-slot="chat-main"] .next-gutter-stable')?.getBoundingClientRect(); return !!r && !!v && r.top >= v.top && r.bottom <= v.bottom; });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-ask ' + (await page.screenshot()).toString('base64'));
+  await page.evaluate(() => { document.querySelector('[data-slot="chat-main"] .next-gutter-stable').style.paddingTop = ''; });
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await step.waitFor({ state: 'detached' });
   assert.equal(await page.getByText('Reading it now.', { exact: true }).count(), 1, 'the replies stay');
