@@ -30,9 +30,11 @@ const mission = (): P9Mission => (window as unknown as { p9: { mission: P9Missio
 
 // The desktop's Bento focus: the full, editable board, as the old screen's (k9-board.mjs startBoard, window.p9 its bridge).
 // openChat shows a chat the board made; openFolder opens the Files panel on that workspace folder; a card's p9open(path)
-// opens its folder file here, as the old screen's file window (mission-view.mjs hubtext). No Mission: setup has no button.
+// opens its folder file here, as the old screen's file window (mission-view.mjs hubtext). An empty space's setup button
+// says where the setup is: Mission Control on the old screen, as /next has none.
 // ponytail: startChat is null, so Build with an agent starts its chat on the agent's own model and mode (omakase.mjs
 // askAgent through window.p9.chat), not the New chat defaults the old screen's liveChat.create applied.
+const SETUP_WHERE = "Setting up a space is in Mission Control on the old screen: Settings, then Back to the old screen."
 export function DeskBento({ openChat, openFolder }: { openChat: (id: string) => void; openFolder: (folder: string) => void }) {
   const pane = React.useRef<HTMLDivElement>(null)
   const [failed, setFailed] = React.useState(false)
@@ -47,7 +49,7 @@ export function DeskBento({ openChat, openFolder }: { openChat: (id: string) => 
         ? { ...f, text: r?.status === 200 ? r.body?.text ?? "" : "Could not read it (" + (r?.body?.error ?? r?.status ?? "no answer from P9") + ").", fix: r?.status === 200 && !!r.body?.fix } : f))
     }
     import("../k9-board.mjs").then((m) => {
-      if (live && pane.current) board = m.startBoard({}, pane.current, { framePage: "p9://frame/", startChat: null, openSetup: null, openFile,
+      if (live && pane.current) board = m.startBoard({}, pane.current, { framePage: "p9://frame/", startChat: null, openSetup: () => SETUP_WHERE, openFile,
         openChat: (id: string) => keep.current.openChat(id), openFolder: (folder: string) => keep.current.openFolder(folder), shown: () => !document.hidden })
     }, (e) => { console.error("the board did not load", e); if (live) setFailed(true) })
     return () => { live = false; board?.stop() }

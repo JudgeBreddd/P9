@@ -1490,7 +1490,7 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
 
 // L145: Bento replaces Mission on the desktop. The focus switch offers Chat, Dev and Bento; Bento draws the full, editable
 // board from the space file (window.p9.mission), as the old screen's Bento; back on Chat the board stops and leaves.
-test('/next: the desktop Bento focus draws the editable widget board, the switch has no Mission, and an app\'s Folder opens Files beside the chat', { timeout: 60000 }, async (t) => {
+test('/next: the desktop Bento focus draws the editable widget board across the stage, the switch has no Mission, an app\'s Folder opens Files beside the chat, and an empty space says where its setup is', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -1501,10 +1501,11 @@ test('/next: the desktop Bento focus draws the editable widget board, the switch
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }); // below 1400 px the cards start closed
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(({ LIST, HISTORY }) => {
+  const init = ({ LIST, HISTORY }) => {
+    const empty = !!window.__emptySpace;
     const section = { id: 'ops', title: 'Ops', text: 'The desk board note.', logs: [], folders: [], refs: [], widgets: ['apps'] }; // apps: the Apps panel, with its Folder button
     window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), setSettings: async s => s,
-      mission: async (action) => action === 'overview' ? { status: 200, body: { space: [section], scripts: [], apps: [{ id: 'notes', title: 'Notes', folder: 'docs' }], pages: [], queue: [], invalid: [], spaces: [], spaceName: null, board: null, waiting: '', icmFiles: false, primary: null, mainFile: true, empty: false } } : { status: 404, body: {} },
+      mission: async (action) => action === 'overview' ? { status: 200, body: { space: empty ? [] : [section], scripts: [], apps: empty ? [] : [{ id: 'notes', title: 'Notes', folder: 'docs' }], pages: [], queue: [], invalid: [], spaces: [], spaceName: null, board: null, waiting: '', icmFiles: false, primary: null, mainFile: true, empty } } : { status: 404, body: {} },
       getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true, bento: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true }),
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -1516,7 +1517,8 @@ test('/next: the desktop Bento focus draws the editable widget board, the switch
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 999 } };
         return new Promise(() => {});
       } };
-  }, { LIST, HISTORY });
+  };
+  await page.addInitScript(init, { LIST, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const modes = page.getByRole('group', { name: 'Focus mode' });
   await modes.getByRole('button', { name: 'Bento', exact: true }).waitFor({ timeout: 15000 });
@@ -1527,6 +1529,9 @@ test('/next: the desktop Bento focus draws the editable widget board, the switch
   await board.getByText('The desk board note.').waitFor({ timeout: 20000 });
   assert.ok(await board.locator('[data-k9="edit"]').count() > 0, 'editable: Edit layout is there (the phone has none)');
   assert.equal(await page.getByText('migrates in a later phase').count(), 0, 'the placeholder is gone');
+  // The board takes the stage, not the chat's reading column, and the chat's header is not over it.
+  assert.ok((await board.boundingBox()).width > 900, 'wider than the 760 px reading column');
+  assert.equal(await page.locator('[data-slot="chat-main"]').isHidden(), true);
   await page.waitForTimeout(800);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-desk ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   // An app's Folder: Chat, with Files open at that folder, though the cards started closed.
@@ -1535,6 +1540,16 @@ test('/next: the desktop Bento focus draws the editable widget board, the switch
   assert.equal(await modes.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.locator('[data-slot="files-panel"]').waitFor({ timeout: 10000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-folder ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  // An empty space: /next has no setup of its own, so the button says where it is.
+  const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  fresh.on('pageerror', e => errors.push(e.message));
+  await fresh.addInitScript(() => { window.__emptySpace = true; });
+  await fresh.addInitScript(init, { LIST, HISTORY });
+  await fresh.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await fresh.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Bento', exact: true }).click();
+  await fresh.locator('[data-slot="desk-bento"] [data-k9="setup"]').click({ timeout: 20000 });
+  await fresh.getByText('Mission Control on the old screen').first().waitFor({ timeout: 10000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-empty ' + (await fresh.screenshot({ type: 'png' })).toString('base64'));
   assert.deepEqual(errors, []);
 });
 

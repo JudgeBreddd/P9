@@ -2035,6 +2035,8 @@ export default function NextApp() {
 
   // A phone has no editor view: its Dev stays the placeholder with the way back to the old screen (Terminal is there).
   const dev = snap.focus === "dev" && !isPhone
+  // Bento replaces Mission (MIGRATION-PLAN Phase 6): a Mission focus left from before shows Bento too.
+  const deskBento = (snap.focus === "bento" || snap.focus === "mission") && !isPhone
   // Whether Chat or Dev on a desktop-width window has its chats sidebar closed; null where it cannot close (Mission, the phone).
   const sidebarShut = isDesktop && (dev || snap.focus === "chat") ? !sidebarOn : null
   // Pets: off until turned on in Settings; a window without pets (a phone) never loads the chunk.
@@ -2047,12 +2049,19 @@ export default function NextApp() {
           <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0} />
         </React.Suspense>
       )}
+      {deskBento && (
+        // Beside the chat, as Dev is: the board takes the whole stage, and the hidden chat keeps its place.
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <React.Suspense fallback={null}><DeskBento openChat={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }}
+            openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
+        </div>
+      )}
       <main
         ref={chatMainRef}
         data-slot="chat-main"
         onDragOver={(e) => { if (isLive && e.dataTransfer?.types?.includes("Files")) e.preventDefault() }}
         onDrop={onDropFiles}
-        hidden={dev && !devChat}
+        hidden={(dev && !devChat) || deskBento}
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
         {petFocus?.on && activeChat && !isPhone && !!(window as { p9?: { loadPet?: unknown } }).p9?.loadPet && (
@@ -2239,10 +2248,8 @@ export default function NextApp() {
                 <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
               </div>
             ) : snap.focus === "bento" || snap.focus === "mission" ? (
-              // Bento replaces Mission (MIGRATION-PLAN Phase 6): a Mission focus left from before shows Bento too. A phone
-              // shows its read-only board, as its Bento tab does.
-              isPhone ? <React.Suspense fallback={null}><PhoneBento /></React.Suspense> : <React.Suspense fallback={null}><DeskBento openChat={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }}
-                openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
+              // A phone shows its read-only board here, as its Bento tab does; the desktop's sits beside the chat.
+              isPhone ? <React.Suspense fallback={null}><PhoneBento /></React.Suspense> : null
             ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
                 <div className="text-[14px] font-medium text-foreground">
