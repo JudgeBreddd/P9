@@ -2373,6 +2373,8 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       // The first line save is refused another way: shown at once, not sent again.
       // The first rename's answer is held until the next rename is in (release): then it is refused 409 locating.
       if (action === 'updateProject' && 'name' in body && locked-- > 0) return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); });
+      // holdText: the next instructions save's answer is held until release, then refused 409 locating.
+      if (action === 'updateProject' && 'instructions' in body && window.holdText) { window.holdText = false; return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); }); }
       if (action === 'updateProject') { if ( 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
         if ('about' in body && busy-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
       if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
@@ -2440,6 +2442,18 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   assert.deepEqual((await updates()).filter(b => 'instructions' in b).map(b => b.instructions), ['Keep it short', 'Keep it short', 'Keep it short.'], 'one retry, then shown');
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-edit ' + png.toString('base64'));
+  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.getByText('Keep it short.', { exact: true }).waitFor();
+  // A key typed and taken back while its save meets the lock: the retry saves the typed text, then the text put back is
+  // saved over it.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await page.evaluate(() => { window.holdText = true; });
+  await instr.press('End'); await instr.type('x');
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.instructions === 'Keep it short.x'));
+  await instr.press('Backspace');
+  await page.evaluate(() => window.release());
+  await page.waitForTimeout(1500);
+  assert.deepEqual((await updates()).filter(b => 'instructions' in b).map(b => b.instructions).slice(-3), ['Keep it short.x', 'Keep it short.x', 'Keep it short.'], 'the retry, then the text put back');
   await pj.getByRole('button', { name: 'Save' }).click();
   await pj.getByText('Keep it short.', { exact: true }).waitFor();
   // Leaving the page right after typing still sends what was typed.
