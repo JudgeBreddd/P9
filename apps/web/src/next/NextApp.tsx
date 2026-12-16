@@ -293,6 +293,7 @@ type ChatMessage = {
     sending?: boolean // its answer is on its way: the card takes no other
     chosen?: string
     from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
+    plan?: string // Claude's plan-mode plan an approval asks about, Markdown (Open plan)
     at?: number // when it was asked (the card's Waiting on you says how long)
   }
 }
@@ -487,7 +488,7 @@ type ChatThread = {
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
   depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
-  goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
+  goal: { title: string; steps: { id: string; label: string; done: boolean }[]; plan?: string } | null // plan: the entries as Markdown (Open)
   cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
   report?: { key: string; text: string; worker: string | null } | null // live: the newest worker report not closed
   messages: ChatMessage[]
@@ -1622,6 +1623,8 @@ export default function NextApp() {
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
     setArtifact({ a, chat, open: true })
   }
+  // The Plan view: kind plan is Markdown whose finished entries are struck (artifact.mjs), sharing a Markdown copy's comments.
+  const planView = (src: string): Artifact => ({ kind: "plan", lang: "md", mode: "panel", title: "Plan", src })
   const workerHint = (from?: string) => from && <p data-ask-from className="mt-1.5 text-xs text-muted-foreground">Asked by the worker “{from}”. Your answer goes to it.</p>
   const setNote = (f: (n: ArtNotes) => ArtNotes) => setNotes((n) => n && f(n))
   // The open artifact's versions (the same title sent again in its chat, oldest first): the view steps between them.
@@ -2661,6 +2664,12 @@ export default function NextApp() {
                         </div>
                       )}
                       {msg.steps && !hideSteps && <StepGroup steps={msg.steps} summary={msg.summary} />}
+                      {/* An answered plan approval's step keeps its Open plan, as the old screen's tool row (the card is gone). */}
+                      {!hideSteps && (plan => plan && (
+                        <Button type="button" variant="outline" size="xs" data-slot="step-open-plan" className="self-start" onClick={() => openArtifact(planView(plan))}>
+                          <FileTextIcon /> Open plan
+                        </Button>
+                      ))((msg.steps as { plan?: string }[] | undefined)?.findLast(s => s.plan)?.plan)}
                       {pictures(msg.images, "Picture from a tool")}
                     </div>
                   )
@@ -2781,6 +2790,11 @@ export default function NextApp() {
                               }
                             >
                               {workerHint(msg.ask.from)}
+                              {msg.ask.plan && !msg.ask.from && (
+                                <Button type="button" variant="outline" size="xs" className="mt-1.5" onClick={() => openArtifact(planView(msg.ask!.plan!))}>
+                                  <FileTextIcon /> Open plan
+                                </Button>
+                              )}
                               {isLive && !msg.ask.sending && !msg.ask.from && (
                                 <p className="mt-1.5 text-[11.5px] text-muted-foreground">
                                   {isPhone ? "A message sent now waits on this phone until you answer." : "Sending a message declines this and sends the message instead."}
@@ -2871,7 +2885,15 @@ export default function NextApp() {
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.goal && (
-                <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
+                <div className="flex items-start gap-1">
+                  <div className="min-w-0 flex-1"><GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} /></div>
+                  {/* The plan's entries open in the Plan view, to read in full or comment on (the old pinned plan's Open). */}
+                  {activeChat.goal.plan && (
+                    <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" title="Open the plan to comment on it" aria-label="Open plan" onClick={() => openArtifact(planView(activeChat.goal!.plan!))}>
+                      Open
+                    </Button>
+                  )}
+                </div>
               )}
               {/* What the agent pinned stays in view above the box (the old screen's pinned strip); a long one scrolls in its place. */}
               {!!activeChat?.cards?.length && (() => {
