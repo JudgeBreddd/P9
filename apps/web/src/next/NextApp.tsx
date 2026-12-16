@@ -100,7 +100,7 @@ import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, c
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
+import { mountFrame, KIND_NAMES, commentsText, noteKind, artSig } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
@@ -275,6 +275,7 @@ type ChatMessage = {
     unsupported?: boolean
     sending?: boolean // its answer is on its way: the card takes no other
     chosen?: string
+    from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
   }
 }
 
@@ -1489,6 +1490,8 @@ export default function NextApp() {
   const [picture, setPicture] = React.useState<PictureAt | null>(null)
   // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
   const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean } | null>(null)
+  // Hide steps, kept on this computer under the old screen's key (both screens share it).
+  const [hideSteps, setHideSteps] = React.useState(() => { try { return localStorage.getItem("p9-hide-steps") === "1" } catch { return false } })
   // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
   const [notes, setNotes] = React.useState<ArtNotes | null>(null)
   const openArtifact = (a: Artifact) => {
@@ -1496,7 +1499,29 @@ export default function NextApp() {
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
     setArtifact({ a, chat, open: true })
   }
+  const workerHint = (from?: string) => from && <p data-ask-from className="mt-1.5 text-xs text-muted-foreground">Asked by the worker “{from}”. Your answer goes to it.</p>
   const setNote = (f: (n: ArtNotes) => ArtNotes) => setNotes((n) => n && f(n))
+  // The open artifact's versions (the same title sent again in its chat, oldest first): the view steps between them.
+  const versions = (artifact && artifact.chat === activeChat?.id && (snap.artifacts as { title: string; versions?: Artifact[] }[]).find((r) => r.title === artifact.a.title)?.versions) || []
+  const versionAt = versions.length > 1 ? versions.findIndex((v) => artSig(v) === artSig(artifact!.a)) : -1
+  // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits). Each artifact
+  // opens once: every other time the chat is looked at (opened, its history read, a turn ending off screen) its artifacts
+  // count as seen, but those of a turn still going (running or waiting on an answer). An open artifact view is left as it
+  // is (its comments not sent yet stay); the new one waits as a chip.
+  const turnSeen = React.useRef<{ id?: string; going?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
+  React.useEffect(() => {
+    const c = activeChat, was = turnSeen.current, going = !!c && !["idle", "stopped"].includes(c.state)
+    turnSeen.current = { id: c?.id, going }
+    if (!isLive || !c || c.loading) return // seen is filled from the chat's history once it is read
+    const msgs = c.messages ?? [], from = msgs.findLastIndex((m) => m.role === "user") + 1
+    const arts = (list: typeof msgs) => list.flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p ? [p.artifact] : [])) : []))
+    const seen = artSeen.current.get(c.id) ?? new Set<string>()
+    artSeen.current.set(c.id, seen)
+    if (!chatShown || was.id !== c.id || !was.going || going) return void arts(going ? msgs.slice(0, from) : msgs).forEach((a) => seen.add(artSig(a)))
+    const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
+    found.forEach((a) => seen.add(artSig(a)))
+    if (found.length && !artifact?.open) openArtifact(found.at(-1)!)
+  }, [activeChat?.id, activeChat?.state, activeChat?.loading]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {
     if (!artifact || !notes?.comments.length) return
@@ -2174,6 +2199,13 @@ export default function NextApp() {
                   Notes
                 </Button>
               )}
+              {activeChat && (
+                <Button type="button" variant="ghost" size="xs" data-slot="steps-button" aria-pressed={hideSteps} title="Shows or hides the agent's tool calls and thinking in this chat"
+                  onClick={() => setHideSteps((h) => { try { localStorage.setItem("p9-hide-steps", h ? "0" : "1") } catch { /* private window */ } return !h })}
+                  className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
+                  {hideSteps ? "Show steps" : "Hide steps"}
+                </Button>
+              )}
               {isLive && activeChat && !isPhone && (
                 <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                   Phone
@@ -2364,6 +2396,8 @@ export default function NextApp() {
                   )
                 }
                 if (msg.role === "steps") {
+                  // Hide steps: the tool calls and thinking go; a notice and a tool's pictures stay.
+                  if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
                       {msg.divider && (
@@ -2372,7 +2406,7 @@ export default function NextApp() {
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents")}>Sign in</Button>}
                         </div>
                       )}
-                      {msg.steps && <StepGroup steps={msg.steps} summary={msg.summary} />}
+                      {msg.steps && !hideSteps && <StepGroup steps={msg.steps} summary={msg.summary} />}
                       {pictures(msg.images, "Picture from a tool")}
                     </div>
                   )
@@ -2448,7 +2482,8 @@ export default function NextApp() {
                           </Tag>
                         ) : (
                           msg.ask.fields ? (
-                            <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : "Needs your answer"} question={msg.ask.question}>
+                            <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker asks" : "Needs your answer"} question={msg.ask.question}>
+                              {workerHint(msg.ask.from)}
                               <QuestionForm
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
@@ -2462,7 +2497,7 @@ export default function NextApp() {
                             </AskCard>
                           ) : (
                             <AskCard
-                              eyebrow={msg.ask.sending ? "Sending your answer…" : "Needs your decision"}
+                              eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker needs approval" : "Needs your decision"}
                               question={msg.ask.question}
                               options={msg.ask.options}
                               onAnswer={
@@ -2471,7 +2506,8 @@ export default function NextApp() {
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
                             >
-                              {isLive && !msg.ask.sending && (
+                              {workerHint(msg.ask.from)}
+                              {isLive && !msg.ask.sending && !msg.ask.from && (
                                 <p className="mt-1.5 text-[11.5px] text-muted-foreground">
                                   Sending a message declines this and sends the message instead.
                                 </p>
@@ -2963,7 +2999,11 @@ export default function NextApp() {
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
         <Dialog open={!!artifact?.open} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
           <DialogContent data-slot="artifact-view" initialFocus={artifactTitle} className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
-            <DialogTitle ref={artifactTitle} tabIndex={-1} className="truncate pr-8 outline-none">{artifact?.a.title}</DialogTitle>
+            <div className="flex min-w-0 items-center gap-2 pr-8">
+              <DialogTitle ref={artifactTitle} tabIndex={-1} className="min-w-0 truncate outline-none">{artifact?.a.title}{versionAt >= 0 ? ` · version ${versionAt + 1} of ${versions.length}` : ""}</DialogTitle>
+              {versionAt > 0 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt - 1])}>Older version</Button>}
+              {versionAt >= 0 && versionAt < versions.length - 1 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt + 1])}>Newer version</Button>}
+            </div>
             <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame. Select text in it to comment on it.</DialogDescription>
             {artifact && <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />}
             {artifact && notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}

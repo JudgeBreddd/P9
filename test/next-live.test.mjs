@@ -974,6 +974,31 @@ test('live store: an approval is answered once, by the option clicked', async (t
   assert.equal(store.answerApproval(A, a.messages[0].id, 'Allow'), false, 'a message that is no approval');
 });
 
+test('live store: a worker\'s open approval and its own worker\'s question show in the chat that started them, and are answered to the worker', async (t) => {
+  const W = '44444444-4444-4444-8444-444444444444', V = '55555555-5555-4555-8555-555555555555', X = '66666666-6666-4666-8666-666666666666';
+  const list = [...LIST,
+    { id: W, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: A },
+    { id: V, provider: 'claude', title: 'Its worker', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: W },
+    { id: X, provider: 'claude', title: 'Stopped worker', folder: '/w', project: 'p1', created: T0, used: T0, state: 'stopped', waiting: true, parent: A }];
+  const form = { fields: [{ key: 'env', label: 'Where', kind: 'choice', required: true, options: [['prod', 'Production'], ['dev', 'Dev']] }] };
+  const history = [...HISTORY,
+    ev(9, W, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] }),
+    ev(10, V, 'question', { request: 'q1', message: 'Deploy where?', form }),
+    ev(11, X, 'question', { request: 'q2', message: 'Never shown', form })];
+  const b = bridge({ list, history, act: a => a === 'answer' && { status: 200, body: {} } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const asks = () => store.getState().chats.find(c => c.id === A).messages.filter(m => m.ask);
+  await until(store, () => asks().length === 2);
+  const [approval, question] = asks();
+  assert.deepEqual([approval.ask.question, approval.ask.from, question.ask.question, question.ask.from], ['Edit server.ts', 'Worker one', 'Deploy where?', 'Its worker'], 'under each worker\'s title; a stopped worker\'s ask is not drawn');
+  assert.equal(store.answerApproval(A, approval.id, 'Reject'), true);
+  assert.equal(store.answerQuestion(A, question.id, { f0: 'dev' }, new Set(['f0'])), true);
+  await waitFor(() => b.calls.filter(([act]) => act === 'answer').length === 2, 'both answers');
+  assert.deepEqual(b.calls.filter(([act]) => act === 'answer').map(([, x]) => [x.id, x.request]), [[W, 'r7'], [V, 'q1']], 'each answer goes to the worker that asked');
+  assert.ok(asks().every(m => m.ask.sending), 'both cards wait for their answers');
+});
+
 test('live store: a question is drawn as its form and answered once, by its values or a decline; one P9 cannot show only declined', async (t) => {
   const form = { fields: [{ key: 'env', label: 'Where', kind: 'choice', required: true, options: [['prod', 'Production'], ['dev', 'Dev']] }, { key: 'note', label: 'Note', kind: 'text', required: false }] };
   const asks = [ev(9, A, 'question', { request: 'q1', message: 'Deploy where?', form }), ev(10, A, 'question', { request: 'q2', message: 'Odd form', form: null })];
@@ -3480,6 +3505,17 @@ test('live store: an artifact block in a reply is cut out as an artifact, and th
   const rows = store.getState().artifacts;
   assert.deepEqual(rows.map(r => r.title), ['Demo page', 'SVG']);
   assert.deepEqual(rows[0].open, demo, 'the panel row carries what opens it');
+  // The same title sent again is one row at its newest send, its versions oldest first; a version sent again moves to newest.
+  const page = src => '```html artifact Demo page\n' + src + '\n```\n';
+  b.push(ev(57, A, 'user', { text: 'Change it' }),
+    ev(58, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: page('<b>two</b>') }, messageId: 'md' }),
+    ev(59, A, 'user', { text: 'Go back' }),
+    ev(60, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: page('<b>hi</b>') }, messageId: 'me' }));
+  await b.polled(60);
+  const again = store.getState().artifacts;
+  assert.deepEqual(again.map(r => r.title), ['SVG', 'Demo page'], 'one row per title, at its newest send');
+  assert.deepEqual(again[1].versions.map(v => v.src), ['<b>two</b>', '<b>hi</b>'], 'the version sent again is now the newest');
+  assert.equal(again[1].open.src, '<b>hi</b>', 'the row opens the newest');
 });
 
 // Review #718 r1c: a missing picture's late 404 does not undo the same picture sent again meanwhile.
