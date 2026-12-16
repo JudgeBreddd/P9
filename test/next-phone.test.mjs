@@ -260,6 +260,55 @@ test('a phone\'s Settings shows only General, with what a phone can use, and ask
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s /next Settings switches the agent lock, File protection and Unrestricted on the daemon, rebuilds, and reports errors', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-phone-extras');
+  // An error on the phone's /next goes to the daemon's journal as the phone page's do: structure only, never its words.
+  const report = page.waitForRequest((r) => r.url().endsWith('/phone-error') && r.method() === 'POST', { timeout: 15000 });
+  await page.evaluate(() => { setTimeout(() => { const e = new Error('private words'); e.name = 'NextCheck'; throw e; }); });
+  const sent = await report;
+  const body = sent.postDataJSON();
+  assert.equal(body.kind, 'error'); assert.equal(body.name, 'NextCheck'); assert.equal(body.page, '/next/');
+  assert.doesNotMatch(sent.postData(), /private words/, 'no message text');
+  assert.equal((await sent.response()).status(), 204, 'the daemon took it');
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const win = page.locator('[data-slot="settings-window"]'), box = (name) => win.getByRole('checkbox', { name, exact: true });
+  const daemon = async () => ({ lock: (await server.desk('/agent-lock')).body.on, protect: (await server.desk('/file-protection')).body.on });
+  const shows = (name, on) => page.waitForFunction(([n, v]) => document.querySelector(`[data-slot="settings-window"] [aria-label="${n}"]`)?.getAttribute('aria-checked') === String(v), [name, on], { timeout: 10000 });
+  await shows('Agent lock', false); await shows('File protection', true);
+  await shot(page, 'phone-next-settings-security');
+  // The lock: on and off on the daemon, for every device.
+  await box('Agent lock').click(); await shows('Agent lock', true);
+  assert.deepEqual(await daemon(), { lock: true, protect: true });
+  await box('Agent lock').click(); await shows('Agent lock', false);
+  // Protection off asks first, in the desktop's words; No keeps it on.
+  const asked = [];
+  page.on('dialog', (d) => { asked.push(d.message()); void (asked.length === 1 ? d.dismiss() : d.accept()); });
+  await box('File protection').click();
+  await page.waitForTimeout(300);
+  assert.equal((await daemon()).protect, true, 'No keeps protection on');
+  assert.match(asked[0], /^Turn off file protection\?\n\nFile protection stops/);
+  await box('File protection').click(); await shows('File protection', false);
+  assert.deepEqual(await daemon(), { lock: false, protect: false });
+  await box('File protection').click(); await shows('File protection', true);
+  // Unrestricted turns both off as one, after its own question.
+  await box('Unrestricted mode').click(); await shows('Unrestricted mode', true);
+  assert.deepEqual(await daemon(), { lock: false, protect: false });
+  assert.match(asked.at(-1), /^Turn on Unrestricted mode\?[\s\S]*File protection stops/);
+  await box('Unrestricted mode').click(); await shows('Unrestricted mode', false);
+  assert.deepEqual(await daemon(), { lock: false, protect: true }, 'off puts protection back');
+  // Rebuild + reload: this checkout runs from source, so it is offered; the daemon's answer (stood in for here, so no
+  // build runs) reloads the page with the new build.
+  const rebuild = win.getByRole('button', { name: 'Rebuild', exact: true });
+  await rebuild.scrollIntoViewIfNeeded();
+  await shot(page, 'phone-next-settings-rebuild');
+  let posted = 0;
+  await page.route('**/rebuild', (r) => r.request().method() === 'POST' ? (posted++, r.fulfill({ status: 200, contentType: 'application/json', body: '{"status":200,"rebuilt":true}' })) : r.fallback());
+  await Promise.all([page.waitForEvent('load', { timeout: 15000 }), rebuild.click()]);
+  assert.equal(posted, 1, 'one POST /rebuild');
+  assert.deepEqual(errors.filter((e) => e !== 'private words'), []);
+});
+
 test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits, saves, previews, changes folder and keeps drafts', { timeout: 120000 }, async (t) => {
   let outside;
   const server = await remoteDaemon(t, { setup: async (paths) => {
@@ -1097,6 +1146,19 @@ test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops termi
   await connected();
   await shows('paste-42'); // the first terminal is open again
   assert.equal(await listed(), 1, 'the stopped terminal left the picker');
+  // Offline (as the old phone page): the terminal closes and says so, New and Stop wait; back online, it opens again.
+  const state = () => page.locator('[data-slot="dev-terminal-state"]').innerText();
+  const net = (on) => page.evaluate((v) => { Object.defineProperty(navigator, 'onLine', { get: () => v, configurable: true }); dispatchEvent(new Event(v ? 'online' : 'offline')); }, on);
+  await net(false);
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-state"]')?.textContent === 'Offline: closed', null, { timeout: 5000 });
+  assert.deepEqual([await term.getByRole('button', { name: 'New terminal' }).isDisabled(), await term.getByRole('button', { name: 'Stop terminal' }).isDisabled()], [true, true], 'New and Stop wait offline');
+  assert.equal(await term.getByRole('button', { name: 'Refresh', exact: true }).count(), 0, 'no Refresh while offline');
+  assert.ok(await page.locator('[data-slot="dev-terminal-state"]').evaluate((e) => e.scrollWidth <= e.clientWidth), 'the offline words are whole at 390');
+  await shot(page, 'phone-next-terminal-offline');
+  await net(true);
+  await connected();
+  assert.equal(await state(), 'Connected');
+  assert.deepEqual([await term.getByRole('button', { name: 'New terminal' }).isDisabled(), await term.getByRole('button', { name: 'Stop terminal' }).isDisabled()], [false, false]);
   assert.deepEqual(errors, []);
 });
 

@@ -241,6 +241,7 @@ export function TerminalDrawer({ onHide, target, float, onFloat }: { onHide?: ()
   const term = React.useRef<{ start: () => void; fit: () => void; key: (k: string, tap: number) => void; attach: (id: string) => void; list: () => void; make: () => void; stop: () => void } | null>(null)
   React.useEffect(() => {
     let live = true, t: any = null, opening: Promise<void> | null = null, current = "" // current: the terminal shown
+    const gone = new AbortController()
     const ro = new ResizeObserver(() => t?.fit())
     void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, makeShell, pasteClipboard, terminalNames, touchScreen, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
@@ -258,7 +259,14 @@ export function TerminalDrawer({ onHide, target, float, onFloat }: { onHide?: ()
         if (live) setRunning(all.map((x) => ({ id: x.id, ...terminalNames(x.created) })))
         return all
       }
-      const attach = (id: string) => { t.attach(id); setAt(current = id); if (phone) void list() }
+      // A phone offline closes its terminal, as the old phone page does (its bar is too narrow at 390 for the old words, 'Offline:
+      // terminal closed'), and opens it again once back online.
+      const OFF = "Offline: closed", away = () => phone && !navigator.onLine
+      const attach = (id: string) => { setAt(current = id); if (away()) { t.close(); return t.show(OFF) } t.attach(id); if (phone) void list() }
+      if (phone) {
+        addEventListener("offline", () => { if (current) { t.close(); t.show(OFF) } }, { signal: gone.signal })
+        addEventListener("online", () => { if (current) attach(current) }, { signal: gone.signal })
+      }
       const use = (shell: Awaited<ReturnType<typeof pickShell>>) => {
         if (!live) return
         if (shell.tmux) { t.show("tmux not found"); setNote(phone ? TMUX_MISSING : TMUX_MISSING_HERE) }
@@ -285,8 +293,15 @@ export function TerminalDrawer({ onHide, target, float, onFloat }: { onHide?: ()
         } }
       start()
     }, () => { if (live) setState({ text: "Terminal did not load. Open it again to retry", on: false }) })
-    return () => { live = false; ro.disconnect(); t?.close() }
+    return () => { live = false; gone.abort(); ro.disconnect(); t?.close() }
   }, [phone, target])
+  // Offline, New and Stop wait (the old phone page's rule): neither reaches the daemon.
+  const [online, setOnline] = React.useState(navigator.onLine)
+  React.useEffect(() => {
+    const now = () => setOnline(navigator.onLine), stop = new AbortController()
+    addEventListener("online", now, { signal: stop.signal }); addEventListener("offline", now, { signal: stop.signal })
+    return () => stop.abort()
+  }, [])
   React.useEffect(() => {
     const el = grip.current
     if (!el) return
@@ -315,12 +330,11 @@ export function TerminalDrawer({ onHide, target, float, onFloat }: { onHide?: ()
             </DropdownMenuContent>
           </DropdownMenu>
         ) : <span className="font-medium text-foreground">Shell</span>}
-        <span data-slot="dev-terminal-state" className={cn("min-w-0 truncate", state.on ? "text-muted-foreground" : "text-warning")}>{state.text}</span>
-        <span className="flex-1" />
-        {!state.on && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
+        <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on ? "text-muted-foreground" : "text-warning")}>{state.text}</span>
+        {!state.on && online && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
         {phone && <>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={!online} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || !online} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
         </>}
         {onFloat && <Button type="button" variant="ghost" size="icon-sm" aria-label={float ? "Dock the terminal" : "Float the terminal"} title={float ? "Dock the terminal" : "Float the terminal"} onClick={onFloat}>
           {float ? <PanelBottomIcon className="size-3.5" /> : <PictureInPicture2Icon className="size-3.5" />}

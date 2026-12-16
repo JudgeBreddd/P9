@@ -38,6 +38,10 @@ import '../styles/code-colours.css';
       addEventListener('resize', fit);
       addEventListener('orientationchange', () => { tallest = 0; fit(); });
       fit();
+      // A phone's errors, rejected promises, failed loads and its service worker's failures go to the daemon's journal
+      // (phone-errors.ts, POST /phone-error), as the phone page's do. Loaded on its own, so the desktop window has none of it.
+      // ponytail: it listens from its load on, so an error in the page's first moments is not reported.
+      if (document.querySelector('meta[name="p9-remote"]')) void import('../phone-errors');
     </script>
   </body>
 </html>
