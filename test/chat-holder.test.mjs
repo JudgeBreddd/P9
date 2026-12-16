@@ -10,7 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { heldChild } from '../apps/server/holders.mjs';
+import { heldChild, createHolders, HOLDER_FLAGS } from '../apps/server/holders.mjs';
 
 const HOLDER = fileURLToPath(new URL('../scripts/chat-holder.mjs', import.meta.url));
 // The stand-in agent: starts a child of its own (a tool's process), answers initialize, and on a prompt asks one approval
@@ -52,7 +52,7 @@ async function start(t, { pass } = {}) {
   const agent = path.join(dir, 'agent.mjs'), sock = path.join(dir, 'h.sock'), passFile = path.join(dir, 'pass.json');
   await writeFile(agent, AGENT);
   if (pass !== undefined) await writeFile(passFile, JSON.stringify({ deadline: Date.now() + pass }));
-  const holder = spawn(process.execPath, [HOLDER, '--socket', sock, '--pass', passFile, '--', process.execPath, agent], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const holder = spawn(process.execPath, [...HOLDER_FLAGS, HOLDER, '--socket', sock, '--pass', passFile, '--', process.execPath, agent], { stdio: ['pipe', 'pipe', 'pipe'] });
   let err = '';
   holder.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
   const exited = new Promise((r) => holder.once('exit', (code) => r(code)));
@@ -154,4 +154,12 @@ test('a reattached connection that closes ends as an exit, so the chat\'s own st
   assert.equal(await exit, 1);
   assert.equal(child.exitCode, 1);
   assert.ok(await until(() => !alive(h.tool)), 'the agent went with its holder');
+});
+
+test('P9 starts each holder with the flags the tests above run it with (--lite-mode)', async (t) => {
+  const runtime = await mkdtemp(path.join(os.tmpdir(), 'p9-holder-argv-'));
+  t.after(() => rm(runtime, { recursive: true, force: true }));
+  const argv = createHolders('test', { runtime, enabled: true }).argv('11111111-1111-4111-8111-111111111111', ['agent']);
+  assert.deepEqual(argv.slice(0, 3), [process.execPath, '--lite-mode', HOLDER]);
+  assert.equal(argv.at(-1), 'agent');
 });
