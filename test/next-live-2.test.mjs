@@ -3823,7 +3823,9 @@ test('/next: rows show unread and failed marks and a Stop, big worker families f
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const W = [1, 2, 3, 4, 5].map(n => `7777777${n}-7777-4777-8777-777777777777`);
   const list = [{ ...LIST[0], state: 'turn', turnAt: T0 }, ...LIST.slice(1),
-    ...W.map((id, i) => ({ id, provider: 'codex', title: `Worker ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: LIST[0].id }))];
+    ...W.map((id, i) => ({ id, provider: 'codex', title: `Worker ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: LIST[0].id })),
+    // Old chat's four workers, one waiting on you: that group stays open.
+    ...[1, 2, 3, 4].map(n => ({ id: `6666666${n}-6666-4666-8666-666666666666`, provider: 'codex', title: `Helper ${n}`, folder: '/w', project: 'p1', created: T0, used: T0 - 9 - n, state: 'stopped', parent: LIST[1].id, ...(n === 1 && { state: 'idle', waiting: true }) }))];
   await page.addInitScript(({ LIST, HISTORY, unseen }) => {
     localStorage.setItem('p9-unseen', JSON.stringify(unseen));
     window.acts = [];
@@ -3835,15 +3837,22 @@ test('/next: rows show unread and failed marks and a Stop, big worker families f
       if (action === 'cancel') { window.acts.push([action, body.id]); return { status: 200, body: {} }; }
       return new Promise(() => {});
     } };
-  }, { LIST: list, HISTORY: HISTORY.slice(0, -1), unseen: { [LIST[1].id]: 'failed', [W[0]]: 'done' } }); // A's turn has not ended
+  }, { LIST: list, HISTORY: HISTORY.slice(0, -1), unseen: { [LIST[1].id]: 'failed', [W[0]]: 'done', '66666661-6666-4666-8666-666666666666': 'failed' } }); // A's turn has not ended
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const row = name => page.locator('[data-slot="sidebar-thread"]', { has: page.locator('[data-slot="thread-title"]', { hasText: new RegExp(`^${name}$`) }) });
   await row('Old chat').locator('[data-slot="thread-unseen"]').waitFor({ timeout: 15000 });
   assert.equal(await row('Old chat').locator('[data-slot="thread-unseen"]').getAttribute('aria-label'), 'Failed');
-  // The top bar: one agent working.
+  // The top bar: one waits on you, which outranks the one working.
   const ind = page.locator('[data-slot="agent-ind"]');
   await ind.waitFor();
-  assert.deepEqual([await ind.getAttribute('data-state'), await ind.innerText()], ['working', 'Working…']);
+  assert.deepEqual([await ind.getAttribute('data-state'), await ind.innerText()], ['waiting', 'An agent waits on you']);
+  // A group holding a chat that waits on you stays open, and its button says why instead of folding it.
+  const held = row('Old chat').locator('[data-slot="thread-workers"]');
+  assert.deepEqual([await held.innerText(), await held.getAttribute('aria-disabled'), await held.getAttribute('title')],
+    ['Hide 4 workers', 'true', 'Stays open: a worker here is on screen, pinned or waiting on you']);
+  await held.dispatchEvent('click'); // a press does nothing (Playwright will not press an aria-disabled button)
+  assert.equal(await row('Helper 4').count(), 1, 'still open');
+  assert.equal(await row('Helper 1').locator('[data-slot="thread-unseen"]').count(), 0, 'no mark while it waits on you');
   // Five workers start folded under the chat that started them.
   const fold = row('Deploy check').locator('[data-slot="thread-workers"]');
   assert.equal(await fold.innerText(), 'Show 5 workers');

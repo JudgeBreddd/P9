@@ -1743,15 +1743,15 @@ export default function NextApp() {
         {t.canStop && (
           <Button variant="ghost" size="icon-xs" data-slot="thread-stop" aria-label={`Stop ${t.title}`} title={`Stop ${usageNames[t.agent as keyof typeof usageNames] ?? t.agent} in this chat`}
             onClick={() => store.toggleThreadState(t.id)}
-            className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:opacity-100">
+            className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
             <SquareIcon className="size-3" />
           </Button>
         )}
         {f && (
-          <Button variant="ghost" size="xs" data-slot="thread-workers" aria-expanded={f.open} disabled={f.held}
+          <Button variant="ghost" size="xs" data-slot="thread-workers" aria-expanded={f.open} aria-disabled={f.held || undefined}
             title={f.held ? "Stays open: a worker here is on screen, pinned or waiting on you" : undefined}
-            onClick={() => setOpened((o) => ({ ...o, [t.id]: !f.open }))}
-            className="mt-0.5 ml-3 h-6 justify-start gap-1 px-2 text-xs text-muted-foreground hover:text-foreground aria-expanded:bg-transparent">
+            onClick={() => { if (!f.held) setOpened((o) => ({ ...o, [t.id]: !f.open })) }}
+            className="mt-0.5 ml-3 h-6 justify-start gap-1 px-2 text-xs text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">
             <ChevronRightIcon className={cn("size-3.5", f.open && "rotate-90")} />{f.open ? "Hide" : "Show"} {f.n} workers
           </Button>
         )}
