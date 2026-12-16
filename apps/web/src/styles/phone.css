@@ -266,7 +266,7 @@ body.inchat nav{display:none}
 #events .msg.ask{font-size:14px;line-height:1.45}#events .msg.ask .actions{flex-wrap:wrap;gap:8px}#events .msg.ask .actions button{flex:1 1 auto;min-height:38px;padding:6px 12px;font-size:13px;line-height:1.3;white-space:normal}
 #events .msg.ask :is(fieldset,legend,small,label){font-size:13px}
 /* P19: a code block's Copy sits in its top right corner; no hover on a phone, so it is always shown. */
-.md pre{position:relative}.md pre [data-copycode]{position:absolute;top:4px;right:4px;min-height:28px;padding:2px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font-size:12px;font-weight:600}
+.md pre{position:relative}.md [data-codewrap]{position:relative}.md [data-codewrap]>[data-copycode]{z-index:1;position:absolute;top:4px;right:4px;min-height:28px;padding:2px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font-size:12px;font-weight:600}
 /* P13: the terminal's text, selectable. P14: not connected is red and written over the screen. */
 .termcopy{max-height:55vh;overflow:auto;margin:0 0 10px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--field);font:12px/1.45 "JetBrains Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 section[data-view=terminal][data-live=no] #termState{color:var(--red);font-weight:600}section[data-view=terminal][data-live=wait] #termState{color:var(--amber)}

@@ -697,6 +697,11 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   await page.waitForFunction(() => window.__copied?.length === 1);
   assert.equal((await page.evaluate(() => window.__copied[0])).trimEnd(), 'const x = 1');
   await md.getByText('Copied', { exact: true }).waitFor();
+  // A wide block scrolled to its end keeps Copy in its top right corner, in view (it was in the block and scrolled away).
+  const kept = await md.evaluate((m) => { const pre = m.querySelector('pre'); pre.querySelector('code').append(' ' + 'x'.repeat(600)); pre.scrollLeft = pre.scrollWidth;
+    const b = m.querySelector('[data-copycode]').getBoundingClientRect(), r = pre.getBoundingClientRect(); return pre.scrollLeft > 0 && b.left >= r.left && b.right <= r.right && b.top >= r.top; });
+  assert.ok(kept, 'Copy stays in view on a block scrolled sideways');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT copy-scrolled ' + (await md.locator('[data-codewrap]').screenshot()).toString('base64'));
   const ask = page.locator('[data-slot="link-ask"]');
   await md.locator('a.link').click();
   await ask.getByText('https://example.com/docs', { exact: true }).waitFor();

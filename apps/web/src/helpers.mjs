@@ -213,7 +213,9 @@ export const mdReply = new Marked({ gfm: true, breaks: true, async: false, rende
   },
 } });
 // P19: a reply's code blocks get a Copy button (desktop and phone); copy() says Copied or why not on the button.
-export const copyCode = html => html.replaceAll('<pre><code', '<pre><button data-slot="button" data-variant="ghost" data-size="sm" data-copycode>Copy</button><code');
+// The button sits on a box around the block, not in it: in the block it scrolled away with a wide line. Its next sibling
+// is the block, so a click copies that block's text.
+export const copyCode = html => html.replaceAll('<pre><code', '<div data-codewrap><button data-slot="button" data-variant="ghost" data-size="sm" data-copycode>Copy</button><pre><code').replaceAll('</code></pre>', '</code></pre></div>');
 export const copy = (text, btn) => navigator.clipboard.writeText(text).then(() => 'Copied', e => { btn.title = String(e?.message || e); return 'Copy failed'; }).then(said => { const was = btn.textContent; btn.textContent = said; btn.dataset.said = said; setTimeout(() => { btn.textContent = was; delete btn.dataset.said; }, 2000); });
 // CAT-2: each agent's mode names in the catalog's order (the daemon's allowlist, chat.mjs MODES), its loosened ones, which ask
 // first in red (threat model row 25, tier 4), and the mode a new chat starts in at first (auto). All three come from GET /agents

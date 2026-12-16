@@ -68,8 +68,8 @@ test('P3, P5, P16, P19, K8: running chat bar, named and capped context, a readab
   await shot(page, 'c23-phone-chat');
 
   // P19: a reply's code block has Copy, and it copies the code.
-  await page.click('#events pre [data-copycode]');
-  await page.waitForSelector('#events pre [data-copycode]:text("Copied")', { timeout: 5000 });
+  await page.click('#events [data-codewrap] > [data-copycode]');
+  await page.waitForSelector('#events [data-codewrap] > [data-copycode]:text("Copied")', { timeout: 5000 });
   assert.equal((await page.evaluate(() => navigator.clipboard.readText())).trim(), 'echo copied-c23');
 
   // P5: the Usage tab names the context bar by its chat and shows it against 200,000 tokens.

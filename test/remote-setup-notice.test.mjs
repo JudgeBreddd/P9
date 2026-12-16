@@ -43,7 +43,7 @@ test('remote update: the toast has no command and is under 120 characters; the s
   const text = await dlg.innerText();
   assert.ok(text.includes(item.why) && text.includes('Nothing is broken on this connection without it.'), text);
   assert.equal(await dlg.locator('pre code').innerText(), item.command);
-  assert.equal(await dlg.locator('pre [data-copycode]').count(), 1, 'one Copy button');
+  assert.equal(await dlg.locator('[data-codewrap] > [data-copycode]').count(), 1, 'one Copy button');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o301-setup-dialog ' + (await page.screenshot()).toString('base64'));
   await dlg.evaluate(el => { el.scrollTop = el.scrollHeight; });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o301-setup-command ' + (await page.screenshot()).toString('base64'));

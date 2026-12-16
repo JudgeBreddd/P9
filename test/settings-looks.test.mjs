@@ -57,7 +57,7 @@ test('Code colours: ts, python, json and shell blocks coloured in Azure and the 
   await reply.locator('code.language-json .cc-prop').first().waitFor({ timeout: 15000 });
   const blocks = await reply.evaluate((m) => [...m.querySelectorAll('pre')].map((pre) => {
     const code = pre.querySelector('code');
-    return { lang: code.className, spans: code.querySelectorAll('span').length, copy: !!pre.querySelector('[data-copycode]'), text: code.textContent,
+    return { lang: code.className, spans: code.querySelectorAll('span').length, copy: !!pre.previousElementSibling?.matches('[data-copycode]'), text: code.textContent,
       kinds: [...new Set([...code.querySelectorAll('span')].map((s) => s.className))].sort() };
   }));
   assert.deepEqual(blocks.map((b) => [b.lang, b.spans > 0, b.copy]), [['language-ts', true, true], ['language-python', true, true], ['language-json', true, true],
