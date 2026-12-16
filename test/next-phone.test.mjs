@@ -1384,6 +1384,55 @@ test('a phone\'s /next pauses and resumes the chat\'s scheduled prompts, with no
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s /next shows the black hole until it mounts, says Offline and holds New chat and Save while offline, and keeps a memory banner while P9 is near its cap', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup: async (paths) => { await writeFile(path.join(paths.workspace, 'plan.txt'), 'first line\n'); return setup(paths); } });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-shell');
+  // The page as served carries the loading mark; the app's first render replaces it.
+  assert.match(await page.evaluate(() => fetch('/next/').then((r) => r.text())), /<div id="boot" role="status" aria-label="Loading">(<!--[^]*?-->\s*)?<svg class="bh"/);
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await page.locator('#boot').count(), 0, 'the loading mark is gone once the app is up');
+  // P9 near its memory cap: the banner stays while the feed carries the notice, and goes when it stops.
+  let memory = { txt: 'P9 is near its memory cap: close a chat or two.' };
+  await page.route('**/chat/events*', async (route) => {
+    const r = await route.fetch({ url: route.request().url().replace('app.p9.localhost', '127.0.0.1'), headers: { ...route.request().headers(), host: server.host } });
+    const body = await r.json(); if (memory) body.memory = memory; else delete body.memory;
+    await route.fulfill({ response: r, json: body });
+  });
+  const banner = page.locator('[data-slot="memory-banner"]');
+  await banner.waitFor({ timeout: 40000 });
+  assert.equal(await banner.innerText(), memory.txt);
+  await shot(page, 'phone-next-memory');
+  memory = null;
+  await banner.waitFor({ state: 'detached', timeout: 40000 });
+  await page.unrouteAll({ behavior: 'ignoreErrors' }); // a long poll still waiting is let go
+  // Offline (the dev space has no network, so onLine is the test's): the banner says so, New chat and Save wait.
+  const setOnline = (on) => page.evaluate((on) => { Object.defineProperty(navigator, 'onLine', { get: () => on, configurable: true }); dispatchEvent(new Event(on ? 'online' : 'offline')); }, on);
+  const off = page.locator('[data-slot="offline-banner"]');
+  await setOnline(false);
+  await off.waitFor({ timeout: 5000 });
+  assert.equal(await off.innerText(), 'Offline: showing stale data');
+  await shot(page, 'phone-next-offline');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  assert.ok(await drawer.getByRole('button', { name: 'New chat', exact: true }).isDisabled(), 'New chat waits offline');
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
+  await page.locator('[data-file="plan.txt"]').click();
+  const editor = page.locator('[data-slot="file-editor"]');
+  await editor.locator('[data-slot="file-text"]').fill('changed offline\n');
+  const save = editor.getByRole('button', { name: 'Save', exact: true });
+  assert.ok(await save.isDisabled(), 'Save waits offline');
+  // Back online: the banner goes and Save works.
+  await setOnline(true);
+  await off.waitFor({ state: 'detached', timeout: 5000 });
+  await save.click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next keeps a message typed offline or while an approval waits on this phone, through a reload, and sends it once', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });

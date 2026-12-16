@@ -232,7 +232,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // readings and their return (heard: each one's last notice), a chat P9 stopped, P9 going down, not answering and back
   // up. boot: the daemon's start its feed last named; down: what was
   // said about it going away ('closing' or 'lost'), and fails: polls failed in a row.
-  let boot = null, down = null, fails = 0;
+  let boot = null, down = null, fails = 0, memory = null;
   const tell = n => { import('./say').then(({ say }) => say(n), () => {}); };
   // The unused-chats check's quiet line in the bell (archive-notice.ts).
   const archive = fn => { import('./archive-notice').then(fn, () => {}); };
@@ -390,7 +390,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The card's Background tasks: the open chat's, as the daemon lists them (a start time, not a clock: the list is not redrawn each second).
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
-  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), tasks: taskRows(chats.get(active)), chats: order().map(thread), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, archivedProjects: shelved, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), tasks: taskRows(chats.get(active)), chats: order().map(thread), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, archivedProjects: shelved, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -528,7 +528,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const drainAll = () => { if (offline() || stopped) return; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(QK)) void drainQ(k.slice(QK.length)); } } catch {} };
   const onOffline = () => emit();
-  globalThis.addEventListener?.('online', drainAll);
+  globalThis.addEventListener?.('online', () => { emit(); drainAll(); });
   globalThis.addEventListener?.('offline', onOffline);
   // Codex's Plan is a pick of its collaboration picker, and any other mode turns it off (the old setMode); Plan is not kept for
   // new chats.
@@ -747,7 +747,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const head = await call('events', { after: 0, only: [], tail: TAIL }), l = await call('list', {});
     if (stopped) return true;
     if (head?.status !== 200 || l?.status !== 200) { error = why(head?.status === 200 ? l : head); emit(); return false; }
-    era++; cursor = head.body.cursor;
+    era++; cursor = head.body.cursor; memory = head.body.memory?.txt ?? null;
     // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
     const was = new Map(chats); chats.clear();
     for (const c of l.body.conversations ?? []) {
@@ -802,6 +802,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         await pause(2000); continue;
       }
       fails = 0;
+      // P9 near its memory cap (server memory-guard.mjs): its notice rides each answer while it lasts; the phone keeps a banner.
+      if ((r.body.memory?.txt ?? null) !== memory) { memory = r.body.memory?.txt ?? null; emit(); }
       // The daemon says it is going down (server chat.mjs closing), or answers again: under a new boot, it restarted.
       const b = r.body.boot, again = boot != null && b != null && b !== boot; if (b != null) boot = b;
       if (r.body.closing) { if (down !== 'closing') { down = 'closing'; tell({ key: 'up', kind: 'P9', level: 'warn', txt: 'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.' }); } }
