@@ -1,4 +1,5 @@
-# CodeRabbit is the default PR reviewer. Its review bar is AGENTS.md section 7, which it reads as a code guideline.
+# CodeRabbit is off for now: it reviews only repositories with 10 or more stars. This file stays so it can be turned back on.
+# When on, its review bar is AGENTS.md section 7, which it reads as a code guideline.
 # Quiet on purpose: findings only, nothing written into the PR body (merge reads the body), no generated commits.
 language: en-US
 reviews:
