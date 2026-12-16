@@ -113,6 +113,8 @@ export async function mutationInventory(directory, files) {
   // node_modules, then renamed over that one package's folder; the temp folder is removed.
   // No filesystem, matched only by their text: idle.mjs = its own open() counting a server's connections (row I1);
   // mission-fields.mjs = "link (" in a comment and in an error message; data-tiles.mjs = "link (" in a comment.
+  // idle stop = apps/server/idle-stop.mjs: reads only (openSync read-only, readSync of a transcript's last 256 KB, readdirSync,
+  // statSync) the agent's own subagent transcripts under ~/.claude/projects; writes nothing, runs nothing.
   // what's new (D13) = apps/desktop/whats-new.mjs: p9-version.txt in the desktop's profile folder, holding P9's own package.json
   // version (nothing from the window); a lost write only shows the popup once more or not at all.
   // usage ping = apps/desktop/ping.mjs: p9-ping.json in the desktop's profile folder ({ on, id, last }, 0600, tmp + rename,
