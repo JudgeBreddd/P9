@@ -21,6 +21,8 @@ import {
   PanelRightIcon,
   PaperclipIcon,
   PencilIcon,
+  SquarePenIcon,
+  Undo2Icon,
   ZapIcon,
   PinIcon,
   QuoteIcon,
@@ -282,7 +284,7 @@ type ChatMessage = {
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
-  held?: { id: string; back: boolean; at?: number; now?: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box; now, Send now sends it at once
+  held?: { id: string; back: boolean; at?: number; now?: boolean; edit?: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box; now, Send now sends it at once
   userAsk?: UserAsk // an Ask an agent put without stopping (ask-block.tsx), drawn where it was asked
   ask?: {
     question: string
@@ -293,6 +295,7 @@ type ChatMessage = {
     sending?: boolean // its answer is on its way: the card takes no other
     chosen?: string
     from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
+    plan?: string // Claude's plan-mode plan an approval asks about, Markdown (Open plan)
     at?: number // when it was asked (the card's Waiting on you says how long)
   }
 }
@@ -378,6 +381,31 @@ function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Dra
 }
 
 // How many wait for the turn's end and how long the oldest has (a stuck queue shows), ticking on its own.
+// A queued message edited where it waits (the old screen's pencil): Enter saves, Shift+Enter is a new line, Esc cancels;
+// read-only while its save is out. Drawn again from the store's words when another window's save moves them along.
+type HeldEdits = {
+  heldEdit?: (held: string) => { text: string; was: string; saving: string | null } | null
+  editHeld?: (chat: string, held: string, text: string | null) => void
+  editText?: (held: string, text: string) => void
+  saveHeld?: (held: string) => Promise<void>
+}
+function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
+  const [text, setText] = React.useState(edit.text)
+  const saving = edit.saving != null
+  return (
+    <Textarea data-slot="held-edit" rows={2} autoFocus readOnly={saving} value={saving ? (edit.saving as string) : text}
+      aria-label={saving ? "Saving this edit" : "Edit this queued message (Enter saves, Esc cancels)"} title={saving ? "Saving…" : undefined}
+      className="min-h-0 text-sm"
+      onFocus={(e) => e.currentTarget.setSelectionRange(1e6, 1e6)}
+      onChange={(e) => { setText(e.target.value); store.editText?.(held, e.target.value) }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); store.editHeld?.(chat, held, null) }
+        else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); void store.saveHeld?.(held) }
+      }} />
+  )
+}
+
 function QueuedLine({ held }: { held: { at?: number }[] }) {
   const now = useNow(true), at = Math.min(...held.map((h) => h.at || Infinity))
   return <div data-slot="queued-status" role="status" className="text-center text-xs text-muted-foreground">{held.length} queued{at < Infinity ? `, oldest waiting ${ageOf(at, now)}` : ""}</div>
@@ -462,7 +490,7 @@ type ChatThread = {
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
   depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
-  goal: { title: string; steps: { id: string; label: string; done: boolean }[] } | null
+  goal: { title: string; steps: { id: string; label: string; done: boolean }[]; plan?: string } | null // plan: the entries as Markdown (Open)
   cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
   report?: { key: string; text: string; worker: string | null } | null // live: the newest worker report not closed
   messages: ChatMessage[]
@@ -590,7 +618,7 @@ type FooterPage = Exclude<SidebarFooterAction, "settings"> | "files" | "bento"
 const termFocus = (f: string) => (f === "mission" ? "bento" : f)
 const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
   terminal: { title: "Terminal", body: "The terminal opens in the P9 desktop app." },
-  split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
+  split: { title: "Split view", body: "Two chats side by side is not on this screen yet." },
 }
 
 // In the app (the window's bridge is there) the chats are live, and on a phone (the daemon marks the page it serves one) they
@@ -677,6 +705,9 @@ export default function NextApp() {
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
+  // Which side that chat sits on, under the old screen's key for the Dev side panel's edge: right unless moved.
+  const [devLeft, setDevLeftNow] = React.useState(() => { try { return localStorage.getItem("eh-side-edge:dev") === "left" } catch { return false } })
+  const setDevLeft = (left: boolean) => { setDevLeftNow(left); try { localStorage.setItem("eh-side-edge:dev", left ? "left" : "right") } catch {} }
   // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
   // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
   const showChat = () => { const f = store.getState().focus; if (f === "dev") setDevChat(true); else if (f === "bento" || f === "mission") store.setFocus("chat") }
@@ -1597,6 +1628,8 @@ export default function NextApp() {
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
     setArtifact({ a, chat, open: true })
   }
+  // The Plan view: kind plan is Markdown whose finished entries are struck (artifact.mjs), sharing a Markdown copy's comments.
+  const planView = (src: string): Artifact => ({ kind: "plan", lang: "md", mode: "panel", title: "Plan", src })
   const workerHint = (from?: string) => from && <p data-ask-from className="mt-1.5 text-xs text-muted-foreground">Asked by the worker “{from}”. Your answer goes to it.</p>
   const setNote = (f: (n: ArtNotes) => ArtNotes) => setNotes((n) => n && f(n))
   // The open artifact's versions (the same title sent again in its chat, oldest first): the view steps between them.
@@ -1824,7 +1857,7 @@ export default function NextApp() {
 
     store.sendMessage(
       activeChat.id,
-      "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
+      "Recorded in the in-memory fake controller. In the P9 app, the agent answers here.",
       "assistant",
       { author: replyAuthor() }
     )
@@ -2344,10 +2377,10 @@ export default function NextApp() {
   React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
-    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div className={cn("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", dev && devChat && devLeft && "flex-row-reverse")}>
       {dev && (
         <React.Suspense fallback={null}>
-          <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0}
+          <DevFocus chat={devChat} setChat={setDevChat} left={devLeft} setLeft={setDevLeft} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0}
             term={!!term.dev} setTerm={(on) => setTerm((t) => ({ ...t, dev: on }))} />
         </React.Suspense>
       )}
@@ -2575,7 +2608,7 @@ export default function NextApp() {
                   Dev Focus opens in the P9 desktop app
                 </div>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
-                  Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
+                  This browser shows Chat and Bento. Switch back to Chat to keep working.
                 </p>
                 <OldScreen />
                 <Button
@@ -2647,6 +2680,12 @@ export default function NextApp() {
                         </div>
                       )}
                       {msg.steps && !hideSteps && <StepGroup steps={msg.steps} summary={msg.summary} />}
+                      {/* An answered plan approval's step keeps its Open plan, as the old screen's tool row (the card is gone). */}
+                      {!hideSteps && (plan => plan && (
+                        <Button type="button" variant="outline" size="xs" data-slot="step-open-plan" className="self-start" onClick={() => openArtifact(planView(plan))}>
+                          <FileTextIcon /> Open plan
+                        </Button>
+                      ))((msg.steps as { plan?: string }[] | undefined)?.findLast(s => s.plan)?.plan)}
                       {pictures(msg.images, "Picture from a tool")}
                     </div>
                   )
@@ -2660,9 +2699,16 @@ export default function NextApp() {
                           <div className="flex items-center gap-1">
                           <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}</span>
                           {msg.held && activeChat && (() => {
-                            const { id, back, now } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean, now?: boolean) => Promise<unknown> }).unhold
+                            const { id, back, now, edit } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean, now?: boolean) => Promise<unknown> }).unhold
+                            const edits = store as HeldEdits
                             return (
                               <>
+                                {/* The desktop only: the daemon refuses a phone's edit. */}
+                                {edit && !isPhone && edits.editHeld && !edits.heldEdit?.(id) && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Edit it where it waits" title="Edit it where it waits" onClick={() => edits.editHeld?.(activeChat.id, id, msg.text ?? "")}>
+                                    <SquarePenIcon />
+                                  </Button>
+                                )}
                                 {now && (
                                   <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
                                     <ZapIcon />
@@ -2670,7 +2716,7 @@ export default function NextApp() {
                                 )}
                                 {back && (
                                   <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
-                                    <PencilIcon />
+                                    <Undo2Icon />
                                   </Button>
                                 )}
                                 {(back || !id.startsWith("local:")) && (
@@ -2683,7 +2729,12 @@ export default function NextApp() {
                           })()}
                           </div>
                         </div>
-                        <div className="whitespace-pre-wrap" data-cur={msg.cur}>{msg.text}</div>
+                        {(() => {
+                          const edit = msg.held && activeChat && (store as HeldEdits).heldEdit?.(msg.held.id)
+                          return edit && msg.held && activeChat
+                            ? <HeldEdit key={edit.was} store={store as HeldEdits} chat={activeChat.id} held={msg.held.id} edit={edit} />
+                            : <div className="whitespace-pre-wrap" data-cur={msg.cur}>{msg.text}</div>
+                        })()}
                         {pictures(msg.images, "Sent picture")}
                         {msg.attached && msg.attached.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
@@ -2755,6 +2806,11 @@ export default function NextApp() {
                               }
                             >
                               {workerHint(msg.ask.from)}
+                              {msg.ask.plan && !msg.ask.from && (
+                                <Button type="button" variant="outline" size="xs" className="mt-1.5" onClick={() => openArtifact(planView(msg.ask!.plan!))}>
+                                  <FileTextIcon /> Open plan
+                                </Button>
+                              )}
                               {isLive && !msg.ask.sending && !msg.ask.from && (
                                 <p className="mt-1.5 text-[11.5px] text-muted-foreground">
                                   {isPhone ? "A message sent now waits on this phone until you answer." : "Sending a message declines this and sends the message instead."}
@@ -2845,7 +2901,15 @@ export default function NextApp() {
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.goal && (
-                <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} />
+                <div className="flex items-start gap-1">
+                  <div className="min-w-0 flex-1"><GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} /></div>
+                  {/* The plan's entries open in the Plan view, to read in full or comment on (the old pinned plan's Open). */}
+                  {activeChat.goal.plan && (
+                    <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" title="Open the plan to comment on it" aria-label="Open plan" onClick={() => openArtifact(planView(activeChat.goal!.plan!))}>
+                      Open
+                    </Button>
+                  )}
+                </div>
               )}
               {/* What the agent pinned stays in view above the box (the old screen's pinned strip); a long one scrolls in its place. */}
               {!!activeChat?.cards?.length && (() => {

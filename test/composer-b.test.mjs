@@ -16,7 +16,7 @@ test('CP5: a code block in a reply has a Copy button that copies just the code',
   await send('diff and code');
   await until(() => agentSaid('Run this:\n\n```sh\nnpm test\n```'), 'the reply');
   await pane.locator('.msg.agent pre').hover();
-  await pane.locator('.msg.agent pre [data-copycode]').click({ timeout: 5000 });
+  await pane.locator('.msg.agent [data-codewrap] > [data-copycode]').click({ timeout: 5000 });
   await until(async () => await app.evaluate(({ clipboard }) => clipboard.readText()) === 'npm test\n', 'the code on the clipboard', 5000);
   console.log('PASS CP5: Copy put the code block, and only it, on the clipboard');
 });

@@ -61,6 +61,9 @@ const patchOf = rows => {
 // The agent's plan (its last plan update) as the goal bar's steps, done when finished. ponytail: with no goal the bar
 // reads "Goal: Plan" (the pinned bar always says Goal:); its own label waits for the design pass.
 const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, text], i) => ({ id: `${s.id}:plan:${i}`, label: text, done: st === 'completed' }));
+// The plan entries as Markdown for the Plan view (the old screen's openPlan): a ticked box per finished one, the artifact
+// view's kind plan strikes its label.
+const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
 
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
 // reports are a divider line; an approval or a question is an ask (answered in PR 3). A thought is a Thinking row
@@ -97,7 +100,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     const id = eventIds.get(e);
     if (e.t === 'tool') {
       // A failed or killed command's exit (helpers.mjs exitTag) leads its line, as the old screen's red tag, so a long command cut short still shows it.
-      const step = { id: String(e.id ?? id), label: e.exit ? `${e.exit} · ${e.title}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
+      const step = { id: String(e.id ?? id), label: e.exit ? `${e.exit} · ${e.title}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.plan && { plan: e.plan }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
       if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
       // A tool's pictures (a data: address, or shot:<place> fetched by imageOf) show under its group of steps.
       if (e.images?.length) steps.images = [...steps.images ?? [], ...e.images];
@@ -130,15 +133,15 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
-    // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.
+    // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
     // Only open asks are in s.events (answered drops them), drawn last: a subagent's ask leaves the parent working, and
     // later work would push it out of sight (the old screen pins it under the transcript).
-    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []) }), ...(e.at && { at: e.at }) } });
+    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
   });
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
-  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause', edit: !h.from && !h.info && !h.fixed && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
   out.push(...open);
   return out;
 }
@@ -169,7 +172,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
-  const goals = new Map(), GOAL_FAIL = 'The goal line was not saved';
+  const goals = new Map(), GOAL_FAIL = 'The goal line was not saved', EDIT = 'Your edit of a queued message';
   const sending = new Map(), shares = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map(), failedMacro = new Map();
   // Asks (asks.mjs) by ID, as the daemon last showed each (its list, its 'ask' events, an answer's reply): the Asks button,
   // the list's badges and every block read them, so a change seen anywhere shows everywhere. askSending: an answer on its
@@ -182,6 +185,27 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
   // keep: what the screen gave with the send (sendMessage opts.keep), handed back with it untouched.
   const back = (id, text, files = [], keep) => { for (const fn of backs) fn(id, text, files, keep); };
+  // A queued message edited where it waits (the old screen's pencil, chat-view.mjs heldEdit): held ID -> { chat, text, was,
+  // saving }. was: the daemon's words the edit started from (a save sends it, so another window's save meanwhile is a
+  // 409 changed, never overwritten); saving: the words sent, the box read-only until the answer.
+  const edits = new Map();
+  // An edit's words: text (typed), was (what the save's guard sends), base (the daemon's newest), saving (out), op (its save's),
+  // lost (words of a save with no sure answer). The note line says what became of it.
+  const editNote = (chat, text) => { if (text) refused.set(chat, text); else if (refused.get(chat)?.startsWith(EDIT)) refused.delete(chat); };
+  const editSeen = (e, d) => {
+    if (d.op && d.op === e.op) { editNote(e.chat, e.lost != null && EDIT + ' that got no sure answer was saved.'); if (e.saving != null || e.text === d.text) edits.delete(d.id); else { e.was = e.base = d.text; e.lost = null; } return; }
+    if (e.text === e.was) e.text = e.was = d.text;
+    e.base = d.text;
+  };
+  // Its message left: a take-back returns the changed words for the box; else words the daemon does not have go in the box.
+  const editGone = (e, toBack) => {
+    edits.delete(e.held); const changed = e.text !== e.base;
+    if (toBack) return changed ? e.text : undefined;
+    if (!changed || !e.text.trim()) return editNote(e.chat, null);
+    back(e.chat, e.text, []);
+    editNote(e.chat, e.text === e.lost ? EDIT + ' had no sure answer when the message left, so it may have gone with these words. They are in the box; check before sending.'
+      : EDIT + ' was not saved: the message left first (sent, dropped or stopped). Your words are in the box.');
+  };
   // imgs: sent pictures read from the daemon (hash -> data URL); tries: failed reads of one, for its wait before the next.
   // gone: hashes the daemon answered 404 for, read again when a new message sends that picture again. reads: hash -> the read
   // on its way; a new message with that picture starts over, and the older read's answer is dropped.
@@ -320,7 +344,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
-    goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan } : plan.length ? { title: 'Plan', steps: plan } : null)(planSteps(s)),
+    goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }) } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? [...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
@@ -551,8 +575,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
+    // An open edit against the event, in stream order (the old screen's editSeen): its own save's held-text (its op) closes it,
+    // another window's moves an untouched editor along and leaves typing alone; its message leaving closes it (editGone).
+    let edited;
+    const ed = ev.type === 'held-text' && edits.get(ev.data?.id);
+    if (ed) editSeen(ed, ev.data);
+    if (ev.type === 'unheld' || ev.type === 'user') for (const h of (ev.type === 'unheld' ? [ev.data?.id] : ev.data?.held) || []) {
+      const e = edits.get(h); if (e) edited = editGone(e, ev.type === 'unheld' && toBox(ev.data) && !stopped) ?? edited;
+    }
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
-      const h = ev.data.id, text = ev.data.text ?? '', c = carry.get(h);
+      const h = ev.data.id, text = edited ?? ev.data.text ?? '', c = carry.get(h);
       // One whose files are known waits behind one parked before it, so they all go back in the order handed back.
       if (c) { parked.set(h, { chat: ev.conversation, text, files: c.files, keep: c.keep }); flush(ev.conversation, false); }
       else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text, []); }
@@ -595,6 +627,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     for (const ev of s.buf) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     settle(f, was);
     if (chats.get(s.id) === s) chats.set(s.id, f);
+    // An open edit whose message left in events this read skipped is settled here; one still waiting meets its newest words.
+    // A save in flight is settled by its answer instead.
+    for (const e of [...edits.values()]) if (e.chat === s.id) { const h = f.held.find(h => h.id === e.held); if (h) editSeen(e, { id: h.id, text: h.text }); else if (e.saving == null) editGone(e, false); }
     emit();
   };
   // Show earlier (the old screen's, chat-events.mjs): the TAIL events before the oldest one loaded go in front of what is
@@ -1167,6 +1202,32 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // A waiting message's Take back, or its Drop (drop: true): the old screen's x (unhold); the daemon hands it back unsent.
     // now: its Send now (the old screen's bolt): the daemon stops the turn and sends it at once.
+    // The open edit of a queued message (null: none), its opening (text: the words it starts from) or closing (null), what
+    // was typed (no redraw: the box keeps its own), and Enter's save.
+    heldEdit(held) { return edits.get(held) ?? null; },
+    editHeld(chatId, held, text) {
+      if (text != null) edits.set(held, { chat: chatId, held, text, was: text, base: text, saving: null, op: null, lost: null });
+      else if (edits.get(held)?.saving == null) { edits.delete(held); editNote(chatId, null); }
+      emit();
+    },
+    editText(held, text) { const e = edits.get(held); if (e && e.saving == null) e.text = text; },
+    async saveHeld(held) {
+      const e = edits.get(held); if (!e || e.saving != null) return;
+      if (e.text === e.was) { edits.delete(held); return emit(); }
+      e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; emit(); const base = e.base;
+      const r = await call('heldText', { op: e.op, id: e.chat, held, text: e.saving, was: e.was }).catch(() => null);
+      if (edits.get(held) !== e) return; // its own event or its message leaving settled it
+      const sent = e.saving, err = r?.body?.error, unsure = !r?.status || r.status === 503 || err === 'outcome-unknown', s = chats.get(e.chat);
+      e.saving = null;
+      if (unsure) e.lost = sent;
+      if (r?.status === 200) { edits.delete(held); editNote(e.chat, null); const h = s?.held?.find(h => h.id === held); if (h) h.text = sent; } // its event follows with the same words
+      // Its message already gone (a catch-up skipped its event): settled here.
+      else if (s && !s.held?.some(h => h.id === held)) editGone(e, false);
+      // A newer held-text event that came first already moved base on; the answer's older words do not set it back.
+      else if (err === 'changed' && typeof r.body.text === 'string') { if (e.base === base) e.base = r.body.text; e.was = e.base; editNote(e.chat, EDIT + ' was not saved: another window changed it to "' + e.base + '". Enter saves yours over it; Esc keeps that one.'); }
+      else if (err !== 'not-held') editNote(e.chat, EDIT + (unsure ? ' got no sure answer, so it may or may not be saved.' : ' was not saved (' + (err || 'HTTP ' + r.status) + ').') + ' It is still open.');
+      emit();
+    },
     unhold(chatId, held, drop, now) {
       // One waiting on this phone: Take back puts it in the box once storage no longer has it (a reopened app would send
       // it), Drop removes it.
