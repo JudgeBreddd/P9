@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 
-export type FocusMode = "chat" | "dev" | "mission"
+export type FocusMode = "chat" | "dev" | "mission" | "bento"
 
 export type FocusItem = {
   id: FocusMode
@@ -12,7 +12,7 @@ export type FocusItem = {
 const DEFAULT_ITEMS: FocusItem[] = [
   { id: "chat", label: "Chat", shortcut: "Ctrl 1" },
   { id: "dev", label: "Dev", shortcut: "Ctrl 2" },
-  { id: "mission", label: "Mission", shortcut: "Ctrl 3" },
+  { id: "bento", label: "Bento" },
 ]
 
 export function FocusSwitcher({

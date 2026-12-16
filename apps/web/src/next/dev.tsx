@@ -71,7 +71,7 @@ export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; se
   }, [])
   React.useEffect(() => {
     wire()
-    onShows = said; onFocusKey = (f) => { if (["chat", "dev", "mission", "bento"].includes(f)) setFocus(f) }
+    onShows = said; onFocusKey = (f) => { if (["chat", "dev", "mission", "bento"].includes(f)) setFocus(f === "mission" ? "bento" : f) } // Bento replaces Mission
     return () => { onShows = () => {}; onFocusKey = () => {} }
   }, [said, setFocus])
 

@@ -137,6 +137,7 @@ const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.L
 const PhoneFiles = React.lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
 const PhoneTerminal = React.lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
 const PhoneBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
+const DeskBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
 const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
@@ -654,7 +655,7 @@ export default function NextApp() {
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
   // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
   // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
-  const showChat = () => { if (store.getState().focus === "dev") setDevChat(true) }
+  const showChat = () => { const f = store.getState().focus; if (f === "dev") setDevChat(true); else if (f === "bento" || f === "mission") store.setFocus("chat") }
   // The chats sidebar in Chat and Dev: one state for both, open by default, closed and opened by its header button or
   // Ctrl B, kept over reloads. A choice saved under Dev's own key before both shared it still counts.
   const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })
@@ -766,7 +767,8 @@ export default function NextApp() {
         if (!open) return
         if (!("dir" in open)) return setReplyFile(open)
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 }))
-        if (isPhone) setPage("files"); else setShowFiles(true)
+        // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
+        if (isPhone) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
       })
     }
     document.addEventListener("click", go); document.addEventListener("keydown", go)
@@ -2034,6 +2036,8 @@ export default function NextApp() {
 
   // A phone has no editor view: its Dev stays the placeholder with the way back to the old screen (Terminal is there).
   const dev = snap.focus === "dev" && !isPhone
+  // Bento replaces Mission (MIGRATION-PLAN Phase 6): a Mission focus left from before shows Bento too.
+  const deskBento = (snap.focus === "bento" || snap.focus === "mission") && !isPhone
   // Whether Chat or Dev on a desktop-width window has its chats sidebar closed; null where it cannot close (Mission, the phone).
   const sidebarShut = isDesktop && (dev || snap.focus === "chat") ? !sidebarOn : null
   // Pets: off until turned on in Settings; a window without pets (a phone) never loads the chunk.
@@ -2046,12 +2050,20 @@ export default function NextApp() {
           <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0} />
         </React.Suspense>
       )}
+      {deskBento && (
+        // Beside the chat, as Dev is: the board takes the whole stage, and the hidden chat keeps its place.
+        // The cards float over the stage's right side: the board keeps clear of them, as the chat column does.
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto" style={floatStack && hasRightPanel ? { paddingRight: 300 } : undefined}>
+          <React.Suspense fallback={null}><DeskBento openChat={handleSelectThread}
+            openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
+        </div>
+      )}
       <main
         ref={chatMainRef}
         data-slot="chat-main"
         onDragOver={(e) => { if (isLive && e.dataTransfer?.types?.includes("Files")) e.preventDefault() }}
         onDrop={onDropFiles}
-        hidden={dev && !devChat}
+        hidden={(dev && !devChat) || deskBento}
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
         {petFocus?.on && activeChat && !isPhone && !!(window as { p9?: { loadPet?: unknown } }).p9?.loadPet && (
@@ -2237,10 +2249,13 @@ export default function NextApp() {
                 </div>
                 <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
               </div>
+            ) : snap.focus === "bento" || snap.focus === "mission" ? (
+              // A phone shows its read-only board here, as its Bento tab does; the desktop's sits beside the chat.
+              isPhone ? <React.Suspense fallback={null}><PhoneBento /></React.Suspense> : null
             ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
                 <div className="text-[14px] font-medium text-foreground">
-                  {snap.focus === "dev" ? "Dev Focus opens in the P9 desktop app" : "Mission / Bento migrates in a later phase"}
+                  Dev Focus opens in the P9 desktop app
                 </div>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
                   Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
@@ -2727,7 +2742,7 @@ export default function NextApp() {
             </span>
           </div>
           <FocusSwitcher
-            value={snap.focus as FocusMode}
+            value={(snap.focus === "mission" ? "bento" : snap.focus) as FocusMode}
             onValueChange={(next) => store.setFocus(next)}
           />
           {sidebarShut !== null && (
