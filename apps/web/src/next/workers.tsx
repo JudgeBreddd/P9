@@ -19,7 +19,8 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
   onAsk?: (id: string) => void
   onOpen: (id: string) => void
   onClear?: (id: string) => void
-  /** Clear N stopped: the stopped workers' ids, and true to clear this (a closed sprint's lead) chat after them. */
+  /** Clear N stopped: the stopped workers' ids, and true to clear this (a closed sprint's lead) chat after them: only when no
+   *  worker is left after the clear, as the label says. */
   onClearAll?: (ids: string[], self: boolean) => void
   /** Sprint view: the sprint's page. Left out: the button shows off and says why (no project); null: no button (the phone). */
   onSprintView?: (() => void) | null
@@ -32,11 +33,12 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
   const stopped = workers.filter((w) => w.state === "stopped").map((w) => w.id)
   // As the old card's: with a closed sprint one stopped worker is enough (or none left, to clear the lead); the lead goes
   // only once no worker is left after the clear.
+  const self = !!closed && stopped.length === workers.length
   const clearAll = onClearAll && (closed ? stopped.length > 0 || !workers.length : stopped.length > 1) && (
-    <Button type="button" variant="ghost" size="xs" data-slot="workspace-workers-clear" onClick={() => onClearAll(stopped, !!closed)}
-      title={`Archive ${workers.length ? "every stopped worker" : "this lead chat"}${closed && workers.length ? ", then this lead chat" : ""}${closed ? ": the sprint is closed" : ""}`}
+    <Button type="button" variant="ghost" size="xs" data-slot="workspace-workers-clear" onClick={() => onClearAll(stopped, self)}
+      title={`Archive ${workers.length ? "every stopped worker" : "this lead chat"}${self && workers.length ? ", then this lead chat" : ""}${closed ? ": the sprint is closed" : ""}`}
       className="self-start text-xs text-muted-foreground hover:text-foreground">
-      {!workers.length ? "Clear this chat" : `Clear ${stopped.length} stopped${closed ? " and this chat" : ""}`}
+      {!workers.length ? "Clear this chat" : `Clear ${stopped.length} stopped${self ? " and this chat" : ""}`}
     </Button>
   )
   if (!workers.length) return (
