@@ -168,7 +168,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
-  const goals = new Map(), GOAL_FAIL = 'The goal line was not saved', EDIT_FAIL = 'Your edit of a queued message was not saved';
+  const goals = new Map(), GOAL_FAIL = 'The goal line was not saved', EDIT = 'Your edit of a queued message';
   const sending = new Map(), shares = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map(), failedMacro = new Map();
   // Asks (asks.mjs) by ID, as the daemon last showed each (its list, its 'ask' events, an answer's reply): the Asks button,
   // the list's badges and every block read them, so a change seen anywhere shows everywhere. askSending: an answer on its
@@ -185,6 +185,23 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // saving }. was: the daemon's words the edit started from (a save sends it, so another window's save meanwhile is a
   // 409 changed, never overwritten); saving: the words sent, the box read-only until the answer.
   const edits = new Map();
+  // An edit's words: text (typed), was (what the save's guard sends), base (the daemon's newest), saving (out), op (its save's),
+  // lost (words of a save with no sure answer). The note line says what became of it.
+  const editNote = (chat, text) => { if (text) refused.set(chat, text); else if (refused.get(chat)?.startsWith(EDIT)) refused.delete(chat); };
+  const editSeen = (e, d) => {
+    if (d.op && d.op === e.op) { editNote(e.chat, e.lost != null && EDIT + ' that got no sure answer was saved.'); if (e.saving != null || e.text === d.text) edits.delete(d.id); else { e.was = e.base = d.text; e.lost = null; } return; }
+    if (e.text === e.was) e.text = e.was = d.text;
+    e.base = d.text;
+  };
+  // Its message left: a take-back returns the changed words for the box; else words the daemon does not have go in the box.
+  const editGone = (e, toBack) => {
+    edits.delete(e.held); const changed = e.text !== e.base;
+    if (toBack) return changed ? e.text : undefined;
+    if (!changed || !e.text.trim()) return editNote(e.chat, null);
+    back(e.chat, e.text, []);
+    editNote(e.chat, e.text === e.lost ? EDIT + ' had no sure answer when the message left, so it may have gone with these words. They are in the box; check before sending.'
+      : EDIT + ' was not saved: the message left first (sent, dropped or stopped). Your words are in the box.');
+  };
   // imgs: sent pictures read from the daemon (hash -> data URL); tries: failed reads of one, for its wait before the next.
   // gone: hashes the daemon answered 404 for, read again when a new message sends that picture again. reads: hash -> the read
   // on its way; a new message with that picture starts over, and the older read's answer is dropped.
@@ -554,15 +571,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
-    // Another window's save moves an untouched edit along (typing stays). The message leaving closes its edit: words the
-    // daemon does not have go in the box (a take-back brings those instead of the old words), so none are lost.
-    const ed = ev.type === 'held-text' && edits.get(ev.data?.id);
-    if (ed && ed.saving == null) { if (ed.text === ed.was) ed.text = ev.data.text; ed.was = ev.data.text; }
+    // An open edit against the event, in stream order (the old screen's editSeen): its own save's held-text (its op) closes it,
+    // another window's moves an untouched editor along and leaves typing alone; its message leaving closes it (editGone).
     let edited;
-    if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) { const e = edits.get(h); if (!e) continue;
-      edits.delete(h); const words = e.saving ?? e.text;
-      if (ev.type === 'unheld' && toBox(ev.data) && !stopped) edited = words;
-      else if (words !== e.was) { back(e.chat, words, []); refused.set(e.chat, EDIT_FAIL + ': it had already left. Your words are in the box.'); }
+    const ed = ev.type === 'held-text' && edits.get(ev.data?.id);
+    if (ed) editSeen(ed, ev.data);
+    if (ev.type === 'unheld' || ev.type === 'user') for (const h of (ev.type === 'unheld' ? [ev.data?.id] : ev.data?.held) || []) {
+      const e = edits.get(h); if (e) edited = editGone(e, ev.type === 'unheld' && toBox(ev.data) && !stopped) ?? edited;
     }
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
       const h = ev.data.id, text = edited ?? ev.data.text ?? '', c = carry.get(h);
@@ -608,6 +623,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     for (const ev of s.buf) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     settle(f, was);
     if (chats.get(s.id) === s) chats.set(s.id, f);
+    // An open edit whose message left in events this read skipped is settled here; one still waiting meets its newest words.
+    // A save in flight is settled by its answer instead.
+    for (const e of [...edits.values()]) if (e.chat === s.id) { const h = f.held.find(h => h.id === e.held); if (h) editSeen(e, { id: h.id, text: h.text }); else if (e.saving == null) editGone(e, false); }
     emit();
   };
   // Show earlier (the old screen's, chat-events.mjs): the TAIL events before the oldest one loaded go in front of what is
@@ -1183,19 +1201,27 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The open edit of a queued message (null: none), its opening (text: the words it starts from) or closing (null), what
     // was typed (no redraw: the box keeps its own), and Enter's save.
     heldEdit(held) { return edits.get(held) ?? null; },
-    editHeld(chatId, held, text) { if (text == null) { if (edits.get(held)?.saving == null) edits.delete(held); } else edits.set(held, { chat: chatId, text, was: text, saving: null }); emit(); },
+    editHeld(chatId, held, text) {
+      if (text != null) edits.set(held, { chat: chatId, held, text, was: text, base: text, saving: null, op: null, lost: null });
+      else if (edits.get(held)?.saving == null) { edits.delete(held); editNote(chatId, null); }
+      emit();
+    },
     editText(held, text) { const e = edits.get(held); if (e && e.saving == null) e.text = text; },
     async saveHeld(held) {
       const e = edits.get(held); if (!e || e.saving != null) return;
       if (e.text === e.was) { edits.delete(held); return emit(); }
-      e.saving = e.text; emit();
-      const r = await call('heldText', { id: e.chat, held, text: e.saving, was: e.was }).catch(() => null);
-      if (edits.get(held) !== e) return; // it left meanwhile: its event settled the words
+      e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; emit(); const base = e.base;
+      const r = await call('heldText', { op: e.op, id: e.chat, held, text: e.saving, was: e.was }).catch(() => null);
+      if (edits.get(held) !== e) return; // its own event or its message leaving settled it
+      const sent = e.saving, err = r?.body?.error, unsure = !r?.status || r.status === 503 || err === 'outcome-unknown', s = chats.get(e.chat);
       e.saving = null;
-      const err = r?.body?.error, unsure = !r?.status || r.status === 503 || err === 'outcome-unknown';
-      if (r?.status === 200) { edits.delete(held); if (refused.get(e.chat)?.startsWith(EDIT_FAIL)) refused.delete(e.chat); }
-      else if (err === 'changed' && typeof r.body.text === 'string') { e.was = r.body.text; refused.set(e.chat, EDIT_FAIL + ': another window changed it to "' + e.was + '". Enter saves yours over it; Esc keeps that one.'); }
-      else if (err !== 'not-held') refused.set(e.chat, unsure ? 'Your edit got no sure answer, so it may or may not be saved.' : EDIT_FAIL + ' (' + (err || 'HTTP ' + r.status) + ').');
+      if (unsure) e.lost = sent;
+      if (r?.status === 200) { edits.delete(held); editNote(e.chat, null); const h = s?.held?.find(h => h.id === held); if (h) h.text = sent; } // its event follows with the same words
+      // Its message already gone (a catch-up skipped its event): settled here.
+      else if (s && !s.held?.some(h => h.id === held)) editGone(e, false);
+      // A newer held-text event that came first already moved base on; the answer's older words do not set it back.
+      else if (err === 'changed' && typeof r.body.text === 'string') { if (e.base === base) e.base = r.body.text; e.was = e.base; editNote(e.chat, EDIT + ' was not saved: another window changed it to "' + e.base + '". Enter saves yours over it; Esc keeps that one.'); }
+      else if (err !== 'not-held') editNote(e.chat, EDIT + (unsure ? ' got no sure answer, so it may or may not be saved.' : ' was not saved (' + (err || 'HTTP ' + r.status) + ').') + ' It is still open.');
       emit();
     },
     unhold(chatId, held, drop, now) {
