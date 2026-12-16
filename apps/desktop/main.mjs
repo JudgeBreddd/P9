@@ -1401,8 +1401,7 @@ export async function createDesktop({ state, open } = {}) {
   // The project menu's Open in Dev Focus (F10 a): the chat's folder, as the daemon reads it, through the same checks as Open
   // Folder. Dev Focus's folder changes only on this click; the page switches to Dev Focus after the reply.
   ipcMain.handle('p9:dev-open-chat', async (event, ...args) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
-      || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
+    if (!fromPage(event) || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
     const where = await daemonRequest(state, 'GET', `/chat/${args[0]}/folder`).catch(failedReply);
     if (where.status !== 200) return { error: where.body?.error ?? 'daemon-unavailable', server: Boolean(serverHost) };
     const { folder, workspace } = where.body, join = serverHost ? path.posix : path;

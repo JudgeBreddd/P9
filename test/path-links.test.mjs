@@ -371,7 +371,7 @@ test('path links: a server file copy name refuses a program called a document an
 });
 
 // /next in the app: main's p9:open-found takes the loaded page, so a pdf in a reply there opens by the daemon's path too.
-test('path links: on /next in the window a pdf goes to main', { timeout: 120000 }, async (t) => {
+test('path links: on /next in the window a pdf goes to main, and Open in Dev reaches the desktop', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
     headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -394,6 +394,12 @@ test('path links: on /next in the window a pdf goes to main', { timeout: 120000 
   const opened = async () => readFile(path.join(top, 'opened'), 'utf8').catch(() => '');
   for (let i = 0; i < 100 && !(await opened()); i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal((await opened()).trim(), 'pdf:' + path.join(pl, 'doc.pdf'), 'the pdf goes to main by the daemon\'s path');
+  // /next also reaches the desktop's two Dev requests (only the old screen's page could before): Changes > Open in Dev and the
+  // Workspace card's Open in Dev get an answer, not a refused sender.
+  const fromNext = (fn, ...a) => page.evaluate(([fn, a]) => window.p9[fn](...a).then(r => r, e => 'threw: ' + e.message), [fn, a]);
+  assert.deepEqual(await fromNext('openInDev', '/etc/hostname', 1), { ok: false });
+  const chatOpen = await fromNext('devOpenChat', crypto.randomUUID());
+  assert.ok(chatOpen?.error, JSON.stringify(chatOpen));
 });
 
 test('path links: a signed-in phone gets a workspace pdf in pieces, never a file outside the workspace, a program or a link', { skip: process.platform === 'win32' ? 'Windows CI has no Playwright Chromium' : false, timeout: 60000 }, async (t) => {

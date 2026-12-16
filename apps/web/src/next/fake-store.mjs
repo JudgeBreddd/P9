@@ -22,6 +22,7 @@ export function createFakeStore(initial = {}) {
     usage: structuredClone(initial.usage ?? { contextPercent: 0, windows: [] }),
     files: structuredClone(initial.files ?? []),
     artifacts: structuredClone(initial.artifacts ?? []),
+    changes: [],
     tasks: structuredClone(initial.tasks ?? []),
     workspaces: structuredClone(initial.workspaces ?? {}),
     waiting: structuredClone(initial.waiting ?? []),

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
-import { liveCard } from '../apps/web/src/next/live-card.mjs';
+import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
@@ -1025,6 +1025,12 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   assert.deepEqual(errors, []);
 });
 
+test('/next Changes: a name under a Windows folder drops the folder; a Linux backslash stays in the name', () => {
+  assert.equal(changeName('C:\\w\\src\\a.ts', 'C:\\w'), 'src/a.ts');
+  assert.equal(changeName('/w/src/a\\b.ts', '/w/'), 'src/a\\b.ts');
+  assert.equal(changeName('/else/x.ts', '/w'), '/else/x.ts');
+});
+
 test('/next live: a chat starts with no sample chips; an artifact opens in its frame from its chip or its row, which add no chip', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -1038,17 +1044,25 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
   const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\nThat is all.' }, messageId: 'm3' });
-  await page.addInitScript(({ LIST, HISTORY }) => {
+  // The chat's edit calls, for the Changes tab: a.ts written twice, gone.ts once, a relative name once, one outside the workspace.
+  const edit = (n, id, p, oldText, newText) => ev(n, A, 'update', { sessionUpdate: 'tool_call', toolCallId: id, title: 'Edit ' + p, kind: 'edit', status: 'completed', content: [{ type: 'diff', path: p, oldText, newText }] });
+  const edits = [edit(11, 'c1', '/w/src/a.ts', 'one\ntwo', 'one\nTWO'), edit(12, 'c2', '/w/src/gone.ts', 'x', 'y'), edit(13, 'c3', '/w/src/a.ts', 'one\nTWO', 'ONE\nTWO\nthree'), edit(14, 'c4', 'rel.md', 'a', 'b'), edit(15, 'c5', '/else/x.ts', 'p', 'q')];
+  const fake = [({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'setup') return { status: 200, body: { workspace: '/w', writable: true, claude: true, claudeCli: true, tmux: null } };
+      // Create PR is sent 'idle'; the first is refused as the daemon does while a turn runs.
+      if (action === 'prompt' && body.when === 'idle' && !window.__prOk) { window.__prOk = true; return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'prompt') return { status: 202, body: {} };
       return new Promise(() => {});
-    } };
-  }, { LIST, HISTORY: [...HISTORY, art, react] });
+    }, openInDev: async (p, line) => { (window.__dev ||= []).push([p, line]); return { ok: !p.endsWith('gone.ts') }; },
+    devOpenChat: async (id) => { (window.__dev ||= []).push(['chat', id]); return { error: 'root-refused' }; } };
+  }, { LIST, HISTORY: [...HISTORY, art, react, ...edits] }];
+  await page.addInitScript(...fake);
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   // Every chip in the box has a remove button.
@@ -1105,6 +1119,73 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 2);
   assert.match(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt')[1][1].text), /^> Here:\n> \n> That\n/, 'the parts a blank line apart, as the reply reads');
   assert.deepEqual(errors, []);
+  // The Changes tab (the old screen's chat files list): one row per file the edit calls wrote, newest write first, with what
+  // they did and the lines added and removed. A row opens the file's writes as one read-only diff.
+  const shot = async name => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
+  const panel = page.locator('[data-slot="artifacts-panel"]');
+  if (!(await panel.count())) await page.getByRole('button', { name: 'Artifacts (2)' }).click();
+  await panel.getByRole('tab', { name: /^Changes/ }).click();
+  const list = page.locator('[data-slot="changes-list"]');
+  const rows = (await list.locator('[data-slot="panel-row"]').allInnerTexts()).map(r => r.replace(/\s+/g, ' ').trim());
+  console.log('NOTE changes rows: ' + JSON.stringify(rows));
+  assert.equal(rows.length, 4, 'one row per file');
+  assert.ok(rows[0].includes('x.ts') && rows[1].includes('rel.md') && rows[2].includes('a.ts') && rows[3].includes('gone.ts'), 'newest write first: ' + JSON.stringify(rows));
+  assert.ok(rows[2].includes('Edited ×2'), 'a.ts says it was written twice: ' + rows[2]);
+  await shot('next-chat-changes');
+  await list.locator('[data-slot="panel-row"]').nth(2).click();
+  await view.waitFor();
+  await page.frameLocator('[data-slot="artifact-view"] iframe').getByText(/Edit 2 of 2/).waitFor({ timeout: 15000 });
+  await shot('next-chat-change-diff');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  if (!(await list.count())) { await page.getByRole('button', { name: 'Artifacts (2)' }).click(); await panel.getByRole('tab', { name: /^Changes/ }).click(); }
+  // Open in Dev only on an absolute path; it asks the desktop for the newest write's first changed line.
+  const fileRow = name => list.locator(':scope > div').filter({ has: page.locator('[data-slot="panel-row"]', { hasText: name }) });
+  assert.equal(await fileRow('rel.md').getByRole('button', { name: 'Open in Dev' }).count(), 0, 'a relative path has no Open in Dev');
+  assert.equal(await fileRow('x.ts').getByRole('button', { name: 'Open in Dev' }).count(), 0, 'nor one outside the workspace /setup reports');
+  assert.equal(await fileRow('rel.md').getByRole('button', { name: 'Copy path' }).count(), 1);
+  // Send to chat puts the path in the box as a chip.
+  await fileRow('rel.md').getByRole('button', { name: 'Send to chat' }).click();
+  await page.locator('[data-slot="quote-chip"]', { hasText: 'rel.md' }).waitFor();
+  await page.getByRole('button', { name: /^Remove/ }).last().click();
+  // Create PR waits while the chat works (here the turn sent above), as the old screen's did.
+  if (!(await list.count())) { await page.getByRole('button', { name: 'Artifacts (2)' }).click(); await panel.getByRole('tab', { name: /^Changes/ }).click(); }
+  const prBtn = list.getByRole('button', { name: 'Create PR' });
+  assert.ok(await prBtn.isDisabled(), 'no Create PR mid-turn');
+  assert.equal(await prBtn.getAttribute('title'), 'The chat is working. Create PR when it is done.');
+  // Once the turn has ended it asks this chat's agent, in a message of its own, with the list as JSON.
+  const idle = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await idle.addInitScript(fake[0], { LIST, HISTORY: [...fake[1].HISTORY, ev(16, A, 'turn-end', { stopReason: 'end_turn' })] });
+  await idle.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await idle.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  await idle.getByRole('button', { name: 'Artifacts (2)' }).click();
+  await idle.locator('[data-slot="artifacts-panel"]').getByRole('tab', { name: /^Changes/ }).click();
+  // A refusal is said once, under the list, in the old screen's words; nothing goes back in the box.
+  await idle.locator('[data-slot="changes-list"]').getByRole('button', { name: 'Create PR' }).click();
+  await idle.getByText('Not sent: the chat is working. Press Create PR when it is done.', { exact: true }).waitFor();
+  assert.equal(await idle.getByText(/Not sent/).count(), 1, 'one line says it');
+  assert.equal(await idle.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '', 'the box is left alone');
+  await idle.locator('[data-slot="changes-list"]').getByRole('button', { name: 'Create PR' }).click();
+  await idle.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 2);
+  const [sent, pr] = await idle.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1]).slice(-1).flatMap(b => [b.when, b.text]));
+  assert.equal(sent, 'idle', 'only an idle chat is asked');
+  assert.ok(pr.startsWith('Create a pull request for the files this chat changed') && ['rel.md', '/w/src/a.ts', '/w/src/gone.ts'].every(p => pr.includes(JSON.stringify(p))), pr);
+  await idle.close();
+  // A refused open says so on its button and stays in Chat; an opened one goes to Dev.
+  await fileRow('gone.ts').getByRole('button', { name: 'Open in Dev' }).click();
+  await fileRow('gone.ts').getByRole('button', { name: 'Could not open' }).waitFor();
+  await fileRow('a.ts').getByRole('button', { name: 'Open in Dev' }).click();
+  await page.waitForFunction(() => window.__dev?.length === 2);
+  const asked = await page.evaluate(() => window.__dev);
+  assert.deepEqual(asked.map(a => a[0]), ['/w/src/gone.ts', '/w/src/a.ts']);
+  assert.ok(asked[1][1] >= 1, 'a line from 1: ' + JSON.stringify(asked));
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: /^Dev$/ }).waitFor({ timeout: 5000 });
+  await page.locator('[data-slot="focus-switcher"] button', { hasText: /^Chat$/ }).click();
+  // The Workspace card's Open in Dev asks the desktop to open this chat's folder there; a refusal is said, and Chat stays.
+  await page.locator('[data-slot="workspace-open-dev"]').click();
+  await page.getByText("Dev Focus did not open this chat's folder: it holds the workspace", { exact: false }).waitFor();
+  assert.deepEqual((await page.evaluate(() => window.__dev))[2], ['chat', A]);
+  await shot('next-workspace-dev-refused');
 });
 
 test('/next live: a sent picture opens full size, and Esc, a click on it or a click beside it closes it', { timeout: 60000 }, async (t) => {
