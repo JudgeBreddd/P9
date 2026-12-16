@@ -949,7 +949,19 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await page.getByText('Asked by the worker “Worker one”. Your answer goes to it.', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await page.getByText('Worker needs approval', { exact: true }).count(), 1);
   assert.equal(await page.getByText('Sending a message declines this', { exact: false }).count(), 0, 'a send here does not decline the worker\'s ask');
+  // The card's Waiting on you (the old card's sprint asks): the worker's open ask, how long it has waited, and a press goes to it.
+  const waiting = page.locator('[data-slot="workspace-worker-asks"]');
+  assert.match((await waiting.innerText()).replace(/\s+/g, ' '), /^Waiting on you Approval Worker one: .+ waited \S/i);
+  // Scrolled to the top first, with the ask out of view, so the press is what brings it back.
+  const inView = () => page.evaluate(() => { const r = document.querySelector('[data-msg$=":ask:r7"]')?.getBoundingClientRect(), v = document.querySelector('[data-slot="chat-main"] .next-gutter-stable')?.getBoundingClientRect(); return !!r && !!v && r.top >= v.top && r.bottom <= v.bottom; });
+  // The thread here is shorter than the window: a tall space above it makes it scroll.
+  await page.evaluate(() => { const el = document.querySelector('[data-slot="chat-main"] .next-gutter-stable'); el.style.paddingTop = '2000px'; el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-main"] .next-gutter-stable').scrollTop === 0);
+  assert.equal(await inView(), false, 'the ask is out of view before the press');
+  await waiting.getByRole('button').click();
+  await page.waitForFunction(() => { const r = document.querySelector('[data-msg$=":ask:r7"]')?.getBoundingClientRect(), v = document.querySelector('[data-slot="chat-main"] .next-gutter-stable')?.getBoundingClientRect(); return !!r && !!v && r.top >= v.top && r.bottom <= v.bottom; });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-ask ' + (await page.screenshot()).toString('base64'));
+  await page.evaluate(() => { document.querySelector('[data-slot="chat-main"] .next-gutter-stable').style.paddingTop = ''; });
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await step.waitFor({ state: 'detached' });
   assert.equal(await page.getByText('Reading it now.', { exact: true }).count(), 1, 'the replies stay');
@@ -1722,7 +1734,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'row100'; i.hidden = true; document.body.append(i); });
   await page.setInputFiles('#row100', path.join(dropDir, 'a.txt'));
   assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(document.getElementById('row100').files[0])), { error: 'not-folder' }, 'the real path reached main');
-  assert.equal(await page.evaluate(() => window.p9.chat('newSprint', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
+  assert.equal(await page.evaluate(() => window.p9.chat('adminTerminal', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire is refused');
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   for (const act of ['saveMacro', 'deleteMacro']) assert.equal(await page.evaluate(a => window.p9.chat(a, { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), act), 'answered', `the macro form's ${act} goes through`);
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
