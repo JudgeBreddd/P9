@@ -19,7 +19,7 @@ export function PhoneBento() {
   }, [])
   return (
     <div data-slot="phone-bento" className="min-h-0">
-      {failed && <p className="text-sm text-muted-foreground">The widget board did not load. Open Bento again to try again.</p>}
+      {failed && <p className="text-sm text-muted-foreground">The widget board did not load. Reload the page to try again.</p>}
       <div ref={pane} />
     </div>
   )
@@ -62,7 +62,7 @@ export function DeskBento({ openChat, openFolder }: { openChat: (id: string) => 
   }
   return (
     <div data-slot="desk-bento" className="min-h-0">
-      {failed && <p className="text-sm text-muted-foreground">The widget board did not load. Switch to Bento again to try again.</p>}
+      {failed && <p className="text-sm text-muted-foreground">The widget board did not load. Reload P9 (Ctrl R) to try again.</p>}
       <div ref={pane} />
       <Dialog open={!!file} onOpenChange={(o) => { if (!o) setFile(null) }}>
         <DialogContent data-slot="bento-file" className="sm:max-w-2xl">

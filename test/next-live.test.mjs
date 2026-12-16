@@ -1438,7 +1438,7 @@ test('/next: opening and closing a dialog keeps the open chat where it was read'
     await footerPage(name);
     assert.equal(await top(), before, `${name} opened and closed keeps the place`);
   }
-  // A round trip to Dev (the chat hidden beside the editor) or Bento (its board in the chat's scroller) and back to Chat
+  // A round trip to Dev (the chat hidden beside the editor) or Bento (its board beside the hidden chat) and back to Chat
   // is the same chat still open: the reader is put back where they were.
   const focusTrip = async (name, last = 'Question 39') => {
     const modes = page.getByRole('group', { name: 'Focus mode' });
@@ -1547,6 +1547,15 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   assert.equal(await modes.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.locator('[data-slot="files-panel"]').waitFor({ timeout: 10000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-folder ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  // A window 1400 px or wider starts with the cards open: the board keeps clear of them, as the chat column does.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.reload();
+  await modes.getByRole('button', { name: 'Bento', exact: true }).click();
+  await board.getByText('The desk board note.').waitFor({ timeout: 20000 });
+  const card = await page.locator('[data-slot="right-panel-column"] [data-slot="right-panel-stack"]').boundingBox();
+  const edge = await board.locator('[data-k9="edit"]').first().boundingBox();
+  assert.ok(card && edge && edge.x + edge.width <= card.x, `Edit layout (right edge ${edge && edge.x + edge.width}) is left of the cards (${card && card.x})`);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-wide ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   // An empty space: /next has no setup of its own, so the button says where it is.
   const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   fresh.on('pageerror', e => errors.push(e.message));

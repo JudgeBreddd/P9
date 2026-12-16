@@ -2051,8 +2051,9 @@ export default function NextApp() {
       )}
       {deskBento && (
         // Beside the chat, as Dev is: the board takes the whole stage, and the hidden chat keeps its place.
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <React.Suspense fallback={null}><DeskBento openChat={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }}
+        // The cards float over the stage's right side: the board keeps clear of them, as the chat column does.
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto" style={floatStack && hasRightPanel ? { paddingRight: 300 } : undefined}>
+          <React.Suspense fallback={null}><DeskBento openChat={handleSelectThread}
             openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
         </div>
       )}
