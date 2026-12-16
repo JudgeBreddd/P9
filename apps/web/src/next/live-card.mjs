@@ -6,6 +6,7 @@ import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL } from '../macro-words.mjs';
 import { artifactsIn, KIND_NAMES } from '../artifact.mjs';
+export const artSig = a => JSON.stringify([a.kind, a.lang, a.title, a.src]);
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
 
 const LIVE = ['starting', 'running', 'ending'];
@@ -146,10 +147,18 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     return [{ id: label, label, usedPercent: st ? Math.round(st.used) : 0, pacePercent: pace ? Math.round(pace.elapsed * 100) : 0, status: pace ? PACE[pace.state] : 'under' }];
   });
   // Every artifact the chat's replies carry, newest last; a reply is parsed again only when its text grew.
-  const artifactsOf = s => s.events.filter(e => e.t === 'agent').flatMap(e => {
-    const c = arts.get(e); if (c?.n === e.text?.length) return c.list;
-    const list = artifactsIn(e.text); arts.set(e, { n: e.text?.length, list }); return list;
-  }).map((a, i) => ({ id: 'art-' + i, title: a.title, kind: KIND_NAMES[a.kind] ?? a.kind, detail: a.lang, open: a }));
+  const artifactsOf = s => {
+    const rows = new Map();
+    for (const a of s.events.filter(e => e.t === 'agent').flatMap(e => {
+      const c = arts.get(e); if (c?.n === e.text?.length) return c.list;
+      const list = artifactsIn(e.text); arts.set(e, { n: e.text?.length, list }); return list;
+    })) {
+      // One row per title, at its newest send; its versions oldest first, and a version sent again moves to newest.
+      const sig = artSig(a), was = rows.get(a.title) ?? [];
+      rows.delete(a.title); rows.set(a.title, [...was.filter(v => artSig(v) !== sig), a]);
+    }
+    return Array.from(rows.values(), (versions, i) => { const a = versions.at(-1); return { id: 'art-' + i, title: a.title, kind: KIND_NAMES[a.kind] ?? a.kind, detail: a.lang, open: a, versions }; });
+  };
   const newest = (s, mid) => (s.mruns || []).find(r => r.macro === mid);
   // An idle row's line: a command changed outside P9 says so and what it runs (it asks before running: live-store's
   // toggleMacro), else how its last run ended.

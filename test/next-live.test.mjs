@@ -3480,6 +3480,17 @@ test('live store: an artifact block in a reply is cut out as an artifact, and th
   const rows = store.getState().artifacts;
   assert.deepEqual(rows.map(r => r.title), ['Demo page', 'SVG']);
   assert.deepEqual(rows[0].open, demo, 'the panel row carries what opens it');
+  // The same title sent again is one row at its newest send, its versions oldest first; a version sent again moves to newest.
+  const page = src => '```html artifact Demo page\n' + src + '\n```\n';
+  b.push(ev(57, A, 'user', { text: 'Change it' }),
+    ev(58, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: page('<b>two</b>') }, messageId: 'md' }),
+    ev(59, A, 'user', { text: 'Go back' }),
+    ev(60, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: page('<b>hi</b>') }, messageId: 'me' }));
+  await b.polled(60);
+  const again = store.getState().artifacts;
+  assert.deepEqual(again.map(r => r.title), ['SVG', 'Demo page'], 'one row per title, at its newest send');
+  assert.deepEqual(again[1].versions.map(v => v.src), ['<b>two</b>', '<b>hi</b>'], 'the version sent again is now the newest');
+  assert.equal(again[1].open.src, '<b>hi</b>', 'the row opens the newest');
 });
 
 // Review #718 r1c: a missing picture's late 404 does not undo the same picture sent again meanwhile.

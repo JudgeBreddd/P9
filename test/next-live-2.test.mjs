@@ -908,6 +908,74 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   assert.deepEqual(errors, []);
 });
 
+test('/next live: Hide steps hides the tool calls and is kept; the newest artifact opens at turn end, and its view steps between versions', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const live = LIST.map(c => (c.id === A ? { ...c, state: 'running' } : c));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST: live, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const step = page.locator('[data-slot="step-group"]').first();
+  await step.waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Hide steps' }).click();
+  await step.waitFor({ state: 'detached' });
+  assert.equal(await page.getByText('Reading it now.', { exact: true }).count(), 1, 'the replies stay');
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-hide-steps')), '1', 'kept under the old screen\'s key');
+  await page.reload();
+  await page.getByRole('button', { name: 'Show steps' }).waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="step-group"]').count(), 0, 'still hidden after a reload');
+  await page.getByRole('button', { name: 'Show steps' }).click();
+  await step.waitFor();
+  // A turn of the chat on screen ends: its newest artifact opens by itself.
+  const view = page.locator('[data-slot="artifact-view"]'), frame = page.frameLocator('[data-slot="artifact-view"] iframe');
+  const turn = async (n, src) => {
+    await page.evaluate(([n, src]) => window.push({ cursor: n, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(),
+      data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>' + src + '</p>\n```\n' }, messageId: 'v' + n } }), [n, src]);
+    await page.locator('[data-slot="chat-halt"]').waitFor({ timeout: 10000 });
+    assert.equal(await view.count(), 0, 'nothing opens while the turn runs');
+    await page.evaluate(n => window.push({ cursor: n + 1, conversation: '11111111-1111-4111-8111-111111111111', type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), n);
+    await view.waitFor({ timeout: 10000 });
+  };
+  await turn(20, 'one');
+  await frame.getByText('one', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await view.getByRole('heading').innerText(), 'Demo page', 'one version has no version count');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  await turn(30, 'two');
+  await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await view.getByRole('heading').innerText(), 'Demo page · version 2 of 2');
+  assert.equal(await view.getByRole('button', { name: 'Newer version' }).count(), 0, 'the newest has no Newer');
+  await view.getByRole('button', { name: 'Older version' }).click();
+  await frame.getByText('one', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await view.getByRole('heading').innerText(), 'Demo page · version 1 of 2');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT versions ' + (await page.screenshot()).toString('base64'));
+  await view.getByRole('button', { name: 'Newer version' }).click();
+  await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  assert.deepEqual(errors, []);
+});
+
 test('/next live: a chat starts with no sample chips; an artifact opens in its frame from its chip or its row, which add no chip', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
