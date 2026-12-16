@@ -3229,7 +3229,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // close: the tab's x (closing a chat stops it, running or idle); 'closed' takes its tab out of
     // every window, and History opens it again.
     // spare: one chat below id left running, it and the chats under it (Close sprint's calling worker). Not from the route.
-    async stop(id, body = {}, spare = null) {
+    // busy (archive_chat): asked about each chat right before its stop, after the awaits before it; a chat it names (a
+    // turn begun meanwhile) is not stopped, and the stop ends there as { status: 409, refused }.
+    async stop(id, body = {}, spare = null, busy = null) {
       // Startup recovery settles every row first, so it never overwrites a Stop that began meanwhile.
       await recovered;
       if (!ID.test(id) || !row(id)) return refused(404, 'unknown-conversation');
@@ -3242,7 +3244,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         level = level.flatMap((parent) => db.prepare('SELECT id FROM conversations WHERE parent = ?').all(parent).map((c) => c.id)).filter((c) => c !== spare && !started.includes(c));
         started.push(...level);
       }
-      for (const child of started.reverse()) if (!['stopped', 'moving', 'moved'].includes(row(child).state)) await stopConversation(child);
+      for (const child of started.reverse()) if (!['stopped', 'moving', 'moved'].includes(row(child).state)) {
+        const no = busy?.(child); if (no) return { status: 409, refused: no };
+        await stopConversation(child);
+      }
+      const no = busy?.(id); if (no) return { status: 409, refused: no };
       const result = await stopConversation(id);
       if (body?.close) emit(id, 'closed');
       return { status: result === 'stopped' ? 200 : 500, result };

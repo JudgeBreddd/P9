@@ -1184,7 +1184,7 @@ test('Delegate: archive_chat refuses a worker whose own worker is still in a tur
 
 // archive_chat's close over a worker (mid) with two workers of its own (d1, d2; d2 stops
 // first). A stand-in chat: states are set by hand, and one stop can be held to open the gap between two stops.
-const archiveFamily = (states, { fail, hold } = {}) => {
+const archiveFamily = (states, { fail, hold, cascade, after } = {}) => {
   const [lead, mid, d1, d2] = ['b1', 'b2', 'b3', 'b4'].map((n) => `00000000-0000-0000-0000-0000000000${n}`);
   const family = [{ id: lead }, { id: mid, parent: lead, title: 'Mid' }, { id: d1, parent: mid, title: 'D1' }, { id: d2, parent: mid, title: 'D2' }];
   const state = new Map([[lead, 'turn'], [mid, 'running'], [d1, 'idle'], [d2, 'idle'], ...Object.entries(states)]), archived = [], stops = [];
@@ -1193,12 +1193,17 @@ const archiveFamily = (states, { fail, hold } = {}) => {
   const chat = { lock: () => ({ on: false }), family: () => family.map((c) => ({ ...c, state: state.get(c.id) })), list: () => family.map((c) => ({ ...c, archived: archived.includes(c.id) })),
     info: (id) => ({ ...family.find((c) => c.id === id), state: state.get(id), asks: [] }),
     // Like chat.stop: it first stops every chat below id that is not stopped, then id (held, if asked, between the two).
-    stop: async (id) => {
+    // busy: asked about each chat right before its stop; a chat it names is refused, not stopped. cascade: runs after
+    // each chat below is stopped, as the real stop awaits there; after: once a stop is through.
+    stop: async (id, body, spare, busy) => {
       stops.push(id);
-      for (const c of family) if (c.parent === id && state.get(c.id) !== 'stopped') state.set(c.id, 'stopped');
+      for (const c of family) if (c.parent === id && state.get(c.id) !== 'stopped') {
+        const no = busy?.(c.id); if (no) return { status: 409, refused: no };
+        state.set(c.id, 'stopped'); await cascade?.(c.id);
+      }
       if (id === hold) { holding(); await held; }
       if (id === fail) return { status: 500 };
-      state.set(id, 'stopped'); return { status: 200 };
+      state.set(id, 'stopped'); after?.(id); return { status: 200 };
     },
     projects: { chats: { archive: (id) => { archived.push(id); return { status: 200 }; } } },
     gauge: () => ({}), note: async () => {}, pin: () => {}, turnEnded: () => {}, settled: () => {}, restarted: async () => ({ chats: [], storm: false }) };
@@ -1252,6 +1257,24 @@ test('Delegate O350 r4: a sub-worker that starts again after its own stop, while
   assert.equal(f.state.get(d2), 'turn', 'the parent\'s stop cut off the restarted sub-worker');
   assert.ok(!f.stops.includes(mid) && !f.archived.length, 'the worker was stopped or something archived');
   console.log('PASS O350 r4 restart: a sub-worker restarted after its own stop refused the archive by name, kept its turn, nothing archived');
+});
+
+test('Delegate: archive_chat refuses a sub-worker that starts a turn while its parent\'s own stop is stopping the chats below it', async () => {
+  const [d1, d2] = ['b3', 'b4'].map((n) => `00000000-0000-0000-0000-0000000000${n}`);
+  let f, again = true;
+  // Both sub-workers ran another turn after their own stop and are idle again when the worker's stop reaches them; d2
+  // starts a turn while that stop is stopping d1.
+  f = archiveFamily({}, {
+    after: (id) => { if (id === d1 && again) { again = false; f.state.set(d1, 'idle'); f.state.set(d2, 'idle'); } },
+    cascade: (id) => { if (id === d1) f.state.set(d2, 'turn'); },
+  });
+  const no = await f.archive();
+  assert.equal(no.error, 'chat-working', JSON.stringify(no));
+  assert.equal(no.chat, d2, 'the refusal did not name the chat that started a turn');
+  assert.equal(f.state.get(d2), 'turn', 'the worker\'s stop cut off the sub-worker');
+  assert.ok(!f.archived.length, 'something was archived');
+  assert.ok(f.stops.includes(f.ids.mid), 'the worker\'s own stop never ran');
+  console.log('PASS archive cascade: a sub-worker that started a turn during its parent\'s stop refused the archive by name and kept its turn');
 });
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.
