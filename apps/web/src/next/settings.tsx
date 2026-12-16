@@ -15,6 +15,8 @@ import { serviceNote } from "../wiz-err.mjs"
 import { DELEGATION, SPRINTS } from "../delegation.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { runnerChoices, profileModel, PING_NOTE } from "../helpers.mjs"
+import { FILE_PROTECTION_RISK } from "../../../../packages/protocol/index.mjs"
+import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
 const ChatFocusPage = React.lazy(() => import("./settings-chat"))
@@ -29,6 +31,8 @@ export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Rem
 export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
 type Saved = { zoom: number; name: string } & Record<string, unknown>
 const p9 = () => (window as any).p9
+// A phone: no preload and a remote page (NextApp's onPhone); a plain browser (the preview) has neither the routes nor p9.
+const onPhone = () => !p9() && !!document.querySelector('meta[name="p9-remote"]')
 
 let saved: Saved | null = null
 const listeners = new Set<() => void>()
@@ -263,24 +267,30 @@ function Sprints() {
 // this device's warnings and link question, and Unrestricted mode for all of them at once.
 const START = "p9-mode-default:" // Unrestricted mode sets the mode new chats start in, as the old screen
 const OPEN_TOO = " On this computer the chats already open switch too, and back when it is turned off."
+// A phone switches the chats open on P9's computer the same way (follow), so it says so in its own words.
+const OPEN_TOO_PHONE = " The chats already open switch too, and back when it is turned off."
 type OnOff = boolean | null | undefined // undefined: still reading; null: P9 did not answer
 type Key = "lock" | "protect"
 const answer = (p: Promise<any>) => p.then((r) => (r?.status === 200 ? r.body : { error: r?.body?.error }), () => ({}))
 const onOf = (b: any): boolean | null => (typeof b?.on === "boolean" ? b.on : null)
-const read = (key: Key) => answer(key === "protect" ? p9().fileProtection() : p9().chat("lock", {}))
-const write = (key: Key, want: boolean, rev?: string) =>
-  answer(key === "protect" ? p9().fileProtection(want, ...(rev ? [rev] : [])) : p9().chat("setLock", { on: want, ...(rev && { rev }) }))
+// A phone has no window bridge: the daemon's own routes, as the old phone page's Settings asks them.
+const where = (key: Key) => (key === "protect" ? "/file-protection" : "/agent-lock")
+const read = (key: Key) => answer(!p9() ? phoneRequest("GET", where(key)) : key === "protect" ? p9().fileProtection() : p9().chat("lock", {}))
+const write = (key: Key, want: boolean, rev?: string) => answer(!p9() ? phoneRequest("POST", where(key), { on: want, ...(rev && { rev }) })
+  : key === "protect" ? p9().fileProtection(want, ...(rev ? [rev] : [])) : p9().chat("setLock", { on: want, ...(rev && { rev }) }))
 function Security({ follow }: { follow: (on: boolean) => void }) {
   const [state, setState] = React.useState<{ lock: OnOff; protect: OnOff }>({ lock: undefined, protect: undefined })
   const [busy, setBusy] = React.useState(false)
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
-  const hasLock = !!p9()?.chat, hasProtect = !!p9()?.fileProtection
+  const phone = onPhone(), hasLock = phone || !!p9()?.chat, hasProtect = phone || !!p9()?.fileProtection
   React.useEffect(() => {
     if (hasLock) read("lock").then((b) => setState((s) => ({ ...s, lock: onOf(b) })))
     if (hasProtect) read("protect").then((b) => setState((s) => ({ ...s, protect: onOf(b) })))
   }, [hasLock, hasProtect])
   // One switch: what the daemon answers is shown; a refusal or no answer keeps what was there (the old screen's rule).
+  // A phone asks before protection goes off, in the desktop's warning words (on the desktop, main's own warning asks).
   const one = async (key: Key, on: boolean) => {
+    if (phone && key === "protect" && !on && !confirm("Turn off file protection?\n\n" + FILE_PROTECTION_RISK)) return redraw()
     setBusy(true)
     const b = await write(key, on)
     setBusy(false)
@@ -290,7 +300,7 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
   const free = async (on: boolean) => {
     if (on && freeLocked(lock ?? null, protect ?? null)) return redraw()
     // With protection already off, main's own warning never shows, so this asks once itself.
-    if (on && protect === false && !confirm("Turn on Unrestricted mode?\n\n" + SECURITY.unrestricted[1] + OPEN_TOO)) return redraw()
+    if (on && (protect === false || phone) && !confirm("Turn on Unrestricted mode?\n\n" + SECURITY.unrestricted[1] + (phone ? OPEN_TOO_PHONE + "\n\n" + FILE_PROTECTION_RISK : OPEN_TOO))) return redraw()
     setBusy(true)
     const r = await changeFree(on, { lock, protect }, write, read)
     setState({ lock: r.state.lock, protect: r.state.protect })
@@ -320,7 +330,7 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
       )}
       {hasLock && hasProtect && (
         <Box title={SECURITY.unrestricted[0]} on={unrestricted(lock ?? null, protect ?? null, START)} busy={busy || freeLocked(lock ?? null, protect ?? null)}
-          change={free} note={(known ? SECURITY.unrestricted[1] : modesNote()) + OPEN_TOO} />
+          change={free} note={(known ? SECURITY.unrestricted[1] : modesNote()) + (phone ? OPEN_TOO_PHONE : OPEN_TOO)} />
       )}
     </div>
   )
@@ -351,10 +361,13 @@ const service = async (repair: boolean, setBusy: Busy) => {
 }
 const rebuild = async (setBusy: Busy) => {
   setBusy("mtRebuild")
-  const r = await p9().rebuild().catch(() => ({ error: "build-failed" })) // done: the window reloads
+  // A phone asks the daemon (POST /rebuild); built, the page loads again with the new build. A window's rebuild reloads it.
+  const r = await (p9() ? p9().rebuild() : phoneRequest("POST", "/rebuild", {}).then((x) => x.body)).catch(() => ({ error: "build-failed" }))
+  if (r.rebuilt && !p9()) return location.reload()
   setBusy(null)
   if (r.error) say({ kind: "not rebuilt", txt: "Could not rebuild P9 (" + r.error + (r.detail ? ": " + r.detail : "") + ")", level: "bad" }, true)
 }
+const PHONE_REBUILD = "Source checkouts only: rebuilds P9's pages from its source code (pnpm build), then reloads this page with the new build. Chats keep running; nothing restarts."
 export const MAINTAIN: Record<string, (busy?: Busy) => unknown> = {
   mtReload: () => location.reload(), mtRestart: (b = () => {}) => service(false, b), mtRepair: (b = () => {}) => service(true, b), mtRebuild: (b = () => {}) => rebuild(b),
 }
@@ -373,6 +386,9 @@ function Maintenance() {
     const t = setTimeout(() => ask(), 2000)
     return () => clearTimeout(t)
   }, [u, ask])
+  // A phone: Rebuild + reload when the daemon runs from source (GET /rebuild), as the old phone page offers it.
+  const phone = onPhone(), [build, setBuild] = React.useState<{ available?: boolean; running?: boolean } | null>(null)
+  React.useEffect(() => { if (phone) void phoneRequest("GET", "/rebuild").then((r) => setBuild(r.status === 200 ? r.body : null)) }, [phone])
   const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
   const run = Object.fromEntries(Object.entries(MAINTAIN).map(([id, go]) => [id, () => go(setBusy)]))
   return (
@@ -389,11 +405,12 @@ function Maintenance() {
         <Box title="Nightly builds" on={!!shown.nightly} busy={false} change={(nightly) => ask({ nightly })}
           note={NIGHTLY_NOTE} />
       )}
-      {MAINTENANCE.filter((m) => run[m.id] && m.when()).map((m) => (
-        <Row key={m.id} title={m.label} note={m.tip}>
-          <Button variant="outline" size="sm" disabled={busy === m.id} onClick={run[m.id]}>{busy === "mtRebuild" && m.id === "mtRebuild" ? "Rebuilding…" : m.label.split(" ")[0]}</Button>
+      {MAINTENANCE.filter((m) => run[m.id] && (phone && m.id === "mtRebuild" ? build?.available : m.when())).map((m) => (
+        <Row key={m.id} title={m.label} note={phone && m.id === "mtRebuild" ? PHONE_REBUILD : m.tip}>
+          <Button variant="outline" size="sm" disabled={busy === m.id || (phone && build?.running)} onClick={run[m.id]}>{(busy === "mtRebuild" || (phone && build?.running)) && m.id === "mtRebuild" ? "Rebuilding…" : m.label.split(" ")[0]}</Button>
         </Row>
       ))}
+      {phone && build?.available === false && <Row title={MAINTENANCE.find((m) => m.id === "mtRebuild")!.label} note={"Rebuild + reload is for a P9 that runs from its source code. This machine runs an installed build."}>{null}</Row>}
     </div>
   )
 }
