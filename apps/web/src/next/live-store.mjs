@@ -469,28 +469,36 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     held: { id: 'local:' + q.qid, back: !qGoing.has(q.qid), at: q.at, now: false } }));
   // One chat's queue, oldest first, one at a time, while online and no ask is open. turn-running (a turn still stopping) is
   // final for its ID, so it takes a new one; no answer keeps its ID. Both wait, doubling from 2 s to a minute.
+  // Only a chat in the list that can take a message (not leaving or moved): another's waits until it shows up, as the old
+  // page drained only its conversations. A refusal stops the line, so the ones behind it stay queued.
+  const sendable = c => c && !c.leaving && c.state !== 'moving' && c.state !== 'moved';
   const drainQ = async (id) => {
-    if (qBusy.has(id)) return;
+    if (qBusy.has(id) || stopped) return;
     qBusy.add(id);
     try {
-      for (let q = localQ(id)[0]; q && !offline() && !chats.get(id)?.pending; q = localQ(id)[0]) {
+      for (let q = localQ(id)[0]; q && !stopped && !offline() && sendable(chats.get(id)) && !chats.get(id).pending; q = localQ(id)[0]) {
         qGoing.add(q.qid); emit();
+        // After a send of this chat still on its way, or a Stop, so it never goes before them.
+        await lines.get(id); await stops.get(id)?.done;
         const { model, mode, config } = q;
         const { r } = await liveCall(chat, 'prompt', { id, text: q.text, when: 'queue', op: q.qid, ...(model && { model }), ...(mode && { mode }), ...(config && Object.keys(config).length && { config }) }, sendCap).catch(() => ({ r: {} }));
         qGoing.delete(q.qid);
         const e = r.body?.error;
         if (!r.status || r.status === 503 || r.status === 409 && (e === 'turn-running' || e === 'outcome-unknown')) {
-          if (e === 'turn-running') keepQ(id, localQ(id).map(x => x.qid === q.qid ? { ...x, qid: crypto.randomUUID() } : x));
+          if (e === 'turn-running' && !keepQ(id, localQ(id).map(x => x.qid === q.qid ? { ...x, qid: crypto.randomUUID() } : x))) refused.set(id, "Still queued: this phone's storage is full, so it cannot try again yet.");
           const w = Math.min(60000, (qWait.get(id) ?? 1000) * 2); qWait.set(id, w); setTimeout(() => void drainQ(id), w); break;
         }
         qWait.delete(id); qDone.add(q.qid); keepQ(id, localQ(id));
-        if (r.status !== 200 && r.status !== 202) { refused.set(id, `Not sent: ${chatFailed('prompt', r.body, 0) ?? e ?? 'HTTP ' + r.status}`); back(id, q.text, []); }
+        if (r.status !== 200 && r.status !== 202) { refused.set(id, `Not sent: ${chatFailed('prompt', r.body, 0) ?? e ?? 'HTTP ' + r.status}`); back(id, q.text, []); break; }
+        // Taken: what it carried is what later messages run after, as a send's (send() sets s.taken).
+        const c = chats.get(id); if (c) { c.taken = { ...config, '': model }; refused.delete(id); c.earlierError = null; }
       }
     } finally { qBusy.delete(id); emit(); }
   };
-  const drainAll = () => { if (offline()) return; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(QK)) void drainQ(k.slice(QK.length)); } } catch {} };
+  const drainAll = () => { if (offline() || stopped) return; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(QK)) void drainQ(k.slice(QK.length)); } } catch {} };
+  const onOffline = () => emit();
   globalThis.addEventListener?.('online', drainAll);
-  globalThis.addEventListener?.('offline', () => emit());
+  globalThis.addEventListener?.('offline', onOffline);
   // Codex's Plan is a pick of its collaboration picker, and any other mode turns it off (the old setMode); Plan is not kept for
   // new chats.
   const setMode = (s, m) => {
@@ -959,9 +967,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
     sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; const c = chats.get(chatId); if (!(role === 'user' && c?.loaded && !c.leaving && c.state !== 'moving' && c.state !== 'moved' && (text.trim() || files.length) && !swaps.has(chatId))) return null;
-      // Offline, behind one already waiting, or on the phone with an ask open, a message with no files waits on this phone
-      // (phoneQueue); a full store sends it as ever.
-      if ((offline() || opts.phone && c.pending || localQ(chatId).length) && !files.length && opts.when !== 'idle') { settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c) }])) { emit(); void drainQ(chatId); return Promise.resolve(null); } }
+      // On the phone offline or with an ask open, or behind one already waiting, a message waits on this phone (phoneQueue);
+      // a full store sends it as ever. One with files is refused there, and stays in the box, as the old phone page.
+      if ((opts.phone && (offline() || c.pending) || localQ(chatId).length) && opts.when !== 'idle') {
+        if (files.length) { refused.set(chatId, `Not sent: attachments go only with a message sent now. Send again when ${offline() ? 'this phone is online' : 'the agent is free'}.`); emit(); return null; }
+        settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c) }])) { c.earlierError = null; refused.delete(chatId); emit(); void drainQ(chatId); return Promise.resolve(null); }
+      }
       return send(chatId, text, files, opts.keep, undefined, opts.when); },
     // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
     // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
@@ -1210,7 +1221,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       emit();
     },
     start() { run(); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

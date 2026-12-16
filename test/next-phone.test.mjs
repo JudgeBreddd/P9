@@ -1407,6 +1407,9 @@ test('a phone\'s /next keeps a message typed offline or while an approval waits 
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'take me back');
   assert.deepEqual((await stored()).map((q) => q.text), ['typed offline']);
   await box.fill('');
+  // A queue left for a chat this phone does not list waits; it is never sent or dropped.
+  const stray = 'p9-queue:' + crypto.randomUUID(), strayItem = JSON.stringify([{ qid: crypto.randomUUID(), text: 'for a chat not here', at: Date.now() }]);
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [stray, strayItem]);
   // It survives a reload.
   await page.reload();
   await page.getByText('Queued on this phone until it is online', { exact: true }).waitFor({ timeout: 30000 });
@@ -1421,6 +1424,7 @@ test('a phone\'s /next keeps a message typed offline or while an approval waits 
   assert.equal(new Set(prompts).size, 1, 'under its one operation ID: ' + prompts.join(' '));
   assert.equal(prompts[0], kept[0].qid, 'its qid is its operation ID');
   assert.equal(await users('typed offline'), 1, 'sent once');
+  assert.equal(await page.evaluate((k) => localStorage.getItem(k), stray), strayItem, 'the other chat\'s queue is kept');
   assert.equal(await queued.count(), 0);
   await page.unroute('**/chat/*/prompt');
 
@@ -1437,6 +1441,19 @@ test('a phone\'s /next keeps a message typed offline or while an approval waits 
   assert.equal(await users('after the approval'), 0, 'not sent while the approval is open');
   assert.equal(await allow.count(), 1, 'the approval is still open');
   await shot(page, 'phone-next-queued-ask');
+  // A message with a file cannot wait on the phone: it is refused and stays in the box, and the approval stays open.
+  await box.fill('with a file');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('[data-slot="attach-chip"]').waitFor();
+  await box.press('Enter');
+  await page.getByText('Not sent: attachments go only with a message sent now. Send again when the agent is free.', { exact: true }).waitFor({ timeout: 10000 });
+  assert.equal(await box.inputValue(), 'with a file');
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 1, 'the file stays too');
+  assert.equal(await users('with a file'), 0);
+  assert.equal(await allow.count(), 1, 'the approval is still open');
+  await page.locator('[data-slot="attach-chip"]').getByRole('button').first().click();
+  await box.fill('');
   await allow.click();
   await page.getByText('permission:allow', { exact: true }).waitFor({ timeout: 30000 }); // allowed, not declined
   await page.getByText('echo:after the approval', { exact: true }).waitFor({ timeout: 30000 });

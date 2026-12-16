@@ -2629,9 +2629,11 @@ export default function NextApp() {
                                     <PencilIcon />
                                   </Button>
                                 )}
-                                <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
-                                  <Trash2Icon />
-                                </Button>
+                                {(back || !id.startsWith("local:")) && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                    <Trash2Icon />
+                                  </Button>
+                                )}
                               </>
                             )
                           })()}
@@ -2689,7 +2691,7 @@ export default function NextApp() {
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
-                                held={isPhone}
+                                held={isPhone && !msg.ask.from}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}
                                 onAnswer={(vals, touched) =>
