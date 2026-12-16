@@ -310,7 +310,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   await page.waitForTimeout(1500);
   assert.equal(await view(), null, 'a view opened after the close');
   assert.equal(joins, before, 'the server joined the page after the close: ' + pvTrace.join(', '));
-  // A program here on the saved port is not the page, and does not stop the preview (the "in use" line is gone).
+  // The program held on the saved port since the start is not the page, and does not stop the preview (the "in use" line is gone).
   const card = page.locator('.pane[data-id="' + id + '"] > .pcard');
   await card.locator('[data-pc-menu]').click({ timeout: 30000 });
   await page.locator(`.lp-menu.pc-menu [data-pc-preview="${macro}"]`).click();
