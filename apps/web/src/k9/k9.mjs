@@ -1109,7 +1109,7 @@ export async function mountK9(outer, opts = {}) {
         const about = el.querySelector('.k9-about'), info = el.querySelector('[data-k9="about"]');
         if (!about) return;
         about.hidden = false; info?.setAttribute('aria-expanded', 'true');
-        (info ?? el.querySelector('[data-k9="menu"]'))?.focus();
+        (info?.offsetParent ? info : el.querySelector('[data-k9="menu"]'))?.focus(); // a narrow tile hides (i) in Edit layout
         return say(about.textContent);
       }
       case 'share': {

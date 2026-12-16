@@ -750,6 +750,16 @@ test('Bento Edit layout: a narrow tile\'s title stays readable beside the edit b
   assert.ok(editing.title >= editing.full, 'the whole title shows in Edit layout: ' + JSON.stringify(editing));
   const png = await tile.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-narrow-title ' + png.toString('base64'));
+  // Its (i) is hidden there, so the menu's What this tile is for leaves focus on the menu button, and Esc closes the text.
+  await tile.locator('[data-k9="menu"]').click();
+  await page.getByRole('menuitem', { name: 'What this tile is for' }).click();
+  await tile.locator('.k9-about:not([hidden])').waitFor({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.k9), 'menu', 'focus is on the tile\'s menu button');
+  await page.keyboard.press('Escape');
+  await tile.locator('.k9-about[hidden]').waitFor({ state: 'attached', timeout: 5000 });
+  // Out of Edit layout the icon is back.
+  await page.locator('.k9-bar [data-k9="done"]').click();
+  assert.ok(await tile.locator('.k9-icon').isVisible(), 'the icon is back after Edit layout');
 });
 
 // The phone column: a Normal tile is as tall as its content, shorter than its desktop size too (Clock stood tall and empty).
