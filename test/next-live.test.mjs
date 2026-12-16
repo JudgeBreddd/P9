@@ -1124,8 +1124,8 @@ test('live store: a waiting message taken back goes in the box with its files, o
   b.push(ev(19, A, 'held', { id: 'h8', text: 'a note', when: 'queue', info: true, from: B }), ev(20, A, 'held', { id: 'h1', text: 'keep me', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'drop me', when: 'queue' }),
     ev(22, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B }));
   const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'from a worker'))).chats.find(c => c.id === A).messages.filter(m => m.held);
-  assert.deepEqual(held.map(m => [m.text, m.held]), [['a note', { id: 'h8', back: false, at: T0 + 19000, now: false }], ['keep me', { id: 'h1', back: true, at: T0 + 20000, now: true }], ['drop me', { id: 'h2', back: true, at: T0 + 21000, now: true }],
-    ['from a worker', { id: 'h9', back: false, at: T0 + 22000, now: true }]], 'only the user\'s own can be taken back; a note cannot be sent now');
+  assert.deepEqual(held.map(m => [m.text, m.held]), [['a note', { id: 'h8', back: false, at: T0 + 19000, now: false, edit: false }], ['keep me', { id: 'h1', back: true, at: T0 + 20000, now: true, edit: true }], ['drop me', { id: 'h2', back: true, at: T0 + 21000, now: true, edit: true }],
+    ['from a worker', { id: 'h9', back: false, at: T0 + 22000, now: true, edit: false }]], 'only the user\'s own can be taken back or edited; a note cannot be sent now');
   await store.unhold(A, 'h1');
   await store.unhold(A, 'h2', true);
   await store.unhold(A, 'h9', false, true);
