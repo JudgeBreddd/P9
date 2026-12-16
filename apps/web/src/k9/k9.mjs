@@ -446,7 +446,7 @@ export async function mountK9(outer, opts = {}) {
       const f = box.querySelector('.k9-frame'); if (f) f.style.height = px + 'px';
       fitSoon(inst.key);
     };
-    const stop = mountInstance(box, inst, { bridge, framePage, view: v, onHeight, onLevel: (l) => onLevel(inst.key, l), data, host: outer, readOnly, openChat, openFolder, openFile, mem, keepSort });
+    const stop = mountInstance(box, inst, { bridge, framePage, view: v, onHeight, onLevel: (l) => onLevel(inst.key, l), data, host: outer, readOnly, openChat, startChat, openFolder, openFile, mem, keepSort });
     let watchBox = null;
     if (v !== 'min' && typeof MutationObserver === 'function') {
       watchBox = new MutationObserver(() => { if (fitting(el, v)) fitSoon(inst.key); });
@@ -981,7 +981,7 @@ export async function mountK9(outer, opts = {}) {
     fit();
     outer.append(veil, el); document.documentElement.classList.add('k9-modal-open');
     const done = (words) => { closePeek(true); toast(words); };
-    const stop = mountInstance(el.querySelector('.k9-peek-box'), inst, { bridge, framePage, view: 'norm', data, host: outer, openChat, openFolder, openFile, done, readOnly, mem, keepSort });
+    const stop = mountInstance(el.querySelector('.k9-peek-box'), inst, { bridge, framePage, view: 'norm', data, host: outer, openChat, startChat, openFolder, openFile, done, readOnly, mem, keepSort });
     const typed = () => [...el.querySelectorAll('textarea, input:not([type="file"])')].some((x) => x.value.trim());
     const side = () => outer.querySelector('.k9-side:not([hidden])'); // the Waiting panel opened from inside the pop-up
     const out = (e) => {

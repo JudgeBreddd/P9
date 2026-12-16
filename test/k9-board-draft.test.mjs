@@ -1023,6 +1023,39 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   assert.equal(await win.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY), true, 'on the board after a reload');
 });
 
+// Waiting on you's Send to Claude starts its chat through the host's startChat (P9's New chat, with the saved New chats
+// defaults), as Build with an agent does, not with the bridge's bare create.
+test('Waiting on you: a save with Send to Claude starts its chat through the host\'s startChat', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.goto(url);
+  await page.evaluate(async () => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const wait = { id: 'w', title: 'Waiting on you', text: '', logs: [], folders: [], refs: [], widget: 'waiting' };
+    const item = { name: 'trip.md', hash: 'h1', content: 'Project: Trip\nWritten: 2026-12-14\n\nQ. Book the train?\nA.\n' };
+    const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'p9:waiting': { x: 0, y: 0, w: 6, h: 4 } }, hidden: [], sections: [] }] };
+    const ov = { space: [wait], scripts: [], apps: [], pages: [], queue: [item], invalid: [], spaces: [], spaceName: null, board, waiting: '_waiting', icmFiles: false, primary: null };
+    window.calls = []; window.started = [];
+    const bridge = { mission: async (action, body) => { window.calls.push(action); return action === 'overview' ? { status: 200, body: structuredClone(ov) } : action === 'answer' ? { status: 200, body: {} } : { status: 404, body: {} }; },
+      chat: async (action) => { window.calls.push('chat:' + action); return action === 'setup' ? { status: 200, body: { workspace: '/w', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false, tmux: null, found: {} } } : action === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }] } } : { status: 500, body: {} }; } };
+    const mem = {}, storage = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const startChat = async (ask) => { window.started.push(ask); return { how: 'sent', chat: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }; };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, startChat, openChat: () => {} });
+  });
+  await page.locator('[data-k9w="open"]').first().click();
+  await page.locator('[data-q="trip.md"] textarea').fill('Yes, the 9:10');
+  const send = page.locator('[data-k9w="send"]');
+  if (!await send.isChecked()) await send.check();
+  await page.locator('[data-k9w="save"]').click();
+  await page.waitForFunction(() => window.started.length, null, { timeout: 10000 });
+  const got = await page.evaluate(() => ({ started: window.started, calls: window.calls }));
+  assert.equal(got.started[0].title, 'Waiting: trip');
+  assert.match(got.started[0].text, /trip\.md/);
+  assert.ok(!got.calls.some((c) => c === 'chat:create' || c === 'chat:prompt'), 'no bare create beside it: ' + got.calls.join(','));
+  await page.getByText('started a Claude chat').waitFor({ timeout: 5000 });
+});
+
 // Look checks, styled as P9 draws the board: the agent picker is a dropdown that fits its text, and an empty Waiting on
 // you tile does not scroll. The ask's example names no product.
 test('Bento looks: the agent picker fits its text and is no pill, an empty Waiting on you does not scroll, the ask\'s example names no product', { timeout: 60000 }, async (t) => {
