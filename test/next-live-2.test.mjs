@@ -8405,7 +8405,7 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
     ...V.map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: i === 2 ? 'idle' : 'stopped', parent: A }))], { sprints: [], refuse: [V[0]] });
   const clear3 = d.page.locator('[data-slot="workspace-workers-clear"]');
   await clear3.waitFor({ timeout: 15000 });
-  assert.equal(await clear3.innerText(), 'Clear 2 stopped and this chat');
+  assert.equal(await clear3.innerText(), 'Clear 2 stopped', 'Helper 3 is idle, so the lead stays and the label does not say it goes');
   await clear3.click();
   await d.page.getByText('Archived Helper 2. One chat was not archived (busy).').waitFor({ timeout: 10000 });
   assert.deepEqual((await d.calls('archiveChat')).map(b => b.id), [V[0], V[1]], 'the lead stays: a worker is left');
