@@ -169,8 +169,9 @@ test('the phone\'s Usage switch opens /next, and its Back returns to the phone p
   // While it is on, the phone page (where a sign-in lands) opens /next.
   await page.goto(server.origin + '/phone/');
   await page.waitForURL((u) => u.pathname === '/next/');
-  // Dev is where a phone looks for Terminal: its placeholder has the way back.
-  await page.getByText('Dev', { exact: true }).first().click();
+  // A phone has no Dev (row 155): the way back is in Settings, at the drawer's foot.
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const back = page.getByRole('button', { name: 'Back to the old screen', exact: true });
   await back.waitFor({ timeout: 5000 });
   await shot(page, 'phone-next-back');
