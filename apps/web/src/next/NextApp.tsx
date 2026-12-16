@@ -1109,10 +1109,10 @@ export default function NextApp() {
   // The desktop's own Dev switch reaches only a mounted Dev Focus, so the page switches itself.
   const say = (btn: HTMLButtonElement, text: string) => { btn.textContent = text; setTimeout(() => { btn.textContent = "Open in Dev" }, 2000) }
   const openFileInDev = async (c: Change, btn: HTMLButtonElement) => {
-    const open = (window as { p9?: { openInDev?: (path: string, line: number) => Promise<{ ok?: boolean }> } }).p9?.openInDev
+    const toDev = (window as { p9?: { openInDev?: (path: string, line: number) => Promise<{ ok?: boolean }> } }).p9?.openInDev
     // Dev turned off in Settings since the list was drawn: said on the button, nothing asked (the old screen's dev-off).
     if (!focusOn(settings.get(), "dev")) return say(btn, "Dev is off in Settings")
-    const r = open ? await open(c.path, c.line).catch(() => null) : null
+    const r = toDev ? await toDev(c.path, c.line).catch(() => null) : null
     if (r?.ok) return store.setFocus("dev")
     say(btn, "Could not open")
   }
