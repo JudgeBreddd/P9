@@ -50,6 +50,8 @@ const STATE: Record<string, string> = { running: "Working", "needs-review": "Nee
 // Instructions typed and refused by the daemon, per project: kept for the session and sent again, so a refusal never
 // loses text (the old page's instrDrafts).
 const drafts = new Map<string, string>()
+// The save sent on leaving each project's page, so its next visit reads the project after it lands, not before.
+const leaving = new Map<string, Promise<unknown>>()
 const SAVE_AFTER_MS = 600
 
 // The name or the line, edited where it is shown: saved when the box is left or Enter is pressed. Escape, an empty
@@ -129,7 +131,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   React.useEffect(() => {
     let live = true
     setAll(false); setEditing(false); setNote(""); setAsking(false)
-    read(id).then((r) => {
+    Promise.allSettled([leaving.get(id)]).then(() => read(id)).then((r) => {
       if (!live) return
       if (r?.status === 200 && r.body?.project) setGot({ id, project: r.body.project })
       else setGot({ id, gone: r?.status === 404, failed: r?.status !== 404 })
@@ -183,7 +185,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   React.useEffect(() => () => {
     clearTimeout(timer.current)
     const q = pending.current
-    if (q) sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) })
+    if (q) leaving.set(q.pid, sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) }))
   }, [])
   // P9 restarts onto the old screen, so instructions still waiting to be sent go first; a refused save stays here with its note.
   const openSprint = async (lead: string) => {
@@ -325,7 +327,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
               {saved && <span role="status" className="text-xs text-muted-foreground">Saved</span>}
               <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" onClick={edit}>{editing ? "Save" : "Edit"}</Button>
             </div>
-            {/* Text a save refused on leaving the page is kept (drafts) for the next visit: say so, as the page that showed the refusal is gone. */}
+            {/* Text whose save was refused after the page closed (the leave-save, or a timer save) is kept in drafts for the next visit: say so, as the page that showed the refusal is gone. */}
             {!editing && drafts.has(p.id) && drafts.get(p.id) !== (p.instructions ?? "") && (
               <p data-slot="project-unsent" role="status" className="text-xs text-muted-foreground">A change to the instructions was not saved. Press Edit to see it and save it.</p>
             )}
