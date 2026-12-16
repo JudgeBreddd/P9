@@ -478,14 +478,16 @@ test('live store: ready waits for the first list, offline follows the daemon bef
 // 'created' naming the other computer's project, then 'moved-in'. It shows as the destination's row: stopped, in no project.
 // Review #714 r1: the move arrives after startup; the imported history's project and archive end at moved-in.
 test('live store: a chat moved in is stopped and in no project here, before and after its transcript is read', async (t) => {
-  const M = '44444444-4444-4444-8444-444444444444', history = [...HISTORY];
-  const b = bridge({ history }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  const M = '44444444-4444-4444-8444-444444444444', history = [...HISTORY], list = LIST.map(c => ({ ...c }));
+  const b = bridge({ history, list }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
   // A move is refused while a turn runs (move.mjs turn-running), so a moved history ends with its turn closed.
   const old = [ev(9, M, 'created', { provider: 'claude', title: 'Moved', folder: '/w', project: 'p1' }), ev(10, M, 'project', { project: 'p1' }), ev(11, M, 'archived', { archived: true }),
     ev(12, M, 'user', { text: 'carry this over' }), chunk(13, M, 'On it.'), ev(14, M, 'turn-end', { stopReason: 'end_turn' }), ev(15, M, 'moved-in', { from: 'laptop', to: '/w' })];
   history.push(...old);
+  // The list disagrees with the events on every field the move sets, so a list read taken onto the row shows.
+  list.push({ id: M, provider: 'claude', title: 'Listed', folder: '/w', project: 'p2', created: T0, used: T0, state: 'running', archived: true });
   const lists = b.calls.filter(([a]) => a === 'list').length;
   b.push(...old);
   await b.polled(15);
@@ -501,6 +503,7 @@ test('live store: a chat moved in is stopped and in no project here, before and 
   // After the boundary this computer's events apply as any chat's.
   history.push(ev(16, M, 'project', { project: 'p1' })); b.push(ev(16, M, 'project', { project: 'p1' }));
   await until(store, s => s.chats.find(c => c.id === M).projectId === 'p1');
+  assert.deepEqual([row().state, row().archived, row().title], ['stopped', false, 'Moved'], 'the list read after each batch kept the events\' values');
 });
 
 // Review #714 r2 #5: the chat is open before the poll that holds moved-in; the read goes through the boundary.
