@@ -2495,14 +2495,6 @@ export default function NextApp() {
   React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // No Dev on a phone: a phone left on it (a focus saved on a desktop) shows the chat, which its Chat tab marks.
   React.useEffect(() => { if (isPhone && snap.focus === "dev") store.setFocus("chat") }, [isPhone, snap.focus]) // eslint-disable-line react-hooks/exhaustive-deps
-  // A phone's tab page covers the chat and its message box: the Chat tab, the Bell and search close it themselves; this
-  // catches the rest (a notification's click). Not on the first draw, where Files may reopen with its kept drafts.
-  const shownAt = React.useRef(`${snap.focus} ${snap.activeChatId}`)
-  React.useEffect(() => {
-    const now = `${snap.focus} ${snap.activeChatId}`
-    if (isPhone && now !== shownAt.current) setPage(null)
-    shownAt.current = now
-  }, [isPhone, snap.focus, snap.activeChatId])
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", dev && devChat && devLeft && "flex-row-reverse")}>
