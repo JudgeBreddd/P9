@@ -28,12 +28,15 @@ import '../styles/code-colours.css';
       // A phone that chose the old screen (its Back, p9-next-chat '0') keeps it: sign-in, a bare / and the installed app
       // all land here, so this one place sends them on, with any #chat= link.
       if (remote && localStorage.getItem('p9-next-chat') === '0') location.replace('/phone/' + location.hash);
-      else createRoot(document.getElementById('next-root')!).render(createElement(NextApp));
-      // A phone's /next keeps the build's hashed files offline through the phone's service worker (public/sw.js), named by
-      // this build so a new build swaps the cache; the desktop window has none. A first load claims the page, as phone.ts does.
-      if (remote && 'serviceWorker' in navigator)
-        void navigator.serviceWorker.register('/sw.js?v=' + encodeURIComponent(new URL(import.meta.url).pathname.split('/').pop()!))
-          .then(() => navigator.serviceWorker.ready).then((r) => { if (!navigator.serviceWorker.controller) r.active?.postMessage('claim'); }).catch(() => {});
+      else {
+        createRoot(document.getElementById('next-root')!).render(createElement(NextApp));
+        // A phone's /next keeps the build's hashed files offline through the phone's service worker (public/sw.js), named by
+        // this build so a new build swaps the cache; the desktop window has none. A first load claims the page, as phone.ts
+        // does. Not on a phone sent on to the old page: it registers its own, and two names would swap the cache each launch.
+        if (remote && 'serviceWorker' in navigator)
+          void navigator.serviceWorker.register('/sw.js?v=' + encodeURIComponent(new URL(import.meta.url).pathname.split('/').pop()!))
+            .then(() => navigator.serviceWorker.ready).then((r) => { if (!navigator.serviceWorker.controller) r.active?.postMessage('claim'); }).catch(() => {});
+      }
       // The page is the size of the visible viewport, so the composer stays above an on-screen keyboard: Android resizes
       // the page (interactive-widget above), iOS Safari leaves it and shrinks and offsets visualViewport instead. The shell
       // reads --vvh and --vvtop (NextApp.tsx), as the old phone page does (phone.ts fit()).
