@@ -250,6 +250,11 @@ test('O336 v2: a burst of 10,000 characters in under a second reaches the finish
   await p.step(...run('t6'), chunk('t6', 'first turn\n'), { sessionUpdate: 'tool_call_update', toolCallId: 't6', status: 'completed' }, bg('t6'));
   await p.step(chunk('t6', all), exit('t6'));
   assert.equal(p.joined('t6'), 'first turn\n' + all, 'a call that ended before its command did lost the earlier output');
+  // One already cut when its call ends: the end sends its whole text once, and what it prints after the idle is added to it.
+  await p.step(...run('t7'), chunk('t7', all), { sessionUpdate: 'tool_call_update', toolCallId: 't7', status: 'completed' }, bg('t7'));
+  await p.step(chunk('t7', 'more\n'), exit('t7'));
+  assert.deepEqual(whole('t7'), [[all, '=']], 'the cut text was sent whole more than once');
+  assert.equal(p.joined('t7'), all + 'more\n');
   console.log('PASS O336 v2: a fast burst ends whole');
 });
 
