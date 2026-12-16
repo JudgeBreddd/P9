@@ -325,6 +325,10 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
               {saved && <span role="status" className="text-xs text-muted-foreground">Saved</span>}
               <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" onClick={edit}>{editing ? "Save" : "Edit"}</Button>
             </div>
+            {/* Text a save refused on leaving the page is kept (drafts) for the next visit: say so, as the page that showed the refusal is gone. */}
+            {!editing && drafts.has(p.id) && drafts.get(p.id) !== (p.instructions ?? "") && (
+              <p data-slot="project-unsent" role="status" className="text-xs text-muted-foreground">A change to the instructions was not saved. Press Edit to see it and save it.</p>
+            )}
             {editing ? (
               <>
                 <Textarea aria-label="Instructions" rows={6} maxLength={32000} value={text} placeholder="A few lines every chat in this project should follow" onChange={(e) => type(e.currentTarget.value)} autoFocus />

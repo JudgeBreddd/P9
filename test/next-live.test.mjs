@@ -2389,6 +2389,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       if (action === 'updateProject' && 'name' in body && locked-- > 0) return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); });
       // holdText: the next instructions save's answer is held until release, then refused 409 locating.
       if (action === 'updateProject' && 'instructions' in body && window.holdText) { window.holdText = false; return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); }); }
+      if (action === 'updateProject' && 'instructions' in body && window.refuseLeave > 0) { window.refuseLeave--; return { status: 409, body: { error: 'locating' } }; }
       if (action === 'updateProject') { if ( 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
         if ('about' in body && busy-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; const to = id === 'p2' ? zebra : project; Object.assign(to, rest); return { status: 200, body: { project: { ...to } } }; }
       if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
@@ -2500,6 +2501,25 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.instructions === 'Keep it short. Leave fast.'));
   await page.getByTitle("Open this project's page").click();
   await pj.getByText('Keep it short. Leave fast.', { exact: true }).waitFor();
+  assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'nothing unsent: no note');
+  // Leaving right after typing, and the lock refuses that save and its retry: the next visit says the text was not saved,
+  // Edit shows it, and Save sends it.
+  await page.evaluate(() => { window.refuseLeave = 2; });
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Kept for the next visit');
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.refuseLeave === 0);
+  await page.waitForTimeout(300);
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByText('Keep it short. Leave fast.', { exact: true }).waitFor();
+  assert.equal(await pj.locator('[data-slot="project-unsent"]').innerText(), 'A change to the instructions was not saved. Press Edit to see it and save it.');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-unsent ' + (await page.screenshot()).toString('base64'));
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  assert.equal(await instr.inputValue(), 'Kept for the next visit');
+  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.getByText('Kept for the next visit', { exact: true }).waitFor();
+  assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved: the note goes');
   // Delete asks first: Cancel sends nothing; Delete project deletes and says where the chats went.
   await pj.getByRole('button', { name: 'Delete project…' }).click();
   const dlg = page.getByRole('dialog');
