@@ -57,7 +57,7 @@ export default function BentoPage() {
               : <Input key={shown} aria-label={name} aria-invalid={!!errs[k] || undefined} title={shown} maxLength={400} autoComplete="off" spellCheck={false} className="w-72 font-mono text-xs"
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} />}
             {p9()?.pickFolder && (kind ? <Button variant="outline" size="sm" aria-label={"Pick " + name} onClick={() => pick(k, kind)}>Pick</Button>
-              : <span aria-hidden className="w-[46px]" />) /* keeps the boxes in one column */}
+              : <Button variant="outline" size="sm" aria-hidden tabIndex={-1} className="invisible">Pick</Button>) /* an unseen Pick keeps the boxes in one column */}
           </Row>
         )
       })}
