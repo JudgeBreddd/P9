@@ -42,6 +42,10 @@ async function inotifyWatches(cgroup) {
 }
 const stage = name => process.env.P9_TRACE && console.error('stage', Math.round(performance.now()), name);
 
+// The editor's own cancellation (an operation it dropped because a newer one replaced it): VS Code does not count it as an
+// error (its isCancellationError: name and message both 'Canceled'), so neither do these tests. Anything else still fails them.
+const canceled = error => error?.name === 'Canceled' && error.message === 'Canceled';
+
 test('Phase 8: the editor host binds loopback only', { skip }, async () => {
   await assert.rejects(startEditorHost({ address: '0.0.0.0' }), /editor-host-loopback-only/);
 });
@@ -216,7 +220,7 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   const devWindow = app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
   await shell.keyboard.press('Control+2');
   stage('const dev = await devWindow;'); const dev = await devWindow;
-  const errors = []; dev.on('pageerror', error => errors.push(error.stack ?? error.message)); // the stack names where it came from
+  const errors = []; dev.on('pageerror', error => canceled(error) || errors.push(error.stack ?? error.message)); // the stack names where it came from
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
   assert.equal(await dev.locator('#status').textContent(), '');
   stage('const config = await dev.evalu'); // The view sits exactly over the shell's Dev pane (Playwright screenshots one WebContents, so this is the overlay's proof).
@@ -717,7 +721,7 @@ async function openDevFocus(t, editor, extra = {}, flags = [], again) {
   if (extra.P9_NEXT) await focusDev.click();
   else await shell.keyboard.press('Control+2');
   const dev = await devWindow;
-  const errors = []; dev.on('pageerror', error => errors.push(error.stack ?? error.message));
+  const errors = []; dev.on('pageerror', error => canceled(error) || errors.push(error.stack ?? error.message));
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
   assert.equal(await dev.locator('#status').textContent(), '');
   return { instance, home, app, shell, dev, errors };
