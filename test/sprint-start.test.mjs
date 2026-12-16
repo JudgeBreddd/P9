@@ -161,7 +161,7 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   // Review 12 (13, 14b): one phrase a rule, so taking any rule out of LEAD fails here by name.
   const rules = {
     'the text is the owner\'s, approved': 'your instructions, approved by the user',
-    'one watch, looked for first': 'At your first turn, call list_schedules. With no usage watch there',
+    'one watch, looked for first': 'At your first turn, call list_schedules. With no usage watch of yours there (by: agent)',
     'the watch schedules itself': 'call schedule_prompt to yourself every 10 minutes',
     'it reads plan use and the workers': 'Usage watch: call plan_usage and list_chats',
     'one test for hot, stale excluded': 'A window calls for a hold when its reading is not stale, its pace is ahead and its projected is over 100',
