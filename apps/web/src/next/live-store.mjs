@@ -136,7 +136,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
-  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from } }); // back: the daemon hands it to the box (toBox)
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
   out.push(...open);
   return out;
 }
@@ -307,6 +307,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
     goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan } : plan.length ? { title: 'Plan', steps: plan } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? [...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m) : [], loading: s.id === active && !s.loaded,
+    // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
+    prompts: s.id === active ? s.events.filter(v => v.t === 'user' && v.text && !v.from && !v.info && !v.ask && !v.text.startsWith('[P9: ')).map(v => v.text) : [],
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null,
@@ -1059,7 +1061,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return answerOnce(chatId, e, vals ? { action: 'accept', content: answerContent(e.fields, vals, touched) } : { action: 'decline' }, to);
     },
     // A waiting message's Take back, or its Drop (drop: true): the old screen's x (unhold); the daemon hands it back unsent.
-    unhold(chatId, held, drop) { return call('unhold', { id: chatId, held, ...(drop && { drop: true }) }); }, // dropped: unheld why 'dropped', back in no box
+    // now: its Send now (the old screen's bolt): the daemon stops the turn and sends it at once.
+    unhold(chatId, held, drop, now) { return call('unhold', { id: chatId, held, ...(drop && { drop: true }), ...(now && { now: true }) }); }, // dropped: unheld why 'dropped', back in no box
     onPutBack(fn) { backs.add(fn); return () => backs.delete(fn); },
     // A chat replaced by one on another agent (old ID, new ID): the page moves its box over; the new chat shows once it has.
     onReplaced(fn) { swappers.add(fn); return () => swappers.delete(fn); },

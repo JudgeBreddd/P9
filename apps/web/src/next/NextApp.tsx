@@ -18,6 +18,7 @@ import {
   PanelRightIcon,
   PaperclipIcon,
   PencilIcon,
+  ZapIcon,
   PinIcon,
   QuoteIcon,
   PlusIcon,
@@ -96,7 +97,8 @@ import { follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, type Machine } from "./machine"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
+import { escapeDoes } from "../composer.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
@@ -265,7 +267,7 @@ type ChatMessage = {
   images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
   steps?: Step[]
   summary?: string // the folded line of the steps, when it says more than a count
-  held?: { id: string; back: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box
+  held?: { id: string; back: boolean; at?: number; now?: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box; now, Send now sends it at once
   userAsk?: UserAsk // an Ask an agent put without stopping (ask-block.tsx), drawn where it was asked
   ask?: {
     question: string
@@ -359,6 +361,12 @@ function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Dra
   return { ...d, text: back + rest, back }
 }
 
+// How many wait for the turn's end and how long the oldest has (a stuck queue shows), ticking on its own.
+function QueuedLine({ held }: { held: { at?: number }[] }) {
+  const now = useNow(true), at = Math.min(...held.map((h) => h.at || Infinity))
+  return <div data-slot="queued-status" role="status" className="text-center text-xs text-muted-foreground">{held.length} queued{at < Infinity ? `, oldest waiting ${ageOf(at, now)}` : ""}</div>
+}
+const ESC_AGAIN = "Press Esc again to stop this turn."
 const composerBox = () => document.querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
 
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
@@ -445,6 +453,7 @@ type ChatThread = {
   messages: ChatMessage[]
   loading?: boolean
   loadError?: string | null
+  prompts?: string[] // live: the user's own prompts in this chat, oldest first (Up and Down in the box)
   more?: boolean
   earlierError?: string | null
   pages?: number
@@ -1656,7 +1665,41 @@ export default function NextApp() {
     if (e.key === "Tab" && !mod) { e.preventDefault(); e.stopPropagation(); handleSend(draft) }
     else if (e.key === "Enter" && mod) { e.preventDefault(); e.stopPropagation(); handleSend(draft, "now") }
   }
-  const onBoxKeyCapture = (e: React.KeyboardEvent) => { onSlashKey(e); if (!e.isPropagationStopped()) midTurnKey(e) }
+  // Up in an empty box (or on a prompt it brought back) brings back your earlier prompts, Down the later ones: Up only with
+  // the caret at the very start and Down at the very end, so the caret still moves through a long prompt. Typing ends it.
+  const recall = React.useRef<{ chat: string; at: number } | null>(null)
+  const recallKey = (e: React.KeyboardEvent) => {
+    const ta = composerBox(), sent = activeChat?.prompts ?? [], up = e.key === "ArrowUp"
+    if (!activeChat || !ta || e.target !== ta || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || ta.selectionStart !== ta.selectionEnd) return
+    const r = recall.current, at = !draft ? sent.length : r?.chat === activeChat.id && sent[r.at] === draft ? r.at : -1, to = at + (up ? -1 : 1)
+    if (at < 0 || to < 0 || (up ? ta.selectionStart !== 0 : at >= sent.length || ta.selectionStart !== ta.value.length)) return
+    e.preventDefault(); e.stopPropagation()
+    recall.current = to < sent.length ? { chat: activeChat.id, at: to } : null
+    const text = sent[to] ?? "", c = up ? 0 : text.length
+    setDraft(text)
+    requestAnimationFrame(() => composerBox()?.setSelectionRange(c, c))
+  }
+  // Esc in the box stops a running turn. Pressed with nobody acting in this window lately (a key sent from elsewhere), it
+  // first asks for a second press. With the slash list showing, Esc is left to it.
+  const acted = React.useRef(0)
+  React.useEffect(() => {
+    const on = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") acted.current = Date.now() }
+    window.addEventListener("keydown", on, true); window.addEventListener("pointerdown", on, true)
+    return () => { window.removeEventListener("keydown", on, true); window.removeEventListener("pointerdown", on, true) }
+  }, [])
+  const escKey = (e: React.KeyboardEvent) => {
+    if (e.key !== "Escape" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || !activeChat || e.target !== composerBox()) return
+    if (!(isLive ? activeChat.canStop && !activeChat.stopping : activeChat.state === "running")) return
+    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0, acted: acted.current, now: Date.now() })
+    if (does === "pass") return
+    e.preventDefault(); e.stopPropagation()
+    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN ? null : s)); store.toggleThreadState(activeChat.id); return }
+    acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
+  }
+  const onBoxKeyCapture = (e: React.KeyboardEvent) => {
+    onSlashKey(e)
+    for (const f of [midTurnKey, escKey, recallKey]) if (!e.isPropagationStopped()) f(e)
+  }
   // how: Steer (Enter, the send mark, its button) or Interrupt; none queues it (Tab, Queue) or, with no turn running, sends it.
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
@@ -2431,9 +2474,14 @@ export default function NextApp() {
                           <div className="flex items-center gap-1">
                           <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}</span>
                           {msg.held && activeChat && (() => {
-                            const { id, back } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean) => Promise<unknown> }).unhold
+                            const { id, back, now } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean, now?: boolean) => Promise<unknown> }).unhold
                             return (
                               <>
+                                {now && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Send this now" title="Send this now (stops this turn)" onClick={() => void unhold?.(activeChat.id, id, false, true)}>
+                                    <ZapIcon />
+                                  </Button>
+                                )}
                                 {back && (
                                   <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Take it back into the box" title="Take it back into the box" onClick={() => void unhold?.(activeChat.id, id)}>
                                     <PencilIcon />
@@ -2604,6 +2652,7 @@ export default function NextApp() {
                   {waitingN === 1 ? "1 more handed-back message waits. It goes in the box after this one is sent." : `${waitingN} more handed-back messages wait. Each goes in the box after the one before it is sent.`}
                 </div>
               )}
+              {(() => { const held = activeChat?.messages.flatMap((m) => (m.held ? [m.held] : [])) ?? []; return held.length > 0 && <QueuedLine held={held} /> })()}
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.goal && (
