@@ -5872,6 +5872,7 @@ test('/next: Settings → Remote Connect lists the remotes with Connect, Remove,
   // Offer a P9 key again, only for a remote that said Don't ask again; it goes once main takes it.
   await g.getByRole('button', { name: 'Offer a P9 key again' }).click();
   await g.getByRole('button', { name: 'Offer a P9 key again' }).waitFor({ state: 'detached' });
+  await g.getByText('P9 offers its key at your next password login', { exact: false }).waitFor();
   // Open P9 on: where it was last until picked; a refusal says so and keeps what main has.
   await settled('Open P9 on', 'last');
   await choose('Open P9 on', 'box'); await settled('Open P9 on', 'box');

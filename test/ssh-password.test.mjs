@@ -264,6 +264,7 @@ test('Key checkbox unticked: nothing is made or added, the next password login o
   for (const end = Date.now() + 10000; Date.now() < end && (await page.evaluate(() => window.p9.server())).noKey?.length;) await page.waitForTimeout(250);
   assert.deepEqual((await page.evaluate(() => window.p9.server())).noKey, []);
   await page.locator('#setDlg [data-key-again]').waitFor({ state: 'detached', timeout: 5000 });
+  await page.locator('#setRemote', { hasText: 'P9 offers its key at your next password login' }).waitFor({ timeout: 5000 });
 });
 
 // U6 gap b: Esc on the window is a no, the same as unticking: nothing made or added, remembered, not offered again.

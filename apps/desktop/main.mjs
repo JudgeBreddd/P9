@@ -13,7 +13,7 @@ import { health, daemonRequest, windowsTask, repairWindowsTask, restartWindowsTa
 import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
 import { droppedFolder } from './dropped-folder.mjs';
-import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword } from './remote.mjs';
+import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword, sweepAsks } from './remote.mjs';
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, slimSource, adminLocal, adminArgs } from './remote-install.mjs';
 import { adminCommand } from '../server/deps.mjs';
@@ -176,6 +176,7 @@ export async function createDesktop({ state, open } = {}) {
   // Lets the freeze record read the stack a hung page is stuck in (with the Document-Policy header serve() sends).
   app.commandLine.appendSwitch('enable-features', 'DocumentPolicyIncludeJSCallStacksInCrashReports');
   await app.whenReady();
+  sweepAsks().catch((error) => console.error('p9: stale ssh helper files were not removed:', error.message));
   // F3 (list 21): these reads start together, beside appSite() below (accountName runs 'net user' on Windows); each is awaited where it was.
   const settingsFile = path.join(app.getPath('userData'), 'p9-settings.json'), sidePetsFile = path.join(app.getPath('userData'), 'p9-pets.json'), serverFile = path.join(app.getPath('userData'), 'p9-server.json');
   const petsFolder = path.join(app.getPath('userData'), 'pets');

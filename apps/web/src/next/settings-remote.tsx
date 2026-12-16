@@ -41,6 +41,8 @@ export function Remote() {
   const [s, setS] = React.useState<Server | null>(null)
   const [name, setName] = React.useState("")
   const [err, setErr] = React.useState("")
+  // The remote whose key offer was just armed: its row says what happens next, as nothing else changes until then.
+  const [keyArmed, setKeyArmed] = React.useState("")
   React.useEffect(() => { p9().server().then(setS, () => {}) }, [])
   if (!s || !p9()?.remotes) return null
   const { host, connected, error, hosts = [], remotes = [], keep = {}, noKey = [] } = s, all = [...new Set([...remotes, ...hosts])]
@@ -64,7 +66,7 @@ export function Remote() {
   }
   const keyAgain = async (h: string) => {
     const r = await p9().sshKeySetting(h).catch(() => null)
-    if (r) setS(x => x && { ...x, noKey: r.noKey })
+    if (r) { setS(x => x && { ...x, noKey: r.noKey }); setKeyArmed(h); setErr("") } else setErr("Not saved: P9 did not take it. Try again in a moment.")
   }
   // Open P9 on: kept by main (p9-server.json openOn), read the next time P9 starts. null: where it was last; "": this computer.
   const openOn = s.openOn ?? null, at = openOn == null ? "last" : openOn === "" ? "local" : openOn
@@ -83,7 +85,7 @@ export function Remote() {
         <NameBox host="" s={s} saved={nameSaved} />
       </Row>
       {all.map(h => (
-        <Row key={h} title={named(h)} note={(named(h) !== h ? h + " · " : "") + (remotes.includes(h) ? "Added here" : "From ~/.ssh/config")}>
+        <Row key={h} title={named(h)} note={(named(h) !== h ? h + " · " : "") + (remotes.includes(h) ? "Added here" : "From ~/.ssh/config") + (keyArmed === h && !noKey.includes(h) ? " · P9 offers its key at your next password login" : "")}>
           <NameBox host={h} s={s} saved={nameSaved} />
           {p9().remoteKeepSetting && <Pick label={"P9 on " + h + " when you disconnect"} value={keep[h] === true ? "keep" : keep[h] === false ? "stop" : ""} choices={KEEP} off={false} change={v => keepNow(h, v)} />}
           {noKey.includes(h) && p9().sshKeySetting && <Button variant="ghost" size="sm" title={"After the next password login to " + h + ", P9 asks again whether to add its own key"} onClick={() => keyAgain(h)}>Offer a P9 key again</Button>}

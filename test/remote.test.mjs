@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
-import { connectServer, forwardPath, restartServer, sshHosts, READ, REREAD } from '../apps/desktop/remote.mjs';
+import { connectServer, forwardPath, restartServer, sshHosts, sweepAsks, READ, REREAD } from '../apps/desktop/remote.mjs';
 import { askPreview, previewProxy, previewSock } from '../apps/server/preview-sock.mjs';
 import net from 'node:net';
 import { daemonRequest } from '../scripts/teh.mjs';
@@ -364,6 +364,18 @@ test('Server mode macro preview in the window: the saved address through the pro
   await reopening.catch(() => {});
   await page.waitForTimeout(1500);
   assert.equal(await view(), null, 'the waiting Reload opened a view after the switch');
+});
+
+test('Server mode: a start removes askpass files left over an hour by a stopped window, and nothing else', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-sweep-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const old = ['ask-0a1b', 'ask-0a1b.js', 'ask-0a1b.cmd', 'ask-22cc.log'], fresh = ['ask-3d4e', 'ask-3d4e.js'], other = ['ctl-host', 'ask-notes.txt'];
+  for (const name of [...old, ...fresh, ...other]) await writeFile(path.join(dir, name), '');
+  const hours = (n) => new Date(Date.now() - n * 3600_000);
+  for (const name of [...old, ...other]) await utimes(path.join(dir, name), hours(2), hours(2));
+  assert.deepEqual((await sweepAsks(dir)).sort(), [...old].sort());
+  assert.deepEqual((await readdir(dir)).sort(), [...fresh, ...other].sort(), 'a fresh ask or a file not P9\'s was removed');
+  assert.deepEqual(await sweepAsks(path.join(dir, 'none')), [], 'a missing folder is nothing to do');
 });
 
 test('Server mode: host names ssh would read as options are refused before ssh runs', { skip }, async () => {
