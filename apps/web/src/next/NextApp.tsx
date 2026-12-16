@@ -98,7 +98,7 @@ import { machineLine, type Machine } from "./machine"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
-import { escapeDoes } from "../composer.mjs"
+import { ESC_AGAIN, escapeDoes, recalled } from "../composer.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
@@ -366,7 +366,6 @@ function QueuedLine({ held }: { held: { at?: number }[] }) {
   const now = useNow(true), at = Math.min(...held.map((h) => h.at || Infinity))
   return <div data-slot="queued-status" role="status" className="text-center text-xs text-muted-foreground">{held.length} queued{at < Infinity ? `, oldest waiting ${ageOf(at, now)}` : ""}</div>
 }
-const ESC_AGAIN = "Press Esc again to stop this turn."
 const composerBox = () => document.querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
 
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
@@ -1667,14 +1666,14 @@ export default function NextApp() {
   }
   // Up in an empty box (or on a prompt it brought back) brings back your earlier prompts, Down the later ones: Up only with
   // the caret at the very start and Down at the very end, so the caret still moves through a long prompt. Typing ends it.
-  const recall = React.useRef<{ chat: string; at: number } | null>(null)
+  const recall = React.useRef<{ chat: string; back: number } | null>(null)
   const recallKey = (e: React.KeyboardEvent) => {
     const ta = composerBox(), sent = activeChat?.prompts ?? [], up = e.key === "ArrowUp"
     if (!activeChat || !ta || e.target !== ta || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || ta.selectionStart !== ta.selectionEnd) return
-    const r = recall.current, at = !draft ? sent.length : r?.chat === activeChat.id && sent[r.at] === draft ? r.at : -1, to = at + (up ? -1 : 1)
+    const r = recall.current, at = recalled(sent, draft, r?.chat === activeChat.id ? r.back : 0), to = at + (up ? -1 : 1)
     if (at < 0 || to < 0 || (up ? ta.selectionStart !== 0 : at >= sent.length || ta.selectionStart !== ta.value.length)) return
     e.preventDefault(); e.stopPropagation()
-    recall.current = to < sent.length ? { chat: activeChat.id, at: to } : null
+    recall.current = to < sent.length ? { chat: activeChat.id, back: sent.length - to } : null
     const text = sent[to] ?? "", c = up ? 0 : text.length
     setDraft(text)
     requestAnimationFrame(() => composerBox()?.setSelectionRange(c, c))
@@ -1696,6 +1695,9 @@ export default function NextApp() {
     if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN ? null : s)); store.toggleThreadState(activeChat.id); return }
     acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
   }
+  // The turn the hint was about is over.
+  const stoppable = !!activeChat && (isLive ? !!activeChat.canStop : activeChat.state === "running")
+  React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN ? null : s)) }, [stoppable])
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
     onSlashKey(e)
     for (const f of [midTurnKey, escKey, recallKey]) if (!e.isPropagationStopped()) f(e)

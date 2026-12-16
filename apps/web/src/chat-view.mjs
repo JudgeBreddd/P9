@@ -3,7 +3,7 @@ import { artifactView, artifactsIn, KIND_NAMES, chipArtifact, noteKind } from '.
 import { shownInput, pathAsk, pastedFiles, quoted, overCap, overLimit, MAX_TEXT, quoteFate, quoteNow, quoteSent, esc, copy, limitLine, limitLines, paceOf, paceRow, planWindows, svg, agentImgs, warnHtml, modes, dragBar, LOOSE, ageOf, folderTakes, FOLDER_WHY, folderRefused, cacheClock, cacheFrom, CACHE_WHY } from './helpers.mjs';
 import { pinned, reportKey, SHUT, TUCK, planToggle } from './pinned.mjs';
 // O109: the worker reports the user closed, kept over a restart. ponytail: one short key per closed report, never pruned; fine until thousands.
-import { strip, chip, turnKey, escapeDoes } from './composer.mjs';
+import { strip, chip, turnKey, escapeDoes, ESC_AGAIN, ownPrompts } from './composer.mjs';
 import { applyEvent, toBox, mergeRun, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName } from './chat-events.mjs';
 import { LABEL } from './panel.mjs'; import { fillAgents, NO_MOVE } from './security.mjs'; import { partOrder } from '../../../packages/protocol/index.mjs';
 // The two button looks repeated in the pane's markup, written once (they cost bytes in the startup JS each time).
@@ -752,7 +752,7 @@ function paint(root, ss, only) {
       // history keeps it. Only your own prompts: not another chat's, and not one joined from several senders (each part of
       // a joined prompt starts with its sender's [P9: ...] line, in old history too).
       if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) && ta.selectionStart === ta.selectionEnd) {
-        const sent = s.events.filter(v => v.t === 'user' && v.text && !v.from && !v.info && !v.ask && !v.text.startsWith('[P9: ')), up = e.key === 'ArrowUp';
+        const sent = ownPrompts(s.events), up = e.key === 'ArrowUp';
         const at = !ta.value ? sent.length : s.recall?.text === ta.value ? sent.indexOf(s.recall) : -1, to = at + (up ? -1 : 1);
         if (at >= 0 && to >= 0 && (up ? ta.selectionStart === 0 : at < sent.length && ta.selectionStart === ta.value.length)) {
           e.preventDefault(); s.recall = sent[to] ?? null; ta.value = s.draft = s.recall?.text ?? ''; const c = up ? 0 : ta.value.length; ta.setSelectionRange(c, c); showSlash(); return;
@@ -1085,7 +1085,7 @@ function finished(s) {
 // for a turn running there and sends it at that turn's end, and starts it when none runs.
 let plainPaste = null; // the composer whose Ctrl Shift V is pasting now (A2 step 1)
 // escapeDoes's last act: any key but Escape, or a pointer press, in this window.
-let lastActed = 0; const ESC_AGAIN = 'Press Esc again to stop this turn.';
+let lastActed = 0;
 const acted = e => { if (e.key !== 'Escape') lastActed = Date.now(); }; // a pointer press has no key
 addEventListener('keydown', acted, true); addEventListener('pointerdown', acted, true);
 // Hand-backs waiting (s.waiting): one fits when the box with it stays within what one message may carry. After a send the

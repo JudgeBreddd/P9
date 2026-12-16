@@ -35,6 +35,12 @@ export const turnKey = e => e.shiftKey || e.altKey || e.ctrlKey || e.metaKey ? n
 // for a second press. acted: the time of that last key or pointer press.
 export const ESC_FRESH = 4000;
 export const escapeDoes = (e, { popup, acted, now }) => e.isComposing || popup ? 'pass' : now - acted <= ESC_FRESH ? 'stop' : 'again';
+export const ESC_AGAIN = 'Press Esc again to stop this turn.';
+// Your own prompts in a chat's events, oldest first, as Up and Down bring them back: no worker's, note, answer or P9 message.
+// Where Up or Down in the box starts from: past the newest with the box empty, on the prompt brought back (kept as its
+// distance from the newest, so older prompts loaded in front leave it in place), or -1 when the box holds other words.
+export const recalled = (sent, draft, back) => !draft ? sent.length : back && sent[sent.length - back] === draft ? sent.length - back : -1;
+export const ownPrompts = events => events.filter(v => v.t === 'user' && v.text && !v.from && !v.info && !v.ask && !v.text.startsWith('[P9: '));
 
 // CP4: a tool's edit as a line diff (longest common subsequence): unchanged lines show 3 either side of a change, and a
 // run of them cut out shows as one "⋯" line. ponytail: an n*m table, so an edit past 1M line pairs shows as all removed

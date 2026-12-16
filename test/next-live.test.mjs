@@ -1842,13 +1842,14 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
     ev(3, A, 'held', { id: 'h1', text: 'then fix the docs', when: 'queue' }), ev(4, A, 'held', { id: 'h2', text: 'and the tests', when: 'queue' }), ev(5, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B })];
   await page.addInitScript(({ LIST, HISTORY, A, T0 }) => {
     window.unholds = []; const later = []; let cur = 8;
+    window.push = e => { cur++; later.push({ ...e, cursor: cur }); };
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'events') { await new Promise(r => setTimeout(r, 100)); return { status: 200, body: { events: later.splice(0), cursor: cur } }; }
-      if (action === 'cancel') { window.unholds.push('cancel'); return new Promise(() => {}); }
+      if (action === 'cancel') { window.unholds.push('cancel'); return { status: 409, body: { error: 'no-turn' } }; }
       if (action === 'unhold') { window.unholds.push(body.held + (body.drop ? ':drop' : '') + (body.now ? ':now' : '')); const h = HISTORY.find(e => e.data.id === body.held); cur++; later.push({ cursor: cur, conversation: A, type: 'unheld', at: T0 + cur * 1000, data: { id: body.held, text: h.data.text, why: body.drop ? 'dropped' : 'removed', ...(h.data.from && { from: h.data.from }) } }); return { status: 200, body: { ok: true } }; }
       return new Promise(() => {});
     } };
@@ -1884,14 +1885,24 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await box.press('End');
   await box.press('ArrowDown');
   assert.equal(await box.inputValue(), '');
-  // Esc with nobody acting for a while asks for a second press; that one stops the turn.
-  await page.waitForTimeout(4200);
-  await box.press('Escape');
-  await page.getByText('Press Esc again to stop this turn.', { exact: true }).waitFor();
-  assert.ok(!(await page.evaluate(() => window.unholds)).includes('cancel'), 'one Esc from nowhere does not stop');
-  await shot('esc-again-1440');
+  // Esc right after typing stops the turn at once (here the daemon says the turn was already over).
+  const stop = page.getByRole('button', { name: 'Stop', exact: true }), again = page.getByText('Press Esc again to stop this turn.', { exact: true });
+  await box.press('x');
   await box.press('Escape');
   await page.waitForFunction(() => window.unholds.includes('cancel'));
+  assert.equal(await again.count(), 0, 'no second press asked for');
+  await box.fill('');
+  await stop.waitFor({ state: 'detached' });
+  // A new turn: Esc with nobody acting for a while asks for a second press, and the hint goes when the turn ends.
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'update', at: Date.now(), data: { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Run the tests', kind: 'execute', status: 'in_progress' } }), [A]);
+  await stop.waitFor();
+  await page.waitForTimeout(4200);
+  await box.press('Escape');
+  await again.waitFor();
+  assert.equal((await page.evaluate(() => window.unholds)).filter(u => u === 'cancel').length, 1, 'one Esc from nowhere does not stop');
+  await shot('esc-again-1440');
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), [A]);
+  await again.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 
