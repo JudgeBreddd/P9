@@ -302,6 +302,9 @@ test('a Claude chat whose subagent is mid-work is not stopped, kept or not; a fi
   assert.deepEqual(run(), [], 'a subagent mid-tool holds its chat');
   write([line('user', 'build it'), line('assistant', call), line('user', result), JSON.stringify({ type: 'api-request' })]);
   assert.deepEqual(run(), [], 'a subagent waiting on the model holds its chat');
+  // A screenshot's result is one line longer than the tail read, so no whole message line is in it: still at work.
+  write([line('assistant', call), line('user', [{ type: 'tool_result', tool_use_id: 'tu1', content: [{ type: 'image', source: { data: 'A'.repeat(300 * 1024) } }] }]), JSON.stringify({ type: 'api-request' })]);
+  assert.deepEqual(run(), [], 'a subagent reading a big tool result holds its chat');
   // Done: its last message is a reply (a prompt_snapshot attachment may follow), or the user interrupted it.
   write([line('assistant', call), line('user', result), line('assistant', [{ type: 'text', text: 'Done.' }]), JSON.stringify({ type: 'attachment', attachment: { type: 'prompt_snapshot' } })]);
   assert.deepEqual(run(), ['kept'], 'a finished subagent holds nothing');

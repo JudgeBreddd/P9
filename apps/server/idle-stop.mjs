@@ -23,7 +23,7 @@ import path from 'node:path';
 // ignore subagents) and holds the turn only for one it saw start, so a subagent resumed by SendMessage, or one started
 // before a P9 update kept the chat, has no mark, and its chat would stop mid-command with it. Claude
 // Code writes each subagent's transcript to <projects>/<folder>/<session>/subagents/agent-*.jsonl; one whose last message
-// is a tool call or a tool's result is mid-work, and a finished one ends on a reply or "[Request interrupted…]".
+// is a tool call or a tool's result is mid-work (as is one whose read tail holds no whole message line), and a finished one ends on a reply or "[Request interrupted…]".
 // ponytail: a transcript not written for SUBAGENT_HOLD no longer holds: a subagent whose process died mid-tool stays
 // mid-work on disk, and a single tool call past 2 h is the ceiling (the chat then stops as before).
 export const SUBAGENT_HOLD = 2 * 3600_000;
@@ -46,6 +46,7 @@ export function subagentAtWork(session, now = Date.now(), home = process.env.P9_
         if (now - statSync(path.join(dir, name)).mtimeMs > SUBAGENT_HOLD) continue;
         const last = tail(path.join(dir, name)).split('\n').reverse().map((l) => { try { return JSON.parse(l); } catch { return null; } })
           .find((e) => e?.type === 'assistant' || e?.type === 'user');
+        if (!last) return true; // the tail is all one big tool result (a screenshot) or what follows it: waiting on the model
         const content = last?.message?.content, parts = Array.isArray(content) ? content : [];
         if (last?.type === 'assistant' ? parts.some((x) => x?.type === 'tool_use')
           : last?.type === 'user' && !parts.some((x) => x?.type === 'text' && String(x.text).startsWith('[Request interrupted'))) return true;
