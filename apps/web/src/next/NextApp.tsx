@@ -2218,9 +2218,8 @@ export default function NextApp() {
                     </div>
                   )) : <p className="text-xs text-muted-foreground">No changes yet. The files this chat edits show here; click one to read its diff.</p>}
                   {changes.length > 0 && isLive && !awayLine && (
-                    <Button variant="outline" size="sm" className="mt-1 self-start" disabled={activeChat?.state !== "idle"}
-                      title={activeChat?.state === "needs-review" ? "The chat is waiting on your answer. Create PR when it is done."
-                        : activeChat?.state !== "idle" ? "The chat is working. Create PR when it is done." : "Ask this chat's agent to commit these files on a new branch and open a pull request"}
+                    <Button variant="outline" size="sm" className="mt-1 self-start" disabled={activeChat?.state === "running"}
+                      title={activeChat?.state === "running" ? "The chat is working. Create PR when it is done." : "Ask this chat's agent to commit these files on a new branch and open a pull request"}
                       onClick={() => void createPr(changes)}>Create PR</Button>
                   )}
                   {prSay && <p role="status" className="text-xs text-destructive">{prSay}</p>}
