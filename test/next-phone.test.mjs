@@ -1182,6 +1182,10 @@ test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its vie
   await tab('Chat').click();
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-slot="phone-bento"]').count(), 0, 'Bento left with its tab');
+  // Back from Bento the message box is there and takes a tap.
+  const box = page.locator('[data-slot="chat-dock"] textarea');
+  await box.click();
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('[data-slot="chat-dock"] textarea')), true, 'the message box has the focus');
   assert.deepEqual(errors, []);
 });
 
