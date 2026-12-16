@@ -11,7 +11,7 @@ export const STEP_NAMES: Record<string, string> = { workspace: 'workspace folder
 
 export type Setup = Record<string, any> | null
 const p9 = () => (window as any).p9
-let setup: Setup = null, open = false
+let setup: Setup = null, open = false, startAt: string | null = null
 const listeners = new Set<() => void>()
 const tell = () => listeners.forEach((fn) => fn())
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => void listeners.delete(fn) }
@@ -36,9 +36,11 @@ export const setupStore = {
   get: () => setup,
   set: (s: Setup) => { setup = s; tell() },
   isOpen: () => open,
+  // The step an opener asked for (Sign in under a not-signed-in error: agents), else null: the first that fails.
+  startAt: () => startAt,
   subscribe,
 }
-export const openSetup = () => { open = true; tell() }
+export const openSetup = (step?: string) => { startAt = typeof step === "string" ? step : null; open = true; tell() }
 export const closeSetup = () => { open = false; tell(); void checkSetup() }
 export const checkSetup = async () => setupStore.set(await loadSetup())
 

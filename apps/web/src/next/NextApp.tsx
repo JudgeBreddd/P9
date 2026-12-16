@@ -122,7 +122,7 @@ import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, SettingsWindow, focusOn, settings, type Focus, type Runners, type SettingsAt } from "./settings"
 const ChatPet = React.lazy(() => import("./pets"))
-import { SetupHost, firstStart } from "./setup-open"
+import { SetupHost, firstStart, openSetup } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 const ScheduleDialog = React.lazy(() => import("./schedule"))
@@ -253,6 +253,7 @@ type ChatMessage = {
   author?: string
   time?: string
   divider?: string
+  signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   text?: string
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
   attached?: string[]
@@ -2336,6 +2337,7 @@ export default function NextApp() {
                       {msg.divider && (
                         <div className="text-center text-[11.5px] text-muted-foreground/80">
                           {msg.divider}
+                          {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents")}>Sign in</Button>}
                         </div>
                       )}
                       {msg.steps && <StepGroup steps={msg.steps} summary={msg.summary} />}
