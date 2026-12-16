@@ -203,7 +203,7 @@ test('chat-events: /next marks a repeat, a command\'s exit and a not-signed-in e
   applyEvent(s, { conversation: 'c1', type: 'error', data: { message: 'Something else failed.' }, at: 4 });
   const m = toMessages(s);
   assert.equal(m[0].author, 'You · sent again after a restart, may be a repeat');
-  assert.equal(m[1].steps[0].label, 'Run make · exit 2');
+  assert.equal(m[1].steps[0].label, 'exit 2 · Run make');
   assert.deepEqual(m.slice(2).map((x) => [x.divider, !!x.signIn]), [['Codex is not signed in on this computer. Sign in from Settings.', true], ['Something else failed.', false]]);
   const plain = chat();
   applyEvent(plain, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 });

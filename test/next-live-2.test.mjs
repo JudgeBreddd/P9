@@ -7530,19 +7530,22 @@ test('/next: a repeat after a restart, a command\'s exit and Sign in on a not-si
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 4 } };
         if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 4 } };
+        // Every check passes (Codex signed in, Claude not): Sign in still opens on the sign-in step, not Welcome.
+        if (action === 'setup') return { status: 200, body: { writable: true, claudeCli: true, codex: true, claude: false, tmux: null } };
+        if (action === 'agents') return { status: 200, body: { agents: [] } };
         return new Promise(() => {});
       },
     };
   }, { LIST, history });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('You · sent again after a restart, may be a repeat').waitFor({ timeout: 15000 });
-  const steps = page.getByText('Run make · exit 2');
+  const steps = page.getByText('exit 2 · Run make');
   if (!(await steps.isVisible())) await page.getByRole('button', { name: /1 step|Ran|step/ }).first().click();
   await steps.waitFor({ timeout: 5000 });
   const sign = page.getByRole('button', { name: 'Sign in', exact: true });
   await sign.waitFor({ timeout: 5000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT next-chat-marks ' + (await page.screenshot()).toString('base64'));
   await sign.click();
-  await page.locator('[data-slot="setup-wizard"], [data-slot="setup-missing"]').first().waitFor({ timeout: 10000 });
+  await page.locator('[data-slot="setup-wizard"][data-step="agents"]').waitFor({ timeout: 10000 });
   assert.deepEqual(errors, []);
 });

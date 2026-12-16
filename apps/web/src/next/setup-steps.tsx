@@ -47,7 +47,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     known.current = a; setAgents(a); setLogin(l?.status === 200 ? l.body : {})
     setS(r); setupStore.set(r); return r
   }, [])
-  // Each open: read /setup, then start on the first step whose check fails.
+  // Each open: read /setup, then start on the step the opener asked for, else on the first step whose check fails.
   React.useEffect(() => {
     if (!open) return
     setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null)
@@ -55,7 +55,8 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     // The usage ping, only in a build with an address: asked on the You step, saved as No the moment it is asked, so
     // leaving it unticked is No (the old screen's wizard does the same).
     void p9().ping?.().then((p: { address: boolean; on: boolean }) => { setPing(p); if (p?.address && !p.on) p9().ping(false).catch(() => {}) }, () => {})
-    void refresh().then((r) => { const d = r && (setupDone(r) as Record<string, boolean>); setI(Math.max(0, d ? stepsOf(r).findIndex((k) => d[k] === false) : 0)) })
+    const at = setupStore.startAt()
+    void refresh().then((r) => { const d = r && (setupDone(r) as Record<string, boolean>); setI(Math.max(0, at && stepsOf(r).includes(at) ? stepsOf(r).indexOf(at) : d ? stepsOf(r).findIndex((k) => d[k] === false) : 0)) })
   }, [open, refresh])
   const signing = Object.values(login).some((l) => l?.running)
   const failing = !s || !agents || signing || rowsOf(s).some((r) => !r.done)

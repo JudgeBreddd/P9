@@ -2335,7 +2335,7 @@ export default function NextApp() {
                       {msg.divider && (
                         <div className="text-center text-[11.5px] text-muted-foreground/80">
                           {msg.divider}
-                          {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={openSetup}>Sign in</Button>}
+                          {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents")}>Sign in</Button>}
                         </div>
                       )}
                       {msg.steps && <StepGroup steps={msg.steps} summary={msg.summary} />}
