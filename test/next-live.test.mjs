@@ -1146,7 +1146,7 @@ test('live store: a waiting message taken back goes in the box with its files, o
   assert.deepEqual(back.length, 1, 'nothing more comes back');
   b.push(ev(27, A, 'user', { text: 'from another chat', from: B }), ev(28, A, 'user', { text: 'mine again' }));
   const prompts = (await until(store, s => s.chats.find(c => c.id === A).prompts?.length === 2)).chats.find(c => c.id === A).prompts;
-  assert.deepEqual(prompts, ['Read the deploy log', 'mine again'], 'Up and Down bring back only the user\'s own prompts, oldest first');
+  assert.deepEqual(prompts.map(v => v.text), ['Read the deploy log', 'mine again'], 'Up and Down bring back only the user\'s own prompts, oldest first');
 });
 
 // Review #981 r1: Drop is the daemon's (unheld why 'dropped'), so no other window on the chat puts the text in its box,
@@ -1882,6 +1882,12 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await box.fill('');
   await box.press('ArrowUp');
   assert.equal(await box.inputValue(), 'Ship it');
+  // A queued message sent meanwhile becomes the newest prompt; Down from the one brought back goes to it.
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'user', at: Date.now(), data: { text: 'Sent from the queue' } }), [A]);
+  await page.getByText('Sent from the queue', { exact: true }).waitFor();
+  await box.press('End');
+  await box.press('ArrowDown');
+  assert.equal(await box.inputValue(), 'Sent from the queue');
   await box.press('End');
   await box.press('ArrowDown');
   assert.equal(await box.inputValue(), '');

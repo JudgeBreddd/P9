@@ -452,7 +452,7 @@ type ChatThread = {
   messages: ChatMessage[]
   loading?: boolean
   loadError?: string | null
-  prompts?: string[] // live: the user's own prompts in this chat, oldest first (Up and Down in the box)
+  prompts?: { text: string }[] // live: the user's own prompts in this chat, oldest first (Up and Down in the box)
   more?: boolean
   earlierError?: string | null
   pages?: number
@@ -1666,15 +1666,15 @@ export default function NextApp() {
   }
   // Up in an empty box (or on a prompt it brought back) brings back your earlier prompts, Down the later ones: Up only with
   // the caret at the very start and Down at the very end, so the caret still moves through a long prompt. Typing ends it.
-  const recall = React.useRef<{ chat: string; back: number } | null>(null)
+  const recall = React.useRef<{ chat: string; ev: { text: string } } | null>(null)
   const recallKey = (e: React.KeyboardEvent) => {
     const ta = composerBox(), sent = activeChat?.prompts ?? [], up = e.key === "ArrowUp"
     if (!activeChat || !ta || e.target !== ta || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || ta.selectionStart !== ta.selectionEnd) return
-    const r = recall.current, at = recalled(sent, draft, r?.chat === activeChat.id ? r.back : 0), to = at + (up ? -1 : 1)
+    const r = recall.current, at = recalled(sent, draft, r?.chat === activeChat.id ? r.ev : null), to = at + (up ? -1 : 1)
     if (at < 0 || to < 0 || (up ? ta.selectionStart !== 0 : at >= sent.length || ta.selectionStart !== ta.value.length)) return
     e.preventDefault(); e.stopPropagation()
-    recall.current = to < sent.length ? { chat: activeChat.id, back: sent.length - to } : null
-    const text = sent[to] ?? "", c = up ? 0 : text.length
+    recall.current = to < sent.length ? { chat: activeChat.id, ev: sent[to] } : null
+    const text = sent[to]?.text ?? "", c = up ? 0 : text.length
     setDraft(text)
     requestAnimationFrame(() => composerBox()?.setSelectionRange(c, c))
   }
