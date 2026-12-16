@@ -739,6 +739,8 @@ export default function NextApp() {
   const [showFiles, setShowFiles] = React.useState(false)
   filesShown.current = showFiles && cardsOpen
   const [showArtifacts, setShowArtifacts] = React.useState(false)
+  // ponytail: the Artifacts/Changes tab is one choice for every chat and resets on reload (the old screen kept it per chat in
+  // localStorage p9-chat-files:<id>); keep it per chat if switching chats on the wrong tab turns out to cost clicks.
   const [artTab, setArtTab] = React.useState<"artifacts" | "changes">("artifacts")
   const changes = ((snap as { changes?: Change[] }).changes ?? [])
   // Open in Dev shows where the desktop can open a file and Dev Focus is on in Settings.
