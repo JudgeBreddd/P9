@@ -104,6 +104,11 @@ export async function openFolder(o, args, given = null) {
   if (given && key(real) === open) return { ok: true };
   let set; // the daemon's answer: the root as it stores it, which saves must name exactly
   if (outside) {
+    // A folder the daemon would refuse (one holding the workspace, or P9's own) is refused before the question, as in server mode.
+    if (!o.server) {
+      const found = await o.request('POST', '/dev/root', { path: real, check: true }).catch(o.failedReply);
+      if (found.status !== 200) return fail(found.body?.error === 'request-refused' ? 'daemon-outdated' : found.body?.error ?? 'daemon-unavailable');
+    }
     const loose = await o.loose();
     if (!(loose && await o.trustAll())) {
       const { response, checkboxChecked } = await o.ask(loose

@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { root, daemon, shellReady, http, authenticated } from './helpers.mjs';
+import { root, daemon, shellReady, http, authenticated, ledgerPath } from './helpers.mjs';
 import { sddl, userSid } from './win-acl.mjs';
 import { editorFor } from './editor-fixture.mjs';
 import { AZURE, FIXTURE, OTHERS, RGB, contrast } from './azure-fixture.mjs';
@@ -578,14 +578,16 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
 
 // Open Folder (threat model row 41): inside the workspace opens at once; outside asks once, then saves go to that folder through
 // the daemon's guarded save; a folder that holds the workspace is refused; p9 edit goes back to the workspace.
-test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout: 180000 }, async t => {
+test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && skip, timeout: 180000 }, async t => {
+  const editor = win ? { host, path: process.env.PATH } : await editorFor(); // on Linux the fixtures' pinned release serves too
+  if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-')), outside = path.join(instance.directory, 'outside');
   await mkdir(outside);
   await mkdir(path.join(instance.workspace, 'src'));
   await writeFile(path.join(outside, 'a.txt'), 'outside before\n');
   await writeFile(path.join(instance.workspace, 'src', 'b.txt'), 'inside before\n');
-  const env = { ...process.env, ...(win ? { LOCALAPPDATA: home } : { HOME: home }), P9_EDITOR_HOST: host }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, ...(win ? { LOCALAPPDATA: home } : { HOME: home }), P9_EDITOR_HOST: editor.host, PATH: editor.path }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
@@ -646,6 +648,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout:
   await pick(instance.directory);
   assert.deepEqual(await dev.evaluate(() => window.p9dev.openFolder()), { error: 'root-refused', server: false }); // server: the refusal says whose rules refused (#468)
   assert.equal((await dev.evaluate(() => window.p9dev.config())).folder, outside);
+  assert.deepEqual(await asked(), ['Open ' + outside + ' in Dev Focus?'], 'refused before any question');
 
   // p9 edit names a workspace file: Dev Focus goes back to the workspace and opens it there.
   page = nextPage();
@@ -678,7 +681,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip, timeout:
   const proj = JSON.parse((await call('/projects', { name: 'Own', work: { kind: 'p9' } })).text).project.id;
   const inP9 = await call('/chat', { provider: 'claude', project: proj });
   assert.equal(inP9.status, 201, inP9.text);
-  const files = await realpath(path.join(instance.state, 'projects', proj, 'files'));
+  const files = await realpath(path.join(path.dirname(ledgerPath(instance)), 'projects', proj, 'files'));
   page = nextPage();
   assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), JSON.parse(inP9.text).conversation), { ok: true });
   dev = await ready(await page);
