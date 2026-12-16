@@ -4,11 +4,12 @@
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
 import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
-import { RUN_LABEL } from '../macro-words.mjs';
+import { RUN_LABEL, NEED_TMUX } from '../macro-words.mjs';
 import { keyHint } from '../macro-rules.mjs';
 import { artifactsIn, artSig, KIND_NAMES } from '../artifact.mjs';
 import { kindOf, linesOf, fwd, diffText } from '../chat-files.mjs';
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
+const DAMAGED = 'Some entries in this project\'s macros file could not be read. The others still run.'; // the old card's words
 
 const LIVE = ['starting', 'running', 'ending'];
 const PACE = { ahead: 'over', on: 'on', headroom: 'under' };
@@ -58,7 +59,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const r = await call('macroRuns', { id });
     if (r?.status !== 200 || !Array.isArray(r.body?.runs)) return false;
     // goal: the chat's private goal line, as the old card reads it (the daemon keeps it; it is never sent to the agent).
-    const s = chat(id); if (s) { for (const run of r.body.runs) mergeRun(s, run); s.goalLine ??= typeof r.body.goal === 'string' ? r.body.goal : ''; }
+    const s = chat(id); if (s) { for (const run of r.body.runs) mergeRun(s, run); s.mrefused = r.body.refused ?? null; s.goalLine ??= typeof r.body.goal === 'string' ? r.body.goal : ''; }
     runsRead.add(id); return true;
   });
   // The old screen's rule (chat-view.mjs chatFolder): a chat's folder is read once, marked asked before the read goes out,
@@ -208,6 +209,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
         // A run whose macro was removed keeps running on the daemon: its row stays, with its Stop, until it ends.
         ...(s.mruns || []).filter(r => LIVE.includes(r.state) && !defs.some(m => m.id === r.macro))
           .map(r => ({ id: r.macro, title: r.name || 'Removed macro', shortcut: '', running: true, output: true, ...runRow(r) }))],
+        // The card's notes under Macros, as the old card's: no terminal service for command macros, a macros file P9 read only in part.
+        macroNotes: [s.mrefused && defs.some(m => m.kind === 'command') && NEED_TMUX, lists.get(s.project)?.damaged && DAMAGED].filter(Boolean),
         // The git actions' input (next/git-actions.tsx): the status as the daemon gave it, and the action out.
         git: { st: st ?? null, run: gitRun.get(s.id) ?? null, pr: prShown(s.id) },
         // cacheFrom: the cache clock's start (helpers.mjs cacheFrom, shared with the old screen); absent = no clock.

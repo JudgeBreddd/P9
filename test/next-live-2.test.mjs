@@ -8172,3 +8172,84 @@ test('/next sidebar: right-click opens a row\'s menu, a project archives from it
   await shot('sidebar-bots-strip-phone');
   assert.deepEqual(errors, []);
 });
+
+test('/next: the macro card says why command macros cannot run and a damaged macros file, lists the chat\'s Scheduled prompts with Edit, opens Sprint view and Sprint Setup, and clears stopped workers', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const W = [1, 2, 3].map(n => `7777777${n}-7777-4777-8777-777777777777`), MINE = '66666666-6666-4666-8666-666666666666';
+  const SCHEDS = [{ id: MINE, text: 'Summarise the day', by: 'you', paused: false, chat: A, nextRun: new Date(Date.now() + 7200000).toISOString() }];
+  const open = async (list) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, HISTORY, SCHEDS }) => {
+      window.__calls = [];
+      window.p9 = { chat: async (action, body) => {
+        window.__calls.push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: [{ id: 'm1', name: 'Lint', kind: 'command', command: 'pnpm lint', rev: 'r1' }], damaged: true } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [], refused: 'tmux' } };
+        if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
+        if (action === 'project') return { status: 200, body: { project: { id: 'p1', name: 'P9 · Event Horizon', work: { kind: 'folder', folder: '/w' }, files: [], archived: false, sprints: [{ lead: LIST[0].id, title: 'Sprint 1', workers: [], files: [] }] } } };
+        if (action === 'archiveChat') return { status: 200, body: {} };
+        return new Promise(() => {});
+      } };
+    }, { LIST: list, HISTORY, SCHEDS });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    return { page, errors, calls: (a) => page.evaluate(a => window.__calls.filter(([x]) => x === a).map(([, b]) => b), a) };
+  };
+  const { page, errors, calls } = await open([...LIST, ...W.map((id, i) => ({ id, provider: 'codex', title: `Worker ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))]);
+  // The notes under the macros: no terminal service for a command macro, and a macros file read only in part.
+  const notes = page.locator('[data-slot="macro-note"]');
+  await notes.nth(1).waitFor({ timeout: 15000 });
+  assert.match(await notes.nth(0).innerText(), /^Command macros need P9's terminal service/);
+  assert.equal(await notes.nth(1).innerText(), 'Some entries in this project\'s macros file could not be read. The others still run.');
+  // Scheduled: the chat's prompts on the card; Edit opens the dialog on that row; closing it reads the list again.
+  const sched = page.locator('[data-slot="workspace-scheduled"]');
+  await sched.getByText('Summarise the day').waitFor();
+  const reads = (await calls('schedules')).length;
+  await sched.getByRole('button', { name: 'Edit', exact: true }).click();
+  const dlg = page.locator('[data-slot="schedule-dialog"]');
+  await page.waitForFunction(() => document.querySelector('[data-slot="schedule-dialog"] [name="text"]')?.value === 'Summarise the day', null, { timeout: 10000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-card ' + (await page.screenshot()).toString('base64'));
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  await waitFor(async () => (await calls('schedules')).length > reads, 'the card read its list again');
+  // The Workers header: Sprint view opens the project's page on this sprint.
+  const wk = page.locator('[data-slot="workspace-workers"]');
+  await wk.locator('[data-slot="workspace-sprint-view"]').click();
+  await page.locator('[data-slot="sprint-page"]').waitFor({ timeout: 10000 });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  // Clear 3 stopped archives each one.
+  const clear = wk.locator('[data-slot="workspace-workers-clear"]');
+  assert.equal(await clear.innerText(), 'Clear 3 stopped');
+  await clear.click();
+  await page.getByText('Archived 3 chats').waitFor({ timeout: 10000 });
+  assert.deepEqual((await calls('archiveChat')).map(b => [b.id, b.archived]), W.map(id => [id, true]));
+  await wk.waitFor({ state: 'detached' });
+  // Sprint Setup: the sprint this chat leads, its scripts.
+  await page.locator('[data-slot="macro-sprint-setup"]').click();
+  await page.locator('[data-slot="sprint-scripts"]').waitFor({ timeout: 10000 });
+  assert.deepEqual(errors, []);
+  // A closed sprint's lead with no workers left: the section stays to clear the chat itself.
+  const c = await open(LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)));
+  const wk2 = c.page.locator('[data-slot="workspace-workers"]');
+  await wk2.waitFor({ timeout: 15000 });
+  assert.match((await wk2.innerText()).replace(/\s+/g, ' '), /Sprint Closed · no workers left Clear this chat/i);
+  await wk2.locator('[data-slot="workspace-workers-clear"]').click();
+  await c.page.getByText('Archived Deploy check').waitFor({ timeout: 10000 });
+  assert.deepEqual((await c.calls('archiveChat')).map(b => b.id), [A]);
+  // No project: Sprint Setup is off and says why.
+  await c.page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  const setup = c.page.locator('[data-slot="macro-sprint-setup"]');
+  assert.deepEqual([await setup.getAttribute('aria-disabled'), await setup.getAttribute('title')], ['true', 'This chat has no project']);
+  assert.deepEqual(c.errors, []);
+});
