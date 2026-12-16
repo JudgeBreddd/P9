@@ -934,7 +934,12 @@ const connection = acp.connectAgent(stream, {
     // planning" in phone-1 (2026-11-15). It fails whatever the answer, so a test can show only the decline is turned into a cancel.
     // The turn's teardown races the decline message's steering (whichever stdio read comes first), as the real adapter's prompt
     // failing right after the approval's cancel does. Two gate files force each interleaving, so a test can run both on purpose:
-    if (text === 'plan decline') {
+    // plan decline second: a second approval is open in the same turn; how it was answered is said once it is, so a
+    // test sees it cancelled in the agent (never left waiting) after the decline's failure.
+    if (text === 'plan decline' || text === 'plan decline second') {
+      if (text === 'plan decline second') connection.requestPermission({ sessionId, toolCall: { toolCallId: 'edit-2', kind: 'edit', title: 'Edit notes.txt', status: 'pending' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] })
+        .then((result) => say('second:' + result.outcome.outcome));
       // The teardown wins: the turn is gone before the approval is even answered, so the decline message's steering —
       // which can only be sent after that answer — reads no turn and answers promptRequired (the 409 shape).
       if (existsSync('plan-decline-ends-first')) turns.delete(sessionId);
