@@ -308,7 +308,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (await rootRefused(root, { workspace, recovery, also, loose: loose() })) return { status: 403, error: 'root-refused' };
     // A folder inside the workspace is opened as the workspace, with its own guards (File protection's read-only files).
     if (inside(await realpath(workspace), root)) return { status: 409, error: 'inside-workspace' };
-    return { root };
+    // A folder the person opened: their own files, so File protection locks no name in it (packages/files { opened }).
+    return { root, opened: true };
   };
   const devTarget = (body) => {
     if (!body || typeof body !== 'object' || !Object.hasOwn(body, 'root')) return { root: workspace };
@@ -353,13 +354,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return c.get('device') ? phoneTarget(c, c.req.query('root')) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot })); }
+    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
     catch (error) { if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400); throw error; } });
   // A workspace image for the Chat Focus file window (rows 23/26/27 adds): GET /files's walk and target, then row 27's size and
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot })); }
+    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
     catch (error) {
       if (error.message === 'not-an-image') return c.json({ error: 'not-an-image' }, 415);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
@@ -369,7 +370,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The file tree never shows the folders P9 does not crawl (HEAVY: node_modules, .venv and the like).
   api.get('/files/list', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    return c.json({ entries: (await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot })).filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
+    return c.json({ entries: (await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened })).filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
   });
   // U4 on a remote (a picker that steps in and out of folders): in Unrestricted mode the
   // desktop's New chat picker walks the whole computer, folders only, from an absolute path ('': the workspace). Links are
@@ -416,7 +417,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const activePick = async () => {
       if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return null;
       try {
-        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot });
+        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened });
         const was = JSON.parse(stripBom(disk.content)), now = JSON.parse(stripBom(input.content));
         return disk.hash === input.hash && activeOnly(was, now) ? pickedText(was, now) : null;
       } catch { return null; }
@@ -428,7 +429,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (picked.problem) return c.json({ error: 'request-refused', detail: picked.problem }, 400);
       content = picked.text;
     }
-    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot });
+    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot, opened: target.opened });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
     // A text other than the one sent comes back, so the editor shows what the file holds.
@@ -448,7 +449,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
     if (target.error) return reply(c, target);
     if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot }), 201); }
+    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot, opened: target.opened }), 201); }
     catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
   });
   // Rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through packages/files'
@@ -460,7 +461,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== keys || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
     if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
-    return { root: target.root, input, options: { privateRoot: target.privateRoot } };
+    return { root: target.root, input, options: { privateRoot: target.privateRoot, opened: target.opened } };
   };
   api.patch('/files', async (c) => {
     const asked = await explorer(c, 'path,to');

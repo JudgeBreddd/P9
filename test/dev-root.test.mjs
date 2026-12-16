@@ -79,14 +79,24 @@ test('dev root: saves stay inside it, through the guarded save, and the workspac
   assert.deepEqual([stale.status, stale.body.kind], [409, 'conflict']);
   assert.equal(await readFile(path.join(outside, 'new.txt'), 'utf8'), 'two\n');
   assert.ok((await readdir(instance.recovery)).some((name) => name.startsWith('.p9-conflict-')));
-  // Out of the root: .., an absolute path, a link out, File protection's locked names. The folder the link reaches is unchanged.
-  for (const name of ['../escape.txt', path.join(elsewhere, 'b.txt'), 'link/b.txt', 'link/new.txt', 'secrets/k.txt', '.env']) {
+  // Out of the root: .., an absolute path, a link out. The folder the link reaches is unchanged.
+  for (const name of ['../escape.txt', path.join(elsewhere, 'b.txt'), 'link/b.txt', 'link/new.txt']) {
     const saved = await dev('PUT', { path: name, hash: hash('keep\n'), content: 'owned\n' }), made = await dev('POST', { path: name, content: 'owned\n' });
     assert.ok(saved.status >= 400 && made.status >= 400, name + ': ' + saved.status + ' ' + made.status);
   }
   assert.equal(await readFile(path.join(elsewhere, 'b.txt'), 'utf8'), 'keep\n');
   assert.deepEqual((await readdir(elsewhere)).sort(), ['b.txt']);
   assert.deepEqual((await readdir(dir)).filter((name) => name === 'escape.txt'), []);
+  // The person's own folder: File protection locks no name in it (.env, _private, .git, secrets are made, listed, read, saved,
+  // renamed and deleted), while the workspace keeps its locks (dev-explorer.test.mjs).
+  assert.equal((await dev('POST', { path: '.env', content: 'KEY=1\n' })).status, 201);
+  for (const folder of ['_' + 'private', '.git', 'secrets']) assert.equal((await dev('POST', { path: folder, folder: true })).status, 201, folder);
+  assert.equal((await dev('POST', { path: '_' + 'private/notes.md', content: 'mine\n' })).status, 201);
+  assert.equal((await dev('PUT', { path: '.env', hash: hash('KEY=1\n'), content: 'KEY=2\n' })).body.kind, 'saved');
+  assert.equal(await readFile(path.join(outside, '.env'), 'utf8'), 'KEY=2\n');
+  assert.equal((await dev('PATCH', { path: '_' + 'private/notes.md', to: 'secrets/notes.md' })).status, 200);
+  assert.equal((await call(instance, '/files/remove', 'POST', { path: 'secrets/notes.md', hash: hash('mine\n'), root: real })).status, 200);
+  assert.deepEqual((await readdir(path.join(outside, 'secrets'))), []);
   // A save names the root main set; one naming another folder (a page of a folder Dev Focus has left) is refused.
   for (const root of [elsewhere, 'dev', real + path.sep]) assert.deepEqual((await call(instance, '/files', 'POST', { path: 'x.txt', content: 'x', root })).body, { error: 'dev-root-changed' }, root);
   assert.deepEqual((await call(instance, '/files', 'PUT', { path: 'new.txt', hash: hash('two\n'), content: 'x', root: elsewhere })).body, { error: 'dev-root-changed' });
@@ -126,6 +136,8 @@ test('P15: the phone opens its own outside folder (checked as Dev Focus\'s), rea
   const server = await remoteDaemon(t), outside = path.join(server.directory, 'outside'), desk = path.join(server.directory, 'desk');
   await mkdir(outside); await mkdir(desk);
   await writeFile(path.join(outside, 'a.txt'), 'one\n'); await writeFile(path.join(desk, 'd.txt'), 'desk\n');
+  // The person's own folder: File protection locks no name in it, so its .env and _private list and read.
+  await writeFile(path.join(outside, '.env'), 'KEY=1\n'); await mkdir(path.join(outside, '_' + 'private'));
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const session = await enrollDevice(server, await passkeyDevice(browser, server, 'phone'));
@@ -145,8 +157,9 @@ test('P15: the phone opens its own outside folder (checked as Dev Focus\'s), rea
   assert.deepEqual([opened.status, opened.body.root], [200, await realpath(outside)]);
   assert.deepEqual((await server.remote('/files/root', { session })).body, { root: opened.body.root });
   const q = (route, file) => server.remote(route + '?' + new URLSearchParams({ path: file, root: opened.body.root }), { session });
-  assert.deepEqual((await q('/files/list', '')).body.entries.map((entry) => entry.name), ['a.txt']);
+  assert.deepEqual((await q('/files/list', '')).body.entries.map((entry) => entry.name).sort(), ['.env', '_' + 'private', 'a.txt']);
   assert.equal((await q('/files', 'a.txt')).body.content, 'one\n');
+  assert.equal((await q('/files', '.env')).body.content, 'KEY=1\n');
   assert.equal((await save(opened.body.root)).body.kind, 'saved');
   assert.equal(await readFile(path.join(outside, 'a.txt'), 'utf8'), 'phone\n');
   // Out of it is refused (.. or a link), another root is dev-root-changed, and Dev Focus's folder is untouched.
