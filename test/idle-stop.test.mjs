@@ -271,3 +271,46 @@ test('two unused chats archived by one unused-chats check at Never both stop', {
   for (let i = 0; i < 100 && (await Promise.all(ids.map(state))).some((s) => s !== 'stopped'); i += 1) await pause(100);
   assert.deepEqual(await Promise.all(ids.map(state)), ['stopped', 'stopped']);
 });
+
+// A kept lead whose turn ended while the builder it resumed by SendMessage was mid-Bash: claude-agent-acp reports no
+// subagent as a task, so only the subagent's own transcript says it is at work.
+test('a Claude chat whose subagent is mid-work is not stopped, kept or not; a finished, interrupted or 2 h quiet one no longer holds it', async (t) => {
+  const { idleStop, SUBAGENT_HOLD } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-sub-')), was = process.env.P9_TEST_HOME;
+  process.env.P9_TEST_HOME = home;
+  t.after(() => { if (was === undefined) delete process.env.P9_TEST_HOME; else process.env.P9_TEST_HOME = was; fs.rmSync(home, { recursive: true, force: true }); });
+  const S = '05c15a17-9a54-42e9-a54e-9c96bd8178a4', dir = path.join(home, '.claude', 'projects', '-w', S, 'subagents');
+  fs.mkdirSync(dir, { recursive: true });
+  const line = (type, content) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content } });
+  const write = (lines, age = 0) => {
+    const f = path.join(dir, 'agent-a1.jsonl');
+    fs.writeFileSync(f, lines.join('\n') + '\n');
+    const at = (Date.now() - age) / 1000; fs.utimesSync(f, at, at);
+  };
+  const now = Date.now();
+  const run = () => {
+    const stopped = [], chats = [{ id: 'kept', provider: 'claude', used: now, state: 'idle', archived: false }];
+    const chat = { stopAfter: () => 61, idleLive: () => ['kept'], list: () => chats, kept: () => true, isLive: () => true,
+      info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; } };
+    const db = { prepare: (sql) => ({ get: () => (sql.includes('session') ? { session: S } : undefined), all: () => [] }) };
+    return idleStop({ chat, db, now });
+  };
+  const call = [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'pnpm test' } }];
+  const result = [{ type: 'tool_result', tool_use_id: 'tu1', content: 'ok' }];
+  // Mid-Bash (the incident's last line), then a tool's result waiting on the model, with Claude Code's non-message lines after.
+  write([line('user', 'build it'), line('assistant', call)]);
+  assert.deepEqual(run(), [], 'a subagent mid-tool holds its chat');
+  write([line('user', 'build it'), line('assistant', call), line('user', result), JSON.stringify({ type: 'api-request' })]);
+  assert.deepEqual(run(), [], 'a subagent waiting on the model holds its chat');
+  // A screenshot's result is one line longer than the tail read, so no whole message line is in it: still at work.
+  write([line('assistant', call), line('user', [{ type: 'tool_result', tool_use_id: 'tu1', content: [{ type: 'image', source: { data: 'A'.repeat(300 * 1024) } }] }]), JSON.stringify({ type: 'api-request' })]);
+  assert.deepEqual(run(), [], 'a subagent reading a big tool result holds its chat');
+  // Done: its last message is a reply (a prompt_snapshot attachment may follow), or the user interrupted it.
+  write([line('assistant', call), line('user', result), line('assistant', [{ type: 'text', text: 'Done.' }]), JSON.stringify({ type: 'attachment', attachment: { type: 'prompt_snapshot' } })]);
+  assert.deepEqual(run(), ['kept'], 'a finished subagent holds nothing');
+  write([line('assistant', call), line('user', [{ type: 'text', text: '[Request interrupted by user]' }])]);
+  assert.deepEqual(run(), ['kept'], 'an interrupted subagent holds nothing');
+  // Mid-tool on disk but not written for 2 h: its process died, so it no longer holds the chat.
+  write([line('assistant', call)], SUBAGENT_HOLD + 60_000);
+  assert.deepEqual(run(), ['kept'], 'a 2 h quiet transcript holds nothing');
+});
