@@ -272,3 +272,26 @@ test('O140: the card schedules the person\'s own prompt, which reaches the chat 
   assert.deepEqual((await call(instance, url)).body.schedules, [], 'a sent once prompt or a removed one is still listed');
   console.log('PASS O140 UI: the person\'s prompt went as their own message; the agent\'s was listed, paused and removed, not edited');
 });
+
+// The agent sees the person's schedules on its chat and may pause them when asked to stop one; resuming, changing and
+// removing them stay the person's.
+test('pause_schedule: the agent lists the person\'s schedule on its chat and pauses it, never removes it', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance);
+  const url = `/chat/${a.conversation}/schedules`;
+  const nudge = await call(instance, url, 'POST', { text: 'continue with the plan', every: 45 });
+  assert.equal(nudge.status, 200, JSON.stringify(nudge.body));
+  const own = await a.tool('schedule_prompt', { text: 'wake', every: 60 });
+  const listed = (await a.tool('list_schedules')).schedules;
+  assert.deepEqual(listed.map((x) => [x.text, x.by, x.paused]), [['wake', 'agent', false], ['continue with the plan', 'you', false]], JSON.stringify(listed));
+  assert.equal((await a.tool('remove_schedule', { id: nudge.body.id })).error, 'schedule-not-found', 'the agent removed the person\'s schedule');
+  assert.equal((await a.tool('schedule_prompt', { id: nudge.body.id, text: 'x' })).error, 'schedule-not-found', 'the agent changed the person\'s schedule');
+  const held = await a.tool('pause_schedule', { id: nudge.body.id });
+  assert.equal(held.paused, true, JSON.stringify(held));
+  assert.equal((await a.tool('pause_schedule', { id: own.id })).paused, true);
+  assert.equal((await a.tool('pause_schedule', { id: 'nope' })).error, 'schedule-not-found');
+  const card = (await call(instance, url)).body.schedules;
+  assert.deepEqual(card.map((x) => [x.text, x.by, x.paused]).sort(), [['continue with the plan', 'you', true], ['wake', 'agent', true]], JSON.stringify(card));
+  console.log('PASS pause_schedule: the person\'s schedule was listed and paused by the agent, not removed or changed');
+});

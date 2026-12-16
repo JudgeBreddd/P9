@@ -915,8 +915,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   inside a user message to the same chat that wrote it. An archived, gone or moved asker gets a new chat in its folder
   (else its project, else none), in the agent's default mode, carrying the question, the answer and the old chat's id.
 - **Scheduled prompts (O140).** `schedule_prompt` keeps a prompt in P9's database and sends it at its time,
-  once or every 1 to 10,080 minutes, at most 20 per chat; `list_schedules` and `remove_schedule` see and touch only
-  the caller's own. One to another chat goes as the caller's `send_chat` with `when: queue` and is checked as that
+  once or every 1 to 10,080 minutes, at most 20 per chat; `list_schedules` also lists the person's own on the caller's chat
+  (`by: you`), and `pause_schedule` may pause those; everything else (`remove_schedule`, changes) touches only the caller's own. One to another chat goes as the caller's `send_chat` with `when: queue` and is checked as that
   is at the time it goes (reach, archive, mode, the agent lock); refused, it is not sent and the refusal is its last
   result. One to the caller itself goes as a queued prompt marked as scheduled, not as the user's words, in the
   chat's own mode, sent by P9: a paused sprint keeps it for Resume, and a stopped worker it would wake takes a place
@@ -928,7 +928,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
-- **The agent lock.** `open_chat`, `send_chat`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt` and `remove_schedule` are refused while it
+- **The agent lock.** `open_chat`, `send_chat`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `pause_schedule` and `remove_schedule` are refused while it
   is on, as are `ready`, `verdict` and `close_sprint`. Reading (`list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `read_chat`, `wait_chat`) and `stop_chat` still work: a locked
   agent may always stop work it started. A close under the lock stops and archives nothing.
 - **Plan use.** `plan_usage` (and `GET /usage/plan`, with the desktop's own sign-in) gives any chat's agent what the Usage page shows for each agent P9 runs: the percent used of
