@@ -762,6 +762,38 @@ test('Bento Edit layout: a narrow tile\'s title stays readable beside the edit b
   assert.ok(await tile.locator('.k9-icon').isVisible(), 'the icon is back after Edit layout');
 });
 
+// On a touch screen the edit buttons are 44px each, so the head keeps more room free for them: the title's box ends
+// before the hide button starts, on every tile.
+test('Bento Edit layout on touch: the tile head keeps the edit buttons\' room free', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:today';
+  const json = JSON.stringify({ name: 'Today', about: 'Today\'s date, big and plain', size: { w: 4, h: 3 } });
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 4, h: 3 } }, hidden: [], sections: [] }] };
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.goto(url);
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  await page.evaluate(async ({ overview, board, widgets }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action) => (action === 'overview' ? { status: 200, body: { ...structuredClone(overview), board: structuredClone(board) } } : { status: 404, body: {} }) };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+  }, { overview: overview(null), board, widgets: [{ from: 'today', json, html: '<p>today</p>\n', group: 'ekiben' }] });
+  assert.ok(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'a touch screen');
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('.k9-hide').first().waitFor();
+  const gaps = await page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].filter(i => i.querySelector('.k9-head') && i.querySelector('.k9-hide')).map((i) => {
+    const head = i.querySelector('.k9-head'), r = head.getBoundingClientRect(), pad = parseFloat(getComputedStyle(head).paddingRight);
+    return { title: head.querySelector('h2')?.textContent, gap: Math.round(i.querySelector('.k9-hide').getBoundingClientRect().left - (r.right - pad)) };
+  }));
+  console.log('EDIT_GAPS', JSON.stringify(gaps));
+  assert.ok(gaps.length >= 2, 'both tiles measured: ' + JSON.stringify(gaps));
+  for (const g of gaps) assert.ok(g.gap >= 0, 'the head\'s content ends before the hide button: ' + JSON.stringify(g));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-touch-edit ' + (await page.screenshot()).toString('base64'));
+});
+
 // The phone column: a Normal tile is as tall as its content, shorter than its desktop size too (Clock stood tall and empty).
 test('Bento phone column: a short tile takes its content height, not the taller desktop size', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
