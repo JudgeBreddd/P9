@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { start, call, until, events } from './delegate-helpers.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { escapeDoes, ESC_FRESH } from '../apps/web/src/composer.mjs';
+import { recalled } from '../apps/web/src/next/prompt-recall.mjs';
 import { stopSaid } from '../apps/web/src/helpers.mjs';
 
 // P9 stopped running turns with nobody pressing Stop, and the ledger could not say which client sent the cancel. Every
@@ -61,4 +62,14 @@ test('O405: the end-of-turn line says what stopped the turn in words, never the 
   assert.equal(stopSaid({ stopReason: 'cancelled', reason: 'unnamed' }, ': '), 'Turn ended: cancelled');
   assert.equal(stopSaid({ stopReason: 'cancelled', reason: 'toString' }, ': '), 'Turn ended: cancelled');
   assert.equal(stopSaid({ stopReason: 'max_tokens' }, ' · '), 'Turn ended · max_tokens');
+});
+
+test('Up and Down in the box: the prompt brought back stays found when Show earlier puts older prompts in front or a new one is sent', () => {
+  const [zero, one, two, three, four] = ['zero', 'one', 'two', 'three', 'four'].map(text => ({ text }));
+  const sent = [two, three];
+  assert.equal(recalled(sent, '', null), 2, 'an empty box starts past the newest');
+  assert.equal(recalled(sent, 'two', two), 0, 'on the prompt brought back');
+  assert.equal(recalled([zero, one, ...sent], 'two', two), 2, 'older prompts in front: still on it');
+  assert.equal(recalled([...sent, four], 'two', two), 0, 'a queued message sent meanwhile: still on it');
+  assert.equal(recalled(sent, 'my own words', two), -1, 'other words in the box: no recall');
 });

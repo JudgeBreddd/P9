@@ -1082,8 +1082,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   assert.deepEqual(await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1].text)), ['look at this'], 'only the typed words go');
   assert.equal(await page.getByText('Demo page', { exact: true }).count(), 2, 'no chip of it in the box, only its chip in the reply and its row');
   // A pick across the artifact chips quotes the reply's words only, not a chip's label, and its quote chip flashes it.
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' }).catch(() => {});
+  // (No Escape here: in the box it would stop the running turn.)
   await page.evaluate(() => {
     const el = [...document.querySelectorAll('[data-reply]')].find(e => e.textContent.includes('That is all.')), w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), ns = [];
     for (let n = w.nextNode(); n; n = w.nextNode()) ns.push(n);

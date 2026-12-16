@@ -1107,10 +1107,10 @@ test('live store: a held send is drawn as waiting, and what the daemon hands bac
 
 // A waiting message's Take back and Drop (the old screen's x, chat-view.mjs takenBack): both send the daemon's unhold; taken
 // back, its words and files go in the box once; dropped, nothing comes back, not even files whose 202 comes after it.
-test('live store: a waiting message taken back goes in the box with its files, and one dropped puts nothing back', async (t) => {
+test('live store: a waiting message taken back goes in the box with its files, one dropped puts nothing back, and Send now asks the daemon to send it at once', async (t) => {
   let gate = null;
   const calls = [], b = bridge({ history: HISTORY.slice(0, -1), list: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], act: async (a, body) => {
-    if (a === 'unhold') { calls.push({ id: body.id, held: body.held, ...(body.drop && { drop: body.drop }) }); return { status: 200, body: { ok: true } }; }
+    if (a === 'unhold') { calls.push({ id: body.id, held: body.held, ...(body.drop && { drop: body.drop }), ...(body.now && { now: body.now }) }); return { status: 200, body: { ok: true } }; }
     if (a !== 'prompt') return null;
     if (body.text === 'late') await new Promise(r => { gate = r; });
     return { status: 202, body: { held: { 'keep me': 'h1', 'drop me': 'h2', late: 'h3' }[body.text] } };
@@ -1121,12 +1121,15 @@ test('live store: a waiting message taken back goes in the box with its files, a
   const pic = { name: 'shot.png', mimeType: 'image/png', data: 'iVBO' }, doc = { file: true, name: 'notes.txt', mimeType: 'text/plain', data: 'aGk=' };
   await store.sendMessage(A, 'keep me', 'user', { files: [pic] });
   await store.sendMessage(A, 'drop me', 'user', { files: [doc] });
-  b.push(ev(20, A, 'held', { id: 'h1', text: 'keep me', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'drop me', when: 'queue' }), ev(22, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B }));
+  b.push(ev(19, A, 'held', { id: 'h8', text: 'a note', when: 'queue', info: true, from: B }), ev(20, A, 'held', { id: 'h1', text: 'keep me', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'drop me', when: 'queue' }),
+    ev(22, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B }));
   const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'from a worker'))).chats.find(c => c.id === A).messages.filter(m => m.held);
-  assert.deepEqual(held.map(m => [m.text, m.held]), [['keep me', { id: 'h1', back: true }], ['drop me', { id: 'h2', back: true }], ['from a worker', { id: 'h9', back: false }]], 'only the user\'s own can be taken back');
+  assert.deepEqual(held.map(m => [m.text, m.held]), [['a note', { id: 'h8', back: false, at: T0 + 19000, now: false }], ['keep me', { id: 'h1', back: true, at: T0 + 20000, now: true }], ['drop me', { id: 'h2', back: true, at: T0 + 21000, now: true }],
+    ['from a worker', { id: 'h9', back: false, at: T0 + 22000, now: true }]], 'only the user\'s own can be taken back; a note cannot be sent now');
   await store.unhold(A, 'h1');
   await store.unhold(A, 'h2', true);
-  assert.deepEqual(calls, [{ id: A, held: 'h1' }, { id: A, held: 'h2', drop: true }], 'the same daemon call, Drop marked');
+  await store.unhold(A, 'h9', false, true);
+  assert.deepEqual(calls, [{ id: A, held: 'h1' }, { id: A, held: 'h2', drop: true }, { id: A, held: 'h9', now: true }], 'the same daemon call, Drop and Send now marked');
   b.push(ev(23, A, 'unheld', { id: 'h1', text: 'keep me', why: 'removed' }), ev(24, A, 'unheld', { id: 'h2', text: 'drop me', why: 'dropped' }));
   await b.polled(24);
   assert.deepEqual(back, [[A, 'keep me', ['shot.png']]], 'taken back with its file; the dropped one stays gone');
@@ -1141,6 +1144,9 @@ test('live store: a waiting message taken back goes in the box with its files, a
   gate();
   await late;
   assert.deepEqual(back.length, 1, 'nothing more comes back');
+  b.push(ev(27, A, 'user', { text: 'from another chat', from: B }), ev(28, A, 'user', { text: 'mine again' }));
+  const prompts = (await until(store, s => s.chats.find(c => c.id === A).prompts?.length === 2)).chats.find(c => c.id === A).prompts;
+  assert.deepEqual(prompts.map(v => v.text), ['Read the deploy log', 'mine again'], 'Up and Down bring back only the user\'s own prompts, oldest first');
 });
 
 // Review #981 r1: Drop is the daemon's (unheld why 'dropped'), so no other window on the chat puts the text in its box,
@@ -1819,8 +1825,9 @@ test('/next: a chat with a question open reads Needs you on its row, and its hel
   assert.deepEqual(errors, []);
 });
 
-// A waiting message's Take back and Drop on the page: each sends unhold; taken back, its words land in the box.
-test('/next: a waiting message can be taken back into the box or dropped', { timeout: 60000 }, async (t) => {
+// A waiting message's Take back, Drop and Send now on the page: each sends unhold; taken back, its words land in the box.
+// The box's keys: Up and Down bring back earlier prompts, and Esc stops the turn (twice when nobody acted lately).
+test('/next: a waiting message can be taken back into the box, dropped or sent now; the queued line counts them; Up recalls a prompt and Esc stops the turn', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -1835,13 +1842,15 @@ test('/next: a waiting message can be taken back into the box or dropped', { tim
     ev(3, A, 'held', { id: 'h1', text: 'then fix the docs', when: 'queue' }), ev(4, A, 'held', { id: 'h2', text: 'and the tests', when: 'queue' }), ev(5, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B })];
   await page.addInitScript(({ LIST, HISTORY, A, T0 }) => {
     window.unholds = []; const later = []; let cur = 8;
+    window.push = e => { cur++; later.push({ ...e, cursor: cur }); };
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'events') { await new Promise(r => setTimeout(r, 100)); return { status: 200, body: { events: later.splice(0), cursor: cur } }; }
-      if (action === 'unhold') { window.unholds.push(body.held + (body.drop ? ':drop' : '')); const h = HISTORY.find(e => e.data.id === body.held); cur++; later.push({ cursor: cur, conversation: A, type: 'unheld', at: T0 + cur * 1000, data: { id: body.held, text: h.data.text, why: body.drop ? 'dropped' : 'removed', ...(h.data.from && { from: h.data.from }) } }); return { status: 200, body: { ok: true } }; }
+      if (action === 'cancel') { window.unholds.push('cancel'); return { status: 409, body: { error: 'no-turn' } }; }
+      if (action === 'unhold') { window.unholds.push(body.held + (body.drop ? ':drop' : '') + (body.now ? ':now' : '')); const h = HISTORY.find(e => e.data.id === body.held); cur++; later.push({ cursor: cur, conversation: A, type: 'unheld', at: T0 + cur * 1000, data: { id: body.held, text: h.data.text, why: body.drop ? 'dropped' : 'removed', ...(h.data.from && { from: h.data.from }) } }); return { status: 200, body: { ok: true } }; }
       return new Promise(() => {});
     } };
   }, { LIST: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], HISTORY, A, T0 });
@@ -1851,6 +1860,8 @@ test('/next: a waiting message can be taken back into the box or dropped', { tim
   const box = page.getByRole('textbox', { name: 'Message composer' });
   assert.equal(await page.getByRole('button', { name: 'Take it back into the box' }).count(), 2, 'Take back on the user\'s own two, not the worker\'s');
   assert.equal(await page.getByRole('button', { name: 'Drop it' }).count(), 3, 'Drop on every waiting one');
+  assert.equal(await page.getByRole('button', { name: 'Send this now' }).count(), 3, 'Send now on every waiting one');
+  assert.match(await page.locator('[data-slot="queued-status"]').innerText(), /^3 queued, oldest waiting \d+ (min|h|d)/);
   await shot('queue-takeback-1440');
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('queue-takeback-390');
@@ -1863,6 +1874,41 @@ test('/next: a waiting message can be taken back into the box or dropped', { tim
   await page.getByText('and the tests', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
   assert.equal(await box.inputValue(), 'then fix the docs', 'the dropped one did not go in the box');
+  await page.getByRole('button', { name: 'Send this now' }).click();
+  await page.getByText('from a worker', { exact: true }).waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop', 'h9:now']);
+  assert.equal(await page.locator('[data-slot="queued-status"]').count(), 0, 'nothing waits, no queued line');
+  // Up in an empty box brings back the last prompt; Down past the newest empties the box again.
+  await box.fill('');
+  await box.press('ArrowUp');
+  assert.equal(await box.inputValue(), 'Ship it');
+  // A queued message sent meanwhile becomes the newest prompt; Down from the one brought back goes to it.
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'user', at: Date.now(), data: { text: 'Sent from the queue' } }), [A]);
+  await page.getByText('Sent from the queue', { exact: true }).waitFor();
+  await box.press('End');
+  await box.press('ArrowDown');
+  assert.equal(await box.inputValue(), 'Sent from the queue');
+  await box.press('End');
+  await box.press('ArrowDown');
+  assert.equal(await box.inputValue(), '');
+  // Esc right after typing stops the turn at once (here the daemon says the turn was already over).
+  const stop = page.getByRole('button', { name: 'Stop', exact: true }), again = page.getByText('Press Esc again to stop this turn.', { exact: true });
+  await box.press('x');
+  await box.press('Escape');
+  await page.waitForFunction(() => window.unholds.includes('cancel'));
+  assert.equal(await again.count(), 0, 'no second press asked for');
+  await box.fill('');
+  await stop.waitFor({ state: 'detached' });
+  // A new turn: Esc with nobody acting for a while asks for a second press, and the hint goes when the turn ends.
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'update', at: Date.now(), data: { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Run the tests', kind: 'execute', status: 'in_progress' } }), [A]);
+  await stop.waitFor();
+  await page.waitForTimeout(4200);
+  await box.press('Escape');
+  await again.waitFor();
+  assert.equal((await page.evaluate(() => window.unholds)).filter(u => u === 'cancel').length, 1, 'one Esc from nowhere does not stop');
+  await shot('esc-again-1440');
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), [A]);
+  await again.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 
