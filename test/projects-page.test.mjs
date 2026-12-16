@@ -1269,7 +1269,7 @@ test('projects: Sprint View shows a started sprint\'s items, time and chats from
   assert.equal(await fact('rate'), String(st.prs_per_hour), 'PRs an hour, from the status answer'); // O162
   assert.equal(st.budget, 40, 'the plan\'s Budget line');
   assert.equal(await fact('spent'), usedText(st.spent, st.budget), 'Used, the sum of the chats\' spent against the plan\'s budget, from the status answer');
-  assert.match(await fact('spent'), /\$\d+\.\d\d of \$40 budget \(\d+%\)$/);
+  assert.match(await fact('spent'), /\$40 budget( \(\d+%\))?$/);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-budget ' + (await view.screenshot({ type: 'png' })).toString('base64'));
   await writeFile(path.join(run.folder, 'hooks.json'), JSON.stringify({ scripts: [script('base'), script('later'), script('unseen')] }));
   assert.match(await fact('time'), /^(under a minute|\d+ min)$/);

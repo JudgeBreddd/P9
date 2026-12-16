@@ -4,10 +4,13 @@
 import { bytes } from './helpers.mjs';
 // Usage: compact counts, the cost only when one was reported; a field not reported counts as 0.
 const k = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-// With a budget (US dollars, the plan's Budget line) the cost reads "$11.65 of $40 budget (29%)", $0.00 when none was reported.
+// With a budget (US dollars, the plan's Budget line) the cost reads "$11.65 of $40 budget (29%)"; with no cost reported, "no cost
+// reported of $40 budget", never a $0.00 that looks like a reading.
+const usd = n => Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
 export const usedText = (u, budget = null) => {
-  const cost = u?.costUsd > 0 ? u.costUsd : 0, of = budget > 0 ? `$${cost.toFixed(2)} of $${budget} budget (${Math.round(cost / budget * 100)}%)` : '';
-  if (u === null) return of ? `Nothing reported yet · ${of}` : 'Nothing reported yet';
+  const cost = u?.costUsd > 0 ? u.costUsd : 0,
+    of = budget > 0 ? (cost ? `$${cost.toFixed(2)} of ${usd(budget)} budget (${Math.round(cost / budget * 100)}%)` : `no cost reported of ${usd(budget)} budget`) : '';
+  if (u === null) return budget > 0 ? `Nothing reported yet · ${usd(budget)} budget` : 'Nothing reported yet';
   return `${k.format(u.inputTokens || 0)} in · ${k.format(u.outputTokens || 0)} out · ${k.format(u.cachedTokens || 0)} cached${of ? ` · ${of}` : cost ? ` · $${cost.toFixed(2)}` : ''}`;
 };
 // A chat's context is its newest usage_update's used of size (chat.mjs gauge), so its limit is the size; null until reported.

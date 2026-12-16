@@ -35,10 +35,10 @@ export const seenKey = (sprint, name) => `setup-seen:${sprint}:${name}`;
 export const isPlan = (text) => text === PLAN || text === PLAN_NO_BUDGET || text === PLAN_0_1_8; // P9's own empty plan: nobody wrote it
 // What a worker is told about its notes file, at its start and again after each compaction.
 export const notesLine = (file) => `[P9: your notes file is ${file}. Keep its Now block current (doing, next, blocked on, not yet checked) and add one Log line for each decision, finding and result. After a compaction, read it first.]\n\n`;
-// The sprint's budget in US dollars, from the plan's "Budget: $40" line (the first one; "$" optional); null for none or not a
-// positive number. The Sprint View compares spent.costUsd to it.
+// The sprint's budget in US dollars, from the plan's "Budget: $40" line (the first one; "$", thousands commas and a trailing
+// "USD" or "dollars" allowed); null for none or not a positive number. The Sprint View compares spent.costUsd to it.
 export function budgetOf(plan) {
-  const m = typeof plan === 'string' && /^\s*Budget:[ \t]*\$?[ \t]*(\d+(?:\.\d+)?)[ \t]*$/im.exec(plan), n = m ? Number(m[1]) : NaN;
+  const m = typeof plan === 'string' && /^\s*Budget:[ \t]*\$?[ \t]*(\d[\d,]*(?:\.\d+)?)[ \t]*(?:USD|dollars)?[ \t\r]*$/im.exec(plan), n = m ? Number(m[1].replaceAll(',', '')) : NaN;
   return n > 0 ? n : null;
 }
 // The work queue (sprint method rule 4: the item list is the chunks assigned to the worker): the
