@@ -246,6 +246,10 @@ test('O336 v2: a burst of 10,000 characters in under a second reaches the finish
   await p.step(...run('t5'), chunk('t5', 'first turn\n'), bg('t5'));
   await p.step(chunk('t5', all), exit('t5'));
   assert.equal(p.joined('t5'), 'first turn\n' + all, 'the earlier turn\'s output is still in the row');
+  // Its tool call may end while it keeps running: the end keeps its text too, and the idle after it lists it as running.
+  await p.step(...run('t6'), chunk('t6', 'first turn\n'), { sessionUpdate: 'tool_call_update', toolCallId: 't6', status: 'completed' }, bg('t6'));
+  await p.step(chunk('t6', all), exit('t6'));
+  assert.equal(p.joined('t6'), 'first turn\n' + all, 'a call that ended before its command did lost the earlier output');
   console.log('PASS O336 v2: a fast burst ends whole');
 });
 

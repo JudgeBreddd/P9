@@ -119,7 +119,9 @@ export function v1Stream(stream) {
   // cut); all keeps the whole text (its last 20,000), so a command that was cut ends with it as one replacing update
   // and the chat's record holds the middle the screen skipped. The decoder keeps a character split across two pieces
   // whole. A terminal_update's output is the whole text (whole): it shows as a replacing update, unmarked. Forgotten
-  // at the exit, the tool call's end and the idle; a command the idle names as still running in the background is kept.
+  // at the exit and the idle; a command the idle names as still running in the background is kept. The tool call's end
+  // shows what is held and keeps it: the agent may end the call while the command runs on, and the exit or the idle
+  // after it forgets it.
   const outputs = new Map();
   // O220: a command that failed (exit code not 0) or was killed (signal) says so on its tool call: a tool_call_update with
   // only _meta['p9/exit'] {exitCode, signal}, after the output its exit flushed. A command that ends before its tool call
@@ -245,9 +247,9 @@ export function v1Stream(stream) {
       const key = sessionId + '\n' + u.toolCallId, end = u.status === 'completed' || u.status === 'failed';
       next = tool(u);
       // Output that came before its tool call was announced shows right after the announcement.
-      if (!tools.has(key)) { tools.add(key); next = { title: String(u.name ?? 'Tool'), status: 'pending', ...next, sessionUpdate: 'tool_call' }; after = flush(sessionId, u.toolCallId, end);
+      if (!tools.has(key)) { tools.add(key); next = { title: String(u.name ?? 'Tool'), status: 'pending', ...next, sessionUpdate: 'tool_call' }; after = flush(sessionId, u.toolCallId, end, [u.toolCallId]);
         const held = early.get(key); if (held) { early.delete(key); after.push(...held); } }
-      else if (end) before = flush(sessionId, u.toolCallId, true);
+      else if (end) before = flush(sessionId, u.toolCallId, true, [u.toolCallId]);
     } else if (kind === 'tool_call_content_chunk') next = { sessionUpdate: 'tool_call_update', toolCallId: u.toolCallId, content: content([u.content]) };
     else if (kind === 'config_option_update') next = withOptions(u);
     else if (kind === 'plan_update') { if (u.plan?.type !== 'items') return []; next = { sessionUpdate: 'plan', entries: u.plan.items ?? u.plan.entries ?? [] }; }
