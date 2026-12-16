@@ -718,6 +718,50 @@ test('Bento community widget that comes with P9: the panel says where it came fr
   assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /now uses the copy installed from Community/);
 });
 
+// A narrow tile in Edit layout keeps its title readable: the edit buttons take the right of its head, so the icon and the
+// about button step aside there (outside Edit layout they stay).
+test('Bento Edit layout: a narrow tile\'s title stays readable beside the edit buttons', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:today';
+  const json = JSON.stringify({ name: 'Today', about: 'Today\'s date, big and plain', size: { w: 4, h: 3 } });
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 4, h: 3 } }, hidden: [], sections: [] }] };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(url);
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  await page.evaluate(async ({ overview, board, widgets }) => {
+    const { mountK9 } = await import('/k9/k9.mjs');
+    const mem = {};
+    const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const bridge = { mission: async (action) => (action === 'overview' ? { status: 200, body: { ...structuredClone(overview), board: structuredClone(board) } } : { status: 404, body: {} }) };
+    await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+  }, { overview: overview(null), board, widgets: [{ from: 'today', json, html: '<p>today</p>\n', group: 'ekiben' }] });
+  const tile = page.locator('.grid-stack-item').filter({ has: page.locator('.k9-head h2', { hasText: 'Today' }) }).first();
+  const h2 = tile.locator('.k9-head h2');
+  await h2.waitFor({ timeout: 10000 });
+  const wide = () => h2.evaluate((e) => ({ tile: Math.round(e.closest('.grid-stack-item').getBoundingClientRect().width), title: Math.round(e.getBoundingClientRect().width), full: e.scrollWidth }));
+  const before = await wide();
+  assert.ok(await tile.locator('.k9-icon').isVisible(), 'outside Edit layout the icon is shown');
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await tile.locator('.k9-hide').waitFor();
+  const editing = await wide();
+  console.log('TITLE_WIDTHS', JSON.stringify({ before, editing }));
+  assert.ok(editing.tile < 240, 'the tile is narrow: ' + editing.tile);
+  assert.ok(editing.title >= editing.full, 'the whole title shows in Edit layout: ' + JSON.stringify(editing));
+  const png = await tile.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-narrow-title ' + png.toString('base64'));
+  // Its (i) is hidden there, so the menu's What this tile is for leaves focus on the menu button, and Esc closes the text.
+  await tile.locator('[data-k9="menu"]').click();
+  await page.getByRole('menuitem', { name: 'What this tile is for' }).click();
+  await tile.locator('.k9-about:not([hidden])').waitFor({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.k9), 'menu', 'focus is on the tile\'s menu button');
+  await page.keyboard.press('Escape');
+  await tile.locator('.k9-about[hidden]').waitFor({ state: 'attached', timeout: 5000 });
+  // Out of Edit layout the icon is back.
+  await page.locator('.k9-bar [data-k9="done"]').click();
+  assert.ok(await tile.locator('.k9-icon').isVisible(), 'the icon is back after Edit layout');
+});
+
 // The phone column: a Normal tile is as tall as its content, shorter than its desktop size too (Clock stood tall and empty).
 test('Bento phone column: a short tile takes its content height, not the taller desktop size', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
