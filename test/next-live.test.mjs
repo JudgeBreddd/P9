@@ -2373,16 +2373,24 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const D = '44444444-4444-4444-8444-444444444444';
   const list = [...LIST, { id: D, provider: 'codex', title: 'Second in project', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle' }];
+  const zebra = { id: 'p2', name: 'Zebra yard', about: '', archived: false, work: { kind: 'folder', folder: '/z' }, found: true, agentFiles: [], instructions: 'theirs', files: [], sprints: [] };
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [], sprints: [] };
-  await page.addInitScript(({ list, project, HISTORY }) => {
-    window.calls = []; let refuse = 1;
+  await page.addInitScript(({ list, project, zebra, HISTORY }) => {
+    window.calls = []; let refuse = 2, locked = 1, busy = 1;
     window.p9 = { chat: async (action, body) => {
       window.calls.push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
-      if (action === 'projects') return { status: 200, body: { projects: project.gone ? [] : [{ id: 'p1', name: project.name, folder: '/w' }] } };
-      if (action === 'project') return { status: 200, body: { project } };
-      // The first instructions save is refused, so the typed text must stay and go again.
-      if (action === 'updateProject') { if ('instructions' in body && refuse-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
+      if (action === 'projects') return { status: 200, body: { projects: project.gone ? [] : [{ id: 'p1', name: project.name, folder: '/w' }, { id: 'p2', name: 'Zebra yard', folder: '/z' }] } };
+      if (action === 'project') return { status: 200, body: { project: body.id === 'p2' ? zebra : project } };
+      // The first rename meets the project's lock once (sent again, saved). The first instructions save meets it twice (its
+      // retry too), so the typed text must stay and go again.
+      // The first line save is refused another way: shown at once, not sent again.
+      // The first rename's answer is held until the next rename is in (release): then it is refused 409 locating.
+      if (action === 'updateProject' && 'name' in body && locked-- > 0) return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); });
+      // holdText: the next instructions save's answer is held until release, then refused 409 locating.
+      if (action === 'updateProject' && 'instructions' in body && window.holdText) { window.holdText = false; return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); }); }
+      if (action === 'updateProject') { if ( 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
+        if ('about' in body && busy-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; const to = id === 'p2' ? zebra : project; Object.assign(to, rest); return { status: 200, body: { project: { ...to } } }; }
       if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -2390,7 +2398,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       return new Promise(() => {});
     } };
-  }, { list, project, HISTORY });
+  }, { list, project, zebra, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
   await page.getByTitle("Open this project's page").click();
@@ -2399,10 +2407,23 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'P9 · Event Horizon');
   const updates = () => page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, { op, ...b }]) => b)); // op: the bridge's own call id
   // Rename: Enter saves, and the box keeps the new name.
-  await name.fill('  Event   Horizon app ');
+  // The first rename meets the lock. The name put back while it is out is still sent, and its retry does not write the
+  // older name over it.
+  await name.fill('Event Horizon ap');
   await name.press('Enter');
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.name));
-  assert.deepEqual(await updates(), [{ id: 'p1', name: 'Event Horizon app' }], 'the name, spaces tidied');
+  await name.fill('P9 · Event Horizon');
+  await name.press('Enter');
+  await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'updateProject' && b.name).length === 2);
+  await page.evaluate(() => window.release());
+  await page.waitForTimeout(600);
+  assert.deepEqual(await updates(), [{ id: 'p1', name: 'Event Horizon ap' }, { id: 'p1', name: 'P9 · Event Horizon' }], 'the older name is not sent again');
+  assert.equal(await name.inputValue(), 'P9 · Event Horizon');
+  assert.equal(await pj.getByText('Not saved', { exact: false }).count(), 0, 'a refusal a newer save got past is not shown');
+  await name.fill('  Event   Horizon app ');
+  await name.press('Enter');
+  await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'updateProject' && b.name).length === 3);
+  assert.deepEqual((await updates()).at(-1), { id: 'p1', name: 'Event Horizon app' }, 'the name, spaces tidied');
   assert.equal(await name.inputValue(), 'Event Horizon app');
   // The rows and the breadcrumb read the new name too (the daemon sends no event for a rename).
   await page.waitForFunction(() => !document.body.innerText.includes('P9 · Event Horizon'));
@@ -2416,21 +2437,61 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await about.fill('The desktop app');
   await about.press('Enter');
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.about));
-  assert.deepEqual((await updates()).length, 2, 'Escape and the empty name sent nothing');
+  await pj.getByText('Not saved: busy.').waitFor();
+  await page.waitForTimeout(500);
+  assert.deepEqual((await updates()).length, 4, 'Escape and the empty name sent nothing, and a busy refusal is not sent again');
+  assert.equal(await about.inputValue(), 'The app itself', 'the refused line goes back');
+  await about.fill('The desktop app');
+  await about.press('Enter');
+  await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'updateProject' && b.about).length === 2);
   // Instructions: saved as typed. The first save is refused: the text stays, says so, and goes again on the next key.
   await pj.getByRole('button', { name: 'Edit' }).click();
   const instr = pj.getByRole('textbox', { name: 'Instructions' });
   await instr.fill('Keep it short');
-  await pj.getByText('Not saved: busy.').waitFor();
+  await pj.getByText('Not saved. This project is being changed right now', { exact: false }).waitFor();
   assert.equal(await instr.inputValue(), 'Keep it short', 'the refused text is still in the box');
   await pj.getByText('Kept here, not saved yet.', { exact: false }).waitFor();
   await instr.press('End'); await instr.type('.');
   await pj.getByText('Saved', { exact: true }).waitFor();
-  assert.deepEqual((await updates()).filter(b => 'instructions' in b).map(b => b.instructions), ['Keep it short', 'Keep it short.']);
+  assert.deepEqual((await updates()).filter(b => 'instructions' in b).map(b => b.instructions), ['Keep it short', 'Keep it short', 'Keep it short.'], 'one retry, then shown');
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-edit ' + png.toString('base64'));
   await pj.getByRole('button', { name: 'Save' }).click();
   await pj.getByText('Keep it short.', { exact: true }).waitFor();
+  // A key typed and taken back while its save meets the lock: the retry saves the typed text, then the text put back is
+  // saved over it.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await page.evaluate(() => { window.holdText = true; });
+  await instr.press('End'); await instr.type('x');
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.instructions === 'Keep it short.x'));
+  await instr.press('Backspace');
+  await page.evaluate(() => window.release());
+  await page.waitForTimeout(1500);
+  assert.deepEqual((await updates()).filter(b => 'instructions' in b).map(b => b.instructions).slice(-3), ['Keep it short.x', 'Keep it short.x', 'Keep it short.'], 'the retry, then the text put back');
+  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.getByText('Keep it short.', { exact: true }).waitFor();
+  // Typed, then another project opened before the autosave: the text goes to its own project, not the one now open.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  // In the page, so it all happens inside the 600 ms wait: type, Ctrl+K, find the project, Enter.
+  await instr.click();
+  await page.evaluate(async () => {
+    const set = (el, v) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+    const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => requestAnimationFrame(r)); return f(); };
+    set(document.activeElement, 'Keep it short. For this one');
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    const box = await until(() => document.querySelector('[role="dialog"] input'));
+    set(box, 'Zebra');
+    await until(() => [...document.querySelectorAll('[role="dialog"] *')].some((e) => e.textContent === 'Zebra yard'));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    window.switchedIn = performance.now();
+  });
+  await pj.getByText('theirs', { exact: true }).waitFor();
+  await page.waitForTimeout(1200);
+  const texts = (await updates()).filter(b => 'instructions' in b);
+  assert.deepEqual(texts.filter(b => b.id === 'p2'), [], 'nothing saved to the project opened after');
+  assert.deepEqual(texts.at(-1), { id: 'p1', instructions: 'Keep it short. For this one' }, 'saved to its own project');
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByText('Keep it short. For this one', { exact: true }).waitFor();
   // Leaving the page right after typing still sends what was typed.
   await pj.getByRole('button', { name: 'Edit' }).click();
   await instr.fill('Keep it short. Leave fast.');

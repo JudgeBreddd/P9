@@ -2671,6 +2671,7 @@ export default function NextApp() {
               </React.Suspense>
             ) : projectPage && isLive && !page ? (
               <ProjectPage
+                key={projectPage} // a page per project: switching closes the old one, which sends its unsaved text to its own project
                 id={projectPage}
                 onArchive={isLive ? (p) => void archiveProject(p, true) : undefined}
                 read={readProject}
