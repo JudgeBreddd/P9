@@ -1020,7 +1020,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The paths the daemon finds in a chat's reply (chat-paths.mjs pathAsk.ask): its found list, or null with no answer.
     paths: (id, list) => call('chatPaths', { id, paths: list }).then(r => r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found : null),
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.
-    updateProject: (id, body) => call('updateProject', { id, ...body }).then(r => { if (r?.status === 200 && ('name' in body || 'archived' in body)) loadProjects(); return r; }),
+    // A save that meets another read-then-save of the project is refused 409 locating, never queued (projects.mjs locked):
+    // it goes once more after a moment, and only a second refusal is shown.
+    updateProject: (id, body) => call('updateProject', { id, ...body })
+      .then(r => r?.status === 409 && r.body?.error === 'locating' ? new Promise(go => setTimeout(go, 300)).then(() => call('updateProject', { id, ...body })) : r)
+      .then(r => { if (r?.status === 200 && ('name' in body || 'archived' in body)) loadProjects(); return r; }),
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.
     createProject: body => call('createProject', body).then(r => { if (r?.status === 201) loadProjects(); return r; }),
