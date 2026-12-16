@@ -609,8 +609,8 @@ test('agent lock: no-write mode for new and running sessions, permission request
 });
 
 // Bypass permissions still drew a card for a Monitor call Claude Code asked about with no reason given; a reason (a hook's,
-// a safety check's) still asks.
-test('in Claude bypass a safety check with no reason is answered Yes; a rule, a reason, Codex full access or any lower mode still asks', async (t) => {
+// a safety check's) still asks, and so does another tool's safety check with no reason (one that could not finish).
+test('in Claude bypass the Monitor safety check with no reason is answered Yes; another tool, a rule, a reason, Codex full access or any lower mode still asks', async (t) => {
   const instance = await start(t);
   const claude = await create(instance), codex = await create(instance, 'codex');
   const reason = { jetbrains: { air: { permission: { description: 'Reason: the hook asks before a force push' } } } };
