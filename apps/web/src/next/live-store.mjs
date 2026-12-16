@@ -245,7 +245,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
   const show = id => { active = id; newSay = null; emit(); if (id) load(chats.get(id)); };
-  // A "Continue on phone" link (#chat=<uuid>, also after its sign-in) opens that chat, once it is listed: a cold link whose
+  // A "Continue on phone" link, #chat=<uuid> (also after its sign-in), opens that chat, once it is listed: a cold link whose
   // chat the first list lacks opens from a later one (emit). Only an exact uuid, as the login page passes on.
   const linked = () => /^#chat=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(globalThis.location?.hash ?? '')?.[1] ?? null;
   let want = linked();
