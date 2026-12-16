@@ -129,7 +129,7 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
   const pending = (await server.desk('/devices')).body.enrollments.find((row) => row.code === code);
   assert.equal(pending.name, a.name);
   await server.desk('/devices/enrollments/' + pending.id + '/approve', 'POST');
-  await a.page.waitForURL(server.origin + '/phone/', { timeout: 15000 });
+  await a.page.waitForURL(server.origin + '/next/', { timeout: 15000 });
   const cookieA = (await a.context.cookies(server.origin)).find((cookie) => cookie.name === 'p9s');
   assert.ok(cookieA.httpOnly && cookieA.secure && cookieA.sameSite === 'Strict');
   let sessionA = { token: cookieA.value, csrf: await a.page.evaluate(() => sessionStorage.getItem('p9-csrf')) };

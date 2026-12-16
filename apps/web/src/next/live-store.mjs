@@ -245,6 +245,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
   const show = id => { active = id; newSay = null; emit(); if (id) load(chats.get(id)); };
+  // A "Continue on phone" link, #chat=<uuid> (also after its sign-in), opens that chat, once it is listed: a cold link whose
+  // chat the first list lacks opens from a later one (emit). Only an exact uuid, as the login page passes on.
+  const linked = () => /^#chat=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(globalThis.location?.hash ?? '')?.[1] ?? null;
+  let want = linked();
+  const onHash = () => { want = linked(); emit(); };
+  globalThis.addEventListener?.('hashchange', onHash);
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
   const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
@@ -417,7 +423,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
   // which can end or drop another chat's pick.
-  const emit = () => { seen(active); for (const c of chats.values()) settle(c); const snap = getState(); for (const fn of listeners) fn(snap); };
+  const emit = () => {
+    if (want && ready && chats.has(want)) { const id = want; want = null; return show(id); }
+    seen(active); for (const c of chats.values()) settle(c); const snap = getState(); for (const fn of listeners) fn(snap);
+  };
 
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
   // apply again on top of what the read returns. An unopened chat takes events too (title, pin, archive, working),
@@ -1146,7 +1155,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       emit();
     },
     start() { run(); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

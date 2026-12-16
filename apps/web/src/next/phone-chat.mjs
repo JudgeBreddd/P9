@@ -13,9 +13,11 @@ const DESKTOP_READS = { profiles: { status: 404, body: { error: 'not-found' } },
 // Leaving for the login page throws the page away, so what is unsaved is kept first: each function in beforeLogin runs
 // (files.tsx keeps the editor's drafts), as the old phone page's toLogin() does.
 export const beforeLogin = new Set();
+// The chat on screen (NextApp sets it): the login page hands it back (#chat=<uuid>), so the sign-in returns to it.
+export const shownChat = /** @type {{ id: string | null }} */ ({ id: null });
 export function toLogin() {
   for (const keep of beforeLogin) try { keep(); } catch {}
-  location.replace('/login');
+  location.replace('/login' + (/^[0-9a-f-]{36}$/i.test(shownChat.id ?? '') ? '#chat=' + shownChat.id : ''));
 }
 
 // One request from a phone's /next to this origin: a write carries the CSRF token and an operation ID (op, else a new one),

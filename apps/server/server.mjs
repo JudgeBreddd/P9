@@ -1330,7 +1330,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (!row || row.login !== 'device:' + c.get('device')) return c.json({ state: 'unknown' }, 404);
       return c.json(row.state === 'done' ? { state: 'done', status: row.status, body: row.body } : { state: row.state });
     });
-    remoteApp.get('/', (c) => c.redirect('/phone/'));
+    remoteApp.get('/', (c) => c.redirect('/next/'));
     remoteApp.get('/phone', (c) => c.redirect('/phone/'));
     remoteApp.get('/phone/', async (c) => c.html(await readAsset(path.join(webRoot, 'phone', 'index.html'), 'utf8')));
     // A phone's /next: the desktop's build, marked so its chats talk to this listener over HTTP (next/phone-chat.mjs). Behind

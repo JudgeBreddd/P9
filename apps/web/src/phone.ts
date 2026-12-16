@@ -135,6 +135,7 @@ function toLogin() {
     if (dirty()) localStorage.setItem('p9-file-draft', JSON.stringify({ ...state.file, disk: undefined, text: text() }));
     holdTyped(); if (Object.keys(typed.answers).length || typed.idea) localStorage.setItem('p9-mission-draft', JSON.stringify(typed));
     sessionStorage.setItem('p9-ended', '1');
+    sessionStorage.setItem('p9-back', '/phone/');
   } catch {}
   location.replace('/login' + (openId ? '#chat=' + encodeURIComponent(openId) : ''));
 }

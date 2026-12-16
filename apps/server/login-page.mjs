@@ -36,7 +36,10 @@ function done(result) {
   status('Logged in.');
   // A "Continue on phone" link that met sign-in keeps its chat; only an exact #chat=<uuid>, so the page bounces nowhere else.
   const chat = /^#chat=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(location.hash) ? location.hash : '';
-  location.replace('/phone/' + chat);
+  // The phone lands on /next; the old phone page, which sent us here itself (p9-back), gets its sign-in back, drafts and all.
+  const back = sessionStorage.getItem('p9-back') === '/phone/' ? '/phone/' : '/next/';
+  sessionStorage.removeItem('p9-back');
+  location.replace(back + chat);
 }
 // P2: the phone app sent us here because its session ended; say so, and that nothing typed was lost.
 if (sessionStorage.getItem('p9-ended')) status('Your sign-in ended. Log in again: what you typed is kept.');
