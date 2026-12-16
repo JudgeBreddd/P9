@@ -205,6 +205,11 @@ test('chat-events: /next marks a repeat, a command\'s exit and a not-signed-in e
   assert.equal(m[0].author, 'You · sent again after a restart, may be a repeat');
   assert.equal(m[1].steps[0].label, 'exit 2 · Run make');
   assert.deepEqual(m.slice(2).map((x) => [x.divider, !!x.signIn]), [['Codex is not signed in on this computer. Sign in from Settings.', true], ['Something else failed.', false]]);
+  assert.deepEqual(m.slice(2).map((x) => x.level), ['error', 'error'], 'an error line is coloured as one');
+  applyEvent(s, { conversation: 'c1', type: 'restart-request', data: { reason: 'the new MCP tool' }, at: 5 });
+  const asked = toMessages(s).at(-1);
+  assert.deepEqual([asked.divider, asked.level, asked.restart], ['The agent asks you to restart P9: the new MCP tool', 'notice', true], 'an agent\'s restart notice has Restart P9');
+  assert.equal(m[2].restart, undefined, 'an error line has no Restart P9');
   const plain = chat();
   applyEvent(plain, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 });
   assert.equal(toMessages(plain)[0].author, undefined, 'a first send names no one: the row says You');

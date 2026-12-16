@@ -133,7 +133,7 @@ const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { MODAL } from "./over-view"
-import { Bell } from "./bell"
+import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings"
@@ -275,6 +275,8 @@ type ChatMessage = {
   time?: string
   divider?: string
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
+  level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
+  restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
   text?: string
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
   attached?: string[]
@@ -2438,6 +2440,12 @@ export default function NextApp() {
                 <span className="mx-1.5 text-muted-foreground/50">/</span>
                 <span>{activeChat?.title ?? "New chat"}</span>
               </div>
+              {/* A phone's narrow header keeps its room for the title: Idle is said only on a wider screen. A moved chat says where instead (away-label). */}
+              {isLive && activeChat && !activeChat.loading && !awayLine && (isDesktop || activeChat.state !== "idle") && (
+                <span data-slot="chat-state" data-state={activeChat.state} className={cn("shrink-0 text-xs", activeChat.state === "needs-review" ? "text-ring" : "text-muted-foreground")}>
+                  {activeChat.state === "needs-review" ? "Waiting on you" : activeChat.state === "running" ? "Running" : activeChat.state === "stopped" ? "Stopped" : "Idle"}
+                </span>
+              )}
               {awayLine && <span data-slot="away-label" className="shrink-0 text-xs text-muted-foreground">{awayLine}</span>}
               {activeChat?.state === "stopped" && !isLive && (
                 <Button
@@ -2642,6 +2650,8 @@ export default function NextApp() {
               {"live" in snap && activeChat && !activeChat.loading && !activeChat.loadError && activeChat.messages.length === 0 && !activeChat.more && (() => {
                 const folder = (snap as { workspace?: WorkspaceInfo }).workspace?.folder || "the workspace"
                 return (
+                  <div data-slot="chat-welcome" className="flex max-w-full flex-col items-center gap-1.5 self-center pt-10 text-center">
+                  <h2 className="text-lg font-medium text-foreground">What are we working on?</h2>
                   <p data-slot="chat-folder" className="flex max-w-full items-center gap-1 self-center text-[12.5px] text-muted-foreground">
                     <span className="shrink-0">Working directory ·</span>
                     {activeChat.folderPick ? (
@@ -2650,6 +2660,8 @@ export default function NextApp() {
                       </Button>
                     ) : <span className="truncate">{folder}</span>}
                   </p>
+                  <p data-slot="start-hint" className="text-xs text-muted-foreground">Type your first message below to start.</p>
+                  </div>
                 )
               })()}
               {(activeChat?.messages ?? []).map((msg) => {
@@ -2667,9 +2679,10 @@ export default function NextApp() {
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
                       {msg.divider && (
-                        <div className="text-center text-[11.5px] text-muted-foreground/80">
+                        <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents")}>Sign in</Button>}
+                          {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
                         </div>
                       )}
                       {msg.steps && !hideSteps && <StepGroup steps={msg.steps} summary={msg.summary} />}
