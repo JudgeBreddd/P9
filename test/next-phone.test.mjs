@@ -303,7 +303,7 @@ test('a phone\'s /next Settings switches the agent lock, File protection and Unr
   await rebuild.scrollIntoViewIfNeeded();
   await shot(page, 'phone-next-settings-rebuild');
   let posted = 0;
-  await page.route('**/rebuild', (r) => r.request().method() === 'POST' ? (posted++, r.fulfill({ status: 200, contentType: 'application/json', body: '{"status":200,"rebuilt":true}' })) : r.fallback());
+  await page.route('**/rebuild', (r) => r.request().method() === 'POST' ? (posted++, r.fulfill({ status: 200, contentType: 'application/json', body: '{"rebuilt":true}' })) : r.fallback());
   await Promise.all([page.waitForEvent('load', { timeout: 15000 }), rebuild.click()]);
   assert.equal(posted, 1, 'one POST /rebuild');
   assert.deepEqual(errors.filter((e) => e !== 'private words'), []);
