@@ -343,7 +343,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
-    goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }) } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
+    goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }), agent: { status: s.goal.status ?? 'active', checks: s.goal.iterations ?? 0, lastCheck: s.goal.lastReason ?? null, fixed: !sendable(s) } } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? [...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
@@ -1162,6 +1162,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         else refused.set(s.id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')}).`));
         emit();
       })();
+    },
+    // The agent's goal line's buttons (the old screen's data-goal, server chat.mjs setGoal): set sends the stored goal to the
+    // agent again, clear clears it here and in the agent. The line follows the agent's report; a refusal goes in the chat's
+    // note line, worded as the old screen's notice.
+    async goalAct(id, action) {
+      const r = await call('goal', { id, action });
+      if (r?.status !== 200) { refused.set(id, 'Goal not ' + (action === 'set' ? 'sent' : 'cleared') + ' (' + (r?.body?.error || r?.status || 'no answer from P9') + ')'); emit(); }
+      else if (refused.get(id)?.startsWith('Goal not ')) { refused.delete(id); emit(); }
     },
     // trigger: 'key' when the macro's own key ran it (the daemon records how a run started), else 'click'.
     toggleMacro(macroId, want, trigger = 'click') {

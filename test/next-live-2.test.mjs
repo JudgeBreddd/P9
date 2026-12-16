@@ -3803,6 +3803,54 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   assert.deepEqual(errors, []);
 });
 
+// /next's agent goal line (the old screen's data-goal, server setGoal): not met yet with the agent's checks and its last
+// check, Set again and Clear while active; another state shows instead, without Set again; a refused press says why.
+test('/next: the agent\'s goal shows its checks and last check, Set again and Clear go to the agent, and a refusal is said', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const goals = { [LIST[0].id]: { objective: 'ship the goal line', status: 'active', iterations: 2, lastReason: 'one test still fails' }, [LIST[1].id]: { objective: 'tidy up', status: 'paused' } };
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.acts = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'goal') { window.acts.push(body); return body.action === 'set' ? { status: 200, body: {} } : { status: 409, body: { error: 'turn-running' } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST: LIST.map(c => ({ ...c, goal: goals[c.id] })), HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const line = page.locator('[data-slot="agent-goal"]');
+  await line.waitFor({ timeout: 15000 });
+  assert.equal(await line.locator('[data-slot="goal-state"]').innerText(), 'not met yet · 2 checks');
+  assert.equal(await line.locator('[data-slot="goal-state"]').getAttribute('title'), 'Last check: one test still fails');
+  assert.deepEqual(await line.getByRole('button').evaluateAll(bs => bs.map(b => b.title)), ["A restart drops the agent's goal: send it to the agent again", 'Clear the goal, here and in the agent']);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT next-agent-goal ' + (await page.screenshot()).toString('base64')); }
+  await line.getByRole('button', { name: 'Set again' }).click();
+  await line.getByRole('button', { name: 'Clear the goal' }).click();
+  await page.getByText('Goal not cleared (turn-running)').waitFor({ timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => window.acts.map(({ id, action }) => ({ id, action }))), [{ id: LIST[0].id, action: 'set' }, { id: LIST[0].id, action: 'clear' }], 'each press goes to the agent for the open chat');
+  // On a phone's width the state and buttons go under the bar rather than squeeze it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => { const b = document.querySelector('[data-slot="goal-bar"]').getBoundingClientRect(), g = document.querySelector('[data-slot="agent-goal"]').getBoundingClientRect(); return g.top >= b.bottom; });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT next-agent-goal-narrow ' + (await page.screenshot()).toString('base64')); }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // A paused goal shows its state, with Clear only.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-state"]')?.textContent === 'paused');
+  assert.deepEqual(await line.getByRole('button').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label') ?? b.textContent)), ['Clear the goal']);
+  assert.deepEqual(errors, []);
+});
+
 // /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
 // view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
 // view aside while a dialog is open, says the old refusal words, and ends the view when closed.

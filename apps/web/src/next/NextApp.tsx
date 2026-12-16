@@ -116,7 +116,7 @@ import { mountFrame, KIND_NAMES, commentsText, noteKind, artSig } from "../artif
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
-import { GoalLine } from "./goal-line"
+import { AgentGoal, GoalLine } from "./goal-line"
 import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
@@ -488,7 +488,7 @@ type ChatThread = {
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
   depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
-  goal: { title: string; steps: { id: string; label: string; done: boolean }[]; plan?: string } | null // plan: the entries as Markdown (Open)
+  goal: { title: string; steps: { id: string; label: string; done: boolean }[]; plan?: string; agent?: { status: string; checks: number; lastCheck: string | null; fixed: boolean } } | null // plan: the entries as Markdown (Open)
   cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
   report?: { key: string; text: string; worker: string | null } | null // live: the newest worker report not closed
   messages: ChatMessage[]
@@ -2888,8 +2888,9 @@ export default function NextApp() {
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.goal && (
-                <div className="flex items-start gap-1">
-                  <div className="min-w-0 flex-1"><GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} /></div>
+                <div className="flex flex-wrap items-start justify-end gap-1">
+                  <div className="min-w-0 flex-1 basis-60"><GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} /></div>
+                  {activeChat.goal.agent && <AgentGoal chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />}
                   {/* The plan's entries open in the Plan view, to read in full or comment on (the old pinned plan's Open). */}
                   {activeChat.goal.plan && (
                     <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" title="Open the plan to comment on it" aria-label="Open plan" onClick={() => openArtifact(planView(activeChat.goal!.plan!))}>

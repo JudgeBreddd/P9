@@ -45,6 +45,7 @@ export const NEXT_ACTIONS = [
   'macros',
   'macroRuns',
   'goalLine',
+  'goal',
   'runMacro',
   'stopMacro',
   'macroOutput',
