@@ -1554,3 +1554,19 @@ test('a phone\'s /next keeps a message typed offline or while an approval waits 
   assert.equal(await users('after the approval'), 1);
   assert.deepEqual(errors, []);
 });
+
+test('a phone\'s /next return key adds a new line in the message box, and Send sends it', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-return-newline', { hasTouch: true });
+  assert.ok(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the page is a touch screen');
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  await box.tap();
+  await box.pressSequentially('line one');
+  await box.press('Enter');
+  await box.pressSequentially('line two');
+  assert.equal(await box.inputValue(), 'line one\nline two', 'return added a new line and sent nothing');
+  await shot(page, 'phone-next-return-newline');
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Send', exact: true }).tap();
+  await page.getByText(/echo:line one/).waitFor({ timeout: 15000 });
+  assert.equal(await box.inputValue(), '');
+  assert.deepEqual(errors, []);
+});
