@@ -1271,7 +1271,8 @@ export function createDelegate({ chat, allowed, usage }) {
   };
   // settled (archive_chat only): every chat in the list is checked again before each stop, as chat.stop(id) also stops the
   // chats below id; one that started a turn while an earlier stop was awaited (even one already stopped) is refused, not
-  // cut off. The chats already stopped are listed, stopped and not archived.
+  // cut off. chat.stop asks the same of the whole list inside its own loop, so one that starts while it stops the chats
+  // below (even one that loop already stopped) is refused too. The chats already stopped are listed, stopped and not archived.
   async function stopChat(caller, args, settled = false) {
     const found = reach(caller, args.chat, true);
     if (!found) return { error: reach(caller, args.chat) ? 'not-a-descendant' : 'chat-not-found' };
@@ -1281,7 +1282,8 @@ export function createDelegate({ chat, allowed, usage }) {
     for (const id of all) {
       const no = settled && all.map(blocks).find(Boolean);
       if (no) return { ...no, stopped };
-      const result = args.close ? await chat.stop(id) : await chat.cancel(id, `stop_chat from another chat's agent, "${String(chat.info(caller)?.title ?? 'a chat').replace(/[\[\]"\n\r]/g, ' ').slice(0, 80)}" (chat ${caller})`, undefined, 'stop-chat');
+      const result = args.close ? await chat.stop(id, {}, null, settled ? () => all.map(blocks).find(Boolean) : null) : await chat.cancel(id, `stop_chat from another chat's agent, "${String(chat.info(caller)?.title ?? 'a chat').replace(/[\[\]"\n\r]/g, ' ').slice(0, 80)}" (chat ${caller})`, undefined, 'stop-chat');
+      if (result.refused) return { ...result.refused, stopped };
       if (result.status === 200) stopped.push(id);
       else if (args.close) return { error: 'stop-failed', chat: id, stopped };
     }

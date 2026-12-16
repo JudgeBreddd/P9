@@ -144,3 +144,25 @@ test('a self-started run ends once: a Codex turn of its own with a silent comman
   assert.equal(own(seen).length, 1, 'the run Codex started on its own ended ' + own(seen).length + ' times');
   console.log('PASS ghost tool: the Codex run of its own ended once, after its command');
 });
+
+// archive_chat's busy check inside the real chat.stop: asked before each chat below id and before id; a chat it names is
+// left as it is and the stop ends there, with the chats before it already stopped.
+test('chat.stop with a busy check: a chat it names is not stopped, nor the chat above it', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-stop-busy-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ledger = openLedger(path.join(dir, 'ledger.db')), db = ledger.db;
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'),
+    instance: 'stop-busy-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  const [top, c1, c2] = [1, 2, 3].map((n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0'));
+  const add = db.prepare('INSERT INTO conversations (id, provider, title, state, created, parent) VALUES (?, ?, ?, ?, ?, ?)');
+  for (const [id, parent] of [[top, null], [c1, top], [c2, top]]) add.run(id, 'claude', 'Chat', 'idle', Date.now(), parent);
+  const state = (id) => db.prepare('SELECT state FROM conversations WHERE id = ?').get(id).state;
+  const asked = [];
+  const result = await chat.stop(top, {}, null, (id) => { asked.push(id); return id === c1 ? { error: 'chat-working', chat: id } : null; });
+  assert.deepEqual(result, { status: 409, refused: { error: 'chat-working', chat: c1 } });
+  assert.deepEqual(asked, [c2, c1], 'each chat below is asked about right before its stop, the newest first');
+  assert.deepEqual([state(c2), state(c1), state(top)], ['stopped', 'idle', 'idle'], 'only the chat before the named one was stopped');
+  assert.equal((await chat.stop(top)).status, 200, 'with no check, the same stop goes through');
+  assert.deepEqual([state(c2), state(c1), state(top)], ['stopped', 'stopped', 'stopped']);
+});
