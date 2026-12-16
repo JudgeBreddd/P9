@@ -1179,10 +1179,13 @@ test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its vie
   assert.equal(await page.locator('[data-slot="phone-bento"] [data-k9="edit"], [data-slot="phone-bento"] [data-k9="omakase"]').count(), 0, 'read-only: no Edit layout or Build with an agent');
   await page.waitForTimeout(1000);
   await shot(page, 'phone-next-bento');
-  await tab('Chat').click();
+  // Back from Bento by a search pick (not the Chat tab): the chat shows with its message box, which takes a tap.
+  await page.getByRole('button', { name: 'Search chats' }).click();
+  await page.locator('input[aria-label="Search chats"]').fill('hello from the desk');
+  await page.locator('[data-slot="command-item"]', { hasText: 'hello from the desk' }).first().click({ timeout: 30000 });
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor();
-  assert.equal(await page.locator('[data-slot="phone-bento"]').count(), 0, 'Bento left with its tab');
-  // Back from Bento the message box is there and takes a tap.
+  assert.equal(await page.locator('[data-slot="phone-bento"]').count(), 0, 'Bento closed for the picked chat');
+  assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
   const box = page.locator('[data-slot="chat-dock"] textarea');
   await box.click();
   assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('[data-slot="chat-dock"] textarea')), true, 'the message box has the focus');
