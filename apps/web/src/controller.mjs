@@ -1,4 +1,4 @@
-import { serverUpdateNotice, quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK, PING_NOTE } from './helpers.mjs';
+import { archivedWords, serverUpdateNotice, quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK, PING_NOTE } from './helpers.mjs';
 import { lastModels, lastPickers, listsAt, listState, listDef, takeLists as take, newLists, pickerKind } from './model-lists.mjs';
 // A choice is [value, label]; the sample data gives plain strings.
 const opt = o => Array.isArray(o) ? o : [o, o];
@@ -1172,7 +1172,7 @@ function autoArchived({ hours, at, ids, count }) {
   for (const id of ids ?? []) c.ids.add(id);
   c.count = Math.max(c.count, count ?? 0);
   const n = c.line.n = Math.max(c.ids.size, c.count);
-  c.line.txt = `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
+  c.line.txt = archivedWords(n, hours);
   const said = archSaid(); if (!said.includes(at)) try { localStorage.setItem('p9-archived-said', JSON.stringify([...said, at].slice(-50))); } catch { /* no storage: said again after a reload */ }
   renderCards(); missionLive();
 }
