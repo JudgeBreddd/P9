@@ -2385,7 +2385,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       window.calls.push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: project.gone ? [] : [{ id: 'p1', name: project.name, folder: '/w' }, { id: 'p2', name: 'Zebra yard', folder: '/z' }] } };
-      if (action === 'project') return { status: 200, body: { project: body.id === 'p2' ? zebra : project } };
+      if (action === 'project') return { status: 200, body: { project: { ...(body.id === 'p2' ? zebra : project) } } }; // a copy, as the daemon sends
       // The first rename meets the project's lock once (sent again, saved). The first instructions save meets it twice (its
       // retry too), so the typed text must stay and go again.
       // The first line save is refused another way: shown at once, not sent again.
@@ -2393,6 +2393,9 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       if (action === 'updateProject' && 'name' in body && locked-- > 0) return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); });
       // holdText: the next instructions save's answer is held until release, then refused 409 locating.
       if (action === 'updateProject' && 'instructions' in body && window.holdText) { window.holdText = false; return new Promise(r => { window.release = () => r({ status: 409, body: { error: 'locating' } }); }); }
+      if (action === 'updateProject' && 'instructions' in body && window.refuseLeave > 0) { window.refuseLeave--; return { status: 409, body: { error: 'locating' } }; }
+      // holdOk: the next instructions save's answer is held until land(), then saved.
+      if (action === 'updateProject' && 'instructions' in body && window.holdOk) { window.holdOk = false; return new Promise(r => { window.land = () => { project.instructions = body.instructions; r({ status: 200, body: { project: { ...project } } }); }; }); }
       if (action === 'updateProject') { if ( 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
         if ('about' in body && busy-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; const to = id === 'p2' ? zebra : project; Object.assign(to, rest); return { status: 200, body: { project: { ...to } } }; }
       if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
@@ -2504,6 +2507,39 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.instructions === 'Keep it short. Leave fast.'));
   await page.getByTitle("Open this project's page").click();
   await pj.getByText('Keep it short. Leave fast.', { exact: true }).waitFor();
+  assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'nothing unsent: no note');
+  // The lock refuses the leave-save once and its retry lands while the page is open again: the page shows the saved
+  // text, with no note.
+  await page.evaluate(() => { window.refuseLeave = 1; window.holdOk = true; window.land = null; });
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Saved on the retry');
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => typeof window.land === 'function');
+  await page.getByTitle("Open this project's page").click();
+  await pj.waitFor();
+  await page.waitForTimeout(400); // time for a page that read at once to have read the project before the retry lands
+  await page.evaluate(() => window.land());
+  await pj.getByText('Saved on the retry', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.refuseLeave), 0, 'the first send was refused');
+  assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved on the retry: no note');
+  // Leaving right after typing, and the lock refuses that save and its retry: the next visit says the text was not saved,
+  // Edit shows it, and Save sends it.
+  await page.evaluate(() => { window.refuseLeave = 2; });
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Kept for the next visit');
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.refuseLeave === 0);
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByText('Saved on the retry', { exact: true }).waitFor();
+  assert.equal(await pj.locator('[data-slot="project-unsent"]').innerText(), 'A change to the instructions was not saved. Press Edit to see it and save it.');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-unsent ' + (await page.screenshot()).toString('base64'));
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  assert.equal(await instr.inputValue(), 'Kept for the next visit');
+  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.getByText('Kept for the next visit', { exact: true }).waitFor();
+  assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved: the note goes');
   // Delete asks first: Cancel sends nothing; Delete project deletes and says where the chats went.
   await pj.getByRole('button', { name: 'Delete project…' }).click();
   const dlg = page.getByRole('dialog');
