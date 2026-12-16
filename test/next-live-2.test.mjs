@@ -8429,6 +8429,17 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   await waitFor(async () => (await all.calls('archiveChat')).length === 3, 'the workers and the lead were archived');
   assert.deepEqual((await all.calls('archiveChat')).map(b => b.id), [V[0], V[1], A]);
   assert.deepEqual(all.errors, []);
+  // Every worker stopped but one refuses its archive: the lead is not tried, and the note says it stays.
+  const kept = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
+    ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))], { refuse: [V[0]] });
+  const clear5 = kept.page.locator('[data-slot="workspace-workers-clear"]');
+  await clear5.waitFor({ timeout: 15000 });
+  assert.equal(await clear5.innerText(), 'Clear 2 stopped and this chat');
+  await clear5.click();
+  await kept.page.getByText('Archived Helper 2. One chat was not archived (busy). This lead chat stays while a worker is left.', { exact: true }).waitFor({ timeout: 10000 });
+  assert.deepEqual((await kept.calls('archiveChat')).map(b => b.id), [V[0], V[1]], 'the lead is not tried: a worker is left');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT clear-kept ' + (await kept.page.screenshot()).toString('base64'));
+  assert.deepEqual(kept.errors, []);
   // Workers hidden in the card's checklist: the empty list is not "no workers left", so no Clear this chat.
   const e = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
     { id: V[0], provider: 'codex', title: 'Helper 1', folder: '/w', project: 'p1', created: T0, used: T0, state: 'idle', parent: A }], { hidden: ['workers'] });

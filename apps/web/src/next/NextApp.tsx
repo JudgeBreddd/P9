@@ -1743,10 +1743,11 @@ export default function NextApp() {
     const act = (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction
     const done: ChatThread[] = []; let why = "", left = 0
     for (const t of ts) { const e = await act(t.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(t) }
+    const kept = !!lead && left > 0 // a worker is left, so the lead was not tried
     if (lead && !left) { const e = await act(lead.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(lead) }
     setMobileDrawer(null)
     const went = done.length === 1 ? `Archived ${done[0].title}` : done.length ? `Archived ${done.length} chats` : ""
-    const not = left ? `${left === 1 ? "One chat was" : `${left} chats were`} not archived (${why}).` : ""
+    const not = left ? `${left === 1 ? "One chat was" : `${left} chats were`} not archived (${why}).${kept ? " This lead chat stays while a worker is left." : ""}` : ""
     setRowNote({ text: went && not ? `${went}. ${not}` : went || "That did not work: " + not, undo: done.length ? () => { for (const t of done) void act(t.id, "archive", false) } : undefined })
   }
   // A project archived from its page (or put back from Archived projects), as the old screen's: its chats keep it; Undo for 6 s.
