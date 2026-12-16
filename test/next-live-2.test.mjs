@@ -1742,7 +1742,8 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
       if (proc && proc.exitCode === null && proc.signalCode === null) { const gone = new Promise(r => proc.once('exit', r)); proc.kill('SIGKILL'); await within(gone, 5000); }
       await rm(dir, { recursive: true, force: true });
     });
-    const env = { ...process.env, P9_NEXT: '1', ...extra }; delete env.ELECTRON_RUN_AS_NODE;
+    // No editor on any machine (the nightly's runner installs one): Dev shows main's editor-failed page, which this test reads.
+    const env = { ...process.env, P9_NEXT: '1', P9_EDITOR_HOST: path.join(dir, 'no-editor'), ...extra }; delete env.ELECTRON_RUN_AS_NODE;
     if (!extra.P9_NEXT) delete env.P9_NEXT;
     app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 });
     proc = app.process(); launched.push(proc); apps.push(app);
@@ -1835,7 +1836,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(typeof (await said(() => window.p9.chat('setLock', { on: false }).then(r => r.status))), 'number', 'and set it');
   assert.equal(typeof (await said(() => window.p9.fileProtection().then(r => r.status))), 'number', 'and read File protection');
   assert.equal(typeof (await said(() => window.p9.chat('delegation', {}).then(r => r.status))), 'number', 'Delegation reads the workers\' settings');
-  // Dev Focus: main lays the editor view over the pane's area (kept clear of the floating cards); with no editor here, the
+  // Dev Focus: main lays the editor view over the pane's area (kept clear of the floating cards); with no editor (P9_EDITOR_HOST above), the
   // view shows main's editor-failed page. The still answers /next, and leaving Dev takes the view down.
   await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
   await page.locator('[data-slot="dev-area"]').waitFor();
