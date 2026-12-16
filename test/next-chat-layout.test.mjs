@@ -625,14 +625,21 @@ test('review #683 r1b #4: a dragged sidebar width survives a trip below phone wi
   assert.ok(Math.abs(back - dragged) <= 2, `dragged ${dragged}, came back at ${back}`);
 });
 
-test('review #683 r1b #5 / r2b #11: Ctrl+N picks a model; macros advertise no key they do not have', { timeout: 30000 }, async (t) => {
+test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; macros advertise no key they do not have', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
-  const trigger = page.locator('[data-slot="model-menu-trigger"]');
-  const before = await trigger.textContent();
-  await page.keyboard.press('Control+Digit2');
-  await page.waitForTimeout(150);
-  assert.notEqual(await trigger.textContent(), before, 'Ctrl+2 picks Model Balanced');
-  assert.match(await trigger.textContent(), /Balanced/);
+  for (const [key, focus] of [['Control+Digit2', 'Dev'], ['Alt+Digit3', 'Bento'], ['Control+Digit3', 'Bento'], ['Control+Digit1', 'Chat']]) {
+    await page.keyboard.press(key);
+    await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: focus }).waitFor({ timeout: 5000 });
+  }
+  assert.match(await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Bento' }).getAttribute('title'), /Ctrl 3/, 'Bento says its key');
+  const card = (name, on = '') => page.locator(`[data-slot="sidebar-chats"] [data-slot="sidebar-thread-card"]${on}`, { hasText: name });
+  await card('P9 0.1.9 Coordinator').click();
+  await card('Sandbox code mode').click();
+  await card('Sandbox code mode', '[data-active="true"]').waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+Tab');
+  await card('P9 0.1.9 Coordinator', '[data-active="true"]').waitFor({ timeout: 5000 }); // back to the chat before
+  await page.keyboard.press('Control+Tab');
+  await card('Sandbox code mode', '[data-active="true"]').waitFor({ timeout: 5000 }); // and again to the other
   await page.keyboard.press('Alt+Digit1');
   await page.waitForTimeout(150);
   assert.equal(await page.locator('[data-running="true"]', { hasText: 'Run Test Suite' }).count(), 0, 'Alt+1 is not a macro key in the preview');
@@ -682,8 +689,8 @@ test('review #683 r1c #2: opening a chat leaves the footer page', { timeout: 300
 
 test('review #683 r1c #3: the reply names the model the composer shows', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
-  await page.keyboard.press('Control+Digit2');
-  await page.waitForTimeout(150);
+  await page.click('[data-slot="model-menu-trigger"]');
+  await page.locator('[data-slot="model-menu-popover"]').getByText('Model Balanced').click();
   const box = page.locator('textarea[aria-label="Message composer"]');
   await box.fill('hello');
   await box.press('Enter');

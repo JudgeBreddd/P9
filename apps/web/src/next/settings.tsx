@@ -54,8 +54,8 @@ export const save = (patch: Partial<Saved> | ((now: Saved) => Partial<Saved>)) =
   return p9().setSettings(want).then(set, () => say({ kind: "not saved", txt: "P9 did not save that setting; try again in a moment.", level: "warn" }, true))
     .finally(() => { if (mine === asks) want = null })
 }
-const zoomNow = () => (want ?? saved!).zoom
-const zoomTo = (z: number) => save({ zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 })
+export const zoomNow = () => (want ?? saved!).zoom
+export const zoomTo = (z: number) => save({ zoom: Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10 })
 export const cleanName = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 40)
 
 export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children: React.ReactNode }) {

@@ -4950,6 +4950,11 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   assert.deepEqual((await calls()).filter(c => c[0] === 'save').slice(-2).map(c => [c[1].name, c[1].zoom]), [['Sam', 1], ['Sam', 1.1]]);
   await win.getByRole('button', { name: 'Reset' }).click();
   await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
+  // The zoom keys, as the old screen's: the window has no menu to answer them.
+  for (const [key, shown] of [['Control+Equal', '110%'], ['Control+Equal', '120%'], ['Control+Minus', '110%'], ['Control+Digit0', '100%']]) {
+    await page.keyboard.press(key);
+    await win.locator('[data-slot="zoom-value"]').filter({ hasText: shown }).waitFor();
+  }
   await win.getByRole('checkbox', { name: 'Show the shell\'s welcome message in terminals' }).click();
   await page.waitForFunction(() => window.calls.some(c => c[0] === 'terminal' && c[2].show === false));
   // The Usage tabs switch: off until the daemon answers (one change at a time).

@@ -121,7 +121,7 @@ import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
-import { Box, MAINTAIN, SettingsWindow, focusOn, settings, type Focus, type Runners, type SettingsAt } from "./settings"
+import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings"
 import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
 const ChatPet = React.lazy(() => import("./pets"))
@@ -486,7 +486,7 @@ const CARD_SECTIONS = [
 type CardSection = (typeof CARD_SECTIONS)[number]["id"]
 const CARD_STORAGE_KEY = "p9-next-workspace-card"
 // The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
-const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento" }]
+const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1" }, { id: "dev", label: "Dev", shortcut: "Ctrl 2" }, { id: "bento", label: "Bento", shortcut: "Ctrl 3" }]
 // A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone git and the
 // plan windows, so those sections leave its card and its checklist.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
@@ -609,23 +609,6 @@ export default function NextApp() {
   const [stackFits, setStackFits] = React.useState(true)
   const floatStack = isDesktop && stackFits
   // A drawer exists only in the mode that needs it, so widening the window can never leave one open over its desktop twin
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const m = /^Digit([1-9])$/.exec(e.code)
-      if (!m || e.shiftKey || (e.ctrlKey && e.altKey)) return
-      const st = store.getState()
-      // ponytail: Alt+N macro keys are cut from the preview (main uses Alt+N for focus); real macro keys wire in Part 2
-      if (e.altKey) return
-      if (e.ctrlKey || e.metaKey) {
-        const model = st.models.find((x: { shortcut: string }) => x.shortcut === `Ctrl+${m[1]}`)
-        if (!model) return
-        e.preventDefault()
-        store.setModelConfig({ modelId: model.id, agentId: model.agentId })
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [store])
   // Narrowing from floating to drawer width puts open cards back to the drawer's default (closed), so a drawer never pops over a window the user shrank
   const [prevFloat, setPrevFloat] = React.useState(floatStack)
   if (prevFloat !== floatStack) {
@@ -699,6 +682,9 @@ export default function NextApp() {
     store.addChat({ agent, projectId: sel === "all" ? null : sel } as Parameters<typeof store.addChat>[0])
     setPage(null); showChat()
   }
+  // The chat shown now and the one before it, for Ctrl Tab.
+  const chatsSeen = React.useRef<string[]>([])
+  React.useEffect(() => { const id = snap.activeChatId; if (id && id !== chatsSeen.current[0]) chatsSeen.current = [id, chatsSeen.current[0]] }, [snap.activeChatId])
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
@@ -707,6 +693,16 @@ export default function NextApp() {
       ["Chats sidebar", flipSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
         when: (e?: KeyboardEvent) => ["chat", "dev"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
       ["Toggle terminal", toggleTerm, { hint: "Ctrl `", key: (e: KeyboardEvent) => e.ctrlKey && e.code === "Backquote", when: () => termHere }],
+      // Ctrl or Alt 1-3 switch focus from anywhere (Alt for a browser, where Chrome keeps Ctrl 1-8 for its tabs), each while
+      // its mode is on. Ctrl Tab goes back to the chat shown before this one, in Chat. Ctrl =, - and 0 zoom: the window has
+      // no menu, so nothing else answers them, and a browser keeps its own.
+      ...([["chat", "Chat Focus"], ["dev", "Dev Focus"], ["bento", "Bento"]] as const).map(([f, label], i) => [label, () => { setPage(null); store.setFocus(f) },
+        { hint: `Ctrl ${i + 1}`, key: (e: KeyboardEvent) => e.code === `Digit${i + 1}` && (e.ctrlKey || e.altKey) && !e.shiftKey, when: () => focusOn(settings.get(), f) }] as const),
+      ["Previous chat", () => { const id = chatsSeen.current[1]; store.selectChat(id); setPage(null); setProjectPage(null) },
+        { hint: "Ctrl Tab", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && e.key === "Tab",
+          when: (e?: KeyboardEvent) => store.getState().focus === "chat" && store.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1]) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
+      ...([["Zoom in", "Equal", 0.1, "="], ["Zoom out", "Minus", -0.1, "-"], ["Reset zoom", "Digit0", 0, "0"]] as const).map(([label, code, step, k]) => [label, () => zoomTo(step ? zoomNow() + step : 1),
+        { hint: `Ctrl ${k}`, key: (e: KeyboardEvent) => e.code === code && e.ctrlKey && !e.altKey, when: () => !!(window as any).p9?.setSettings && !!settings.get() }] as const),
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
       ["Stop all sessions", () => setSessionOpen(true)],
       // The Files card on a desktop; a phone's Files page.
