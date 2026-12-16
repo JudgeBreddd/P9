@@ -68,9 +68,9 @@ const youCount = (page, text) => page.locator('#events article[data-kind=user]')
 
 test('PH1: the link carries the chat id, the QR is drawn in the window, and the phone opens that chat', { timeout: 120000 }, async (t) => {
   const box = 'https://my-box.tail1.ts.net';
-  assert.equal(phoneLink(box, 'abc-123'), 'https://my-box.tail1.ts.net/phone#chat=abc-123');
+  assert.equal(phoneLink(box, 'abc-123'), 'https://my-box.tail1.ts.net/next/#chat=abc-123');
   assert.match(qrSvg(phoneLink(box, 'abc-123')), /^<svg[^>]*viewBox/);
-  assert.equal(phoneDialogBody(box, 'abc-123').includes('value="https://my-box.tail1.ts.net/phone#chat=abc-123"'), true);
+  assert.equal(phoneDialogBody(box, 'abc-123').includes('value="https://my-box.tail1.ts.net/next/#chat=abc-123"'), true);
   assert.equal(/https?:\/\/[^"' ]*(qr|chart)/i.test(phoneDialogBody(box, 'abc-123')), false, 'no QR service');
   assert.match(phoneDialogBody('', 'abc-123'), /Remote logins are off/);
 
@@ -137,28 +137,29 @@ test('PH1: the link carries the chat id, the QR is drawn in the window, and the 
 
 // Correction 7: a link that meets sign-in still opens its chat. The server's redirect to /login keeps the fragment (the
 // browser carries it), and the login page passes on only an exact #chat=<uuid>: any other fragment is dropped.
-test('PH1: sign-in keeps the linked chat, and drops any fragment that is not #chat=<uuid>', { timeout: 120000 }, async (t) => {
+test('PH1: sign-in lands on /next at the linked chat, and drops any fragment that is not #chat=<uuid>', { timeout: 120000 }, async (t) => {
   const { page, context, server } = await phoneOn(t);
+  const shown = () => page.locator('[data-thread-chat]').first().getAttribute('data-thread-chat').catch(() => null);
   const signIn = async (where, landing) => {
-    // Leave the open phone page first: signed out, its next read's 401 sends it to /login#chat=<its own chat>
-    // (toLogin), which raced this goto on CI (an aborted load, or the old chat's login page).
+    // Leave the open phone page first: signed out, its next read's 401 sends it to the login page, which raced this goto on CI.
     await page.goto('about:blank');
     await context.clearCookies();
     await page.goto(server.origin + where);
     await page.waitForURL(server.origin + '/login' + where.slice(where.indexOf('#')), { timeout: 10000 });
     await page.click('#login');
     await page.waitForURL(server.origin + landing, { timeout: 15000 });
-    await page.waitForSelector('#conversation option', { state: 'attached' });
+    await page.locator('[data-thread-chat]').first().waitFor({ timeout: 15000 });
   };
   const ids = {};
-  for (const agent of ['claude', 'codex']) ids[agent] = await newChat(page, agent);
-  await newChat(page, 'claude'); // the default pick, so the linked chat shows only through the link
+  for (const agent of ['claude', 'codex']) ids[agent] = JSON.parse((await call(server, '/chat', { provider: agent })).text).conversation;
+  await call(server, '/chat', { provider: 'claude' }); // the newest, the default pick, so the linked chat shows only through the link
   for (const agent of ['claude', 'codex']) {
-    await signIn('/phone#chat=' + ids[agent], '/phone/#chat=' + ids[agent]);
-    await until(async () => (await page.inputValue('#conversation')) === ids[agent], `the linked ${agent} chat is picked after sign-in`);
+    await signIn('/next/#chat=' + ids[agent], '/next/#chat=' + ids[agent]);
+    await until(async () => (await shown()) === ids[agent], `the linked ${agent} chat is shown after sign-in`);
   }
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT next-linked-after-sign-in ' + (await page.screenshot()).toString('base64'));
   for (const hash of ['#chat=' + ids.claude + '&next=https://evil.example', '#https://evil.example/', '#chat=../../x']) {
-    await signIn('/phone' + hash, '/phone/');
+    await signIn('/phone' + hash, '/next/');
     assert.equal(new URL(page.url()).hash, '');
   }
 });

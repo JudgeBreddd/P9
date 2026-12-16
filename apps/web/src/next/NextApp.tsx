@@ -92,7 +92,7 @@ import {
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { AskBlock, type UserAsk } from "./ask-block"
-import { phoneChat, phoneRequest } from "./phone-chat.mjs"
+import { phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, type Machine } from "./machine"
 import { askingChat } from "../phone-projects.mjs"
@@ -858,6 +858,7 @@ export default function NextApp() {
     handleSelectThread(id)
   } : undefined
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
+  shownChat.id = activeChat?.id ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
-import { phoneChat } from '../apps/web/src/next/phone-chat.mjs';
+import { phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 
@@ -63,6 +63,15 @@ test('a phone\'s /next starts without asking the daemon anything it refuses a ph
   await folder;
   assert.deepEqual(refused, [], 'no read the daemon refuses a phone');
   assert.deepEqual(errors, []);
+});
+
+test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id', () => {
+  const was = globalThis.location, went = [];
+  globalThis.location = { replace: (url) => went.push(url) };
+  try {
+    for (const id of ['aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', null, '../x#chat=evil']) { shownChat.id = id; toLogin(); }
+  } finally { globalThis.location = was; shownChat.id = null; }
+  assert.deepEqual(went, ['/login#chat=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '/login', '/login']);
 });
 
 test('the phone chat signs in again on a 401 or a missing token, and a lost write or a cut-off answer is unsure', async () => {
@@ -810,6 +819,50 @@ const sticksOut = (page, sel) => page.locator(sel).evaluate((d) => {
     if (b.width && (b.left < r.left - 1 || b.right > r.right + 1)) out.push(`${e.tagName.toLowerCase()}${e.dataset.slot ? '[' + e.dataset.slot + ']' : ''} ${Math.round(b.left)}..${Math.round(b.right)}`);
   }
   return out.slice(0, 6);
+});
+
+test('a phone lands on /next: a bare / opens it, it installs as the app, and a Continue-on-phone link opens its chat, even one the first list lacks', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const made = async () => (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const linked = await made();
+  await made(); // the newest, the default pick, so the linked chat shows only through the link
+  const { page, errors } = await phonePage(t, server, 'lands');
+  const shown = () => page.locator('[data-thread-chat]').first().getAttribute('data-thread-chat').catch(() => null);
+  const until = async (check, what) => { for (let i = 0; i < 150; i++) { if (await check()) return; await page.waitForTimeout(100); } throw new Error('timed out: ' + what); };
+
+  await page.goto(server.origin + '/');
+  assert.equal(new URL(page.url()).pathname, '/next/', 'a bare / opens /next');
+  const head = await page.evaluate(async () => ({
+    manifest: document.querySelector('link[rel="manifest"]')?.getAttribute('href'),
+    theme: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+    touch: document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href'),
+    start: (await (await fetch('/manifest.webmanifest')).json()).start_url,
+  }));
+  assert.deepEqual(head, { manifest: '/manifest.webmanifest', theme: '#080b10', touch: '/p9-icon.png', start: '/next/' });
+  const worker = page.context().serviceWorkers()[0] ?? await page.context().waitForEvent('serviceworker', { timeout: 20000 });
+  assert.match(worker.url(), /\/sw\.js\?v=/);
+
+  await page.goto(server.origin + '/next/#chat=' + linked);
+  await until(async () => (await shown()) === linked, 'the linked chat is shown');
+  await shot(page, 'phone-next-linked-chat');
+
+  // A cold link: the first list lacks the chat; it opens once a later list has it (Reload chats reads the list again).
+  let hide = true;
+  const fresh = await made();
+  await page.route((u) => u.pathname === '/chat', async (route) => {
+    if (route.request().method() !== 'GET' || !hide) return route.fallback();
+    const u = new URL(route.request().url()), body = (await server.desk(u.pathname + u.search)).body;
+    await route.fulfill({ json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== fresh) } });
+  });
+  await page.goto(server.origin + '/next/#chat=' + fresh);
+  await until(async () => (await shown()) !== null, 'a chat is shown');
+  await page.waitForTimeout(500);
+  assert.notEqual(await shown(), fresh, 'not in the first list, so not open yet');
+  hide = false;
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: 'Reload chats' }).click();
+  await until(async () => (await shown()) === fresh, 'the cold link opens once a list has its chat');
+  assert.deepEqual(errors, []);
 });
 
 test('a phone\'s /next New chat, at the top of the drawer, closes it and opens an empty chat whose folder picker fits the screen', { timeout: 120000 }, async (t) => {

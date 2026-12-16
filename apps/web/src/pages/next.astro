@@ -9,6 +9,11 @@ import '../styles/code-colours.css';
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <!-- The phone's install: the app manifest (start_url /next/), its colour and icons, as the phone page has. -->
+    <meta name="theme-color" content="#080b10" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/p9-icon.png" />
+    <link rel="apple-touch-icon" href="/p9-icon.png" />
     <title>P9 — Event Horizon (Next)</title>
   </head>
   <body class="bg-background text-foreground antialiased">
@@ -20,6 +25,10 @@ import '../styles/code-colours.css';
       import { createRoot } from 'react-dom/client';
       import NextApp from '../next/NextApp';
       createRoot(document.getElementById('next-root')!).render(createElement(NextApp));
+      // A phone's /next keeps the build's hashed files offline through the phone's service worker (public/sw.js), named by
+      // this build so a new build swaps the cache; the desktop window has none.
+      if (document.querySelector('meta[name="p9-remote"]') && 'serviceWorker' in navigator)
+        void navigator.serviceWorker.register('/sw.js?v=' + encodeURIComponent(new URL(import.meta.url).pathname.split('/').pop()!)).catch(() => {});
       // The page is the size of the visible viewport, so the composer stays above an on-screen keyboard: Android resizes
       // the page (interactive-widget above), iOS Safari leaves it and shrinks and offsets visualViewport instead. The shell
       // reads --vvh and --vvtop (NextApp.tsx), as the old phone page does (phone.ts fit()).

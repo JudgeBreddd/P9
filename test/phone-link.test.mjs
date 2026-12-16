@@ -49,7 +49,7 @@ for (const provider of ['claude', 'codex']) {
     await pane.locator('[data-phone]').click();
     await page.locator('#phoneDlg[open]').waitFor({ timeout: 10000 });
     // This daemon's own remote address, not the hub's server_host.
-    assert.equal(await page.inputValue('#phoneDlg [data-phone-link]'), `${instance.origin}/phone#chat=${id}`);
+    assert.equal(await page.inputValue('#phoneDlg [data-phone-link]'), `${instance.origin}/next/#chat=${id}`);
     // Drawn here: an inline SVG of the code, and no picture fetched from anywhere.
     assert.equal(await page.locator('#phoneDlg .qr svg').count(), 1);
     assert.equal(await page.locator('#phoneDlg img, #phoneDlg iframe').count(), 0);
@@ -88,6 +88,6 @@ test('PH1: a failed load of the phone link says so, and Try again shows the QR',
   assert.equal(await page.locator('#phoneDlg .qr').count(), 0);
   await page.click('#phoneBody [data-phone-retry]');
   await page.locator('#phoneDlg .qr svg').waitFor({ timeout: 10000 });
-  assert.equal(await page.inputValue('#phoneDlg [data-phone-link]'), `${instance.origin}/phone#chat=${id}`);
+  assert.equal(await page.inputValue('#phoneDlg [data-phone-link]'), `${instance.origin}/next/#chat=${id}`);
   assert.equal(await app.evaluate(() => globalThis.phoneLinkRequests), 2, 'the chunk was requested again on Try again');
 });

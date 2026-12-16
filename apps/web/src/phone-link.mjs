@@ -1,10 +1,10 @@
 import qrcode from 'qrcode-generator';
 import { esc } from './helpers.mjs';
 
-// PH1: "Continue on phone". The link opens the phone page on this chat (phone.ts reads #chat=<id>); the QR is drawn here
+// PH1: "Continue on phone". The link opens the phone's /next on this chat (live-store.mjs reads #chat=<id>); the QR is drawn here
 // from the link, so nothing leaves the window (no QR service). `origin` is this daemon's own --remote-origin
 // (GET /setup/settings remoteOrigin), so the link names the machine the chat lives on.
-export const phoneLink = (origin, chat) => `${origin}/phone#chat=${chat}`;
+export const phoneLink = (origin, chat) => `${origin}/next/#chat=${chat}`;
 
 export function qrSvg(text) {
   const code = qrcode(0, 'M'); // type 0: the smallest version that fits

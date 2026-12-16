@@ -2300,7 +2300,7 @@ test('/next Continue on phone: the QR and link for this chat, or how to turn rem
   await dlg.locator('[data-phone-link]').waitFor();
   assert.equal(asked, 2, 'the code was asked for again');
   await dlg.getByText('Continue on phone', { exact: true }).waitFor();
-  assert.equal(await dlg.locator('[data-phone-link]').inputValue(), `https://box.tail1.ts.net/phone#chat=${A}`);
+  assert.equal(await dlg.locator('[data-phone-link]').inputValue(), `https://box.tail1.ts.net/next/#chat=${A}`);
   assert.equal(await dlg.locator('.qr svg').count(), 1, 'the QR is drawn here');
   assert.ok((await dlg.locator('.qr').boundingBox()).width > 100, 'the QR has its size');
   await dlg.getByRole('button', { name: 'Close' }).click();
@@ -2337,7 +2337,7 @@ test('/next Continue on phone in the desktop app shows the daemon\'s remote addr
   await page.locator('[data-slot="phone-button"]').click();
   const dlg = page.locator('[data-slot="phone-link"]');
   await dlg.locator('[data-phone-link]').waitFor({ timeout: 10000 }).catch(async e => { throw new Error(`${e.message}\ndialog: ${await dlg.innerText().catch(x => x.message)}`); });
-  assert.equal(await dlg.locator('[data-phone-link]').inputValue(), `${instance.origin}/phone#chat=${id}`);
+  assert.equal(await dlg.locator('[data-phone-link]').inputValue(), `${instance.origin}/next/#chat=${id}`);
 });
 
 test('/next status bar: chats live, the running count, the daemon or remote line in the old words, and Disconnect', { timeout: 60000 }, async (t) => {
