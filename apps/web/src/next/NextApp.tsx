@@ -2890,7 +2890,7 @@ export default function NextApp() {
               {activeChat?.goal && (
                 <div className="flex flex-wrap items-start justify-end gap-1">
                   <div className="min-w-0 flex-1 basis-60"><GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} /></div>
-                  {activeChat.goal.agent && <AgentGoal chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />}
+                  {activeChat.goal.agent && <AgentGoal key={activeChat.id} chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />}
                   {/* The plan's entries open in the Plan view, to read in full or comment on (the old pinned plan's Open). */}
                   {activeChat.goal.plan && (
                     <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" title="Open the plan to comment on it" aria-label="Open plan" onClick={() => openArtifact(planView(activeChat.goal!.plan!))}>

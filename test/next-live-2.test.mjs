@@ -3839,6 +3839,9 @@ test('/next: the agent\'s goal shows its checks and last check, Set again and Cl
   await line.getByRole('button', { name: 'Clear the goal' }).click();
   await page.getByText('Goal not cleared (turn-running)').waitFor({ timeout: 5000 });
   assert.deepEqual(await page.evaluate(() => window.acts.map(({ id, action }) => ({ id, action }))), [{ id: LIST[0].id, action: 'set' }, { id: LIST[0].id, action: 'clear' }], 'each press goes to the agent for the open chat');
+  // A later press that works takes the refusal away.
+  await line.getByRole('button', { name: 'Set again' }).click();
+  await page.getByText('Goal not cleared (turn-running)').waitFor({ state: 'detached', timeout: 5000 });
   // On a phone's width the state and buttons go under the bar rather than squeeze it.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => { const b = document.querySelector('[data-slot="goal-bar"]').getBoundingClientRect(), g = document.querySelector('[data-slot="agent-goal"]').getBoundingClientRect(); return g.top >= b.bottom; });
