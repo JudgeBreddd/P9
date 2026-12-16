@@ -962,7 +962,9 @@ test('Chat file browser: each scope lists its real folder, a file opens in the e
   const refused = { status: 400, body: { error: 'request-refused' } };
   for (const [action, payload] of [['list', { path: 7 }], ['read', {}], ['read', { path: ['proj/notes.md'] }], ['list', { path: '../' }], ['list', { path: 'out' }],
     ['read', { path: 'out/settings.json' }], ['list', { path: '_' + 'private' }], ['read', { path: '_' + 'private/secret.md' }], ['read', { path: 'proj/../_' + 'private/secret.md' }]]) {
-    assert.deepEqual(await ask(action, payload), refused, action + ' ' + JSON.stringify(payload));
+    // A locked name goes back with the refusal, so the person is told which one; a ../ is refused before names are read.
+    const lockedName = /^_private(\/|$)/.test(payload.path ?? '') ? { locked: '_' + 'private' } : {};
+    assert.deepEqual(await ask(action, payload), { ...refused, body: { ...refused.body, ...lockedName } }, action + ' ' + JSON.stringify(payload));
   }
   assert.equal((await ask('read', { path: 'proj/notes.md' })).body.content, 'project notes\nline two\n');
   await assert.rejects(ask('write', { path: 'proj/notes.md', content: 'x' }), /ipc-sender-refused/);
