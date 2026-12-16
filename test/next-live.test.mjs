@@ -1850,6 +1850,8 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'events') { await new Promise(r => setTimeout(r, 100)); return { status: 200, body: { events: later.splice(0), cursor: cur } }; }
       if (action === 'cancel') { window.unholds.push('cancel'); return { status: 409, body: { error: 'no-turn' } }; }
+      if (action === 'heldText') { const { op, ...b } = body; (window.edits ??= []).push(b); if (window.editAnswer) return window.editAnswer;
+        cur++; later.push({ cursor: cur, conversation: A, type: 'held-text', at: T0 + cur * 1000, data: { id: body.held, text: body.text } }); return { status: 200, body: { ok: true } }; }
       if (action === 'unhold') { window.unholds.push(body.held + (body.drop ? ':drop' : '') + (body.now ? ':now' : '')); const h = HISTORY.find(e => e.data.id === body.held); cur++; later.push({ cursor: cur, conversation: A, type: 'unheld', at: T0 + cur * 1000, data: { id: body.held, text: h.data.text, why: body.drop ? 'dropped' : 'removed', ...(h.data.from && { from: h.data.from }) } }); return { status: 200, body: { ok: true } }; }
       return new Promise(() => {});
     } };
@@ -1866,14 +1868,39 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('queue-takeback-390');
   await page.setViewportSize({ width: 1440, height: 900 });
+  // The pencil edits one where it waits (the user's own only): Esc cancels, Enter saves; a save another window's beat is
+  // said, keeps the typing and sends it over theirs on the next Enter.
+  const editBtn = page.getByRole('button', { name: 'Edit it where it waits' }), editor = page.getByRole('textbox', { name: 'Edit this queued message (Enter saves, Esc cancels)' });
+  assert.equal(await editBtn.count(), 2, 'Edit on the user\'s own two, not the worker\'s');
+  await editBtn.nth(1).click();
+  assert.equal(await editor.inputValue(), 'and the tests');
+  await editor.press('Escape');
+  await editor.waitFor({ state: 'detached' });
+  await editBtn.nth(1).click();
+  await editor.fill('and the e2e tests');
+  await page.evaluate(() => { window.editAnswer = { status: 409, body: { error: 'changed', text: 'and the unit tests' } }; });
+  await editor.press('Enter');
+  await page.getByText('another window changed it to "and the unit tests"', { exact: false }).waitFor({ timeout: 5000 });
+  assert.equal(await editor.inputValue(), 'and the e2e tests', 'the typing stays');
+  if (!process.env.GITHUB_ACTIONS) await shot('held-edit-1440');
+  await page.evaluate(() => { window.editAnswer = null; });
+  await editor.press('Enter');
+  await page.getByText('and the e2e tests', { exact: true }).waitFor({ timeout: 5000 });
+  await editor.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.edits), [
+    { id: A, held: 'h2', text: 'and the e2e tests', was: 'and the tests' }, { id: A, held: 'h2', text: 'and the e2e tests', was: 'and the unit tests' }]);
+  // An edit open when its message is taken back: the box gets the edited words, not the old ones.
+  await editBtn.first().click();
+  await editor.fill('then fix the docs now');
   await page.getByRole('button', { name: 'Take it back into the box' }).first().click();
   await page.waitForFunction(() => window.unholds.length === 1);
-  await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs');
+  await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs now');
+  await editor.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Drop it' }).first().click();
   await page.waitForFunction(() => window.unholds.length === 2);
-  await page.getByText('and the tests', { exact: true }).waitFor({ state: 'detached' });
+  await page.getByText('and the e2e tests', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
-  assert.equal(await box.inputValue(), 'then fix the docs', 'the dropped one did not go in the box');
+  assert.equal(await box.inputValue(), 'then fix the docs now', 'the dropped one did not go in the box');
   await page.getByRole('button', { name: 'Send this now' }).click();
   await page.getByText('from a worker', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop', 'h9:now']);

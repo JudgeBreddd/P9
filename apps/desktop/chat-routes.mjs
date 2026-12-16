@@ -30,6 +30,7 @@ export const NEXT_ACTIONS = [
   'stop',
   'stopAll',
   'unhold',
+  'heldText',
   'answer',
   'image',
   'shot',

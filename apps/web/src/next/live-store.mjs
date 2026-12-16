@@ -137,7 +137,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
-  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause', edit: !h.from && !h.info && !h.fixed && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
   out.push(...open);
   return out;
 }
@@ -168,7 +168,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
-  const goals = new Map(), GOAL_FAIL = 'The goal line was not saved';
+  const goals = new Map(), GOAL_FAIL = 'The goal line was not saved', EDIT_FAIL = 'Your edit of a queued message was not saved';
   const sending = new Map(), shares = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map(), failedMacro = new Map();
   // Asks (asks.mjs) by ID, as the daemon last showed each (its list, its 'ask' events, an answer's reply): the Asks button,
   // the list's badges and every block read them, so a change seen anywhere shows everywhere. askSending: an answer on its
@@ -181,6 +181,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
   // keep: what the screen gave with the send (sendMessage opts.keep), handed back with it untouched.
   const back = (id, text, files = [], keep) => { for (const fn of backs) fn(id, text, files, keep); };
+  // A queued message edited where it waits (the old screen's pencil, chat-view.mjs heldEdit): held ID -> { chat, text, was,
+  // saving }. was: the daemon's words the edit started from (a save sends it, so another window's save meanwhile is a
+  // 409 changed, never overwritten); saving: the words sent, the box read-only until the answer.
+  const edits = new Map();
   // imgs: sent pictures read from the daemon (hash -> data URL); tries: failed reads of one, for its wait before the next.
   // gone: hashes the daemon answered 404 for, read again when a new message sends that picture again. reads: hash -> the read
   // on its way; a new message with that picture starts over, and the older read's answer is dropped.
@@ -550,8 +554,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
+    // Another window's save moves an untouched edit along (typing stays). The message leaving closes its edit: words the
+    // daemon does not have go in the box (a take-back brings those instead of the old words), so none are lost.
+    const ed = ev.type === 'held-text' && edits.get(ev.data?.id);
+    if (ed && ed.saving == null) { if (ed.text === ed.was) ed.text = ev.data.text; ed.was = ev.data.text; }
+    let edited;
+    if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) { const e = edits.get(h); if (!e) continue;
+      edits.delete(h); const words = e.saving ?? e.text;
+      if (ev.type === 'unheld' && toBox(ev.data) && !stopped) edited = words;
+      else if (words !== e.was) { back(e.chat, words, []); refused.set(e.chat, EDIT_FAIL + ': it had already left. Your words are in the box.'); }
+    }
     if (ev.type === 'unheld' && toBox(ev.data) && !stopped) {
-      const h = ev.data.id, text = ev.data.text ?? '', c = carry.get(h);
+      const h = ev.data.id, text = edited ?? ev.data.text ?? '', c = carry.get(h);
       // One whose files are known waits behind one parked before it, so they all go back in the order handed back.
       if (c) { parked.set(h, { chat: ev.conversation, text, files: c.files, keep: c.keep }); flush(ev.conversation, false); }
       else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text, []); }
@@ -1166,6 +1180,24 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // A waiting message's Take back, or its Drop (drop: true): the old screen's x (unhold); the daemon hands it back unsent.
     // now: its Send now (the old screen's bolt): the daemon stops the turn and sends it at once.
+    // The open edit of a queued message (null: none), its opening (text: the words it starts from) or closing (null), what
+    // was typed (no redraw: the box keeps its own), and Enter's save.
+    heldEdit(held) { return edits.get(held) ?? null; },
+    editHeld(chatId, held, text) { if (text == null) { if (edits.get(held)?.saving == null) edits.delete(held); } else edits.set(held, { chat: chatId, text, was: text, saving: null }); emit(); },
+    editText(held, text) { const e = edits.get(held); if (e && e.saving == null) e.text = text; },
+    async saveHeld(held) {
+      const e = edits.get(held); if (!e || e.saving != null) return;
+      if (e.text === e.was) { edits.delete(held); return emit(); }
+      e.saving = e.text; emit();
+      const r = await call('heldText', { id: e.chat, held, text: e.saving, was: e.was }).catch(() => null);
+      if (edits.get(held) !== e) return; // it left meanwhile: its event settled the words
+      e.saving = null;
+      const err = r?.body?.error, unsure = !r?.status || r.status === 503 || err === 'outcome-unknown';
+      if (r?.status === 200) { edits.delete(held); if (refused.get(e.chat)?.startsWith(EDIT_FAIL)) refused.delete(e.chat); }
+      else if (err === 'changed' && typeof r.body.text === 'string') { e.was = r.body.text; refused.set(e.chat, EDIT_FAIL + ': another window changed it to "' + e.was + '". Enter saves yours over it; Esc keeps that one.'); }
+      else if (err !== 'not-held') refused.set(e.chat, unsure ? 'Your edit got no sure answer, so it may or may not be saved.' : EDIT_FAIL + ' (' + (err || 'HTTP ' + r.status) + ').');
+      emit();
+    },
     unhold(chatId, held, drop, now) {
       // One waiting on this phone: Take back puts it in the box once storage no longer has it (a reopened app would send
       // it), Drop removes it.
