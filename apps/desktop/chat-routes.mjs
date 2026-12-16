@@ -96,6 +96,8 @@ export const NEXT_ACTIONS = [
   // owner's: these routes are the desktop's alone, and no agent tool sets it.
   'sprintFile',
   'sprintSeen',
+  'newSprint',
+  'sprintSettings',
   'startSprint',
   'pauseSprint',
   'resumeSprint',
