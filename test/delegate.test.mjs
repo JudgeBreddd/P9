@@ -1276,6 +1276,21 @@ test('Delegate: archive_chat refuses a sub-worker that starts a turn while its p
   assert.ok(f.stops.includes(f.ids.mid), 'the worker\'s own stop never ran');
   console.log('PASS archive cascade: a sub-worker that started a turn during its parent\'s stop refused the archive by name and kept its turn');
 });
+test('Delegate: archive_chat refuses a sub-worker its parent\'s stop already stopped that starts a turn while a sibling is stopped', async () => {
+  const [d1, d2] = ['b3', 'b4'].map((n) => `00000000-0000-0000-0000-0000000000${n}`);
+  let f, again = true;
+  // As above, both are idle again when the worker's stop reaches them; d1, which that stop has just stopped, starts a
+  // turn before it moves on to d2.
+  f = archiveFamily({}, {
+    after: (id) => { if (id === d1 && again) { again = false; f.state.set(d1, 'idle'); f.state.set(d2, 'idle'); } },
+    cascade: (id) => { if (id === d1) f.state.set(d1, 'turn'); },
+  });
+  const no = await f.archive();
+  assert.equal(no.error, 'chat-working', JSON.stringify(no));
+  assert.equal(no.chat, d1, 'the refusal did not name the chat that started a turn');
+  assert.equal(f.state.get(f.ids.mid), 'running', 'the worker was stopped with a sub-worker running under it');
+  assert.ok(!f.archived.length, 'something was archived');
+});
 
 // daemon-7: a stopped worker gave up its place (F8). Starting it again takes one, and holds it until the start is through.
 const sevenSetup = async (t) => {
