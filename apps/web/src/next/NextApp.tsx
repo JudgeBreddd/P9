@@ -2189,11 +2189,11 @@ export default function NextApp() {
                         onClick={() => openArtifact({ kind: "diff", lang: "diff", mode: "panel", title: c.name, src: changeDiff(c.diffs) })}>
                         <span className="flex min-w-0 items-center gap-2">
                           <Tag className="text-[10.5px]">Diff</Tag>
-                          <span className="truncate text-[12.5px] font-medium">{c.name}</span>
+                          <span className="truncate text-sm font-medium">{c.name}</span>
                         </span>
-                        <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
+                        <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
                           {(c.add > 0 || c.del > 0) && <span title={`${c.add} added, ${c.del} removed`}><span className="text-emerald-500">+{c.add}</span> <span className="text-red-500">-{c.del}</span></span>}
-                          <Tag className="text-[10.5px]">{c.kind}</Tag>
+                          <Tag>{c.kind}</Tag>
                         </span>
                       </PanelRow>
                       <span className="flex flex-wrap gap-1 pl-2">
@@ -2211,7 +2211,7 @@ export default function NextApp() {
                       onClick={() => void createPr(changes)}>Create PR</Button>
                   )}
                   {prSay && <p role="status" className="text-xs text-destructive">{prSay}</p>}
-                  {changes.length > 0 && <p className="text-[11px] text-muted-foreground">Files changed through the shell are listed only when this chat's folder is in a normal git repository, not a linked worktree or submodule.</p>}
+                  {changes.length > 0 && <p className="text-xs text-muted-foreground">Files changed through the shell are listed only when this chat's folder is in a normal git repository, not a linked worktree or submodule.</p>}
                 </div>
               ) : (
               <div role="tabpanel" className="flex flex-col gap-1 px-3 pt-1 pb-3">
