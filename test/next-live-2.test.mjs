@@ -246,6 +246,9 @@ test('every desktop call a /next page makes reaches a handler that takes /next, 
     return /fromApp\(event\)|APP_URL/.test(body) && !/fromPage\(event\)|PAGE_URL/.test(body);
   });
   assert.deepEqual(refused, [], 'the desktop refuses these from /next');
+  // The folder picker names both addresses: from the loaded page it takes a kind too (Settings, Bento page, Pick).
+  const pick = main.slice(main.indexOf("ipcMain.handle('p9:pick-folder'"), main.indexOf("ipcMain.handle('p9:pick-folder'") + 600);
+  assert.match(pick, /senderFrame\.url !== PAGE_URL && !\(args\.length && event\.senderFrame\.url === APP_URL\)/, 'a pick with a kind is taken from /next');
 });
 
 test('every Mission action /next asks the bridge for is one the desktop lets /next ask', async () => {
@@ -1546,7 +1549,10 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   for (const act of ['fileMake', 'fileRename', 'fileRemove'])
     assert.equal(await said(a => window.p9.mission(a, { path: 'x.md', extra: 1 }).then(r => r.status), act), 400, `the Files panel's ${act} reaches main`);
   assert.equal(await said(() => window.p9.mission('run', { id: 'doctor' })), 'refused');
-  assert.equal(await said(() => window.p9.pickFolder('setup-folder')), 'refused');
+  // Settings → Bento's Pick reaches main's dialog from /next (stubbed: a real one would wait for a click), and a cancel is undefined.
+  await apps[0].evaluate(({ dialog }) => { dialog.showOpenDialog = async (w, o) => { globalThis.pickAsked = o.title; return { canceled: true, filePaths: [] }; }; });
+  assert.equal(await said(() => window.p9.pickFolder('setup-folder')), undefined);
+  assert.equal(await apps[0].evaluate(() => globalThis.pickAsked), 'Choose the folder');
   // Settings on /next: the saved settings (read, and saved back whole), the terminal welcome message and the Usage tabs
   // switch reach main; so do the terminals, for Dev Focus's terminal drawer.
   const kept = await said(() => window.p9.getSettings());
@@ -4624,7 +4630,7 @@ test('/next: the waiting folder in the bell: new items need you, old ones wait, 
   assert.deepEqual(errors, []);
 });
 
-test('/next: the Settings window has the old six pages and General\'s rows; each saves through the bridge, and Your name reaches the waiting item', { timeout: 60000 }, async (t) => {
+test('/next: the Settings window has the old six pages (Bento for Mission), General\'s rows and each focus mode\'s switch; each saves through the bridge, and Your name reaches the waiting item', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -4654,8 +4660,11 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
         if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        if (action === 'missionFiles') return { status: 200, body: { settings: { primary: '/w/p9', page_schemes: ['obsidian'] } } };
+        if (action === 'saveMissionFiles') { window.calls.push(['files', body]); return body.waiting === 'bad' ? { status: 400, body: { error: 'x', detail: 'not a folder' } } : { status: 200, body: { settings: { primary: '/w/p9', page_schemes: ['obsidian'], ...body } } }; }
         return new Promise(() => {});
       },
+      pickFolder: async kind => { window.calls.push(['pick', kind]); return '/w/space.json'; },
     };
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
@@ -4663,7 +4672,7 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
   const win = page.locator('[data-slot="settings-window"]');
   await win.waitFor({ timeout: 15000 });
   assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allInnerTexts(),
-    ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Mission Control', 'Remote Connect']);
+    ['General', 'Chat Focus', 'Dev Focus', 'Git', 'Bento', 'Remote Connect']);
   await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT settings ' + (await page.screenshot()).toString('base64')); }
   // One size on every page, and the body scrolls only up and down with the shared pill, its bar beside the words.
@@ -4674,7 +4683,7 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
   const general = await size();
   assert.ok(general[0] >= 880 && general[1] >= 660, 'bigger than before (672 wide, as tall as the page): ' + general);
   await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Dev Focus' }).click();
-  await win.getByText('Nothing to set here in this window.').waitFor();
+  await win.getByRole('checkbox', { name: 'Dev Focus' }).waitFor();
   assert.deepEqual(await size(), general, 'a short page keeps the same size');
   await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
   await win.locator('[data-slot="zoom-value"]').filter({ hasText: '100%' }).waitFor();
@@ -4711,8 +4720,38 @@ test('/next: the Settings window has the old six pages and General\'s rows; each
   const all = await calls();
   assert.deepEqual(all.find(c => c[0] === 'docs'), ['docs'], 'the desktop picks the docs address');
   assert.deepEqual(all.find(c => c[0] === 'nextChat'), ['nextChat', false]);
-  await win.getByRole('button', { name: 'Dev Focus' }).click();
-  await win.getByText('Nothing to set here in this window.').waitFor();
+  // Each focus mode's switch is on its page; one switched off leaves the top bar. Bento stands for Mission: an older
+  // file with Mission on and no Bento shows it on, and its switch sets both.
+  const nav = win.getByRole('navigation', { name: 'Settings pages' }), bar = page.locator('[data-slot="focus-switcher"]');
+  assert.deepEqual(await bar.locator('button').allInnerTexts(), ['Chat', 'Dev', 'Bento']); // behind the window: aria-hidden, so no roles
+  await nav.getByRole('button', { name: 'Dev Focus' }).click();
+  await win.getByRole('checkbox', { name: 'Dev Focus' }).click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].focus.dev === false));
+  await bar.locator('button[title^="Dev"]').waitFor({ state: 'detached' });
+  await nav.getByRole('button', { name: 'Bento' }).click();
+  const bento = win.getByRole('checkbox', { name: 'Bento' });
+  assert.equal(await bento.getAttribute('aria-checked'), 'true', 'Mission on, no Bento key: Bento shows on');
+  await bento.click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].focus.bento === false && c[1].focus.mission === false));
+  await bar.locator('button[title="Bento"]').waitFor({ state: 'detached' });
+  // Chat is the last one on: its switch stays on.
+  await nav.getByRole('button', { name: 'Chat Focus' }).click();
+  assert.equal(await win.getByRole('checkbox', { name: 'Chat Focus' }).isDisabled(), true, 'the last focus on stays on');
+  // Bento's files: the old Mission Control files rows, with their saved values, a Pick button, and the daemon's refusal under a row.
+  await nav.getByRole('button', { name: 'Bento' }).click();
+  const files = win.locator('[data-slot="bento-files"]');
+  assert.equal(await files.getByRole('textbox', { name: 'Main project folder (optional)' }).inputValue(), '/w/p9');
+  assert.equal(await files.getByRole('textbox', { name: /^Extra link types/ }).inputValue(), 'obsidian');
+  await files.getByRole('button', { name: 'Pick Extra sections file (optional)' }).click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'files' && c[1].space === '/w/space.json'));
+  assert.deepEqual((await calls()).find(c => c[0] === 'pick'), ['pick', 'setup-file']);
+  await files.locator('input[value="/w/space.json"]').waitFor();
+  const waiting = files.getByRole('textbox', { name: 'Folder of items waiting on you (optional)' });
+  await waiting.fill('bad'); await waiting.press('Enter');
+  await files.getByText('Not saved: not a folder').waitFor();
+  assert.equal(await waiting.getAttribute('aria-invalid'), 'true');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT settings-bento ' + (await page.screenshot()).toString('base64'));
+  assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
   await page.keyboard.press('Escape');
   await win.waitFor({ state: 'detached' });
   // Your name reaches the waiting folder's item, as the old "needs" label.

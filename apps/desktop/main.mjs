@@ -1488,8 +1488,9 @@ export async function createDesktop({ state, open } = {}) {
   // Setup's Pick buttons name a file ('setup-file') or folder ('setup-folder') the same way; the daemon checks the path again.
   const PICKS = { 'setup-file': ['Choose the file', 'Use this file', 'openFile'], 'setup-folder': ['Choose the folder', 'Use this folder', 'openDirectory'] };
   ipcMain.handle('p9:pick-folder', async (event, ...args) => {
-    // /next picks a new chat's folder only (no argument); Setup's picks stay the old screen's.
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== (args.length ? APP_URL : PAGE_URL)
+    // The loaded page picks a new chat's folder (no argument) and, with a kind, a settings file (/next's Settings, Bento page);
+    // the old screen's Setup may still ask for a kind while /next is the page.
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL && !(args.length && event.senderFrame.url === APP_URL)
         || args.length > 1 || (args.length && !Object.hasOwn(PICKS, args[0]))) throw new Error('ipc-sender-refused');
     if (!state) return null;
     // Server mode: this machine's dialog cannot browse the server. Setup's picks act as Cancel; a new chat's folder is

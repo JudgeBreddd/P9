@@ -77,7 +77,7 @@ export function Remote() {
   return (
     <div data-slot="settings-remote" className="flex flex-col">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground"
-        title="Remote mode: chat, Mission Control, the terminal and Dev Focus use the P9 on another machine, through one ssh tunnel that forwards its socket. This computer's P9 keeps running, and Use this computer goes back. If ssh needs a password, P9 asks for it in its own window and can add its own key so it stops asking. Folder pickers, Open in VS Code and Repair stay on this computer.">Remote</span>
+        title="Remote mode: chat, Bento, the terminal and Dev Focus use the P9 on another machine, through one ssh tunnel that forwards its socket. This computer's P9 keeps running, and Use this computer goes back. If ssh needs a password, P9 asks for it in its own window and can add its own key so it stops asking. Folder pickers, Open in VS Code and Repair stay on this computer.">Remote</span>
       <p className="pb-1 text-xs text-muted-foreground">{note}</p>
       <Row title={"This computer" + (chosenName(s, "") ? " (" + named("") + ")" : "")} note={s.self ? "Hostname " + s.self : undefined}>
         <NameBox host="" s={s} saved={nameSaved} />
