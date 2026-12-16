@@ -1,4 +1,4 @@
-import { quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK, PING_NOTE } from './helpers.mjs';
+import { serverUpdateNotice, quoteNow, quoteSent, chatFailed, popover as createPopover, FILE_IMAGE, fileImageError, fileImageSrc, dragBar, svg, esc, agentWarning, warnHtml, sprintTimes, limitCard, profileLines, md, mdReply, info, imgSrc, toolImages, agentImgs, modes, AUTO, LOOSE, copy, copyCode, setupNotice, setupStep, setupShown, setupHtml, AFTER_CHECK, PING_NOTE } from './helpers.mjs';
 import { lastModels, lastPickers, listsAt, listState, listDef, takeLists as take, newLists, pickerKind } from './model-lists.mjs';
 // A choice is [value, label]; the sample data gives plain strings.
 const opt = o => Array.isArray(o) ? o : [o, o];
@@ -1138,35 +1138,13 @@ const fx = $('#moveFx'), fxSky = createSky($('#moveSky')), moveDlg = $('#moveDlg
 let fxFiles = null; // the chat whose move sends its folder first, for the uploading words
 $('#moveCancel').onclick = () => { $('#moveCancel').hidden = true; $('#moveWhat').textContent = 'Cancelling…'; window.p9.cancelMove(FX.id).catch(() => {}); };
 window.p9?.onMove?.(onMove);
-// The server updates itself on connect (item 14, apps/desktop/server-update.mjs): each step as a toast; the end, and a
-// server newer than this app, as an alert that stays until opened.
+// The server's update steps (helpers.mjs serverUpdateNotice) as toasts; one kept stays until opened.
 function onServerUpdate(u) {
-  if (!u) return;
-  const on = 'P9 on ' + u.host;
-  // A failure's words come from the desktop (server-update.mjs failureWords); an older desktop sends the code alone.
-  const why = u.why ?? u.error;
-  const say = {
-    downloading: [on + ' is downloading ' + u.version + ' from GitHub Releases.', 'ok'],
-    building: [on + ' is building ' + u.version + ' beside the running copy.', 'ok'],
-    'waiting-turns': [on + ' will update to ' + u.version + ': waiting for ' + u.turns + ' chat' + (u.turns === 1 ? '' : 's') + ' to finish ' + (u.turns === 1 ? 'its' : 'their') + ' turn.', 'ok'],
-    restarting: [on + ' is restarting on ' + u.version + '.', 'ok'],
-    done: [on + ' is now ' + u.version + '.', 'ok', true],
-    'rolled-back': [on + (u.rolledBack ? ' did not start on ' + u.version + ' and went back to its old copy (' + u.reason + ').' : ' did not start on ' + u.version + ' and could not go back by itself (' + u.reason + '): see journalctl --user -u p9-foundation on the remote (or journalctl _SYSTEMD_USER_UNIT=p9-foundation.service where the journal is kept in memory).'), 'bad', true],
-    failed: [on + ' was not updated to ' + u.version + ': ' + why + '. It runs on as before.', 'bad', true],
-    'timed-out': [on + ' did not finish updating to ' + u.version + ' within ' + u.minutes + ' minutes. Connect again to see where it stands.', 'bad', true],
-    'too-old': [on + ' runs ' + u.server + ', too old to update itself. Update it once by hand, in a terminal on ' + u.host + ' (from the folder P9 was cloned into):', 'bad', true],
-    'app-older': ['The remote runs P9 ' + u.server + '; this app is ' + u.app + '. Update this app (Settings > Updates).', 'bad', true],
-    // A connection that dropped on its own: a notification. Disconnecting, or quitting with a Temporary
-    // remote, closes it on purpose and says nothing; the remote stays in the machine menu either way.
-    dropped: ['Lost the connection to ' + u.host + ' for 30 seconds. P9 keeps trying to connect again.', 'bad', true],
-    unsupported: [on + ' cannot update itself (it is not a source checkout run by systemd). It stays on ' + u.server + '.', 'bad', true],
-  }[u.phase];
-  if (!say) return;
-  // A remote before 0.1.6 (K1): the steps in a dialog at once, then connect again and it updates itself from then on.
-  const steps = u.phase === 'too-old' ? ['git pull', 'pnpm install --frozen-lockfile', 'pnpm build', 'bash scripts/install.sh', 'systemctl --user restart p9-foundation'] : null;
-  const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}), ...(u.fix ? { start: u.fix } : {}) };
-  toast(a, !say[2]);
-  if (steps) openModal({ kind: 'alert', a });
+  const n = serverUpdateNotice(u);
+  if (!n) return;
+  const { a } = n;
+  toast(a, !n.keep);
+  if (a.steps) openModal({ kind: 'alert', a });
   // O301: setup the remote still lacks is its own short notice, never pasted into the update's text; once per item per
   // remote until its command changes (helpers.mjs setupStep). Only an event with a list after the check steps it: any other
   // event would leave the record as it is anyway, and redrawing from a record that a full localStorage did not keep would

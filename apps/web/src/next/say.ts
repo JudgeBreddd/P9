@@ -6,7 +6,10 @@
 // with the same key replaces the kept one (a reading's return replaces its warning). restart: it asks for a restart of P9.
 import { toast } from "@/components/ui/toast"
 
-export type Notice = { kind: string; txt: string; level?: string; at?: number; key?: string; restart?: boolean }
+// steps/after: commands to run by hand, then what next; start: where to start; setup/host: a remote's missing setup items.
+export type SetupItem = { id: string; why?: string; command: string | null }
+export type Notice = { kind: string; txt: string; level?: string; at?: number; key?: string; restart?: boolean
+  steps?: string[]; after?: string; start?: string; setup?: SetupItem[]; host?: string }
 const TYPE: Record<string, string> = { ok: "success", warn: "warning", bad: "error" }
 
 let kept: Notice[] = []
@@ -16,6 +19,9 @@ export const notices = {
   get: () => kept,
   subscribe: (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn)),
   dismiss: (a: Notice) => { kept = kept.filter((x) => x !== a); changed() },
+  // Kept with no toast (a notice drawn again from a record after a reload), and taken away by its key.
+  keep: (a: Notice) => { kept = [...kept.filter((x) => !a.key || x.key !== a.key), { ...a, at: a.at ?? Date.now() }]; changed() },
+  forget: (key: string) => { kept = kept.filter((x) => x.key !== key); changed() },
 }
 // back: opened from the Notification Center, which its Back and Dismiss return to (the old window's m.back).
 export type Shown = { a: Notice; back: boolean } | null
