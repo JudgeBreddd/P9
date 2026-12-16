@@ -4,7 +4,12 @@
 import { bytes } from './helpers.mjs';
 // Usage: compact counts, the cost only when one was reported; a field not reported counts as 0.
 const k = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-export const usedText = u => u === null ? 'Nothing reported yet' : `${k.format(u.inputTokens || 0)} in · ${k.format(u.outputTokens || 0)} out · ${k.format(u.cachedTokens || 0)} cached${u.costUsd > 0 ? ` · $${u.costUsd.toFixed(2)}` : ''}`;
+// With a budget (US dollars, the plan's Budget line) the cost reads "$11.65 of $40 budget (29%)", $0.00 when none was reported.
+export const usedText = (u, budget = null) => {
+  const cost = u?.costUsd > 0 ? u.costUsd : 0, of = budget > 0 ? `$${cost.toFixed(2)} of $${budget} budget (${Math.round(cost / budget * 100)}%)` : '';
+  if (u === null) return of ? `Nothing reported yet · ${of}` : 'Nothing reported yet';
+  return `${k.format(u.inputTokens || 0)} in · ${k.format(u.outputTokens || 0)} out · ${k.format(u.cachedTokens || 0)} cached${of ? ` · ${of}` : cost ? ` · $${cost.toFixed(2)}` : ''}`;
+};
 // A chat's context is its newest usage_update's used of size (chat.mjs gauge), so its limit is the size; null until reported.
 export const ctxPct = c => c?.size > 0 ? Math.round(c.used / c.size * 100) : null;
 export const ctxText = c => ctxPct(c) === null ? 'Nothing reported yet' : `${k.format(c.used)} of ${k.format(c.size)} tokens · ${ctxPct(c)}%`;
@@ -36,7 +41,7 @@ export const facts = s => [
   ['chats', 'Chats', String(s.workers.length)],
   ['scripts', 'Scripts', s.scripts.waiting ? `${s.scripts.running} running, ${s.scripts.waiting} waiting for you` : String(s.scripts.running)], // running already counts the additional ones
   ...('prs_per_hour' in s ? [['rate', 'PRs an hour', s.prs_per_hour === null ? 'Not started' : String(s.prs_per_hour)]] : []),
-  ...('spent' in s ? [['spent', 'Used', usedText(s.spent)]] : [])];
+  ...('spent' in s ? [['spent', 'Used', usedText(s.spent, s.budget)]] : [])];
 // "N of N steps in phase X, N of N phases", from the plan's "## Phase" headings; '' for a plan with none. esc for HTML.
 export function phaseText(s, esc = x => x) {
   const ps = s.phases ?? [], now = ps[s.phase_now];

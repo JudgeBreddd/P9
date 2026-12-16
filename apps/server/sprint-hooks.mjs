@@ -8,7 +8,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { devNull } from 'node:os';
 import { childEnv } from './child-env.mjs';
 import { quote } from './macro-tools.mjs';
-import { hashOf, phasesOf, planItems } from './sprint-files.mjs';
+import { budgetOf, hashOf, phasesOf, planItems } from './sprint-files.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // The four a script may refuse, then the notices.
@@ -234,7 +234,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
       if (!info) continue;
       workers.push({ chat: c.id, key: c.id === sprint ? 'lead' : c.key ?? null, title: info.title, provider: info.provider, profile: info.profile?.id ?? null,
         model: info.model ?? gauge?.model ?? null, effort: info.effort?.value ?? gauge?.effort ?? null, mode: info.mode ?? chat.lastMode?.(c.id) ?? null, state: stateOf(info), waiting: Boolean(row?.waiting),
-        context: gauge?.context ?? null, spent: gauge?.spent ?? null, folder: await chat.startFolder(c.id), active: iso(row?.used),
+        context: gauge?.context ?? null, spent: gauge?.spent ?? null, budget: mine.budget ?? null, folder: await chat.startFolder(c.id), active: iso(row?.used),
         task: mine.task ? { item: mine.task.item } : null,
         ready: mine.ready ? { item: mine.ready.item, commit: mine.ready.commit, at: iso(mine.ready.at) } : null,
         verdict: mine.verdict ? { result: mine.verdict.result ?? null, by: mine.verdict.by ?? null, at: iso(mine.verdict.at), note: clean(mine.verdict.note ?? '') } : null });
@@ -473,6 +473,8 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
       // O162: PRs an hour, the items merged per hour since Start (perHour); null before Start.
       prs_per_hour: ms === null ? null : perHour(merged, ms),
       spent: spentOf(s.workers),
+      // budget: the plan's "Budget: $N" line in US dollars (budgetOf); null when the plan sets none.
+      budget: budgetOf(plan),
       // phases (I1): each "## Phase" heading of the plan with its items merged and its total; current: the first
       // with an item not merged (null once all have merged). [] for a plan with no such heading: the page shows no phase line.
       ...phasesView(plan, s.items),
