@@ -366,7 +366,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   assert.equal(await view(), null, 'the waiting Reload opened a view after the switch');
 });
 
-test('Server mode: a start removes askpass files left over an hour by a stopped window, and nothing else', { skip }, async (t) => {
+test('Server mode: a start removes askpass files left over an hour by a stopped window, and nothing else', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-sweep-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const old = ['ask-0a1b', 'ask-0a1b.js', 'ask-0a1b.cmd', 'ask-22cc.log'], fresh = ['ask-3d4e', 'ask-3d4e.js'], other = ['ctl-host', 'ask-notes.txt'];

@@ -109,14 +109,16 @@ const q = (s) => "'" + String(s).replaceAll("'", "'\\''") + "'";
 // The Windows helper: cmd reads %name% as a variable even in quotes, so a % in the app's path or TEMP is doubled.
 export const askpassCmd = (exec, script, sock) => { const p = (s) => '"' + String(s).replaceAll('%', '%%') + '"'; return '@set ELECTRON_RUN_AS_NODE=1\r\n@' + p(exec) + ' ' + p(script) + ' "" ' + p(sock) + '\r\n'; };
 // A window force-stopped mid-login leaves its askpass files (ask-<id>, .cmd, .js, .sock) and the login's ask-<id>.log
-// here. At start, those older than an hour go: a login asks within a minute, so another P9's live ask is never one
-// of them. Only this user's own folder is swept; the control sockets beside them are left.
+// here. At start, those older than an hour go: a login is killed after 5 minutes and removes its own, so another P9's
+// login in progress is never one of them (a tunnel's helper is used only at its login). Only this user's own folder is
+// swept; the control sockets beside them are left. A file that will not go (busy on Windows) is skipped.
 export async function sweepAsks(dir = CONTROL_DIR, now = Date.now()) {
   if (!WINDOWS) { const folder = await lstat(dir).catch(() => null); if (!folder?.isDirectory() || folder.uid !== process.getuid()) return []; }
   const names = (await readdir(dir).catch(() => [])).filter((n) => /^ask-[0-9a-f]+(\.(cmd|js|sock|log))?$/.test(n)), gone = [];
   for (const name of names) {
     const file = path.join(dir, name), st = await lstat(file).catch(() => null);
-    if (st && !st.isDirectory() && now - st.mtimeMs > 3600_000) { await rm(file, { force: true }); gone.push(name); }
+    if (!st || st.isDirectory() || now - st.mtimeMs <= 3600_000) continue;
+    try { await rm(file, { force: true }); gone.push(name); } catch (error) { console.error('p9: ' + name + ' was not removed:', error.code ?? error.message); }
   }
   return gone;
 }

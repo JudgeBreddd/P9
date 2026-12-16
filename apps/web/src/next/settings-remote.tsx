@@ -85,7 +85,7 @@ export function Remote() {
         <NameBox host="" s={s} saved={nameSaved} />
       </Row>
       {all.map(h => (
-        <Row key={h} title={named(h)} note={(named(h) !== h ? h + " · " : "") + (remotes.includes(h) ? "Added here" : "From ~/.ssh/config") + (keyArmed === h ? " · P9 offers its key at your next password login" : "")}>
+        <Row key={h} title={named(h)} note={(named(h) !== h ? h + " · " : "") + (remotes.includes(h) ? "Added here" : "From ~/.ssh/config") + (keyArmed === h && !noKey.includes(h) ? " · P9 offers its key at your next password login" : "")}>
           <NameBox host={h} s={s} saved={nameSaved} />
           {p9().remoteKeepSetting && <Pick label={"P9 on " + h + " when you disconnect"} value={keep[h] === true ? "keep" : keep[h] === false ? "stop" : ""} choices={KEEP} off={false} change={v => keepNow(h, v)} />}
           {noKey.includes(h) && p9().sshKeySetting && <Button variant="ghost" size="sm" title={"After the next password login to " + h + ", P9 asks again whether to add its own key"} onClick={() => keyAgain(h)}>Offer a P9 key again</Button>}

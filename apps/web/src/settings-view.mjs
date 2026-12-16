@@ -19,7 +19,8 @@ async function saveSettings(next) {
 // O312: a zoom step builds on the zoom last asked for, not on the saved copy still on its way (a second Ctrl = before the
 // first save was back stepped from the old zoom). Only the zoom: every other setting still builds on what was saved.
 // The newest request clears it (by number: two requests can ask for the same zoom).
-let zoomWant = null, zoomAsks = 0, bentoWas, keyArmed = ''; // keyArmed: the remote whose key offer Settings just armed // bentoWas: Bento on at the last applySettings, so Mission is renamed only when it changes
+// keyArmed: the remote whose key offer Settings just armed (its row says so until it says Don't ask again again).
+let zoomWant = null, zoomAsks = 0, bentoWas, keyArmed = ''; // bentoWas: Bento on at the last applySettings, so Mission is renamed only when it changes
 const zoomTo = z => { const mine = ++zoomAsks; zoomWant = Math.round(Math.min(3, Math.max(0.5, z)) * 10) / 10;
   return saveSettings({ ...outer.settings, zoom: zoomWant }).then(() => { if (mine === zoomAsks) zoomWant = null; }); };
 const zoomBy = step => zoomTo((zoomWant ?? outer.settings.zoom) + step);
@@ -133,7 +134,7 @@ function serverRow() {
     + [['', 'Ask'], ['keep', 'Always on'], ['stop', 'Temporary']].map(([v, t]) => '<option value="' + v + '"' + ((keep[h] === true ? 'keep' : keep[h] === false ? 'stop' : '') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' : '';
   const note = host ? (connected ? 'This window works on ' + host + '. Chats there keep running when you switch or quit.' : 'Connecting to ' + host + (error ? ' (' + error + ')' : '') + '.')
     : all.length ? 'This window works on this computer. Connect to a remote to work on its P9 over ssh.' : 'No remotes yet. Add one below.';
-  const rows = all.map(h => '<li class="set-row"><span><strong>' + esc(h) + '</strong><span class="muted sm">' + (remotes.includes(h) ? 'Added here' : 'From ~/.ssh/config') + (keyArmed === h ? ' · P9 offers its key at your next password login' : '') + '</span></span><span class="spacer"></span>' + keepPick(h)
+  const rows = all.map(h => '<li class="set-row"><span><strong>' + esc(h) + '</strong><span class="muted sm">' + (remotes.includes(h) ? 'Added here' : 'From ~/.ssh/config') + (keyArmed === h && !noKey.includes(h) ? ' · P9 offers its key at your next password login' : '') + '</span></span><span class="spacer"></span>' + keepPick(h)
     + (noKey.includes(h) && window.p9?.sshKeySetting ? '<button data-slot="button" data-variant="ghost" data-size="sm" data-key-again="' + esc(h) + '" title="After the next password login to ' + esc(h) + ', P9 asks again whether to add its own key">Offer a P9 key again</button>' : '')
     + (h === host ? '<span class="muted sm">' + (connected ? 'Connected' : 'Connecting…') + '</span>' : '<button data-slot="button" data-variant="outline" data-size="sm" data-remote-go="' + esc(h) + '">Connect</button>')
     + (remotes.includes(h) && h !== host ? '<button data-slot="button" data-variant="ghost" data-size="sm" data-remote-remove="' + esc(h) + '" aria-label="Remove ' + esc(h) + '">Remove</button>' : '') + '</li>').join('');
@@ -528,6 +529,7 @@ function renderSettings() {
   outer.$('#setBody').querySelectorAll('[data-key-again]').forEach(b => { b.onclick = async () => {
     const r = await window.p9.sshKeySetting(b.dataset.keyAgain).catch(none);
     if (r) { outer.serverInfo.noKey = r.noKey; keyArmed = b.dataset.keyAgain; renderSettings(); }
+    else { const err = outer.$('#setRemoteErr'); err.hidden = false; err.textContent = 'Not saved: P9 did not take it. Try again in a moment.'; }
   }; });
   if (outer.$('#setRemoteAdd')) outer.$('#setRemoteAdd').onsubmit = e => {
     e.preventDefault();
