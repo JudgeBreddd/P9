@@ -851,6 +851,10 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
   await page.goto(server.origin + '/next/#chat=' + linked);
   await until(async () => (await shown()) === linked, 'the linked chat is shown');
   await shot(page, 'phone-next-linked-chat');
+  // Used once: the link leaves the address, so a reload opens the chat picked for you, not the link's again.
+  assert.equal(new URL(page.url()).hash, '');
+  await page.reload();
+  await until(async () => ![null, linked].includes(await shown()), 'a reload shows the default chat');
 
   // A cold link: the first list lacks the chat; it opens once a later list has it (Reload chats reads the list again).
   let hide = true;
@@ -869,6 +873,7 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: 'Reload chats' }).click();
   await until(async () => (await shown()) === fresh, 'the cold link opens once a list has its chat');
+  assert.equal(new URL(page.url()).hash, '');
   assert.deepEqual(errors, []);
 });
 
