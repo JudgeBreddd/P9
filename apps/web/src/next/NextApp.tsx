@@ -629,6 +629,8 @@ export default function NextApp() {
     if (!floatStack && cardsPref) setCardsPref(null)
   }
   const cardsOpen = cardsPref ?? (floatStack && roomy)
+  // Ctrl K's Toggle files pane reads it (its rows are made once).
+  const filesShown = React.useRef(false)
   const navOpen = mobileDrawer === "nav" && !isDesktop
   const cardsDrawer = cardsOpen && !floatStack
   const drawerOpen = navOpen || cardsDrawer
@@ -698,7 +700,12 @@ export default function NextApp() {
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
       ["Stop all sessions", () => setSessionOpen(true)],
       // The Files card on a desktop; a phone's Files page.
-      ["Toggle files pane", () => { if (!matchMedia("(min-width: 48rem)").matches) return setPage("files"); setShowFiles((v) => !v); setCardsPref(true) }],
+      // Files counts as open only while the cards show it: else the row opens both.
+      ["Toggle files pane", () => {
+        if (!matchMedia("(min-width: 48rem)").matches) return setPage("files")
+        if (filesShown.current) return setShowFiles(false)
+        setShowFiles(true); setCardsPref(true)
+      }],
       // Settings > Maintenance's fixes, each where this window offers it (Refresh Mission: /next has no Mission).
       ...MAINTENANCE.filter((m) => MAINTAIN[m.id] && m.when()).map((m) => [m.label, () => void MAINTAIN[m.id]()] as const))
     return c
@@ -711,6 +718,7 @@ export default function NextApp() {
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
+  filesShown.current = showFiles && cardsOpen
   const [showArtifacts, setShowArtifacts] = React.useState(false)
   const [showAsks, setShowAsks] = React.useState(false)
   // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
@@ -1662,8 +1670,8 @@ export default function NextApp() {
   const commandRows = (q: string) => {
     const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
     // This chat's macros, as its card's Run button runs them.
-    const macros = (snap.macros as { id: string; title: string }[]).filter((m) => m.title.toLowerCase().includes(q))
-      .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, "Macro"])
+    const macros = (snap.macros as { id: string; title: string; running?: boolean }[]).filter((m) => m.title.toLowerCase().includes(q))
+      .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, m.running ? "Macro · running" : "Macro"])
     // A New chat row for each agent this computer has (the old screen's New Claude and New Codex session).
     const starts = ((store as { startable?: () => { id: string; name: string }[] }).startable?.() ?? [])
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))

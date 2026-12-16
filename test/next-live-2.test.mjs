@@ -4469,6 +4469,17 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await box.fill('notification');
   await page.keyboard.press('Enter');
   await page.locator('[data-slot="notification-center"]').waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  // Toggle files pane: Files counts as open only while the side cards show it.
+  const files = page.locator('[data-slot="files-panel"]'), filesRow = async () => { await page.keyboard.press('Control+KeyK'); await box.fill('files pane'); await page.keyboard.press('Enter'); await box.waitFor({ state: 'detached' }); };
+  await filesRow();
+  await files.waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await files.waitFor({ state: 'hidden' });
+  await filesRow();
+  await files.waitFor({ timeout: 5000 });
+  await filesRow();
+  await files.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
 });
 
