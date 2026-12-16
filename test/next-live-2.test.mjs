@@ -8241,10 +8241,11 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   t.after(() => browser.close());
   const W = [1, 2, 3].map(n => `7777777${n}-7777-4777-8777-777777777777`), MINE = '66666666-6666-4666-8666-666666666666';
   const SCHEDS = [{ id: MINE, text: 'Summarise the day', by: 'you', paused: false, chat: A, nextRun: new Date(Date.now() + 7200000).toISOString() }];
-  const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [] } = {}) => {
+  const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [], hidden = [] } = {}) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
-    await page.addInitScript(({ LIST, HISTORY, SCHEDS, sprints, refuse }) => {
+    await page.addInitScript(({ LIST, HISTORY, SCHEDS, sprints, refuse, hidden }) => {
+      localStorage.setItem('p9-next-workspace-card', JSON.stringify(hidden));
       window.__calls = [];
       window.p9 = { chat: async (action, body) => {
         window.__calls.push([action, body]);
@@ -8260,7 +8261,7 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
         if (action === 'scriptLibrary') return { status: 200, body: { library: [{ name: 'lint', command: '/usr/bin/true', point: 'before-step' }], points: ['before-step'], blocking: [], allowed: false } };
         return new Promise(() => {});
       } };
-    }, { LIST: list, HISTORY, SCHEDS, sprints, refuse });
+    }, { LIST: list, HISTORY, SCHEDS, sprints, refuse, hidden });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     return { page, errors, calls: (a) => page.evaluate(a => window.__calls.filter(([x]) => x === a).map(([, b]) => b), a) };
   };
@@ -8332,4 +8333,10 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   assert.equal((await d.calls('scriptLibrary')).at(-1).sprint, undefined, 'the library, for no sprint');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-library ' + (await d.page.screenshot()).toString('base64'));
   assert.deepEqual(d.errors, []);
+  // Workers hidden in the card's checklist: the empty list is not "no workers left", so no Clear this chat.
+  const e = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
+    { id: V[0], provider: 'codex', title: 'Helper 1', folder: '/w', project: 'p1', created: T0, used: T0, state: 'idle', parent: A }], { hidden: ['workers'] });
+  await e.page.locator('[data-slot="macro-note"]').first().waitFor({ timeout: 15000 });
+  assert.equal(await e.page.locator('[data-slot="workspace-workers"]').count(), 0);
+  assert.deepEqual(e.errors, []);
 });
