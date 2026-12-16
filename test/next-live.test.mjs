@@ -1635,6 +1635,7 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-wide ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   // Build with an agent makes its chat as New chat does (the store's create, with its op, so the saved New chats defaults
   // apply), on the agent picked, with the ask as its title, and sends the prompt as the chat box does.
+  const open = await page.locator('[data-thread-chat]').getAttribute('data-thread-chat');
   await board.locator('.k9-bar [data-k9="omakase"]').click();
   await page.locator('#k9-ask').fill('the open pull requests');
   await page.locator('[data-k9="omakase-form"]').evaluate(f => f.requestSubmit());
@@ -1644,6 +1645,7 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   assert.ok(made.create.op, 'made by the New chat path (it carries the op its saved defaults are claimed by)');
   assert.match(made.create.title, /open pull requests/);
   assert.equal(made.prompt.id, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+  assert.equal(await page.locator('[data-thread-chat]').getAttribute('data-thread-chat'), open, 'the open chat stays open behind the board');
   // An empty space: /next has no setup of its own, so the button says where it is.
   const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   fresh.on('pageerror', e => errors.push(e.message));
