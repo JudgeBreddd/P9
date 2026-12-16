@@ -10,12 +10,16 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { alertWindow, notices, say, type Notice } from "./say"
 import { ReviewWindow, waiting, type Review } from "./waiting"
 import { openSetup, useSetupRow } from "./setup-open"
+import { setupApply } from "./remote-notices"
+import { SETUP_NAMES, WINDOW_ONLY } from "../helpers.mjs"
 import { ago } from "./live-store.mjs"
 import { serviceNote } from "../wiz-err.mjs"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
 const when = (a: Notice) => { const t = ago(a.at); return t === "now" ? "just now" : t + " ago" }
+// A remote's setup notice dismissed stays dismissed for those commands (helpers.mjs setupStep), as on the old screen.
+const drop = (a: Notice) => { notices.dismiss(a); if (a.kind === "remote setup" && a.host) setupApply(a.host, { type: "dismiss", setup: a.setup }) }
 const clock = (a: Notice) => (a.at ? new Date(a.at).toLocaleString() : "")
 const p9 = () => (window as any).p9
 // The Settings Maintenance restart (serviceNote): main asks first and answers once the new P9 answers.
@@ -130,7 +134,7 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
                       <span className="text-xs text-muted-foreground" title={clock(a)}>{a.kind} · {when(a)}</span>
                     </span>
                   </Button>
-                  <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={() => notices.dismiss(a)}>
+                  <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={() => drop(a)}>
                     <XIcon className="size-3.5" />
                   </Button>
                 </li>
@@ -148,16 +152,41 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
               {win.a.kind}
             </DialogTitle>
             <DialogDescription className="text-sm whitespace-pre-wrap text-foreground">{win.a.txt}</DialogDescription>
+            {win.a.setup && <SetupItems a={win.a} />}
+            {win.a.steps && (
+              <>
+                <ol data-slot="alert-steps" className="list-decimal space-y-1 pl-5 text-sm">{win.a.steps.map((s) => <li key={s}><code className="font-mono text-xs select-all">{s}</code></li>)}</ol>
+                {win.a.after && <p className="text-sm">{win.a.after}</p>}
+              </>
+            )}
+            {win.a.start && <p className="text-sm"><span className="font-medium">Where to start:</span> {win.a.start}</p>}
             <span data-slot="alert-when" className="text-xs text-muted-foreground">{clock(win.a)} ({when(win.a)})</span>
             <div className="flex items-center gap-2">
               {win.back && <Button variant="outline" size="sm" onClick={() => leave(true)}>Back</Button>}
               <span className="flex-1" />
               {win.a.restart && p9()?.restartService && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); restart() }}>Restart P9</Button>}
-              <Button variant="outline" size="sm" onClick={() => { notices.dismiss(win.a); leave(win.back) }}>Dismiss</Button>
+              <Button variant="outline" size="sm" onClick={() => { drop(win.a); leave(win.back) }}>Dismiss</Button>
             </div>
           </DialogContent>
         )}
       </Dialog>
     </>
+  )
+}
+// A remote's missing setup items (the old screen's setupHtml): each with why, and the command to paste there.
+function SetupItems({ a }: { a: Notice }) {
+  return (
+    <div data-slot="alert-setup" className="flex flex-col gap-2 text-sm">
+      <p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on {a.host}; it asks for that computer's password.</p>
+      {a.setup!.map((m) => (
+        <div key={m.id} className="flex flex-col gap-1">
+          <span className="font-medium">{(SETUP_NAMES as Record<string, string>)[m.id] ?? m.id}</span>
+          {m.why && <span>{m.why}</span>}
+          {WINDOW_ONLY.has(m.id) && <span className="text-xs text-muted-foreground">Nothing is broken on this connection without it.</span>}
+          {m.command ? <pre className="overflow-x-auto rounded-md bg-muted px-2 py-1 font-mono text-xs select-all">{m.command}</pre>
+            : <span className="text-xs text-muted-foreground">P9 knows no install command for this computer.</span>}
+        </div>
+      ))}
+    </div>
   )
 }

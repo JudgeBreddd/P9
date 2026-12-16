@@ -118,6 +118,7 @@ const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { Bell } from "./bell"
+import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, SettingsWindow, settings, type Runners, type SettingsAt } from "./settings"
 const ChatPet = React.lazy(() => import("./pets"))
@@ -937,6 +938,7 @@ export default function NextApp() {
   const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean } | null>(null)
   const [newsPing, setNewsPing] = React.useState(false) // the usage ping, asked once in What's new; closing is No
   React.useEffect(() => { (window as any).p9?.whatsNew?.().then((w: any) => { if (w) setNews(w) }, () => {}) }, [])
+  React.useEffect(() => wireRemoteNotices(), []) // a remote's update steps, its dropped connection and missing setup, in the bell
   React.useEffect(() => {
     const click = (e: MouseEvent) => {
       const t = e.target as Element | null
