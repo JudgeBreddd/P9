@@ -2841,6 +2841,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   assert.equal(await box.getAttribute('placeholder'), 'Moving to the remote…');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Gone away' }).click();
   await label.getByText('Moved to the remote', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-slot="chat-state"]').count(), 0, 'a moved chat says where it went, not Stopped');
   assert.equal(await box.isDisabled(), true);
   assert.equal(await box.getAttribute('placeholder'), 'This chat carries on at the remote: open it there (the title-bar badge switches to it)');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
@@ -4747,7 +4748,7 @@ test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and th
         return new Promise(() => {});
       },
     };
-  }, { LIST, HISTORY });
+  }, { LIST, HISTORY: [...HISTORY, ev(9, A, 'restart-request', { reason: 'a new MCP tool' })] });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
   await page.waitForFunction(() => window.modes.length === 1);
@@ -4760,6 +4761,9 @@ test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and th
   };
   // The chat's macros come with its card's read; the agents with GET /agents.
   await (await run('deploy', 'Deploy check')).first().click();
+  // An agent's restart request: its notice has Restart P9 (pressed below, after Ctrl K's own restart).
+  const asked = page.locator('[data-slot="chat-notice"]', { hasText: 'The agent asks you to restart P9: a new MCP tool' });
+  await asked.waitFor({ timeout: 5000 });
   const macro = await run('run tests', 'Run tests');
   assert.equal(await macro.locator('[data-slot="command-shortcut"]').innerText(), 'Macro', 'a macro row says it is one');
   await page.keyboard.press('Enter');
@@ -4776,6 +4780,8 @@ test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and th
   await (await run('restart', 'Restart daemon')).first().click();
   await page.waitForFunction(() => window.restarts === 1);
   await page.locator('[data-slot="toast"]').filter({ hasText: 'P9 restarted.' }).waitFor({ timeout: 5000 });
+  await asked.getByRole('button', { name: 'Restart P9' }).click();
+  await page.waitForFunction(() => window.restarts === 2);
   // Session controls from the top bar.
   const dlg = page.locator('[data-slot="session-controls"]');
   await page.getByRole('button', { name: 'Stop all' }).click();
