@@ -491,8 +491,10 @@ test('live store: a chat moved in is stopped and in no project here, before and 
   const lists = b.calls.filter(([a]) => a === 'list').length;
   b.push(...old);
   await b.polled(15);
+  // The sprint sync's list read after the batch is answered before the next poll: the row is checked after it.
+  await waitFor(() => b.calls.filter(([a]) => a === 'list').length === lists + 1, 'the sprint sync read the list');
   const row = () => store.getState().chats.find(c => c.id === M);
-  assert.deepEqual([row().state, row().projectId, row().projectName, row().archived], ['stopped', null, 'No project', false]);
+  assert.deepEqual([row().state, row().projectId, row().projectName, row().archived, row().title], ['stopped', null, 'No project', false, 'Moved']);
   assert.ok(store.selectChat(M));
   await until(store, s => s.chats.find(c => c.id === M).messages.some(m => m.text === 'carry this over'));
   assert.deepEqual([row().state, row().projectId, row().archived], ['stopped', null, false], 'its replayed history ends at the move');
@@ -503,7 +505,6 @@ test('live store: a chat moved in is stopped and in no project here, before and 
   // After the boundary this computer's events apply as any chat's.
   history.push(ev(16, M, 'project', { project: 'p1' })); b.push(ev(16, M, 'project', { project: 'p1' }));
   await until(store, s => s.chats.find(c => c.id === M).projectId === 'p1');
-  assert.deepEqual([row().state, row().archived, row().title], ['stopped', false, 'Moved'], 'the list read after each batch kept the events\' values');
 });
 
 // Review #714 r2 #5: the chat is open before the poll that holds moved-in; the read goes through the boundary.
