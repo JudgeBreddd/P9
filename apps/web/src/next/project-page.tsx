@@ -85,7 +85,7 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, chats, onOpenChat, onNewChat, onClose }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, chats, onOpenChat, onNewChat, onClose, onArchive }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -101,6 +101,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   onOpenChat: (id: string) => void
   onNewChat: () => void
   onClose: () => void
+  // Archive project (live): the old page's; NextApp archives it, closes the page and offers Undo.
+  onArchive?: (p: { id: string; name: string }) => void
 }) {
   const [got, setGot] = React.useState<{ id: string; project?: Project; gone?: boolean; failed?: boolean; deleted?: { name: string; moved: number } } | null>(null)
   const [all, setAll] = React.useState(false)
@@ -372,6 +374,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
           {folderSprints && <React.Suspense fallback={null}><FolderSprints /></React.Suspense>}
 
           <div>
+            {onArchive && p && <Button type="button" variant="ghost" size="xs" className="mr-4 px-0 text-muted-foreground" title="Leaves the panel with its chats; Archived projects in the sidebar puts it back" onClick={() => onArchive({ id: p.id, name: p.name })}>Archive project</Button>}
             <Button type="button" variant="ghost" size="xs" className="px-0 text-muted-foreground hover:text-destructive" onClick={() => setAsking(true)}>Delete project…</Button>
           </div>
           <Dialog open={asking} onOpenChange={(o) => { if (!busy) setAsking(o) }}>
