@@ -936,7 +936,7 @@ test('Bento community widget that comes with P9: Remove on a copy that does not 
 
 // A board using a widget's built-in copy, after that widget leaves the built-in list (never installed): the tile's spot
 // stays, the bar says the widget is not installed, and its button opens + Add, where it installs from GitHub.
-test('Bento: a tile whose widget left the built-in list keeps its spot and offers Install from Community', { timeout: 60000 }, async (t) => {
+test('Bento: a tile whose widget left the built-in list keeps its spot and offers Install from Community; one Community lacks offers Remove tile', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const KEY = 'folder:ekiben:moon';
@@ -951,6 +951,8 @@ test('Bento: a tile whose widget left the built-in list keeps its spot and offer
     const bridge = { mission: async (action, body) => {
       if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
       if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
+      // Community lists tide but not moon; it answers after a moment, once + Add has focus.
+      if (action === 'community') { await new Promise((r) => setTimeout(r, 400)); return { status: 200, body: { commit: 'a'.repeat(40), widgets: [{ slug: 'tide', tree: 'b'.repeat(40), json: JSON.stringify({ name: 'Tide', size: { w: 3, h: 2 } }), html: '<p>tide</p>' }] } }; }
       return { status: 404, body: {} };
     } };
     await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets: [] });
@@ -962,6 +964,18 @@ test('Bento: a tile whose widget left the built-in list keeps its spot and offer
   await page.locator('#k9-add-title').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('.k9-bar [data-k9="done"]').count(), 1, 'it opened Edit layout with + Add');
   assert.deepEqual(await page.evaluate((k) => window.board.layouts[0].items[k], KEY), { x: 6, y: 0, w: 3, h: 2 }, 'its spot is kept');
+  // Community has no moon: + Add says so and offers Remove tile, and the catalog's redraw keeps focus in the panel.
+  const stray = page.locator(`.k9-add-item[data-key="${KEY}"]`);
+  await stray.waitFor({ timeout: 5000 });
+  assert.match(await stray.innerText(), /Community has no copy of this widget to install/);
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-stray ' + (await stray.screenshot()).toString('base64'));
+  assert.equal(await page.evaluate(() => document.activeElement?.closest('.k9-add-top') ? document.activeElement.dataset.k9 : document.activeElement?.tagName), 'add', 'focus is on the panel\'s Close, not the page');
+  await stray.getByRole('button', { name: 'Remove the moon tile' }).click();
+  assert.ok(await until(page, (k) => !(k in window.board.layouts[0].items), KEY), 'the board saved without the tile');
+  assert.equal(await stray.count(), 0, 'its row is gone');
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.k9), 'add', 'focus stays in the panel');
+  assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /Removed the moon tile/);
 });
 
 // A community widget that does not come with P9 (and one in community/widgets that is not on the built-in list), added from the catalog in the real app: the daemon reads a loopback

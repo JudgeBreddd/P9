@@ -730,7 +730,10 @@ export async function mountK9(outer, opts = {}) {
     // The tree of each installed copy the space file holds (null: kept in this browser, saved at once).
     const keptTree = fileBoard ? Object.fromEntries(Object.entries(JSON.parse(boardSeen)?.pins ?? {}).map(([s, p]) => [s, p?.tree])) : null;
     const unsaved = (i) => Boolean(keptTree && i.pin && keptTree[i.pin.slug] !== i.pin.tree);
-    const sig = open ? JSON.stringify([insts.map(there), insts.map(unsaved), shared, cat?.loading ?? null, cat?.say ?? null, Object.keys(pins), found.map((c) => [c.key, byKey.has(c.key), moved(c)])]) : '';
+    // A tile of this layout whose community widget is not installed and that Community has no working copy of: Install
+    // can't bring it back, so + Add says so and offers Remove tile (the bar's note sends the user here).
+    const stray = cat?.items ? Object.keys(cur.items).filter((k) => k.startsWith('folder:ekiben:') && !byKey.has(k) && !Object.hasOwn(pins, k.slice(14)) && !found.some((c) => c.key === k && c.inst)) : [];
+    const sig = open ? JSON.stringify([insts.map(there), insts.map(unsaved), shared, cat?.loading ?? null, cat?.say ?? null, Object.keys(pins), found.map((c) => [c.key, byKey.has(c.key), moved(c)]), stray]) : '';
     if (sig === addSig) return;
     addSig = sig;
     for (const stop of previews) stop();
@@ -766,12 +769,15 @@ export async function mountK9(outer, opts = {}) {
     // An installed copy that no longer loads (withPins left it out): listed so it can still be removed from the file.
     const dead = Object.keys(pins).filter((s) => !insts.some((i) => i.pin?.slug === s)).map((s) => `<li class="k9-add-item"><div class="k9-add-head"><h4>${esc(s)}</h4></div>`
       + `<p class="k9-add-about">This installed copy does not load.</p><div class="k9-omk-row"><button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(s)}" aria-label="Remove ${esc(s)}">${icon('x')}Remove</button></div></li>`);
+    const strays = stray.map((k) => `<li class="k9-add-item" data-key="${esc(k)}"><div class="k9-add-head"><h4>${esc(k.slice(14))}</h4></div>`
+      + '<p class="k9-add-about">A tile on this layout, but Community has no copy of this widget to install. Remove the tile, or add the widget\'s folder to this space.</p>'
+      + `<div class="k9-omk-row"><button type="button" class="k9-action" data-k9="stray-drop" data-key="${esc(k)}" aria-label="Remove the ${esc(k.slice(14))} tile">${icon('x')}Remove tile</button></div></li>`);
     const catNote = cat?.loading ? '<p class="k9-note" role="status">Looking on GitHub for community widgets…</p>'
       : cat?.say ? `<p class="k9-note" role="status">${esc(cat.say)} <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>`
       : broken ? `<p class="k9-note">${broken === 1 ? 'One community widget' : broken + ' community widgets'} on GitHub did not load. <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>` : '';
     const lists = GROUPS.map((g) => {
       const mine = insts.filter((i) => groupOf(i) === g.id && (g.id !== 'makunouchi' || !there(i)));
-      const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? [...newOnes.map((c) => item(c.inst, c)), ...dead] : [])];
+      const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? [...newOnes.map((c) => item(c.inst, c)), ...dead, ...strays] : [])];
       return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>` + (g.id === 'ekiben' ? catNote : '')
         + (rows.length ? `<ul class="k9-add-list">${rows.join('')}</ul>` : g.id === 'ekiben' && cat?.loading ? '' : `<p class="k9-note">${EMPTY[g.id]}</p>`) + '</section>';
     }).join('');
@@ -784,6 +790,7 @@ export async function mountK9(outer, opts = {}) {
           + `<textarea id="k9-share-text" class="k9-input k9-omk-prompt" rows="8" readonly aria-describedby="k9-share-how">${esc(shared.text)}</textarea>`
           + `<div class="k9-omk-row"><button type="button" class="k9-action is-primary" data-k9="share-copy">${icon('copy')}Copy draft</button></div></div>`;
     }
+    const had = addEl.contains(document.activeElement);
     addEl.innerHTML = '<div class="k9-add-top"><h2 id="k9-add-title" class="k9-omk-title">Add a widget <small>built in, yours, or from the community</small></h2>'
       + '<button type="button" class="k9-action" data-k9="add">Close</button></div>' + note + `<div id="k9-add-list" class="k9-add-groups">${lists}</div>`;
     for (const box of addEl.querySelectorAll('[data-prev]')) {
@@ -791,6 +798,8 @@ export async function mountK9(outer, opts = {}) {
       if (!framePage) { box.innerHTML = '<p class="k9-note">Previews show inside P9 only.</p>'; continue; }
       previews.push(frameWithData(box.closest('li'), box, { page: framePage, title: 'Preview of ' + (i.title ?? i.key), html: withSettings(i.html, valuesOf(i.settings, {}), null), bridge })); // no dataId: a preview never gets P9's data
     }
+    // The redraw replaced the focused button (the catalog arriving, a row gone): focus stays in the panel, on Close.
+    if (had && !addEl.contains(document.activeElement)) addEl.querySelector('[data-k9="add"]')?.focus();
   };
   // Puts a widget on the board: a hidden one back where it was, a community one at the bottom of its section.
   const putOn = (inst) => {
@@ -1285,6 +1294,13 @@ export async function mountK9(outer, opts = {}) {
         adding = !adding; shared = null;
         drawBar();
         return (adding ? addEl.querySelector('[data-k9="add"]') : bar.querySelector('[data-k9="add"]'))?.focus();
+      case 'stray-drop': {
+        const key = b.dataset.key;
+        if (!Object.hasOwn(cur.items, key) || byKey.has(key)) return;
+        delete cur.items[key]; cur.hidden = cur.hidden.filter((k) => k !== key);
+        persist(); drawBar();
+        return say(`Removed the ${key.slice(14)} tile.`);
+      }
       case 'add-one': {
         const inst = insts[+b.dataset.i];
         if (!inst || (onBoard(cur, inst) && !cur.hidden.includes(inst.key))) return;
