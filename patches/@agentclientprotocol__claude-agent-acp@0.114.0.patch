@@ -14,7 +14,7 @@
              const response = await this.requestPermissionFromClient({
                  ...presentation,
 +                // P9: why Claude Code asked, so a host in Bypass can tell a user's ask rule from a safety check.
-+                _meta: { ...presentation._meta, claudeCode: { decisionReasonType, matchedAskRule } },
++                _meta: { ...presentation._meta, claudeCode: { decisionReasonType, matchedAskRule, toolName } },
                  options: permissionOptions,
                  sessionId: permissionSessionId,
              }, toolName, signal, parentToolUseId, sessionId, agentID, toolInput, previewContent);
