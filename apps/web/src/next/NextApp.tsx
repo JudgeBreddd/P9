@@ -1731,8 +1731,8 @@ export default function NextApp() {
     const r = await readProject(pid) as { status?: number; body?: { project?: { sprints?: { lead: string; closed?: unknown }[] } } }
     const all = r.status === 200 ? r.body?.project?.sprints ?? [] : []
     const sp = all.find((x) => x.lead === t.id || x.lead === t.parentId) ?? all.filter((x) => !x.closed).at(-1)
-    // No sprint: the library alone, as the old window's (it is for any sprint in any project).
-    if (r.status === 200) setSprintScripts({ project: pid, lead: sp?.lead ?? null })
+    // No sprint, or the project not read: the library alone, as the old window's (it is for any sprint in any project).
+    setSprintScripts({ project: pid, lead: sp?.lead ?? null })
   }
   // Clear N stopped, as the old card's: each archived in turn, a refused one skipped (the card keeps it, so Clear can be
   // pressed again); a closed sprint's lead goes last, only once every worker went. One note says what went, with Undo,
@@ -2301,7 +2301,7 @@ export default function NextApp() {
                   // The old card's notes under its macros, and its menu's Sprint Setup (a sprint's scripts and the script library).
                   <div data-slot="macro-extras" className="-mt-2 flex flex-col gap-1.5">
                     {((snap as { macroNotes?: string[] }).macroNotes ?? []).map((n) => <p key={n} data-slot="macro-note" className="text-xs text-muted-foreground">{n}</p>)}
-                    {!isPhone && (
+                    {!isPhone && !activeChat.archived && (
                       <Button type="button" variant="ghost" size="xs" data-slot="macro-sprint-setup" aria-disabled={!activeChat.projectId || undefined}
                         title={activeChat.projectId ? "Sprint scripts and your script library" : "This chat has no project"}
                         onClick={() => void openSprintSetup(activeChat)} className="self-start gap-1 text-xs text-muted-foreground hover:text-foreground aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">
@@ -2311,7 +2311,7 @@ export default function NextApp() {
                   </div>
                 )}
                 {/* Desktop only: a phone reads a chat's schedules only when it has some, from its Scheduled prompts button. */}
-                {live && on("macros") && activeChat && !isPhone && (
+                {live && on("macros") && activeChat && !isPhone && !activeChat.archived && (
                   <React.Suspense fallback={null}>
                     <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp}
                       edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3" />

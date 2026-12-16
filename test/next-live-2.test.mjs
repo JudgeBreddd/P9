@@ -8334,7 +8334,10 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
         if (action === 'macros') return { status: 200, body: { macros: [{ id: 'm1', name: 'Lint', kind: 'command', command: 'pnpm lint', rev: 'r1' }], damaged: true } };
         if (action === 'macroRuns') return { status: 200, body: { runs: [], refused: 'tmux' } };
+        // __noScheds: the row removed elsewhere; the read waits until the test lets it go (window.__go).
+        if (action === 'schedules' && window.__noScheds) return new Promise(r => (window.__held ??= []).push(() => r({ status: 200, body: { schedules: [] } })));
         if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
+        if (action === 'project' && window.__noProject) return { status: 500, body: { error: 'read-failed' } };
         if (action === 'project') return { status: 200, body: { project: { id: 'p1', name: 'P9 · Event Horizon', work: { kind: 'folder', folder: '/w' }, files: [], archived: false, sprints } } };
         if (action === 'archiveChat') return refuse.includes(body.id) ? { status: 409, body: { error: 'busy' } } : { status: 200, body: {} };
         if (action === 'scriptLibrary') return { status: 200, body: { library: [{ name: 'lint', command: '/usr/bin/true', point: 'before-step' }], points: ['before-step'], blocking: [], allowed: false } };
@@ -8385,8 +8388,10 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   await wk2.locator('[data-slot="workspace-workers-clear"]').click();
   await c.page.getByText('Archived Deploy check').waitFor({ timeout: 10000 });
   assert.deepEqual((await c.calls('archiveChat')).map(b => b.id), [A]);
-  // An archived lead no longer offers to clear itself again.
+  // An archived lead no longer offers to clear itself again, nor Sprint Setup or its Scheduled rows (the old card's).
   await wk2.waitFor({ state: 'detached', timeout: 10000 });
+  await c.page.locator('[data-slot="workspace-scheduled"]').waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal(await c.page.locator('[data-slot="macro-sprint-setup"]').count(), 0);
   // No project: Sprint Setup is off and says why.
   await c.page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
   const setup = c.page.locator('[data-slot="macro-sprint-setup"]');
@@ -8424,5 +8429,17 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   assert.equal(await f.page.locator('[data-slot="workspace-workers"]').count(), 0);
   await f.page.evaluate(A => { window.__closed = A; window.__push = [{ type: 'sprint', conversation: A, data: {} }]; }, A);
   await f.page.locator('[data-slot="workspace-workers"]').getByText('Clear this chat').waitFor({ timeout: 10000 });
+  // Edit on a row another window removed meanwhile does nothing (the dialog reads the list and closes), as the old card's.
+  await f.page.evaluate(() => { window.__noScheds = true; });
+  await f.page.locator('[data-slot="workspace-scheduled"]').getByRole('button', { name: 'Edit', exact: true }).click();
+  const dlg2 = f.page.locator('[data-slot="schedule-dialog"]');
+  await dlg2.waitFor({ timeout: 10000 });
+  await f.page.evaluate(() => { for (const go of window.__held ?? []) go(); });
+  await dlg2.waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal((await f.calls('saveSchedule')).length, 0);
+  // The project not read: Sprint Setup opens the script library alone, as the old window's.
+  await f.page.evaluate(() => { window.__noProject = true; });
+  await f.page.locator('[data-slot="macro-sprint-setup"]').click();
+  await f.page.locator('[data-slot="sprint-scripts"]').getByRole('heading', { name: 'Your script library' }).waitFor({ timeout: 10000 });
   assert.deepEqual(f.errors, []);
 });

@@ -105,11 +105,11 @@ export default function ScheduleDialog({ chatId, start, calls, close, phone, edi
   const opened = React.useRef(false)
   React.useEffect(() => {
     const x = editing && !opened.current && list?.find((y) => y.id === editing)
-    if (list && editing) opened.current = true
+    if (list && editing && !opened.current) { opened.current = true; if (!x) close(false) } // a row gone meanwhile: Edit does nothing, as the old card's
     if (x) pick(x)
   }, [list, editing]) // eslint-disable-line react-hooks/exhaustive-deps
   const submit = async () => {
-    if (busy) return
+    if (busy || editing && !opened.current) return // an Edit's row not read yet: Save would add a new one
     const { no, schedule } = schedBody({ x: edit, text, repeat, every, at })
     if (no) return setErr(no)
     setBusy(true)
