@@ -3664,7 +3664,7 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
     const list = [{ id: 'm-lint', rev: 'r1', name: 'Lint', kind: 'command', command: 'pnpm lint', key: 'Alt+Shift+L' }];
-    window.sent = []; window.goals = [];
+    window.sent = []; window.goals = []; window.goalIds = [];
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
@@ -3674,7 +3674,7 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
       if (action === 'macroRuns') return { status: 200, body: { runs: [], goal: 'Ship 0.2' } };
       if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
       if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
-      if (action === 'goalLine') { window.goals.push(body.text); return body.text.includes('\t') ? { status: 400, body: { error: 'goal-refused' } } : { status: 200, body: { goal: body.text } }; }
+      if (action === 'goalLine') { window.goals.push(body.text); window.goalIds.push(body.id); return body.text.includes('\t') ? { status: 400, body: { error: 'goal-refused' } } : { status: 200, body: { goal: body.text } }; }
       if (action === 'runMacro') { const { op, ...b } = body; window.sent.push(b); return { status: 201, body: { run: { id: 'r1', macro: b.macro, state: 'running', started: Date.now() } } }; }
       return new Promise(() => {});
     } };
@@ -3706,6 +3706,23 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await goal.press('Escape');
   assert.equal(await goal.inputValue(), 'Ship 0.3', 'Escape puts back the saved text');
   assert.equal((await page.evaluate(() => window.goals)).length, 2, 'Escape saves nothing');
+  // The key does nothing in a dialog (Ctrl K) or in another box (the goal line), as the old one ran only in the chat's pane.
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).waitFor();
+  await page.keyboard.press('Alt+Shift+L');
+  await page.keyboard.press('Escape');
+  await goal.focus();
+  await page.keyboard.press('Alt+Shift+L');
+  await page.waitForTimeout(150);
+  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'no run from a dialog or another box');
+  // A draft belongs to its chat: leaving the box for another chat saves it on the chat it was typed in, and the other
+  // chat's box shows its own text.
+  const first = b.id;
+  await goal.fill('Draft for this chat');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
+  await page.waitForFunction(() => window.goals.length === 3);
+  assert.deepEqual(await page.evaluate(() => [window.goals[2], window.goalIds[2]]), ['Draft for this chat', first], 'saved on the chat it was typed in');
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
   assert.deepEqual(errors, []);
 });
 

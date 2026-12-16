@@ -748,7 +748,12 @@ export default function NextApp() {
   React.useEffect(() => {
     const keyed = ((store.getState().macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key)
     cmds.set("macros", keyed.map((m) => [m.title, () => (store as unknown as { toggleMacro: (id: string, w: string, how: string) => void }).toggleMacro(m.id, "run", "key"), {
-      palette: false, key: (e: KeyboardEvent) => canonKey(e) === canonKey(m.key), when: () => store.getState().focus === "chat" && !!store.getState().activeChatId }]))
+      palette: false, key: (e: KeyboardEvent) => canonKey(e) === canonKey(m.key), when: (e?: KeyboardEvent) => {
+        // As the old chatAt: pressed in the open chat (its pane, or nothing focused), never in a dialog, another box or an archived chat.
+        const st = store.getState(), c = st.chats.find((x: ChatThread) => x.id === st.activeChatId) as (ChatThread & { archived?: boolean }) | undefined
+        const at = e?.target as Element | null
+        return st.focus === "chat" && !!c && !c.archived && !document.querySelector('[role="dialog"]') && (!at || at === document.body || !!at.closest?.('[data-slot="chat-main"]'))
+      } }]))
   }, [macroKeys, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
@@ -2140,7 +2145,9 @@ export default function NextApp() {
                 <WorkersSection className="border-t border-border pt-3" workers={workers}
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined} />
-                {live && typeof snap.goal === "string" && <GoalLine className="border-t border-border pt-3" goal={snap.goal} onSave={(t) => (store as unknown as { saveGoal: (t: string) => void }).saveGoal(t)} />}
+                {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} className="border-t border-border pt-3" goal={snap.goal}
+                  // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
+                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
                 {(on("macros") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
                   <MacroCard
                     className="border-t border-border pt-3"

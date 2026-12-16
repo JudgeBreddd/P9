@@ -1044,14 +1044,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The open chat's goal line (macro-card.mjs saveGoal): one save at a time per chat, and the newest text always goes; a
     // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).
-    saveGoal(text) {
-      const s = chats.get(active); if (!s?.loaded) return;
+    saveGoal(id, text) {
+      const s = chats.get(id); if (!s?.loaded) return;
       const g = goals.get(s.id) ?? { busy: false }; g.want = text.trim(); goals.set(s.id, g);
       if (g.busy) return;
       g.busy = true;
       (async () => {
         let r, sent;
-        try { do { sent = g.want; r = await call('goalLine', { id: s.id, text: sent }); } while (sent !== g.want); } finally { g.busy = false; }
+        try { do { sent = g.want; r = await call('goalLine', { id: s.id, text: sent }); } while (sent !== g.want); } catch { r = null; } finally { g.busy = false; }
         const c = chats.get(s.id); if (!c) return;
         if (r?.status === 200) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(s.id)?.startsWith(GOAL_FAIL)) refused.delete(s.id); }
         else refused.set(s.id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')}).`));
