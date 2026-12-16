@@ -321,6 +321,10 @@
 .k9-editing .k9-hide { right: 51px; }
 /* Edit layout = arrange mode: the whole tile is the drag handle, so links stop being links and text can't be selected. */
 .k9-editing .k9-head { padding-right: 80px; }
+/* A narrow tile in Edit layout: the edit buttons take 80px of its head, so the icon and the about button step aside and
+   the title stays readable (their tile is a size container only while arranging). */
+.k9-editing .grid-stack-item > .grid-stack-item-content { container-type: inline-size; }
+@container (max-width: 300px) { .k9-editing .k9-head > :is(.k9-icon, .k9-info) { display: none; } }
 .k9-editing .grid-stack-item > .grid-stack-item-content { cursor: grab; user-select: none; -webkit-user-select: none; }
 .k9-editing .grid-stack-item-content a { pointer-events: none; }
 .k9-editing .grid-stack-item > .grid-stack-item-content { border-color: color-mix(in oklch, var(--foreground) 18%, var(--border)); }
