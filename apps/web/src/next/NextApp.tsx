@@ -1505,18 +1505,19 @@ export default function NextApp() {
   const versions = (artifact && artifact.chat === activeChat?.id && (snap.artifacts as { title: string; versions?: Artifact[] }[]).find((r) => r.title === artifact.a.title)?.versions) || []
   const versionAt = versions.length > 1 ? versions.findIndex((v) => artSig(v) === artSig(artifact!.a)) : -1
   // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits). Each artifact
-  // opens once: what was on screen when the chat opened (but a turn still going) counts as seen. An open
-  // artifact view is left as it is (its comments not sent yet stay); the new one waits as a chip.
-  const turnSeen = React.useRef<{ id?: string; running?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
+  // opens once: every other time the chat is looked at (opened, its history read, a turn ending off screen) its artifacts
+  // count as seen, but those of a turn still going (running or waiting on an answer). An open artifact view is left as it
+  // is (its comments not sent yet stay); the new one waits as a chip.
+  const turnSeen = React.useRef<{ id?: string; going?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
   React.useEffect(() => {
-    const c = activeChat, was = turnSeen.current
-    turnSeen.current = { id: c?.id, running: c?.state === "running" }
+    const c = activeChat, was = turnSeen.current, going = !!c && !["idle", "stopped"].includes(c.state)
+    turnSeen.current = { id: c?.id, going }
     if (!isLive || !c || c.loading) return // seen is filled from the chat's history once it is read
     const msgs = c.messages ?? [], from = msgs.findLastIndex((m) => m.role === "user") + 1
     const arts = (list: typeof msgs) => list.flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p ? [p.artifact] : [])) : []))
-    if (!artSeen.current.has(c.id)) artSeen.current.set(c.id, new Set(arts(c.state === "running" ? msgs.slice(0, from) : msgs).map(artSig)))
-    const seen = artSeen.current.get(c.id)!
-    if (!chatShown || was.id !== c.id || !was.running || !["idle", "stopped"].includes(c.state)) return
+    const seen = artSeen.current.get(c.id) ?? new Set<string>()
+    artSeen.current.set(c.id, seen)
+    if (!chatShown || was.id !== c.id || !was.going || going) return void arts(going ? msgs.slice(0, from) : msgs).forEach((a) => seen.add(artSig(a)))
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
     if (found.length && !artifact?.open) openArtifact(found.at(-1)!)

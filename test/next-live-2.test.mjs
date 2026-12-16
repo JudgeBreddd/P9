@@ -925,7 +925,7 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   const history = [...HISTORY.slice(0, -1), ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n```html artifact Old page\n<p>old</p>\n```\n' }, messageId: 'm2' }), HISTORY.at(-1), ev(9, W, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     let queue = [], wake = null;
-    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.push = (...e) => { queue.push(...e); HISTORY.push(...e); wake?.(); }; // a chat read again has what was sent
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
@@ -1006,6 +1006,19 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await ends(50, 'All done.');
   await page.getByText('All done.', { exact: true }).waitFor();
   assert.equal(await view.count(), 0, 'an artifact already seen does not open again');
+  // A turn that ends while another chat is open: its artifact waits as a chip, and the chat's next turn with nothing new
+  // does not open it later.
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  await page.evaluate(() => window.push({ cursor: 60, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(),
+    data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Away:\n\n```html artifact Away page\n<p>away</p>\n```\n' }, messageId: 'v60' } }));
+  await page.evaluate(() => window.push({ cursor: 61, conversation: '11111111-1111-4111-8111-111111111111', type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }));
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).getByText(/^Working/).waitFor({ state: 'detached', timeout: 10000 });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  await page.getByText('Away page', { exact: true }).waitFor({ timeout: 10000 }); // its chip
+  assert.equal(await view.count(), 0, 'coming back to the chat opens nothing');
+  await ends(70, 'Later.');
+  await page.getByText(/Later\.$/).waitFor();
+  assert.equal(await view.count(), 0, 'an artifact from a turn that ended off screen does not open at a later turn end');
   assert.deepEqual(errors, []);
 });
 
