@@ -48,7 +48,7 @@ export default function BentoPage() {
     <div data-slot="bento-files" className="flex flex-col divide-y divide-border">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Bento files</span>
       {(missionKeys() as [string, string, string][]).map(([k, name, kind]) => {
-        const shown = missionShown(k, files[k]), leave = (text: string) => { if (text !== shown) put(k, missionValue(k, text)) }
+        const shown = missionShown(k, files[k]), leave = (text: string) => { if (text !== shown) put(k, missionValue(k, text)); else if (errs[k]) setErrs((e) => ({ ...e, [k]: "" })) }
         return (
           <Row key={k} title={name} note={errs[k] || TIPS[k]} bad={!!errs[k]}>
             {k === "notes_roots"

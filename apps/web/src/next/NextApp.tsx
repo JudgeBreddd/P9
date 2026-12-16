@@ -2055,7 +2055,9 @@ export default function NextApp() {
   // The focus modes switched off in Settings leave the top bar; a window left on one goes to the first still on.
   const foci = FOCUS_ITEMS.filter((f) => focusOn(saved, f.id as Focus))
   const shownFocus = (snap.focus === "mission" ? "bento" : snap.focus) as Focus
-  React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [saved, shownFocus]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Only when the on/off set changes (or loads): a chat opened later from the Bell, search or Ctrl 1 still shows.
+  const fociKey = foci.map((f) => f.id).join()
+  React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       {dev && (

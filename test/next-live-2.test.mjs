@@ -4641,7 +4641,7 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(() => {
+  await page.addInitScript((LIST) => {
     let saved = { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true };
     const waits = [{ name: 'new.md', title: 'Ship it?', project: 'p9', age: '1 m', hash: 'h1', content: 'Q1: ship tonight?\nA.' }];
     window.calls = []; window.release = null;
@@ -4657,7 +4657,7 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
       nextChat: async on => { window.calls.push(['nextChat', on]); },
       mission: async action => action === 'overview' ? { status: 200, body: { waiting: '/w/_inbox', queue: waits } } : new Promise(() => {}),
       chat: async (action, body) => {
-        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
         if (action === 'missionFiles') return { status: 200, body: { settings: { primary: '/w/p9', page_schemes: ['obsidian'] } } };
@@ -4666,7 +4666,7 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
       },
       pickFolder: async kind => { window.calls.push(['pick', kind]); return '/w/space.json'; },
     };
-  });
+  }, LIST);
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   const win = page.locator('[data-slot="settings-window"]');
@@ -4751,6 +4751,9 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   await files.getByText('Not saved: not a folder').waitFor();
   assert.equal(await waiting.getAttribute('aria-invalid'), 'true');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT settings-bento ' + (await page.screenshot()).toString('base64'));
+  // Put back as saved: the refusal goes.
+  await waiting.fill(''); await waiting.press('Enter');
+  await files.getByText('Not saved: not a folder').waitFor({ state: 'detached' });
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
   await page.keyboard.press('Escape');
   await win.waitFor({ state: 'detached' });
@@ -4759,6 +4762,23 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   await page.locator('[data-slot="center-waiting"]').filter({ hasText: '1 item in _inbox/' }).click();
   await page.locator('[data-slot="review-row"]').click();
   await page.locator('[data-slot="review-window"]').getByText('needs Sam · 1 m').waitFor();
+  await page.keyboard.press('Escape');
+  // Chat switched off moves the window to Dev once; a chat opened after that (here from the command list) still shows.
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await nav.getByRole('button', { name: 'Dev Focus' }).click();
+  await win.getByRole('checkbox', { name: 'Dev Focus' }).click();
+  await nav.getByRole('button', { name: 'Chat Focus' }).click();
+  await win.getByRole('checkbox', { name: 'Chat Focus' }).click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].focus.chat === false && c[1].focus.dev === true));
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="focus-switcher"] button[title^="Dev"][aria-pressed="true"]').waitFor();
+  await page.keyboard.press('Control+KeyK');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).fill('old');
+  await page.locator('[data-slot="command-item"]').filter({ hasText: 'Old chat' }).click();
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]').waitFor({ state: 'detached' });
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]').count(), 0, 'the chat stays shown, no bounce back to Dev');
   assert.deepEqual(errors, []);
 });
 
