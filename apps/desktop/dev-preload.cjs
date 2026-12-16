@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('p9dev', Object.freeze({
   mkdir: (path) => ipcRenderer.invoke('p9dev:mkdir', { path }),
   rename: (path, to) => ipcRenderer.invoke('p9dev:rename', { path, to }),
   remove: (path, hash) => ipcRenderer.invoke('p9dev:delete', { path, hash }),
+  renameFolder: (path, to) => ipcRenderer.invoke('p9dev:renameFolder', { path, to }),
+  removeFolder: (path) => ipcRenderer.invoke('p9dev:deleteFolder', { path }),
   hostPath: (path, kind) => ipcRenderer.invoke('p9dev:host-path', path, kind),
   openInCode: (name, line, reason) => ipcRenderer.invoke('p9dev:open-in-code', { name, line, reason }),
   openFolder: (folder) => folder === undefined ? ipcRenderer.invoke('p9dev:open-folder') : ipcRenderer.invoke('p9dev:open-folder', folder),

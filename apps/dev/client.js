@@ -145,8 +145,8 @@ guarded.writeFile = async function (uri, bytes, options) {
 // The file explorer's New Folder, rename (or move) and delete inside the workspace go to the daemon's guarded routes
 // (packages/files: locked names refused, no link followed, the real folder inside the root, never over a name that exists).
 // Delete asks first (Trash is off above, so VS Code always confirms a permanent delete) and the daemon keeps a copy in the
-// recovery folder. ponytail: a rename or delete acts on one file; a folder is refused (use the terminal), as packages/files
-// has no guarded folder walk for it.
+// recovery folder. A whole folder renames or deletes only in a folder opened outside the workspace (the daemon refuses it in
+// the workspace, where a folder may hold names File protection locks); a deleted folder moves whole into the recovery folder.
 const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + explorerWords(code, result.locked));
 for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (uri, ...rest) {
   const paths = op === 'rename' ? [uri, rest[0]] : [uri], host = paths.map(passThrough);
@@ -163,7 +163,16 @@ for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (ur
     return;
   }
   const { type, size } = await base.stat.call(this, uri);
-  if (type & 2) throw new Error(`P9 does not ${op} folders from the editor yet; use the terminal.`);
+  if (type & 2) {
+    const to = op === 'rename' && relative(rest[0]), done = to ? await window.p9dev.renameFolder(name, to) : await window.p9dev.removeFolder(name);
+    if (done.kind !== (to ? 'moved' : 'removed')) throw failed(to ? 'rename the folder' : 'delete the folder', done);
+    // The editor's saved hashes of files inside follow the folder (rename) or go (delete).
+    for (const file of [...loaded.keys()].filter((file) => file.startsWith(name + '/'))) {
+      if (to) loaded.set(to + file.slice(name.length), loaded.get(file));
+      loaded.delete(file);
+    }
+    return;
+  }
   // Delete reads the file to hash it and keeps a recovery copy: the editor's own file limit, as the daemon refuses past it.
   if (op === 'delete' && size > MAX_BYTES) throw failed('delete', { kind: 'too-big' });
   if (op === 'rename') {

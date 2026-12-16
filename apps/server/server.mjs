@@ -455,24 +455,40 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through packages/files'
   // guarded walk: locked names refused, no link followed, the real folder inside the root. A rename never replaces a name;
   // a delete needs the bytes the page read (hash) and keeps a copy in the recovery folder first.
+  // folder: true renames or deletes a whole folder (a delete moves it into the recovery folder, so it needs no hash), only
+  // in a folder the person opened outside the workspace: in the workspace a folder may hold names File protection locks.
   const explorer = async (c, keys) => {
-    const body = await json(c), target = await fileTarget(c, body), input = withoutRoot(body);
+    const body = await json(c), target = await fileTarget(c, body), given = withoutRoot(body);
     stillAuthorized(); // a phone signed out during the folder check writes nothing
-    if (!input || typeof input !== 'object' || Object.keys(input).sort().join() !== keys || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
+    const { folder, ...input } = given && typeof given === 'object' ? given : { folder: null };
+    if (![undefined, true].includes(folder) || Object.keys(input).sort().join() !== (folder ? keys.replace('hash,', '') : keys) || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
+    if (folder && !target.opened) return { status: 403, error: 'folder-in-workspace' };
     if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
-    return { root: target.root, input, options: { privateRoot: target.privateRoot, opened: target.opened } };
+    return { root: target.root, input, folder, options: { privateRoot: target.privateRoot, opened: target.opened, folder } };
+  };
+  // A folder moved into itself (EINVAL), a recovery folder on another drive (EXDEV): refused in words, nothing moved.
+  const moveRefused = (c, error) => {
+    const code = { EEXIST: 'file-exists', EINVAL: 'into-itself', EXDEV: 'recovery-elsewhere', ENOTEMPTY: 'file-exists' }[error.code];
+    if (code) return c.json({ error: code }, 409);
+    throw error;
   };
   api.patch('/files', async (c) => {
     const asked = await explorer(c, 'path,to');
     if (asked.error) return reply(c, asked);
     try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); return c.json({ kind: 'moved' }); }
-    catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
+    catch (error) { return moveRefused(c, error); }
   });
   api.post('/files/remove', async (c) => {
     const asked = await explorer(c, 'hash,path');
     if (asked.error) return reply(c, asked);
     const tag = 'dev-delete-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
+    if (asked.folder) {
+      // The whole folder moves into the recovery folder under the tag and its own name: the delete and its copy in one move.
+      const kept = (tag + '-' + path.basename(asked.input.path)).slice(0, 255);
+      try { await moveFile(asked.root, asked.input.path, kept, { ...asked.options, recovery }); return c.json({ kind: 'removed', recovery: path.join(recovery, kept) }); }
+      catch (error) { if (error.code === 'ENOENT') return c.json({ kind: 'gone' }, 404); return moveRefused(c, error); }
+    }
     // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (never pruned) stays small.
     const result = await removeFile(asked.root, asked.input.path, asked.input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES });
     return c.json(result, { removed: 200, gone: 404, 'too-big': 413 }[result.kind] ?? 409);

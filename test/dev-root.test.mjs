@@ -97,6 +97,26 @@ test('dev root: saves stay inside it, through the guarded save, and the workspac
   assert.equal((await dev('PATCH', { path: '_' + 'private/notes.md', to: 'secrets/notes.md' })).status, 200);
   assert.equal((await call(instance, '/files/remove', 'POST', { path: 'secrets/notes.md', hash: hash('mine\n'), root: real })).status, 200);
   assert.deepEqual((await readdir(path.join(outside, 'secrets'))), []);
+  // Whole folders rename and delete there; a delete moves the folder, all of it, into the recovery folder.
+  await mkdir(path.join(outside, 'box', 'inner'), { recursive: true }); await writeFile(path.join(outside, 'box', 'inner', 'f.txt'), 'f\n');
+  assert.deepEqual(await dev('PATCH', { path: 'box', to: 'box2', folder: true }), { status: 200, body: { kind: 'moved' } });
+  assert.equal(await readFile(path.join(outside, 'box2', 'inner', 'f.txt'), 'utf8'), 'f\n');
+  assert.deepEqual((await dev('PATCH', { path: 'box2', to: 'box2/inner/box3', folder: true })).body, { error: 'into-itself' });
+  assert.deepEqual((await dev('PATCH', { path: 'box2', to: 'secrets', folder: true })).body, { error: 'file-exists' }, 'never over a folder there');
+  assert.ok((await dev('PATCH', { path: 'link', to: 'link2', folder: true })).status >= 400, 'a link is not a folder');
+  assert.ok((await dev('PATCH', { path: 'new.txt', to: 'new2.txt', folder: true })).status >= 400, 'a file is not a folder');
+  assert.equal((await call(instance, '/files/remove', 'POST', { path: 'box2', folder: 'yes', root: real })).status, 400);
+  const removed = await call(instance, '/files/remove', 'POST', { path: 'box2', folder: true, root: real });
+  assert.deepEqual([removed.status, removed.body.kind], [200, 'removed']);
+  assert.equal(path.dirname(removed.body.recovery), instance.recovery);
+  assert.equal(await readFile(path.join(removed.body.recovery, 'inner', 'f.txt'), 'utf8'), 'f\n');
+  assert.equal((await readdir(outside)).includes('box2'), false);
+  assert.deepEqual(await call(instance, '/files/remove', 'POST', { path: 'box2', folder: true, root: real }), { status: 404, body: { kind: 'gone' } });
+  // In the workspace a folder may hold names File protection locks: a whole folder stays refused there.
+  await mkdir(path.join(instance.workspace, 'wbox'));
+  assert.deepEqual(await call(instance, '/files', 'PATCH', { path: 'wbox', to: 'wbox2', folder: true }), { status: 403, body: { error: 'folder-in-workspace' } });
+  assert.deepEqual(await call(instance, '/files/remove', 'POST', { path: 'wbox', folder: true }), { status: 403, body: { error: 'folder-in-workspace' } });
+  assert.deepEqual(await readdir(path.join(instance.workspace, 'wbox')), []);
   // A save names the root main set; one naming another folder (a page of a folder Dev Focus has left) is refused.
   for (const root of [elsewhere, 'dev', real + path.sep]) assert.deepEqual((await call(instance, '/files', 'POST', { path: 'x.txt', content: 'x', root })).body, { error: 'dev-root-changed' }, root);
   assert.deepEqual((await call(instance, '/files', 'PUT', { path: 'new.txt', hash: hash('two\n'), content: 'x', root: elsewhere })).body, { error: 'dev-root-changed' });
@@ -242,6 +262,11 @@ test('U1: in Unrestricted mode home is a root and saves work in it; U5: never in
     assert.equal((await dev('PUT', { path: inner + '/keep.txt', hash: hash('keep'), content: 'x' })).status, 403, inner + ' save');
     assert.equal(await readFile(path.join(folder, 'keep.txt'), 'utf8'), 'keep', inner + ' unchanged');
   }
+  // A whole folder that holds P9's state is neither renamed nor deleted.
+  const holder = path.relative(real, await realpath(instance.state)).split(path.sep)[0];
+  assert.deepEqual(await call(instance, '/files/remove', 'POST', { path: holder, folder: true, root: real }), { status: 403, body: { error: 'private-folder' } }, holder + ' delete');
+  assert.deepEqual(await dev('PATCH', { path: holder, to: holder + '-moved', folder: true }), { status: 403, body: { error: 'private-folder' } }, holder + ' rename');
+  assert.equal(await readFile(path.join(instance.state, 'keep.txt'), 'utf8'), 'keep');
   assert.deepEqual(await set(instance.state), { status: 403, body: { error: 'root-refused' } }, 'a root inside state is still refused');
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.deepEqual(await set(dir), { status: 403, body: { error: 'root-refused' } }, 'agent lock on: home refused again');

@@ -86,7 +86,8 @@ export const HEAVY = Object.freeze(['node_modules', '.venv', 'venv', '__pycache_
 export const WALK_SKIP = Object.freeze([...HEAVY, '_archive', '_private', '_intake', '_templates', 'templates', 'recommended-delete', 'agent_skills']);
 
 // Walk with O_NOFOLLOW directory handles; subsequent access stays on these inodes.
-async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = locked, privateRoot = false) {
+// folder: the last part is a folder, opened and checked the same way (moveFile's folder move).
+async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = locked, privateRoot = false, folder = false) {
   const parts = partsFor(relative, root, isLocked, privateRoot);
   if (win) return win.resolveSafe(root, parts, maxBytes);
   const handles = [];
@@ -101,10 +102,10 @@ async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = lock
       handles.push(parent);
     }
     const anchored = `/proc/self/fd/${parent.fd}/${parts.at(-1)}`;
-    const file = await open(anchored, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const file = await open(anchored, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | (folder ? constants.O_DIRECTORY : 0));
     handles.push(file);
     const stat = await file.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('unsafe-file');
+    if (folder ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('unsafe-file');
     const actual = await realpath(anchored);
     if (actual !== path.join(canonicalRoot, ...parts)) throw new Error('path-changed');
     return { file, parent, stat, anchored, close: () => Promise.all(handles.map((handle) => handle.close())) };
@@ -364,22 +365,31 @@ export function movedBackName(name) {
 // root and to have moved the file checked, so a file swapped in at the old name is moved, never deleted, and a crash
 // leaves one name. Windows renames into that folder's handle. A move undone under a fresh name throws path-changed with
 // movedBack (that name).
-export async function moveFile(root, relative, to, { privateRoot = false, opened = false } = {}) {
-  const lock = lockOf({ opened }), parts = partsFor(relative, root, lock, privateRoot), toParts = partsFor(to, root, lock, privateRoot), canonicalRoot = path.resolve(root);
-  if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), toParts.slice(0, -1));
+// folder: a whole folder moves, only in a folder the person opened (opened: File protection locks no name inside it), and
+// never one holding P9's own folders. recovery (with folder): a delete; the folder moves into the recovery folder under
+// the name to, so it can be brought back. A recovery folder on another drive fails with EXDEV and nothing moves.
+export async function moveFile(root, relative, to, { privateRoot = false, opened = false, folder = false, recovery = null } = {}) {
+  if (folder && !opened) throw new Error('folder-in-workspace');
+  const lock = lockOf({ opened }), parts = partsFor(relative, root, lock, privateRoot), canonicalRoot = path.resolve(root);
+  if (recovery && (!folder || !/^[^\\/\0]{1,255}$/.test(to) || to === '.' || to === '..')) throw new Error('bad-input: recovery name');
+  const toParts = recovery ? [to] : partsFor(to, root, lock, privateRoot);
+  if (folder) for (const own of guarded) if (within(path.join(canonicalRoot, ...parts), own)) throw new Error('private-folder');
+  // The folder moves into: one in the root, or the recovery folder (the daemon gives its real path).
+  const into = recovery ? path.resolve(recovery) : path.join(canonicalRoot, ...toParts.slice(0, -1));
+  if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), recovery ? null : toParts.slice(0, -1), { folder, recovery: recovery && into });
   // A move reads no bytes, so any size moves (Windows' renameNamed has no limit either); the link and nlink checks stay.
-  const safe = await resolveSafe(root, relative, Infinity, lock, privateRoot), handles = [];
+  const safe = await resolveSafe(root, relative, Infinity, lock, privateRoot, folder), handles = [];
   try {
-    let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    let parent = await open(recovery ? into : canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     handles.push(parent);
-    if (await realpath(`/proc/self/fd/${parent.fd}`) !== canonicalRoot) throw new Error('path-changed');
+    if (await realpath(`/proc/self/fd/${parent.fd}`) !== (recovery ? into : canonicalRoot)) throw new Error('path-changed');
     for (const part of toParts.slice(0, -1)) {
       parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
       handles.push(parent);
     }
     // Both opened folders are still where the walk says, inside the root (a folder moved away after it was opened is refused).
     const inPlace = async () => await realpath(`/proc/self/fd/${safe.parent.fd}`) === path.join(canonicalRoot, ...parts.slice(0, -1))
-      && await realpath(`/proc/self/fd/${parent.fd}`) === path.join(canonicalRoot, ...toParts.slice(0, -1));
+      && await realpath(`/proc/self/fd/${parent.fd}`) === into;
     if (!await inPlace()) throw new Error('path-changed');
     if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
     await moveRace.beforeMove?.();
