@@ -34,7 +34,7 @@ import { copyName } from '../server/file-kind.mjs';
 import { updatedFrom } from './whats-new.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, openFolder } from './dev-folder.mjs';
 import { PET_NAME, addPet } from './pet-files.mjs';
-import { devErrorPage, inlineHashes, assets } from './served-pages.mjs';
+import { devErrorPage, inlineHashes, assets, fileOf } from './served-pages.mjs';
 import { sendIpc } from './send-ipc.mjs';
 import { previewIpc } from './preview-ipc.mjs';
 import { petsIpc } from './pets-ipc.mjs';
@@ -199,10 +199,11 @@ export async function createDesktop({ state, open } = {}) {
       error => console.error('P9: the editor server was not installed from the AppImage: ' + error.message)));
   const webDist = fileURLToPath(new URL('../web/dist/', import.meta.url));
   const appSite = async () => {
-    const files = await assets(webDist);
+    const next = new URL(NEXT_URL).pathname;
+    // Only the two pages hashed for their CSP are read now; every other file when the window asks for it.
+    const files = await assets(webDist, '/', key => key === '/index.html' || key === next);
     const policy = key => `default-src 'none'; script-src 'self' ${inlineHashes(files.get(key).toString('utf8')).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'`;
     // Each page allows only its own inline scripts: the shell's, and /next's island loader (Settings' new Chat switch opens it).
-    const next = new URL(NEXT_URL).pathname;
     return { files, csp: policy('/index.html'), pages: new Map(files.has(next) ? [[next, policy(next)]] : []) };
   };
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2',
@@ -213,11 +214,12 @@ export async function createDesktop({ state, open } = {}) {
   const sites = { app: await appSite() };
   // Item 19 (threat model row 65): the artifact frame's page on its own origin, p9://frame/, with nothing else there.
   sites.frame = { get files() { return new Map([['/index.html', sites.app.files.get('/frame/index.html')]]); }, csp: FRAME_CSP + '; frame-ancestors p9://app' };
-  const serve = (...hosts) => request => {
+  const serve = (...hosts) => async request => {
     const url = new URL(request.url);
     const key = url.pathname === '/' ? '/index.html' : url.pathname;
-    const site = hosts.includes(url.host) && Object.hasOwn(sites, url.host) ? sites[url.host] : null, data = site?.files.get(key);
-    if (request.method !== 'GET' || url.username || url.password || url.port || !data) return new Response('Not found', { status: 404 });
+    const site = hosts.includes(url.host) && Object.hasOwn(sites, url.host) ? sites[url.host] : null;
+    const data = request.method === 'GET' && !url.username && !url.password && !url.port ? await fileOf(site?.files.get(key)) : undefined;
+    if (!data) return new Response('Not found', { status: 404 });
     return new Response(data, { headers: { 'Content-Type': types[path.extname(key)] ?? 'application/octet-stream', 'Content-Security-Policy': site.pages?.get(key) ?? site.csp, 'X-Content-Type-Options': 'nosniff', 'Document-Policy': 'include-js-call-stacks-in-crash-reports' } });
   };
   protocol.handle('p9', serve('app', 'frame'));

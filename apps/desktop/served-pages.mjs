@@ -47,13 +47,19 @@ export function devErrorPage(error, download = editorDownload()) {
 export const inlineHashes = html => [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
   .filter(match => !/\bsrc\s*=/.test(match[1]))
   .map(match => "'sha256-" + createHash('sha256').update(match[2]).digest('base64') + "'");
-export async function assets(directory, prefix = '/') {
+// A build's files by route. keep(route) says which are read now (all, by default); the others hold their path and are read
+// when asked for (fileOf), so main keeps in memory only the pages it hashes for their CSP. The walk still checks every file
+// at startup, and only routes it found are ever read. Safe because a packaged build never changes under the running app
+// (the AppImage is a read-only mount; the Windows installer closes P9 first); a source checkout's rebuild reloads the window.
+export async function assets(directory, prefix = '/', keep = () => true) {
   const result = new Map();
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const name = path.join(directory, entry.name), route = prefix + entry.name;
-    if (entry.isDirectory()) for (const [key, value] of await assets(name, route + '/')) result.set(key, value);
-    else if (entry.isFile()) result.set(route, await readFile(name));
+    if (entry.isDirectory()) for (const [key, value] of await assets(name, route + '/', keep)) result.set(key, value);
+    else if (entry.isFile()) result.set(route, keep(route) ? await readFile(name) : name);
     else throw new Error('nonregular-build-asset');
   }
   return result;
 }
+// A file from assets(): its bytes, read now when only its path was kept; undefined when there is none or it is gone.
+export const fileOf = async value => typeof value === 'string' ? readFile(value).catch(() => undefined) : value;

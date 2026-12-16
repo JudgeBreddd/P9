@@ -257,6 +257,7 @@
   "script-say.test.mjs": 5,
   "self-update.test.mjs": 79,
   "send-to-server.test.mjs": 38,
+  "served-pages.test.mjs": 1,
   "server-checks-catalog.test.mjs": 1,
   "server-save.test.mjs": 16,
   "server.test.mjs": 3,
