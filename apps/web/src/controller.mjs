@@ -943,7 +943,8 @@ const maintain = {
 };
 // F10: every palette row and shell shortcut, one entry each (commands.mjs): [label, run, { hint, key, when, palette }].
 // Ctrl+1/2/3 is what Builder asked for; Chrome keeps Ctrl+1-8 for its own tabs, so Alt+1/2/3 works in a browser too.
-const focusKey = (e, code) => e.code === code && (e.ctrlKey || e.altKey) && !e.shiftKey, zoomKey = (e, code) => e.code === code && e.ctrlKey && !e.altKey;
+// Ctrl or Alt, not both: Windows sends AltGr as Ctrl+Alt, and AltGr+digit types a character on some layouts.
+const focusKey = (e, code) => e.code === code && e.ctrlKey !== e.altKey && !e.shiftKey, zoomKey = (e, code) => e.code === code && e.ctrlKey && !e.altKey;
 const zooms = () => !!window.p9?.setSettings;
 const cmds = commands();
 // Mission's entry is read by index like the rest; its label is a getter, as its name changes with Bento (missionName), and

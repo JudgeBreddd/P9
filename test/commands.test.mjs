@@ -139,6 +139,10 @@ test('Commands in the window: Ctrl K rows show their keys; each key and its row 
   assert.equal(await collapsed(), false, 'Dev focus: Ctrl B leaves the panel alone');
   await pick('Chat Focus'); await until(() => focusOn('chat'), 'the Chat Focus row goes back');
   await page.keyboard.press('Alt+2'); await until(() => focusOn('dev'), 'Alt 2 goes to Dev too');
+  // Windows sends AltGr as Ctrl+Alt: AltGr+1 types a character (~ on a Hungarian layout), so it is left to the page.
+  const altGr = await page.evaluate(() => { const e = new KeyboardEvent('keydown', { code: 'Digit1', key: '~', ctrlKey: true, altKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; });
+  assert.equal(altGr, false, 'Ctrl+Alt+1 (AltGr) was consumed');
+  assert.equal(await focusOn('dev'), true, 'Ctrl+Alt+1 (AltGr) left Dev Focus');
   await page.keyboard.press('Control+1'); await until(() => focusOn('chat'), 'Ctrl 1 back to Chat');
   // #605 r1 #4: Mission off in Settings: no Mission rows, and Ctrl 3, which can't switch, is left to the page (not consumed).
   await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor();
