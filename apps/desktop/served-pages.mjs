@@ -49,8 +49,8 @@ export const inlineHashes = html => [...html.matchAll(/<script\b([^>]*)>([\s\S]*
   .map(match => "'sha256-" + createHash('sha256').update(match[2]).digest('base64') + "'");
 // A build's files by route. keep(route) says which are read now (all, by default); the others hold their path and are read
 // when asked for (fileOf), so main keeps in memory only the pages it hashes for their CSP. The walk still checks every file
-// at startup, and only routes it found are ever read. Safe because a packaged build never changes under the running app
-// (the AppImage is a read-only mount; the Windows installer closes P9 first); a source checkout's rebuild reloads the window.
+// at startup, and only routes it found are ever read. Only for a packaged build, which never changes under the running app
+// (the AppImage is a read-only mount; the Windows installer closes P9 first), so the walk's file check still holds at the read.
 export async function assets(directory, prefix = '/', keep = () => true) {
   const result = new Map();
   for (const entry of await readdir(directory, { withFileTypes: true })) {

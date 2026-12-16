@@ -200,8 +200,10 @@ export async function createDesktop({ state, open } = {}) {
   const webDist = fileURLToPath(new URL('../web/dist/', import.meta.url));
   const appSite = async () => {
     const next = new URL(NEXT_URL).pathname;
-    // Only the two pages hashed for their CSP are read now; every other file when the window asks for it.
-    const files = await assets(webDist, '/', key => key === '/index.html' || key === next);
+    // A packaged build reads now only the pages hashed for their CSP, the rest when the window asks. A source checkout reads
+    // everything: each build empties its dist, and the open window keeps running on the old build (and after a failed one).
+    const hashed = new Set(['/index.html', next]);
+    const files = await assets(webDist, '/', app.isPackaged ? key => hashed.has(key) : undefined);
     const policy = key => `default-src 'none'; script-src 'self' ${inlineHashes(files.get(key).toString('utf8')).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'`;
     // Each page allows only its own inline scripts: the shell's, and /next's island loader (Settings' new Chat switch opens it).
     return { files, csp: policy('/index.html'), pages: new Map(files.has(next) ? [[next, policy(next)]] : []) };
