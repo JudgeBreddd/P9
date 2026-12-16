@@ -139,7 +139,7 @@ const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default
 const DevFocus = React.lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
 const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
 const PhoneFiles = React.lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
-const PhoneTerminal = React.lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
+const Terminal = React.lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
 const PhoneBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
 const DeskBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
 const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
@@ -561,8 +561,10 @@ function OldScreen() {
 
 // Settings is its own window (settings.tsx); Files and Bento are the phone's tabs, and a phone's Terminal is its real one.
 type FooterPage = Exclude<SidebarFooterAction, "settings"> | "files" | "bento"
+// A Mission focus left from before shows Bento, and keeps Bento's terminal.
+const termFocus = (f: string) => (f === "mission" ? "bento" : f)
 const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
-  terminal: { title: "Terminal", body: "The terminal opens here once real sessions wire in Phase 3 Part 2." },
+  terminal: { title: "Terminal", body: "The terminal opens in the P9 desktop app." },
   split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
 }
 
@@ -647,6 +649,11 @@ export default function NextApp() {
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
   // A phone back from a sign-in with drafts kept opens on Files, where they come back (files.tsx KEPT; not imported, files.tsx loads on first use).
   const [page, setPage] = React.useState<FooterPage | null>(() => (isPhone && localStorage.getItem("p9-next-file-drafts") ? "files" : null))
+  // The desktop terminal, as the old screen's: each focus remembers whether it shows it, and Chat and Bento float it
+  // until it is docked (Dev docks it only). A browser has no terminal, so its footer Terminal stays the page that says so.
+  const termHere = !isPhone && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
+  const [term, setTerm] = React.useState<Record<string, boolean>>({}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
+  const toggleTerm = () => { const f = termFocus(store.getState().focus); setTerm((t) => ({ ...t, [f]: !t[f] })) }
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
@@ -698,6 +705,7 @@ export default function NextApp() {
       // box has no Ctrl B of its own, so the key works from it too. The phone keeps its drawer, so neither the key nor the row is there.
       ["Chats sidebar", flipSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
         when: (e?: KeyboardEvent) => ["chat", "dev"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
+      ["Toggle terminal", toggleTerm, { hint: "Ctrl `", key: (e: KeyboardEvent) => e.ctrlKey && e.code === "Backquote", when: () => termHere }],
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
       ["Stop all sessions", () => setSessionOpen(true)],
       // The Files card on a desktop; a phone's Files page.
@@ -1771,9 +1779,10 @@ export default function NextApp() {
       )}
 
       <SidebarFooter
-        active={settingsOpen ? "settings" : page === "files" || page === "bento" ? null : page}
+        active={settingsOpen ? "settings" : termHere && term[termFocus(snap.focus)] ? "terminal" : page === "files" || page === "bento" ? null : page}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
+          else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
         }}
@@ -2094,10 +2103,12 @@ export default function NextApp() {
   const fociKey = foci.map((f) => f.id).join()
   React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {dev && (
         <React.Suspense fallback={null}>
-          <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0} />
+          <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0}
+            term={!!term.dev} setTerm={(on) => setTerm((t) => ({ ...t, dev: on }))} />
         </React.Suspense>
       )}
       {deskBento && (
@@ -2286,7 +2297,7 @@ export default function NextApp() {
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} /></React.Suspense>
             ) : page === "terminal" && isPhone ? (
-              <React.Suspense fallback={null}><PhoneTerminal /></React.Suspense>
+              <React.Suspense fallback={null}><Terminal /></React.Suspense>
             ) : page === "bento" ? (
               <React.Suspense fallback={null}><PhoneBento /></React.Suspense>
             ) : page ? (
@@ -2771,6 +2782,12 @@ export default function NextApp() {
           </div>
         </aside>
       )}
+    </div>
+    {termHere && !dev && term[termFocus(snap.focus)] && (
+      <React.Suspense fallback={null}>
+        <Terminal onHide={toggleTerm} float={!termDocked[termFocus(snap.focus)]} onFloat={() => setTermDocked((d) => ({ ...d, [termFocus(snap.focus)]: !d[termFocus(snap.focus)] }))} />
+      </React.Suspense>
+    )}
     </div>
   )
 

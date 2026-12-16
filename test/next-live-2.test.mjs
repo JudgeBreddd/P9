@@ -3773,6 +3773,33 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await pane.waitFor({ state: 'detached' });
   await page.waitForFunction(() => window.asks.at(-1)?.visible === false);
   assert.ok((await page.evaluate(() => window.term)).includes('close s1'), 'leaving Dev closes the terminal socket');
+  // Chat has its own terminal: the footer's Terminal floats it over the chat, its bar moves it, Dock puts it under the chat.
+  const dock = page.locator('[data-slot="dev-terminal"]');
+  assert.equal(await dock.count(), 0, "Dev's terminal stays in Dev");
+  await page.locator('[data-sidebar="footer"], [data-slot="sidebar-footer"]').getByRole('button', { name: 'Terminal' }).click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
+  assert.equal(await dock.getAttribute('data-float'), 'true', 'Chat floats its terminal first');
+  const at = await dock.boundingBox(), bar = await dock.getByText('Shell', { exact: true }).boundingBox();
+  await page.mouse.move(bar.x + 4, bar.y + 4); await page.mouse.down(); await page.mouse.move(bar.x - 196, bar.y - 96, { steps: 4 }); await page.mouse.up();
+  const moved = await dock.boundingBox();
+  assert.ok(Math.abs(moved.x - (at.x - 200)) < 3 && Math.abs(moved.y - (at.y - 100)) < 3, 'the bar drags it: ' + JSON.stringify([at, moved]));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-terminal-float ' + (await page.screenshot()).toString('base64'));
+  await dock.getByRole('button', { name: 'Dock the terminal' }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-slot="dev-terminal"]')?.dataset.float);
+  const docked = await dock.boundingBox(), main = await page.locator('[data-slot="chat-main"]').boundingBox();
+  assert.ok(docked.y >= main.y + main.height - 2 && docked.width > 600, 'docked under the chat: ' + JSON.stringify([main, docked]));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-terminal-docked ' + (await page.screenshot()).toString('base64'));
+  // Ctrl ` hides it and shows it again, docked as left; Bento keeps its own (none open yet).
+  await page.keyboard.press('Control+Backquote');
+  await dock.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+Backquote');
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
+  assert.equal(await dock.getAttribute('data-float'), null, 'shown again, still docked');
+  const bar2 = page.locator('[data-slot="focus-switcher"]');
+  await bar2.locator('button', { hasText: /^Bento$/ }).click();
+  await dock.waitFor({ state: 'detached' });
+  await bar2.locator('button', { hasText: /^Chat$/ }).click();
+  await dock.waitFor();
   assert.deepEqual(errors, []);
 });
 

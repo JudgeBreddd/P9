@@ -6,7 +6,7 @@
 // floating one would be drawn under the view. In a browser there is no view, and the pane says where Dev Focus opens.
 // Loaded on first open.
 import * as React from "react"
-import { ChevronDownIcon, MessageSquareIcon, PlusIcon, SquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
+import { ChevronDownIcon, MessageSquareIcon, PanelBottomIcon, PictureInPicture2Icon, PlusIcon, SquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -42,12 +42,11 @@ function wire() {
 
 // clear: how far the floating cards reach in from the stage's right edge. They float only with the chat off (beside the chat
 // they are the drawer), and the pane (its header, the view and the terminal) keeps that clear, as the chat's own header does.
-export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; setChat: (on: boolean) => void; setFocus: (f: string) => void; clear: number }) {
+export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; setFocus: (f: string) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
   const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
   const [files, setFiles] = React.useState<Shows>(shows)
   const [stage, setStage] = React.useState(0)
-  const [term, setTerm] = React.useState(false)
   const [still, setStill] = React.useState<{ src: string; r: DOMRect } | null>(null)
   // The pane's width beside the chat: files-only's (null: what the editor shows) and the split's share of the stage (null: half).
   const width = React.useRef<{ only: number | null; split: number | null; kept: number | null }>({ only: null, split: keptSplit(), kept: null })
@@ -215,12 +214,26 @@ export function DevFocus({ chat, setChat, setFocus, clear }: { chat: boolean; se
 // lacks with Paste, the picker of running terminals with New and Stop, and the copy sheet (a press and hold or double tap).
 type Running = { id: string; short: string; long: string }
 // target: a terminal to open on (a macro run's Output) instead of the newest running one.
-export function TerminalDrawer({ onHide, target }: { onHide?: () => void; target?: string }) {
+// float: a pop-out over the focus (Chat and Bento), moved by its title bar and sized from its corner, as the old dock.
+export function TerminalDrawer({ onHide, target, float, onFloat }: { onHide?: () => void; target?: string; float?: boolean; onFloat?: () => void }) {
   const phone = !onHide
   const screen = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const [state, setState] = React.useState({ text: "Loading", on: false })
   const [note, setNote] = React.useState("")
   const [height, setHeight] = React.useState(240)
+  const [pos, setPos] = React.useState<{ left: number; top: number } | null>(null)
+  React.useEffect(() => setPos(null), [float])
+  // Kept inside its holder, with a bit of the bar always left to grab.
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const bar = e.currentTarget, box = bar.parentElement, holder = box?.offsetParent
+    if (!float || !box || !holder || e.button !== 0 || (e.target as Element).closest("button")) return
+    e.preventDefault(); bar.setPointerCapture(e.pointerId)
+    const r = box.getBoundingClientRect(), h = holder.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top
+    const place = (ev: PointerEvent) => setPos({ left: Math.max(0, Math.min(h.width - 80, ev.clientX - dx - h.left)), top: Math.max(0, Math.min(h.height - 30, ev.clientY - dy - h.top)) })
+    place(e.nativeEvent)
+    bar.onpointermove = place
+    bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = bar.onpointerup = bar.onpointercancel = null }
+  }
   const [running, setRunning] = React.useState<Running[]>([]), [at, setAt] = React.useState("")
   const [copyText, setCopyText] = React.useState<string | null>(null)
   const term = React.useRef<{ start: () => void; fit: () => void; key: (k: string, tap: number) => void; attach: (id: string) => void; list: () => void; make: () => void; stop: () => void } | null>(null)
@@ -278,13 +291,16 @@ export function TerminalDrawer({ onHide, target }: { onHide?: () => void; target
     const stop = new AbortController()
     dragBar(el, { axis: "y", dir: -1, get: () => el.parentElement?.offsetHeight ?? 0, set: (px: number) => setHeight(px), min: 120, max: () => window.innerHeight * 0.7, signal: stop.signal })
     return () => stop.abort()
-  }, [])
+  }, [float])
   return (
-    <section data-slot="dev-terminal" aria-label="Terminal" className={cn("relative flex flex-col bg-panel", phone ? "min-h-0 flex-1 rounded-xl border border-border" : "shrink-0 border-t border-border")}
-      style={phone ? undefined : { height }}>
-      {!phone && <div ref={grip} role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)" tabIndex={0}
+    <section data-slot="dev-terminal" data-float={float || undefined} aria-label="Terminal"
+      className={cn("flex flex-col bg-panel", phone ? "relative min-h-0 flex-1 rounded-xl border border-border" : float
+        ? "absolute top-1/2 left-1/2 z-40 h-[22.5rem] max-h-full min-h-40 w-[40rem] max-w-full min-w-80 -translate-x-1/2 -translate-y-1/2 resize overflow-hidden rounded-lg border border-border shadow-2xl"
+        : "relative shrink-0 border-t border-border")}
+      style={phone ? undefined : float ? (pos ? { ...pos, translate: "none" } : undefined) : { height }}>
+      {!phone && !float && <div ref={grip} role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)" tabIndex={0}
         className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />}
-      <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-xs">
+      <div onPointerDown={drag} className={cn("flex h-8 shrink-0 items-center gap-2 px-3 text-xs", float && "cursor-move touch-none select-none")}>
         {phone ? (
           <DropdownMenu onOpenChange={(o) => { if (o) term.current?.list() }}>
             <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label="Choose terminal" disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
@@ -304,6 +320,9 @@ export function TerminalDrawer({ onHide, target }: { onHide?: () => void; target
           <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
         </>}
+        {onFloat && <Button type="button" variant="ghost" size="icon-sm" aria-label={float ? "Dock the terminal" : "Float the terminal"} title={float ? "Dock the terminal" : "Float the terminal"} onClick={onFloat}>
+          {float ? <PanelBottomIcon className="size-3.5" /> : <PictureInPicture2Icon className="size-3.5" />}
+        </Button>}
         {onHide && <Button type="button" variant="ghost" size="icon-sm" aria-label="Hide the terminal" title="Hide the terminal (it keeps running)" onClick={onHide}>
           <XIcon className="size-3.5" />
         </Button>}
