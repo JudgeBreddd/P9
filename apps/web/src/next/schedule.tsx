@@ -109,7 +109,8 @@ export default function ScheduleDialog({ chatId, start, calls, close, phone, edi
     if (x) pick(x)
   }, [list, editing]) // eslint-disable-line react-hooks/exhaustive-deps
   const submit = async () => {
-    if (busy || editing && !opened.current) return // an Edit's row not read yet: Save would add a new one
+    if (busy) return
+    if (editing && !opened.current) return setErr("This prompt is still being read. Try again in a moment.") // Save would add a new one
     const { no, schedule } = schedBody({ x: edit, text, repeat, every, at })
     if (no) return setErr(no)
     setBusy(true)

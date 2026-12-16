@@ -8434,6 +8434,10 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   await f.page.locator('[data-slot="workspace-scheduled"]').getByRole('button', { name: 'Edit', exact: true }).click();
   const dlg2 = f.page.locator('[data-slot="schedule-dialog"]');
   await dlg2.waitFor({ timeout: 10000 });
+  // Save while its row is still being read adds nothing and says why.
+  await dlg2.locator('[name="text"]').fill('Something else');
+  await dlg2.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg2.getByText('This prompt is still being read. Try again in a moment.').waitFor({ timeout: 10000 });
   await f.page.evaluate(() => { for (const go of window.__held ?? []) go(); });
   await dlg2.waitFor({ state: 'detached', timeout: 10000 });
   assert.equal((await f.calls('saveSchedule')).length, 0);

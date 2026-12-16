@@ -795,11 +795,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // its sprintClosed copied onto the chats here, as the old screen's sprintSync does, so a lead's card offers Clear this chat.
       if (sprintStale && Date.now() - sprintAt > 1000) {
         sprintStale = false; sprintAt = Date.now();
-        const l = await call('list', {});
-        if (stopped) return;
-        let moved = false;
-        if (l?.status === 200) for (const c of l.body.conversations ?? []) { const s = chats.get(c.id); if (s && s.sprintClosed !== !!c.sprintClosed) { s.sprintClosed = !!c.sprintClosed; moved = true; } }
-        if (moved) emit();
+        // Not waited on: the poll keeps its own cutoff and wake, and a read a dropped link holds never stalls it.
+        call('list', {}).then(l => {
+          if (stopped || l?.status !== 200) return;
+          let moved = false;
+          for (const c of l.body.conversations ?? []) { const s = chats.get(c.id); if (s && s.sprintClosed !== !!c.sprintClosed) { s.sprintClosed = !!c.sprintClosed; moved = true; } }
+          if (moved) emit();
+        });
       }
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
       // the page shown again or back online asks again at once. One that answers after a catch-up (era) is from the old cursor.
