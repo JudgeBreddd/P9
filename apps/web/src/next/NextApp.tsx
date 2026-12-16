@@ -130,6 +130,7 @@ const NewProject = React.lazy(() => import("./new-project"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
+import { MODAL } from "./over-view"
 import { Bell } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
@@ -745,15 +746,18 @@ export default function NextApp() {
 
   // A macro's own key runs it on the open chat, as the old card's macroKeys: in the 'macros' group, after the built-in keys
   // so those win. Not in Ctrl K twice: the palette already lists this chat's macros.
+  const coverRef = React.useRef(false)
+  coverRef.current = !!page || !!projectPage
   const macroKeys = ((snap.macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key).map((m) => m.id + "=" + m.key).join("\n")
   React.useEffect(() => {
     const keyed = ((store.getState().macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key)
     cmds.set("macros", keyed.map((m) => [m.title, () => (store as unknown as { toggleMacro: (id: string, w: string, how: string) => void }).toggleMacro(m.id, "run", "key"), {
       palette: false, key: (e: KeyboardEvent) => canonKey(e) === canonKey(m.key), when: (e?: KeyboardEvent) => {
-        // As the old chatAt: pressed in the open chat (its pane, or nothing focused), never in a dialog, another box or an archived chat.
+        // As the old chatAt: pressed in the open chat (its pane, or nothing focused), never in a dialog, another box, an archived
+        // chat or with a page (Usage, a project's) over the chat.
         const st = store.getState(), c = st.chats.find((x: ChatThread) => x.id === st.activeChatId) as (ChatThread & { archived?: boolean }) | undefined
         const at = e?.target as Element | null
-        return st.focus === "chat" && !!c && !c.archived && !document.querySelector('[role="dialog"]') && (!at || at === document.body || !!at.closest?.('[data-slot="chat-main"]'))
+        return st.focus === "chat" && !!c && !c.archived && !coverRef.current && !document.querySelector(MODAL) && (!at || at === document.body || !!at.closest?.('[data-slot="chat-main"]'))
       } }]))
   }, [macroKeys, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2151,7 +2155,7 @@ export default function NextApp() {
                   onAsk={(id) => document.querySelector(`[data-msg="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined} />
-                {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} className="border-t border-border pt-3" goal={snap.goal}
+                {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
                 {(on("macros") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (

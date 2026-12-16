@@ -3699,6 +3699,16 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
   assert.equal(await goal.getAttribute('title'), 'Only you see this; it is never sent to the agent');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT macro-goal-line ' + (await page.screenshot()).toString('base64')); }
+  // A page over the chat (Usage) takes the key, nothing focused; with the page gone the same key runs it.
+  const usage = page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true });
+  await usage.click();
+  await page.locator('[data-page="usage"]').waitFor({ timeout: 3000 });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Alt+Shift+L');
+  await page.waitForTimeout(150);
+  assert.equal((await page.evaluate(() => window.sent)).length, 0, 'no run with Usage over the chat');
+  await usage.click();
+  await page.locator('[data-page="usage"]').waitFor({ state: 'detached', timeout: 3000 });
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('Alt+Shift+L');
   await page.waitForFunction(() => window.sent.length === 1);
@@ -3735,6 +3745,13 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await page.waitForFunction(() => window.goals.length === 3);
   assert.deepEqual(await page.evaluate(() => [window.goals[2], window.goalIds[2]]), ['Draft for this chat', first], 'saved on the chat it was typed in');
   await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
+  // A refused draft stays on its chat: another chat and back finds it in the box, not the saved text.
+  await goal.focus();
+  await goal.evaluate(e => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(e, 'Ship\t0.5'); e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).click();
+  await page.waitForFunction(() => window.goals.at(-1) === 'Ship\t0.5');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship\t0.5', null, { timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 
