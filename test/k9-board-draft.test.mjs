@@ -940,7 +940,9 @@ test('Bento: a tile whose widget left the built-in list keeps its spot and offer
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const KEY = 'folder:ekiben:moon';
-  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 3, h: 2 } }, hidden: [], sections: [] }] };
+  // sun is listed by Community but its files did not load: Try again may bring it, so it gets no Remove tile row.
+  const SUN = 'folder:ekiben:sun';
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 6, h: 4 }, [KEY]: { x: 6, y: 0, w: 3, h: 2 }, [SUN]: { x: 9, y: 0, w: 3, h: 2 } }, hidden: [], sections: [], views: { tiles: { [KEY]: 'min' }, mins: { [KEY]: { w: 6 } } } }] };
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.goto(url);
   await page.evaluate(async ({ overview, board }) => {
@@ -952,14 +954,14 @@ test('Bento: a tile whose widget left the built-in list keeps its spot and offer
       if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
       if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
       // Community lists tide but not moon; it answers after a moment, once + Add has focus.
-      if (action === 'community') { await new Promise((r) => setTimeout(r, 400)); return { status: 200, body: { commit: 'a'.repeat(40), widgets: [{ slug: 'tide', tree: 'b'.repeat(40), json: JSON.stringify({ name: 'Tide', size: { w: 3, h: 2 } }), html: '<p>tide</p>' }] } }; }
+      if (action === 'community') { await new Promise((r) => setTimeout(r, 400)); return { status: 200, body: { commit: 'a'.repeat(40), widgets: [{ slug: 'tide', tree: 'b'.repeat(40), json: JSON.stringify({ name: 'Tide', size: { w: 3, h: 2 } }), html: '<p>tide</p>' }, { slug: 'sun', tree: 'c'.repeat(40), error: 'its files did not load' }] } }; }
       return { status: 404, body: {} };
     } };
     await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets: [] });
   }, { overview: overview(null), board });
   const lost = page.locator('.k9-bar [data-k9-lost]');
   await lost.waitFor({ timeout: 10000 });
-  assert.match(await lost.innerText(), /moon is not installed\. Install from Community/);
+  assert.match(await lost.innerText(), /moon, sun are not installed\. Install from Community/);
   await page.locator('.k9-bar [data-k9="lost"]').click();
   await page.locator('#k9-add-title').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('.k9-bar [data-k9="done"]').count(), 1, 'it opened Edit layout with + Add');
@@ -968,11 +970,14 @@ test('Bento: a tile whose widget left the built-in list keeps its spot and offer
   const stray = page.locator(`.k9-add-item[data-key="${KEY}"]`);
   await stray.waitFor({ timeout: 5000 });
   assert.match(await stray.innerText(), /Community has no copy of this widget to install/);
+  assert.equal(await page.locator(`.k9-add-item[data-key="${SUN}"]`).count(), 0, 'sun is listed, so it is not offered for removal');
   for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-stray ' + (await stray.screenshot()).toString('base64'));
   assert.equal(await page.evaluate(() => document.activeElement?.closest('.k9-add-top') ? document.activeElement.dataset.k9 : document.activeElement?.tagName), 'add', 'focus is on the panel\'s Close, not the page');
   await stray.getByRole('button', { name: 'Remove the moon tile' }).click();
   assert.ok(await until(page, (k) => !(k in window.board.layouts[0].items), KEY), 'the board saved without the tile');
+  assert.deepEqual(await page.evaluate((k) => [k in (window.board.layouts[0].views?.tiles ?? {}), k in (window.board.layouts[0].views?.mins ?? {})], KEY), [false, false], 'nor its view');
+  assert.ok(await page.evaluate((k) => k in window.board.layouts[0].items, SUN), 'sun keeps its spot');
   assert.equal(await stray.count(), 0, 'its row is gone');
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.k9), 'add', 'focus stays in the panel');
   assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /Removed the moon tile/);

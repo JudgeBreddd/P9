@@ -730,9 +730,9 @@ export async function mountK9(outer, opts = {}) {
     // The tree of each installed copy the space file holds (null: kept in this browser, saved at once).
     const keptTree = fileBoard ? Object.fromEntries(Object.entries(JSON.parse(boardSeen)?.pins ?? {}).map(([s, p]) => [s, p?.tree])) : null;
     const unsaved = (i) => Boolean(keptTree && i.pin && keptTree[i.pin.slug] !== i.pin.tree);
-    // A tile of this layout whose community widget is not installed and that Community has no working copy of: Install
+    // A tile of this layout whose community widget is not installed and that Community does not list: Install
     // can't bring it back, so + Add says so and offers Remove tile (the bar's note sends the user here).
-    const stray = cat?.items ? Object.keys(cur.items).filter((k) => k.startsWith('folder:ekiben:') && !byKey.has(k) && !Object.hasOwn(pins, k.slice(14)) && !found.some((c) => c.key === k && c.inst)) : [];
+    const stray = cat?.items ? Object.keys(cur.items).filter((k) => k.startsWith('folder:ekiben:') && !byKey.has(k) && !Object.hasOwn(pins, k.slice(14)) && !found.some((c) => c.slug === k.slice(14))) : []; // one listed but not loaded: its Try again
     const sig = open ? JSON.stringify([insts.map(there), insts.map(unsaved), shared, cat?.loading ?? null, cat?.say ?? null, Object.keys(pins), found.map((c) => [c.key, byKey.has(c.key), moved(c)]), stray]) : '';
     if (sig === addSig) return;
     addSig = sig;
@@ -1298,6 +1298,8 @@ export async function mountK9(outer, opts = {}) {
         const key = b.dataset.key;
         if (!Object.hasOwn(cur.items, key) || byKey.has(key)) return;
         delete cur.items[key]; cur.hidden = cur.hidden.filter((k) => k !== key);
+        const v = views[cur.name]; // its view here goes too (dropTile would clear the other layouts' views of it as well)
+        if (v) { const tiles = { ...v.tiles }, mins = { ...v.mins }; delete tiles[key]; delete mins[key]; setViews({ ...views, [cur.name]: { ...v, tiles, mins } }); }
         persist(); drawBar();
         return say(`Removed the ${key.slice(14)} tile.`);
       }
