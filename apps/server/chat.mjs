@@ -3106,7 +3106,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // phone-1: after "No, keep planning" on the plan approval, Claude's adapter can fail the prompt with
           // this diagnostic instead of ending it as cancelled (seen twice on adapter 0.106.0, not reproduced outside P9).
           // A decline is a cancel the user chose, so it ends the same way; any other failure still shows its error.
-          if (session.planDeclined === turn && /\[ede_diagnostic\][^]*stop_reason=tool_use/.test(String(error?.message))) return done({ stopReason: 'cancelled' });
+          // Its other open asks are cancelled in the agent first, as on any failure, so none waits on an answer nobody can give.
+          if (session.planDeclined === turn && /\[ede_diagnostic\][^]*stop_reason=tool_use/.test(String(error?.message))) {
+            if (session.turn === turn) cancelAsks(session);
+            return done({ stopReason: 'cancelled' });
+          }
           untake(id, turn); // O214: a failed turn is not a message that arrived
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }

@@ -239,6 +239,13 @@ test('declining the plan ends the turn as cancelled, not as an error', async (t)
     else assert.match(end.hit.type === 'error' ? end.hit.data.message : JSON.stringify(end.hit), /^Internal error: \[ede_diagnostic\]/);
     after = end.cursor;
   }
+  // Another ask open in that turn is cancelled in the agent too, so the agent never waits on an answer nobody can give.
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'plan decline second' });
+  const both = await until(instance, (event) => event.conversation === id && event.type === 'approval' && event.data.toolCall.kind === 'switch_mode', after);
+  assert.equal((await call(instance, `/chat/${id}/answer`, 'POST', { request: both.hit.data.request, answer: { optionId: 'reject' } })).status, 200);
+  const ended = await until(instance, (event) => event.conversation === id && event.type === 'turn-end', both.cursor);
+  assert.equal(ended.hit.data.stopReason, 'cancelled');
+  await until(instance, said(id, 'second:cancelled'), both.cursor);
 });
 
 // O255 round 2: the user's Stop wins over a send-now. A bolt pressed after Stop (the turn still ending, or ended) is refused
