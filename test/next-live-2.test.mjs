@@ -8418,6 +8418,17 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   assert.equal((await d.calls('scriptLibrary')).at(-1).sprint, undefined, 'the library, for no sprint');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-library ' + (await d.page.screenshot()).toString('base64'));
   assert.deepEqual(d.errors, []);
+  // Every worker stopped: the label says the lead goes too, and it does, after the workers.
+  const all = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
+    ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))]);
+  const clear4 = all.page.locator('[data-slot="workspace-workers-clear"]');
+  await clear4.waitFor({ timeout: 15000 });
+  assert.equal(await clear4.innerText(), 'Clear 2 stopped and this chat');
+  assert.match(await clear4.getAttribute('title'), /then this lead chat/);
+  await clear4.click();
+  await waitFor(async () => (await all.calls('archiveChat')).length === 3, 'the workers and the lead were archived');
+  assert.deepEqual((await all.calls('archiveChat')).map(b => b.id), [V[0], V[1], A]);
+  assert.deepEqual(all.errors, []);
   // Workers hidden in the card's checklist: the empty list is not "no workers left", so no Clear this chat.
   const e = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
     { id: V[0], provider: 'codex', title: 'Helper 1', folder: '/w', project: 'p1', created: T0, used: T0, state: 'idle', parent: A }], { hidden: ['workers'] });

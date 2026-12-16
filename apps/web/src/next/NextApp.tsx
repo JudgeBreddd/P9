@@ -2277,7 +2277,7 @@ export default function NextApp() {
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined}
                   // With Workers hidden the list is empty, not done: no Clear this chat then.
                   closed={on("workers") && live && !!activeChat?.sprintClosed && !activeChat.archived}
-                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self && ids.length === workers.length ? activeChat : null) : undefined}
+                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
                   onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} />
                 {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
