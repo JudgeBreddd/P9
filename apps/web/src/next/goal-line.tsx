@@ -1,4 +1,6 @@
 import * as React from "react"
+import { XIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
 // The open chat's private goal line, as the old card's (macro-card.mjs pcGoal): only the person sees it, it is never
@@ -28,5 +30,24 @@ export function GoalLine({ chatId, goal, onSave, className }: { chatId: string; 
         onBlur={() => { if (skip.current) { skip.current = false; return } if (draft !== null && draft.trim() !== goal) onSave(draft) }}
       />
     </label>
+  )
+}
+
+// The agent's own goal (Codex /goal), beside its bar, as the old screen's goal line (chat-view.mjs data-goal): its state when
+// not active, else "not met yet" with the agent's check count and its last check; Set again sends the stored goal to an
+// agent started since (a restart drops it), Clear clears it here and in the agent. Both wait for the turn to end, and a
+// chat that cannot take a message has neither.
+export function AgentGoal({ chatId, goal, running, act }: { chatId: string; goal: { status: string; checks: number; lastCheck: string | null; fixed: boolean }; running: boolean; act: (id: string, action: "set" | "clear") => Promise<void> }) {
+  const [busy, setBusy] = React.useState(false)
+  const press = (a: "set" | "clear") => { setBusy(true); void act(chatId, a).finally(() => setBusy(false)) }
+  const active = goal.status === "active"
+  const st = !active ? goal.status : goal.checks ? `not met yet · ${goal.checks} ${goal.checks === 1 ? "check" : "checks"}` : ""
+  const wait = running ? "Finish or stop the turn first" : undefined
+  return (
+    <div data-slot="agent-goal" className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+      {st && <span data-slot="goal-state" title={goal.lastCheck ? "Last check: " + goal.lastCheck : undefined}>{st}</span>}
+      {!goal.fixed && active && <Button type="button" variant="outline" size="sm" className="h-9" disabled={running || busy} title={wait ?? "A restart drops the agent's goal: send it to the agent again"} onClick={() => press("set")}>Set again</Button>}
+      {!goal.fixed && <Button type="button" variant="ghost" size="icon" className="size-9" disabled={running || busy} title={wait ?? "Clear the goal, here and in the agent"} aria-label="Clear the goal" onClick={() => press("clear")}><XIcon /></Button>}
+    </div>
   )
 }
