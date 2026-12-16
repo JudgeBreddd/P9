@@ -77,13 +77,18 @@ export function startBoard(outer, pane, opts = {}) {
   // (mountK9 returns null and shows its own Try again), K9 tries again on its own every 5 s for half a minute.
   const fallBack = (e) => { console.error('Bento did not start', e); root.innerHTML = '<p class="muted sm" style="padding:24px">The widget board did not start.' + (outer.focusNames?.mission ? ' ' + outer.focusNames.mission + ' has everything it shows.' : '') + '</p>'; };
   let retryT = 0; // a retry waiting to run, cleared when Bento is turned off
+  let tried = false; // Try again was pressed once: Safari may keep a failed module, so the next failure offers Reload
   const start = async (n = 0) => {
     try {
       const widgets = await community().catch((e) => {
         console.error('Bento\'s built-in widgets did not load', e);
-        root.innerHTML = '<div class="k9-error" role="alert"><p>Bento could not load its built-in widgets. Check that P9 is running, then try again.</p>'
-          + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
-        root.querySelector('[data-k9="retry"]').onclick = () => { clearTimeout(retryT); void start(); };
+        root.innerHTML = tried
+          ? '<div class="k9-error" role="alert"><p>Bento still could not load its built-in widgets. Reload the page to load them again.</p>'
+            + '<button type="button" class="k9-action" data-k9="reload">Reload</button></div>'
+          : '<div class="k9-error" role="alert"><p>Bento could not load its built-in widgets. Check that P9 is running, then try again.</p>'
+            + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
+        const b = root.querySelector('[data-k9="retry"], [data-k9="reload"]');
+        b.onclick = tried ? () => location.reload() : () => { clearTimeout(retryT); tried = true; void start(); };
         return null;
       });
       const k9 = widgets && await mountK9(root, { GridStack, bridge: window.p9, framePage: outer.FRAME?.page, widgets, openChat, startChat, openFolder, openFile, openSetup: () => (outer.focusOn('mission') ? (document.getElementById('rMission').click(), true) : 'The setup is in ' + outer.focusNames.mission + ', which is turned off. Turn it on in Settings, Focus modes, to set up this space.'),
