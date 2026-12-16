@@ -699,8 +699,8 @@ export default function NextApp() {
       ...([["chat", "Chat Focus"], ["dev", "Dev Focus"], ["bento", "Bento"]] as const).map(([f, label], i) => [label, () => { setPage(null); store.setFocus(f) },
         { hint: `Ctrl ${i + 1}`, key: (e: KeyboardEvent) => e.code === `Digit${i + 1}` && (e.ctrlKey || e.altKey) && !e.shiftKey, when: () => focusOn(settings.get(), f) }] as const),
       ["Previous chat", () => { const id = chatsSeen.current[1]; store.selectChat(id); setPage(null); setProjectPage(null) },
-        { hint: "Ctrl Tab", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && e.key === "Tab",
-          when: (e?: KeyboardEvent) => store.getState().focus === "chat" && store.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1]) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
+        { hint: "Ctrl Tab", key: (e: KeyboardEvent) => e.ctrlKey && e.key === "Tab",
+          when: (e?: KeyboardEvent) => store.getState().focus === "chat" && store.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1] && !c.archived) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
       ...([["Zoom in", "Equal", 0.1, "="], ["Zoom out", "Minus", -0.1, "-"], ["Reset zoom", "Digit0", 0, "0"]] as const).map(([label, code, step, k]) => [label, () => zoomTo(step ? zoomNow() + step : 1),
         { hint: `Ctrl ${k}`, key: (e: KeyboardEvent) => e.code === code && e.ctrlKey && !e.altKey, when: () => !!(window as any).p9?.setSettings && !!settings.get() }] as const),
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
@@ -1026,6 +1026,7 @@ export default function NextApp() {
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
+    chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
     for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
     draftsRef.current = move(draftsRef.current)

@@ -585,6 +585,9 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await late.setFiles({ name: 'late.md', mimeType: 'text/markdown', buffer: Buffer.from('# late') });
   await page.getByText('late.md', { exact: true }).waitFor({ timeout: 5000 });
   assert.deepEqual(await page.locator('[data-slot="attach-chip"]').allInnerTexts().then(a => a.map(x => x.trim())), ['late.md']);
+  // Ctrl Tab goes back to the chat shown before the replaced one, not to the replaced one.
+  await page.keyboard.press('Control+Tab');
+  await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]', { hasText: 'Deploy check' }).waitFor({ timeout: 5000 });
   // The delete never got through, so Old chat is still listed: a file added there once it is opened again stays there.
   await page.getByText('Old chat', { exact: true }).first().click();
   await page.waitForFunction(() => !document.querySelector('[data-slot="attach-chip"]'));
@@ -1513,6 +1516,12 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await menu('Deploy check', 'Archive');
   assert.deepEqual(await sent('archiveChat'), { id: A, archived: true });
   await note().getByText('Archived Deploy check').waitFor();
+  // Ctrl Tab does not go back to an archived chat.
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Release notes' }).click();
+  await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]', { hasText: 'Release notes' }).waitFor();
+  await page.keyboard.press('Control+Tab');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]').innerText().then(x => x.includes('Release notes')), true, 'still on Release notes');
   await note().getByRole('button', { name: 'Undo' }).click();
   assert.deepEqual(await sent('archiveChat', 2), { id: A, archived: false });
 
@@ -4955,6 +4964,17 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
     await page.keyboard.press(key);
     await win.locator('[data-slot="zoom-value"]').filter({ hasText: shown }).waitFor();
   }
+  await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Dev Focus' }).click();
+  // A focus turned off is skipped by its key.
+  const devOn = win.getByRole('checkbox', { name: 'Dev Focus' });
+  await devOn.click();
+  while (await devOn.isChecked()) await page.waitForTimeout(50);
+  await page.keyboard.press('Control+Digit2');
+  await page.waitForTimeout(300);
+  assert.notEqual((await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]').innerText()).trim(), 'Dev', 'Ctrl 2 skips Dev while it is off');
+  await devOn.click();
+  while (!(await devOn.isChecked())) await page.waitForTimeout(50);
+  await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
   await win.getByRole('checkbox', { name: 'Show the shell\'s welcome message in terminals' }).click();
   await page.waitForFunction(() => window.calls.some(c => c[0] === 'terminal' && c[2].show === false));
   // The Usage tabs switch: off until the daemon answers (one change at a time).

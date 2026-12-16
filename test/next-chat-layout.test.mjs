@@ -640,6 +640,8 @@ test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; ma
   await card('P9 0.1.9 Coordinator', '[data-active="true"]').waitFor({ timeout: 5000 }); // back to the chat before
   await page.keyboard.press('Control+Tab');
   await card('Sandbox code mode', '[data-active="true"]').waitFor({ timeout: 5000 }); // and again to the other
+  await page.keyboard.press('Control+Shift+Tab');
+  await card('P9 0.1.9 Coordinator', '[data-active="true"]').waitFor({ timeout: 5000 }); // Shift flips back the same way
   await page.keyboard.press('Alt+Digit1');
   await page.waitForTimeout(150);
   assert.equal(await page.locator('[data-running="true"]', { hasText: 'Run Test Suite' }).count(), 0, 'Alt+1 is not a macro key in the preview');
