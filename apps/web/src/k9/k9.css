@@ -523,7 +523,7 @@
   .k9-grid .grid-stack-item[data-view="min"] .k9-hide { width: 44px; height: 44px; right: 2px; }
   .k9-editing .grid-stack-item[data-view="min"] .k9-hide { right: 50px; }
   .k9-editing .grid-stack-item[data-view="min"] > .grid-stack-item-content { padding-right: 98px; } /* the 44px buttons cover 94px */
-  /* The 44px buttons take 12px more of the head than on desktop, so the icon and about button step aside on wider tiles. */
+  /* On touch the 44px buttons take 12px more of the head and the about button is 16px wider, so the icon and about button step aside on wider tiles. */
   @container (max-width: 340px) { .k9-editing .k9-head > :is(.k9-icon, .k9-info) { display: none; } }
 }
 @media (prefers-reduced-motion: reduce) { .k9-root * { transition: none !important; } }
