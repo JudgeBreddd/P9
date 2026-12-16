@@ -277,8 +277,22 @@ function takeKept(): string | null {
 // The modal editor for name: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
 // read-only, and so is a project's own file or one files.readOnly names. readMd: a Markdown file opens rendered, with Edit and Preview to switch (the phone's).
 // line: open with the cursor on that line, scrolled to it (a `file:line` path from a reply), once per open.
+// A P9 reached over the network (the phone, a browser) with this device offline: Save waits, as on the old phone page.
+export function useOffline() {
+  const remote = typeof document !== "undefined" && !!document.querySelector('meta[name="p9-remote"]')
+  const [off, setOff] = React.useState(() => remote && !navigator.onLine)
+  React.useEffect(() => {
+    if (!remote) return
+    const now = () => setOff(!navigator.onLine), stop = new AbortController()
+    addEventListener("online", now, { signal: stop.signal }); addEventListener("offline", now, { signal: stop.signal })
+    return () => stop.abort()
+  }, [remote])
+  return off
+}
+
 export function FileEditor({ files, name, line, onClose, readMd }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
+  const offline = useOffline()
   const [error, setError] = React.useState<string | null>(null)
   const [image, setImage] = React.useState<{ src: string } | Failed | null>(null)
   // Kept with its file's name: a save's answer that lands after another file opened is not shown on that one.
@@ -318,7 +332,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const dirty = !!d && d.text !== d.saved
   const busy = !!key && saving.has(key)
   const save = async (over?: string) => {
-    if (!name || !key || !d || saving.has(key) || (!over && d.text === d.saved)) return
+    if (!name || !key || !d || saving.has(key) || offline || (!over && d.text === d.saved)) return
     saving.add(key); redraw()
     const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
     saving.delete(key)
@@ -361,7 +375,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
                 <p>Changed on disk since you opened it. Your text is still here.</p>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={() => { if (d) Object.assign(d, { text: conflict.diskContent ?? "", saved: conflict.diskContent ?? "", hash: conflict.diskHash }); setConflict(null) }}>Load disk version</Button>
-                  <Button size="sm" onClick={() => void save(conflict.diskHash)}>Save mine over it</Button>
+                  <Button size="sm" disabled={offline} onClick={() => void save(conflict.diskHash)}>Save mine over it</Button>
                 </div>
               </>
             ) : (
@@ -412,7 +426,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
               <span className="max-sm:hidden">Ctrl S</span>
               {isMd && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Edit" : "Preview"}</Button>}
               {dirty && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (key) docs.delete(key); setConflict(null); setReads((n) => n + 1) }}>Discard</Button>}
-              {dirty ? <><span className="rounded-md bg-muted px-1.5 py-0.5 text-foreground">draft</span><Button size="sm" disabled={busy} onClick={() => void save()}>Save</Button></> : <span>saved</span>}
+              {dirty ? <><span className="rounded-md bg-muted px-1.5 py-0.5 text-foreground">draft</span><Button size="sm" disabled={busy || offline} title={offline ? "Offline: saves once online" : undefined} onClick={() => void save()}>Save</Button></> : <span>saved</span>}
             </>
           )}
         </div>

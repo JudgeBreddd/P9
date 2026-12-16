@@ -375,6 +375,9 @@ body.kbd .next-phone-nav { display: none; }
 /* A tool step's input and output blocks wrap a long word (a path) too, so a long command reads without scrolling sideways. */
 [data-slot="output-block"] pre { overflow-wrap: anywhere; }
 
+/* The black hole (black-hole.css) over the page from first paint until the app mounts (next.astro). */
+#boot { position: fixed; inset: 0; display: grid; place-items: center; background: var(--background); }
+
 /* On a phone every text field is at least 1rem: a phone browser zooms the whole page in when a field under that size
    gets focus. Outside any layer, so it wins over a field's own size class; from md up (and with a mouse) fields keep
    their size. Pinch zoom stays allowed: the viewport never sets a maximum scale. Last in the file so it also wins over
