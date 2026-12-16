@@ -49,7 +49,7 @@ export type WorkspaceTask = {
   elapsed: string
 }
 
-function TaskRow({ task, onStop }: { task: WorkspaceTask; onStop: (id: string) => void }) {
+function TaskRow({ task, onStop }: { task: WorkspaceTask; onStop?: (id: string) => void }) {
   return (
     <div
       data-slot="workspace-task-row"
@@ -64,7 +64,7 @@ function TaskRow({ task, onStop }: { task: WorkspaceTask; onStop: (id: string) =
           {task.kind} · {task.elapsed}
         </div>
       </div>
-      <Button
+      {onStop && <Button
         type="button"
         variant="ghost"
         size="icon-xs"
@@ -73,7 +73,7 @@ function TaskRow({ task, onStop }: { task: WorkspaceTask; onStop: (id: string) =
         className="size-6 shrink-0 rounded-md text-destructive hover:bg-destructive/15"
       >
         <SquareIcon className="size-3 fill-current" />
-      </Button>
+      </Button>}
     </div>
   )
 }
@@ -220,7 +220,7 @@ export function WorkspacePanel({
         )}
 
         {/* Project scripts */}
-        {running.length === 1 && <TaskRow task={running[0]} onStop={(id) => onStopTask?.(id)} />}
+        {running.length === 1 && <TaskRow task={running[0]} onStop={onStopTask} />}
         {running.length > 1 && (
           <Collapsible data-slot="workspace-tasks" className="flex flex-col gap-1.5">
             <CollapsibleTrigger className={sectionTrigger}>
@@ -232,7 +232,7 @@ export function WorkspacePanel({
             </CollapsibleTrigger>
             <CollapsibleContent className="flex flex-col gap-1">
               {running.map((t) => (
-                <TaskRow key={t.id} task={t} onStop={(id) => onStopTask?.(id)} />
+                <TaskRow key={t.id} task={t} onStop={onStopTask} />
               ))}
             </CollapsibleContent>
           </Collapsible>

@@ -1221,16 +1221,31 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // 'turn' opens it and the same task's async_task_state_update to a final state ends it. A marked run ends there, with no
   // quiet time; Codex and older adapters send no marks and keep it. Other tasks (a background command) are not the run.
   // ponytail: async_task_* updates are read for this only, not stored or shown.
+  // One open background task as the Workspace card lists it: what it is (the agent's own words, cut short), its kind, its start.
+  const TASK_KINDS = { local_bash: 'Command', terminal: 'Command', monitor: 'Monitor', tool_call: 'Tool', subagent: 'Subagent' };
+  const taskLine = (kind, title, at) => ({ title: String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120) || (TASK_KINDS[kind] ?? 'Background') + ' running', kind: TASK_KINDS[kind] ?? 'Task', at });
+  const taskList = (session) => [...(session.tasks ?? [])].map((key) => ({ id: key, ...(session.taskInfo?.get(key) ?? taskLine('', '', null)) }));
   const marked = (session, id, update) => {
     // #646: any other task (a background command) is held in session.tasks until its final state, so the idle stop
     // (idle-stop.mjs) leaves its chat running.
     // An ACP v2 agent (Codex) names its whole background list with each state instead (acp-v2.mjs async_task_background).
-    if (update?.sessionUpdate === 'async_task_background') session.tasks = new Set(update.ids);
-    else if (update?.sessionUpdate === 'async_task_spawned' && update.taskType !== 'turn' && update.asyncTaskId) (session.tasks ??= new Set()).add(update.asyncTaskId);
-    else if (update?.sessionUpdate === 'async_task_state_update' && ['completed', 'failed', 'stopped'].includes(update.state)) session.tasks?.delete(update.asyncTaskId);
-    // A window shows the header Stop while background work runs past the turn, so it hears each change of the count.
+    // taskInfo: each open task's name, kind and start, for the Workspace card's Background tasks list.
+    const info = (session.taskInfo ??= new Map());
+    if (update?.sessionUpdate === 'async_task_background') {
+      session.tasks = new Set(update.ids);
+      for (const key of info.keys()) if (!session.tasks.has(key)) info.delete(key);
+      for (const [i, key] of update.ids.entries()) if (!info.has(key)) info.set(key, taskLine(update.kinds?.[i], '', Date.now()));
+    } else if (update?.sessionUpdate === 'async_task_spawned' && update.taskType !== 'turn' && update.asyncTaskId) {
+      (session.tasks ??= new Set()).add(update.asyncTaskId);
+      info.set(update.asyncTaskId, taskLine(update.taskType, update.description || update.name, Date.now()));
+    } else if (update?.sessionUpdate === 'async_task_state_update' && ['completed', 'failed', 'stopped'].includes(update.state)) {
+      session.tasks?.delete(update.asyncTaskId); info.delete(update.asyncTaskId);
+    }
+    // A window shows the header Stop while background work runs past the turn, so it hears each change of the list.
     const n = session.tasks?.size ?? 0;
-    if (n !== (session.tasksTold ?? 0)) { session.tasksTold = n; emit(id, 'tasks', { n }); }
+    const list = taskList(session);
+    const told = JSON.stringify(list);
+    if (n !== (session.tasksTold ?? 0) || told !== session.tasksListTold) { session.tasksTold = n; session.tasksListTold = told; emit(id, 'tasks', { n, list }); }
     if (update?.sessionUpdate === 'async_task_spawned' && update.taskType === 'turn') {
       if (session.turn || session.solo || session.stopping || session.compacting || session.unstop) return;
       // A marked run is a new run, not the stopped one's last words: its tool results count again (afterStop, above).
@@ -1889,7 +1904,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The background tasks still open when the last daemon left (detach): the agent ends each later on this connection, so
     // the chat counts as busy until then, for Claude and Codex alike. Set before the connection reads anything: the holder
     // sends at once what the agent said meanwhile, and a task's end in it must find the task here.
-    if (Array.isArray(held?.tasks)) { session.tasks = new Set(held.tasks.filter((x) => typeof x === 'string')); session.tasksTold = session.tasks.size; }
+    if (Array.isArray(held?.tasks)) {
+      session.tasks = new Set(held.tasks.filter((x) => typeof x === 'string')); session.tasksTold = session.tasks.size;
+      session.taskInfo = new Map((Array.isArray(held.taskInfo) ? held.taskInfo : []).filter((t) => session.tasks.has(t?.id)).map(({ id: key, title, kind, at }) => [key, { title: String(title ?? ''), kind: String(kind ?? 'Task'), at: Number.isFinite(at) ? at : null }]));
+    }
     pool?.users.add(session);
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
@@ -2139,7 +2157,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const key of KEPT) if (session[key] !== undefined) entry[key] = session[key];
       // Its open background tasks (marked): a Set, so not in KEPT. Without them the next daemon sees an idle chat and the
       // idle stop ends the work still running (idle-stop.mjs).
-      if (session.tasks?.size) entry.tasks = [...session.tasks];
+      if (session.tasks?.size) { entry.tasks = [...session.tasks]; entry.taskInfo = taskList(session); }
       kept.push(entry); ids.add(id);
     }
     if (kept.length) holders.keep(kept);
@@ -2637,7 +2655,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A prompt sent into a running unprompted run counts from the prompt, here and in the client. For a running chat only; /next's row counts from it before
       // the chat is read, and after, when its prompt is past the page read. The costed-usage lookup reads only the open
       // segment, so the list stays quick.
-      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
+      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size, taskList: taskList(live.get(c.id)) }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).
     // project (N1): the project the user started it in; without a folder it starts in the project's work folder. A chat
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.

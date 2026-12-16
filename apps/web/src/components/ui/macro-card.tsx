@@ -29,9 +29,7 @@ export function MacroCard({
   onEdit,
   onPreview,
   onOutput,
-  sessionLabel,
   artifactCount,
-  onOpenSession,
   onOpenArtifacts,
   askCount,
   onOpenAsks,
@@ -48,9 +46,7 @@ export function MacroCard({
   onPreview?: (id: string) => void
   /** A row with a run: its Output button shows the running run's terminal, or the end of the last run's output. */
   onOutput?: (id: string) => void
-  sessionLabel?: string
   artifactCount?: number
-  onOpenSession?: () => void
   onOpenArtifacts?: () => void
   /** This chat's open Asks: the Asks (N) button, left out at 0. */
   askCount?: number
@@ -181,20 +177,8 @@ export function MacroCard({
       </div>
       </>)}
 
-      {(sessionLabel || artifactCount !== undefined || !!askCount) && (
-        <div className={cn("grid gap-1.5 pt-1", [sessionLabel, artifactCount !== undefined, !!askCount].filter(Boolean).length > 1 && "grid-cols-2")}>
-          {sessionLabel && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenSession}
-              disabled={!onOpenSession}
-              className="h-8 justify-center truncate rounded-lg border-border bg-card text-[12px] text-muted-foreground hover:border-ring/60 hover:text-foreground"
-            >
-              {sessionLabel}
-            </Button>
-          )}
+      {(artifactCount !== undefined || !!askCount) && (
+        <div className={cn("grid gap-1.5 pt-1", artifactCount !== undefined && !!askCount && "grid-cols-2")}>
           {artifactCount !== undefined && (
             <Button
               type="button"
@@ -207,14 +191,14 @@ export function MacroCard({
             </Button>
           )}
           {!!askCount && (
-            // Waiting on the user, so it reads a step brighter than its neighbours; a full row when it is the third.
+            // Waiting on the user, so it reads a step brighter than its neighbour.
             <Button
               type="button"
               variant="outline"
               size="sm"
               data-slot="asks-button"
               onClick={onOpenAsks}
-              className={cn("h-8 justify-center truncate rounded-lg border-ring/60 bg-card text-[12px] text-foreground hover:border-ring", sessionLabel && artifactCount !== undefined && "col-span-2")}
+              className={cn("h-8 justify-center truncate rounded-lg border-ring/60 bg-card text-[12px] text-foreground hover:border-ring")}
             >
               Asks ({askCount})
             </Button>

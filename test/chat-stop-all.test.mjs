@@ -22,7 +22,11 @@ test('Codex: Stop ends a background command the turn left running, the stopped e
   await until((e) => e.some((x) => x.type === 'turn-end'), 'no turn-end');
   assert.ok(await running(pid), 'the background command runs');
   // Every window hears the count, and the list carries it for one that loads later.
-  assert.deepEqual((await until((e) => e.find((x) => x.type === 'tasks'), 'no tasks event')).data, { n: 1 });
+  // L87: and what each task is, for the Workspace card's Background tasks list.
+  const told = (await until((e) => e.find((x) => x.type === 'tasks'), 'no tasks event')).data;
+  assert.equal(told.n, 1);
+  assert.deepEqual(told.list.map(({ title, kind }) => ({ title, kind })), [{ title: 'Command running', kind: 'Command' }]);
+  assert.equal(typeof told.list[0].at, 'number', 'it says when the task started');
   assert.equal((await rows(instance)).find((c) => c.id === id).tasks, 1);
 
   assert.equal((await call(instance, `/chat/${id}/stop`, 'POST', {})).status, 200);

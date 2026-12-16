@@ -631,6 +631,25 @@ test('live store: a running chat\'s row counts from its turn\'s start, kept on a
   assert.equal(s.usage.cacheFrom, undefined, 'a Codex chat has no cache clock');
 });
 
+// L87: the card's Background tasks are the open chat's, as the daemon lists them: from the list before its events are
+// read, from each tasks event after, and none once the chat stops.
+test('live store: the card lists the open chat\'s background tasks from the list and its tasks events; a stop clears them', async (t) => {
+  const list = [{ ...LIST[0], tasks: 1, taskList: [{ id: 'k1', title: 'npm run watch', kind: 'Command', at: T0 }] }, LIST[1], LIST[2]];
+  const b = bridge({ list }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.activeChatId === A && s.chats.find(c => c.id === A)?.messages.length);
+  assert.deepEqual(s.tasks.map(({ id, title, kind, status }) => [id, title, kind, status]), [['k1', 'npm run watch', 'Command', 'running']], 'the list\'s tasks, not the preview\'s');
+  assert.match(s.tasks[0].elapsed, /^since /, 'it says when the task started');
+  b.push(ev(9, A, 'tasks', { n: 2, list: [{ id: 'k1', title: 'npm run watch', kind: 'Command', at: T0 }, { id: 'k2', title: 'Monitor running', kind: 'Monitor', at: null }] }));
+  s = await until(store, s => s.tasks.length === 2);
+  assert.deepEqual(s.tasks.map(r => [r.title, r.elapsed.startsWith('since ') ? 'since' : r.elapsed]), [['npm run watch', 'since'], ['Monitor running', 'running']]);
+  b.push(ev(10, A, 'stopped', { result: 'stopped', ended: { turn: false, tasks: 2 } }));
+  s = await until(store, s => s.tasks.length === 0);
+  assert.ok(store.selectChat(B));
+  s = await until(store, s => s.activeChatId === B);
+  assert.deepEqual(s.tasks, [], 'another chat shows its own (none)');
+});
+
 // Review #978 r1: a chat already running when the window opened counts from its turn's start, as the daemon's list sends
 // it, before its events are read and after, though its prompt is past the page read.
 test('live store: a chat listed running counts from the turn start the list sends, read or not', async (t) => {
@@ -1298,6 +1317,60 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
   const label = page.getByText(long, { exact: true });
   await label.waitFor();
   assert.ok(await label.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'the whole step is readable');
+  assert.deepEqual(errors, []);
+});
+
+// L87: on a live chat the Workspace card lists its background tasks (no per-task Stop: no agent takes one) and its workers,
+// the chats it started; a row opens its chat, a stopped one clears (archives).
+test('/next: the live Workspace card lists the chat\'s background tasks and its workers; a worker opens, a stopped one clears', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const W1 = '66666666-6666-4666-8666-666666666666', W2 = '77777777-7777-4777-8777-777777777777', W3 = '88888888-8888-4888-8888-888888888888';
+  const list = [{ ...LIST[0], used: T0 + 20000, tasks: 2, taskList: [{ id: 'k1', title: 'npm run watch', kind: 'Command', at: T0 }, { id: 'k2', title: 'Subagent running', kind: 'Subagent', at: T0 }] },
+    { id: W1, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0 + 9000, state: 'turn', turnAt: T0, parent: A },
+    { id: W2, provider: 'claude', title: 'Worker two', folder: '/w', project: 'p1', created: T0, used: T0 + 8500, state: 'stopped', parent: A },
+    { id: W3, provider: 'claude', title: 'Worker gone', folder: '/w', project: 'p1', created: T0, used: T0 + 8000, state: 'stopped', parent: A, archived: true }];
+  await page.addInitScript(({ list, HISTORY }) => {
+    window.__calls = [];
+    window.p9 = { chat: async (action, body) => {
+      window.__calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'archiveChat') return { status: 200, body: {} };
+      return new Promise(() => {});
+    } };
+  }, { list, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
+  const card = page.locator('[data-slot="workspace-panel"]');
+  if (!await card.isVisible()) await page.click('button[aria-label="Toggle side cards"]');
+  const tasks = card.locator('[data-slot="workspace-tasks"]');
+  await tasks.waitFor();
+  assert.match(await tasks.textContent(), /2 background tasks/);
+  await tasks.locator('[data-slot="collapsible-trigger"]').click();
+  await card.getByText('npm run watch').waitFor();
+  assert.equal(await card.getByText('Subagent running').count(), 1);
+  assert.equal(await tasks.getByRole('button', { name: /^Stop/ }).count(), 0, 'no per-task Stop on a live chat');
+  const rows = card.locator('[data-slot="workspace-worker-row"]');
+  assert.equal(await rows.count(), 2, 'its two open workers, the archived one not');
+  assert.match(await rows.nth(0).textContent(), /Worker one.*Codex · Working/);
+  assert.match(await rows.nth(1).textContent(), /Worker two.*Claude · Stopped/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l87-workspace-card ' + (await card.screenshot({ type: 'png' })).toString('base64'));
+  assert.equal(await rows.nth(0).getByRole('button', { name: /^Clear/ }).count(), 0, 'a working one has no Clear');
+  await card.getByRole('button', { name: 'Clear Worker two' }).click();
+  await page.waitForFunction(id => window.__calls.some(([a, b]) => a === 'archiveChat' && b.id === id && b.archived === true), W2);
+  await rows.nth(0).getByRole('button', { name: /^Worker one/ }).click();
+  await page.waitForFunction(id => window.__calls.some(([a, b]) => a === 'events' && b.only?.includes(id)), W1, { timeout: 5000 }); // its chat opens and reads
   assert.deepEqual(errors, []);
 });
 
