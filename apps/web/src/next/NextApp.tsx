@@ -105,7 +105,7 @@ import { machineLine, type Machine } from "./machine"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
-import { ESC_AGAIN, escapeDoes } from "../composer.mjs"
+import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { changeDiff } from "./live-card.mjs"
@@ -1902,7 +1902,13 @@ export default function NextApp() {
   }
   // The turn the hint was about is over.
   const stoppable = !!activeChat && (isLive ? !!activeChat.canStop : activeChat.state === "running")
-  React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN ? null : s)) }, [stoppable])
+  React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)) }, [stoppable])
+  // The composer's Stop and the header's Stop all: a tap just after this window sent was meant for Send (STOP_GUARD).
+  const sentAt = React.useRef(0)
+  const guarded = (stop: () => void) => () => {
+    if (Date.now() - sentAt.current < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
+    setAttachSay((s) => (s === STOP_AGAIN ? null : s)); stop()
+  }
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
     onSlashKey(e)
     for (const f of [midTurnKey, escKey, recallKey]) if (!e.isPropagationStopped()) f(e)
@@ -1911,6 +1917,7 @@ export default function NextApp() {
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
     if ((!trimmed && !quotes.length && !(isLive && files.length)) || !activeChat) return
+    sentAt.current = Date.now()
     // A slash command the agent (or P9: /goal) answers goes alone, its quotes left in the box, as the old screen sends it.
     const cmd = /^\/(\S+)/.exec(trimmed)?.[1], bare = !!cmd && (cmd === "goal" || !!activeChat.commands?.some((c) => c.name === cmd))
     const going = bare ? [] : quotes
@@ -2556,7 +2563,7 @@ export default function NextApp() {
               {isLive && activeChat && (activeChat.canHalt || activeChat.halting) && (
                 <Button type="button" variant="destructive" size="xs" data-slot="chat-halt" disabled={activeChat.halting}
                   title="Stop everything this chat is running: the turn, its background commands and the chats it started. Send a message to carry on."
-                  onClick={() => (store as unknown as { haltChat: (id: string) => boolean }).haltChat(activeChat.id)} className="h-7 shrink-0 gap-1 px-2 text-xs">
+                  onClick={guarded(() => (store as unknown as { haltChat: (id: string) => boolean }).haltChat(activeChat.id))} className="h-7 shrink-0 gap-1 px-2 text-xs">
                   <SquareIcon className="size-3" />{activeChat.halting ? "Stopping…" : "Stop all"}
                 </Button>
               )}
@@ -3083,7 +3090,7 @@ export default function NextApp() {
                 onSubmit={(text) => handleSend(text, midTurn ? "steer" : undefined)}
                 canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
                 running={isLive ? !!activeChat?.canStop && !activeChat?.stopping : activeChat?.state === "running"}
-                onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
+                onStop={guarded(() => activeChat && store.toggleThreadState(activeChat.id))}
                 disabled={!!awayLine}
                 placeholder={
                   away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
