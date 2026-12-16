@@ -657,7 +657,7 @@ export default function NextApp() {
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
   // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
   // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
-  const showChat = () => { if (store.getState().focus === "dev") setDevChat(true) }
+  const showChat = () => { const f = store.getState().focus; if (f === "dev") setDevChat(true); else if (f === "bento" || f === "mission") store.setFocus("chat") }
   // The chats sidebar in Chat and Dev: one state for both, open by default, closed and opened by its header button or
   // Ctrl B, kept over reloads. A choice saved under Dev's own key before both shared it still counts.
   const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })

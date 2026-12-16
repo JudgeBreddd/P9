@@ -1534,6 +1534,13 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   assert.equal(await page.locator('[data-slot="chat-main"]').isHidden(), true);
   await page.waitForTimeout(800);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-desk ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  // A sidebar footer page opened from Bento shows: it leaves the board for Chat, where the page draws.
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.locator('[data-slot="footer-page"]').waitFor({ state: 'visible', timeout: 10000 });
+  assert.equal(await modes.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.locator('[data-slot="footer-page"]').getByRole('button', { name: 'Done', exact: true }).click();
+  await modes.getByRole('button', { name: 'Bento', exact: true }).click();
+  await board.getByText('The desk board note.').waitFor({ timeout: 20000 });
   // An app's Folder: Chat, with Files open at that folder, though the cards started closed.
   await board.locator('[data-k9a="folder"]').first().click();
   await board.waitFor({ state: 'detached' });
