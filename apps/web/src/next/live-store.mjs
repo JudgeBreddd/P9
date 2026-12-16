@@ -100,7 +100,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     const id = eventIds.get(e);
     if (e.t === 'tool') {
       // A failed or killed command's exit (helpers.mjs exitTag) leads its line, as the old screen's red tag, so a long command cut short still shows it.
-      const step = { id: String(e.id ?? id), label: e.exit ? `${e.exit} · ${e.title}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
+      const step = { id: String(e.id ?? id), label: e.exit ? `${e.exit} · ${e.title}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.plan && { plan: e.plan }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
       if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
       // A tool's pictures (a data: address, or shot:<place> fetched by imageOf) show under its group of steps.
       if (e.images?.length) steps.images = [...steps.images ?? [], ...e.images];

@@ -1056,7 +1056,9 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const HISTORY = [ev(1, A, 'user', { text: 'Plan the fix' }),
     ev(2, A, 'update', { sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Find the bug' }, { status: 'in_progress', content: 'Fix the bug' }] }),
-    ev(3, A, 'approval', { request: 'r1', toolCall: { title: 'Ready to code?', kind: 'switch_mode', content: [{ type: 'content', content: { type: 'text', text: '# The fix\n\n1. Patch the parser' } }] },
+    // The plan's tool step, as the adapter sends it with the ask: it keeps Open plan once the ask is answered.
+    ev(3, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'pm', title: 'Ready to code?', kind: 'switch_mode', status: 'pending', content: [{ type: 'content', content: { type: 'text', text: '# The fix\n\n1. Patch the parser' } }] }),
+    ev(4, A, 'approval', { request: 'r1', toolCall: { title: 'Ready to code?', kind: 'switch_mode', content: [{ type: 'content', content: { type: 'text', text: '# The fix\n\n1. Patch the parser' } }] },
       options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }] })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
@@ -1070,7 +1072,9 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Ready to code?', { exact: true }).first().waitFor({ timeout: 15000 });
   const view = page.locator('[data-slot="artifact-view"]'), frame = page.frameLocator('[data-slot="artifact-view"] iframe');
-  await page.getByRole('button', { name: 'Open plan', exact: true }).click();
+  const openPlan = page.getByRole('button', { name: 'Open plan', exact: true });
+  assert.equal(await openPlan.count(), 3, 'the tool step, the approval card and the plan bar each open the plan');
+  await page.locator('[data-slot="step-open-plan"]').click();
   await view.waitFor();
   assert.equal(await view.getByRole('heading', { name: 'Plan' }).count(), 1);
   await frame.getByRole('heading', { name: 'The fix' }).waitFor({ timeout: 15000 });
@@ -1078,7 +1082,7 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT plan-bar ' + (await page.screenshot()).toString('base64'));
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.getByTitle('Open the plan to comment on it').click();
   await view.waitFor();
   await frame.locator('s', { hasText: 'Find the bug' }).waitFor({ timeout: 15000 });
   assert.equal(await frame.locator('s').count(), 1, 'only the finished entry is struck');

@@ -2633,6 +2633,12 @@ export default function NextApp() {
                         </div>
                       )}
                       {msg.steps && !hideSteps && <StepGroup steps={msg.steps} summary={msg.summary} />}
+                      {/* An answered plan approval's step keeps its Open plan, as the old screen's tool row (the card is gone). */}
+                      {!hideSteps && (plan => plan && (
+                        <Button type="button" variant="outline" size="xs" data-slot="step-open-plan" className="self-start" onClick={() => openArtifact(planView(plan))}>
+                          <FileTextIcon /> Open plan
+                        </Button>
+                      ))((msg.steps as { plan?: string }[] | undefined)?.findLast(s => s.plan)?.plan)}
                       {pictures(msg.images, "Picture from a tool")}
                     </div>
                   )
@@ -2840,7 +2846,7 @@ export default function NextApp() {
                   <div className="min-w-0 flex-1"><GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} /></div>
                   {/* The plan's entries open in the Plan view, to read in full or comment on (the old pinned plan's Open). */}
                   {activeChat.goal.plan && (
-                    <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" title="Open the plan to comment on it" onClick={() => openArtifact(planView(activeChat.goal!.plan!))}>
+                    <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" title="Open the plan to comment on it" aria-label="Open plan" onClick={() => openArtifact(planView(activeChat.goal!.plan!))}>
                       Open
                     </Button>
                   )}
