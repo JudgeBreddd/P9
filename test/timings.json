@@ -152,6 +152,7 @@
   "next-live-2.test.mjs": 300,
   "next-live.test.mjs": 300,
   "next-phone.test.mjs": 44,
+  "next-remote-notices.test.mjs": 5,
   "nightly.test.mjs": 4,
   "no-local-paths.test.mjs": 1,
   "no-sample-data.test.mjs": 22,
