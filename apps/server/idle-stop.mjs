@@ -14,7 +14,7 @@
 // Only agents with taskMarks in agents.mjs: Claude marks each background task, Codex lists its background terminals with
 // each state (acp-v2.mjs). An agent that says neither would look idle with a command still running.
 import { unsettled } from './delegate.mjs';
-import { TASK_MARKS } from './agents.mjs';
+import { SUBAGENT_FILES, TASK_MARKS } from './agents.mjs';
 import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,7 +85,7 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
   const sessionOf = (id) => { try { return db.prepare('SELECT session FROM conversations WHERE id = ?').get(id)?.session; } catch { return null; } };
   const quiet = (c) => idle.has(c.id) && TASK_MARKS[c.provider] && old(c) && !c.waiting && !c.unprompted && !c.paused && !c.task && !scheduled.has(c.id)
-    && ((info) => !!info && !unsettled(info))(chat.info(c.id)) && !(c.provider === 'claude' && subagentAtWork(sessionOf(c.id), now));
+    && ((info) => !!info && !unsettled(info))(chat.info(c.id)) && !(SUBAGENT_FILES[c.provider] && subagentAtWork(sessionOf(c.id), now));
   const picked = only == null ? null : new Set([only].flat().filter((id) => byId.has(id)).map((id) => root(byId.get(id))));
   const done = [], newest = (id) => Math.max(...families.get(root(byId.get(id))).map((m) => m.used));
   let left = oldest ?? Infinity;
