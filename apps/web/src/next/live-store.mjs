@@ -252,9 +252,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let want = linked();
   // A Continue-on-phone link is used once: when it opens its chat, or a chat you open wins over it, it leaves the address,
   // so a reload or a restored tab opens what you picked, not the link again.
-  const unlink = () => { want = null; if (linked()) try { history.replaceState(history.state, '', location.pathname + location.search); } catch {} };
-  // A chat you open (a pick, a search result, a notice, New chat).
-  const openChat = id => { unlink(); show(id); };
+  const dropLink = () => { want = null; if (linked()) try { history.replaceState(history.state, '', location.pathname + location.search); } catch {} };
+  // A chat you choose (a pick, a search result, a notice, New chat).
+  const openChat = id => { dropLink(); show(id); };
   const onHash = () => { want = linked(); emit(); };
   globalThis.addEventListener?.('hashchange', onHash);
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
@@ -430,7 +430,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
   // which can end or drop another chat's pick.
   const emit = () => {
-    if (want && ready && chats.has(want)) { const id = want; unlink(); return show(id); }
+    if (want && ready && chats.has(want)) { const id = want; dropLink(); return show(id); }
     seen(active); for (const c of chats.values()) settle(c); const snap = getState(); for (const fn of listeners) fn(snap);
   };
 
@@ -817,7 +817,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
     const agent = asked ?? (ids.includes(last) ? last : ids[0]), project = projectId || null;
     if (stopped || newBusy) return Promise.resolve(null);
-    if (!quiet) unlink(); // asked for now, so a link still waiting does not take over while it is made
+    if (!quiet) dropLink(); // asked for now, so a link still waiting does not take over while it is made
     if (!ready || !ids.length) {
       if (quiet) return Promise.resolve(null);
       newWait?.res(null); newSay = 'Connecting to the P9 daemon. Your new chat opens once it answers.'; emit();
