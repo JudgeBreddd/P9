@@ -511,6 +511,7 @@
   .k9-hide, .k9-info, .k9-band-btn, .k9-more { width: 44px; height: 44px; }
   .k9-more { opacity: 1; top: 8px; right: 8px; }
   .k9-editing .k9-hide { right: 58px; }
+  .k9-editing .k9-head { padding-right: 92px; } /* the 44px buttons cover 86px of the head here, not the 80px kept on desktop */
   .k9-menu-item { min-height: 44px; }
   .k9-band-fold { min-height: 44px; }
   .k9-viewsw-btn { min-height: 44px; padding: 0 12px; }
