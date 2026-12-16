@@ -114,6 +114,8 @@ import { mountFrame, KIND_NAMES, commentsText, noteKind, artSig } from "../artif
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
+import { GoalLine } from "./goal-line"
+import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
 
@@ -739,6 +741,15 @@ export default function NextApp() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [cmds])
+
+  // A macro's own key runs it on the open chat, as the old card's macroKeys: in the 'macros' group, after the built-in keys
+  // so those win. Not in Ctrl K twice: the palette already lists this chat's macros.
+  const macroKeys = ((snap.macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key).map((m) => m.id + "=" + m.key).join("\n")
+  React.useEffect(() => {
+    const keyed = ((store.getState().macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key)
+    cmds.set("macros", keyed.map((m) => [m.title, () => (store as unknown as { toggleMacro: (id: string, w: string, how: string) => void }).toggleMacro(m.id, "run", "key"), {
+      palette: false, key: (e: KeyboardEvent) => canonKey(e) === canonKey(m.key), when: () => store.getState().focus === "chat" && !!store.getState().activeChatId }]))
+  }, [macroKeys, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
@@ -2129,6 +2140,7 @@ export default function NextApp() {
                 <WorkersSection className="border-t border-border pt-3" workers={workers}
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined} />
+                {live && typeof snap.goal === "string" && <GoalLine className="border-t border-border pt-3" goal={snap.goal} onSave={(t) => (store as unknown as { saveGoal: (t: string) => void }).saveGoal(t)} />}
                 {(on("macros") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
                   <MacroCard
                     className="border-t border-border pt-3"
