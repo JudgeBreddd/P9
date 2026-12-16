@@ -3648,6 +3648,84 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
   assert.deepEqual(errors, []);
 });
 
+// /next's macro keys and goal line (the old card's macroKeys and pcGoal): a macro's key is shown on its row and runs it
+// on the open chat as a key run; the goal line shows the saved text, Enter saves, a refused save says why and keeps the
+// text, Escape puts the saved text back.
+test('/next: a macro\'s key runs it on the open chat; the goal line saves on Enter, says a refused save, Escape puts it back', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const list = [{ id: 'm-lint', rev: 'r1', name: 'Lint', kind: 'command', command: 'pnpm lint', key: 'Alt+Shift+L' }];
+    window.sent = []; window.goals = []; window.goalIds = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'macros') return { status: 200, body: { macros: list } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [], goal: 'Ship 0.2' } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+      if (action === 'goalLine') { window.goals.push(body.text); window.goalIds.push(body.id); return body.text.includes('\t') ? { status: 400, body: { error: 'goal-refused' } } : { status: 200, body: { goal: body.text } }; }
+      if (action === 'runMacro') { const { op, ...b } = body; window.sent.push(b); return { status: 201, body: { run: { id: 'r1', macro: b.macro, state: 'running', started: Date.now() } } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const row = page.locator('[data-macro-id="m-lint"]');
+  await row.waitFor({ timeout: 15000 });
+  assert.match(await row.innerText(), /Alt Shift L/, 'the row shows the macro\'s key');
+  const goal = page.getByRole('textbox', { name: 'Goal' });
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
+  assert.equal(await goal.getAttribute('title'), 'Only you see this; it is never sent to the agent');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT macro-goal-line ' + (await page.screenshot()).toString('base64')); }
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Alt+Shift+L');
+  await page.waitForFunction(() => window.sent.length === 1);
+  const [b] = await page.evaluate(() => window.sent);
+  assert.deepEqual({ macro: b.macro, trigger: b.trigger }, { macro: 'm-lint', trigger: 'key' }, 'the key runs the macro on the open chat as a key run');
+  await row.and(page.locator('[data-running="true"]')).waitFor();
+  await goal.fill('Ship 0.3');
+  await goal.press('Enter');
+  await page.waitForFunction(() => window.goals.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.goals), ['Ship 0.3'], 'Enter saves the typed text');
+  assert.equal(await goal.evaluate(e => document.activeElement === e), false, 'Enter leaves the box');
+  await goal.evaluate(e => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(e, 'Ship\t0.4'); e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await goal.press('Enter');
+  await page.getByText(/The goal line was not saved: it has a character P9 does not keep/).waitFor();
+  assert.equal(await goal.inputValue(), 'Ship\t0.4', 'a refused save keeps the text in the box');
+  await goal.fill('Something else');
+  await goal.press('Escape');
+  assert.equal(await goal.inputValue(), 'Ship 0.3', 'Escape puts back the saved text');
+  assert.equal((await page.evaluate(() => window.goals)).length, 2, 'Escape saves nothing');
+  // The key does nothing in a dialog (Ctrl K) or in another box (the goal line), as the old one ran only in the chat's pane.
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).waitFor();
+  await page.keyboard.press('Alt+Shift+L');
+  await page.keyboard.press('Escape');
+  await goal.focus();
+  await page.keyboard.press('Alt+Shift+L');
+  await page.waitForTimeout(150);
+  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'no run from a dialog or another box');
+  // A draft belongs to its chat: leaving the box for another chat saves it on the chat it was typed in, and the other
+  // chat's box shows its own text.
+  const first = b.id;
+  await goal.fill('Draft for this chat');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
+  await page.waitForFunction(() => window.goals.length === 3);
+  assert.deepEqual(await page.evaluate(() => [window.goals[2], window.goalIds[2]]), ['Draft for this chat', first], 'saved on the chat it was typed in');
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
+  assert.deepEqual(errors, []);
+});
+
 // /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
 // view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
 // view aside while a dialog is open, says the old refusal words, and ends the view when closed.

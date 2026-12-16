@@ -5,6 +5,7 @@
 import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL } from '../macro-words.mjs';
+import { keyHint } from '../macro-rules.mjs';
 import { artifactsIn, artSig, KIND_NAMES } from '../artifact.mjs';
 import { kindOf, linesOf, fwd, diffText } from '../chat-files.mjs';
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
@@ -56,7 +57,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const readRuns = id => once('runs:' + id, async () => {
     const r = await call('macroRuns', { id });
     if (r?.status !== 200 || !Array.isArray(r.body?.runs)) return false;
-    const s = chat(id); if (s) for (const run of r.body.runs) mergeRun(s, run);
+    // goal: the chat's private goal line, as the old card reads it (the daemon keeps it; it is never sent to the agent).
+    const s = chat(id); if (s) { for (const run of r.body.runs) mergeRun(s, run); s.goalLine ??= typeof r.body.goal === 'string' ? r.body.goal : ''; }
     runsRead.add(id); return true;
   });
   // The old screen's rule (chat-view.mjs chatFolder): a chat's folder is read once, marked asked before the read goes out,
@@ -196,10 +198,12 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       const now = Date.now(), defs = lists.get(s.project)?.macros ?? [];
       const runRow = run => ({ state: RUN_LABEL[run.state], ...(run.started && { elapsed: ageOf(run.started, now) }) });
       return {
+        // goal: null until the chat's runs are read (no box yet), then its text ('' for none).
+        goal: s.goalLine ?? null,
         macros: [...defs.map(m => {
           const run = newest(s, m.id), on = LIVE.includes(run?.state);
-          // ponytail: no key is shown, as /next does not run macros by key yet (the shared binding is its own row).
-          return { id: m.id, title: m.name, shortcut: '', running: on, ...(run && { output: true }), ...(m.url && { url: m.url }), ...(on ? runRow(run) : noteOf(m, run)) };
+          // key: the macro's own key (NextApp binds it on the open chat); shortcut: its hint on the row.
+          return { id: m.id, title: m.name, shortcut: m.key ? keyHint(m.key) : '', ...(m.key && { key: m.key }), running: on, ...(run && { output: true }), ...(m.url && { url: m.url }), ...(on ? runRow(run) : noteOf(m, run)) };
         }),
         // A run whose macro was removed keeps running on the daemon: its row stays, with its Stop, until it ends.
         ...(s.mruns || []).filter(r => LIVE.includes(r.state) && !defs.some(m => m.id === r.macro))

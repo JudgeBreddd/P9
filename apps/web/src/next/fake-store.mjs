@@ -26,6 +26,8 @@ export function createFakeStore(initial = {}) {
     tasks: structuredClone(initial.tasks ?? []),
     workspaces: structuredClone(initial.workspaces ?? {}),
     waiting: structuredClone(initial.waiting ?? []),
+    /** @type {string | null} the open chat's goal line (live only; the sample has none) */
+    goal: null,
   };
   const listeners = new Set();
   const snapshot = () => structuredClone(state);

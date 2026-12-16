@@ -114,6 +114,8 @@ import { mountFrame, KIND_NAMES, commentsText, noteKind, artSig } from "../artif
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
+import { GoalLine } from "./goal-line"
+import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
 
@@ -739,6 +741,20 @@ export default function NextApp() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [cmds])
+
+  // A macro's own key runs it on the open chat, as the old card's macroKeys: in the 'macros' group, after the built-in keys
+  // so those win. Not in Ctrl K twice: the palette already lists this chat's macros.
+  const macroKeys = ((snap.macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key).map((m) => m.id + "=" + m.key).join("\n")
+  React.useEffect(() => {
+    const keyed = ((store.getState().macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key)
+    cmds.set("macros", keyed.map((m) => [m.title, () => (store as unknown as { toggleMacro: (id: string, w: string, how: string) => void }).toggleMacro(m.id, "run", "key"), {
+      palette: false, key: (e: KeyboardEvent) => canonKey(e) === canonKey(m.key), when: (e?: KeyboardEvent) => {
+        // As the old chatAt: pressed in the open chat (its pane, or nothing focused), never in a dialog, another box or an archived chat.
+        const st = store.getState(), c = st.chats.find((x: ChatThread) => x.id === st.activeChatId) as (ChatThread & { archived?: boolean }) | undefined
+        const at = e?.target as Element | null
+        return st.focus === "chat" && !!c && !c.archived && !document.querySelector('[role="dialog"]') && (!at || at === document.body || !!at.closest?.('[data-slot="chat-main"]'))
+      } }]))
+  }, [macroKeys, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
@@ -2129,6 +2145,9 @@ export default function NextApp() {
                 <WorkersSection className="border-t border-border pt-3" workers={workers}
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined} />
+                {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} className="border-t border-border pt-3" goal={snap.goal}
+                  // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
+                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
                 {(on("macros") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
                   <MacroCard
                     className="border-t border-border pt-3"

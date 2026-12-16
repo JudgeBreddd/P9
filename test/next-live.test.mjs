@@ -59,8 +59,8 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   t.after(() => { store.stop(); b.push(); });
   store.watchUsage(); // the card's usage section on screen
   let s = await until(store, s => s.macros.length === 3 && s.workspace.hasGit && s.usage.windows.length === 2 && s.workspace.folder === '/w/p9');
-  assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: '', running: false, note: 'Finished', warn: false, output: true }, { id: 'm2', title: 'Summarize', shortcut: '', running: false },
-    { id: 'm3', title: 'Deploy', shortcut: '', running: false, note: 'Changed outside P9: make ship', warn: true }], 'the project\'s macros, none running, no key shown (not wired), the last run\'s end and a changed command');
+  assert.deepEqual(s.macros, [{ id: 'm1', title: 'Run tests', shortcut: 'Ctrl T', key: 'Ctrl+T', running: false, note: 'Finished', warn: false, output: true }, { id: 'm2', title: 'Summarize', shortcut: '', running: false },
+    { id: 'm3', title: 'Deploy', shortcut: '', running: false, note: 'Changed outside P9: make ship', warn: true }], 'the project\'s macros, none running, the key that runs one, the last run\'s end and a changed command');
   assert.deepEqual(s.usage.windows.map(w => [w.label, w.usedPercent, w.pacePercent]), [['5h', 40, 50], ['7d', 10, 29]], 'used, and how much of each window is gone');
   assert.equal(s.usage.contextPercent, undefined, 'no context reading yet');
   assert.deepEqual(s.workspace, { folder: '/w/p9', hasGit: true, branch: 'next/x', status: '2 changed · ↑2', scripts: [] });

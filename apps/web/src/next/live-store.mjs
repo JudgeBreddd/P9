@@ -168,6 +168,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
+  const goals = new Map(), GOAL_FAIL = 'The goal line was not saved';
   const sending = new Map(), shares = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map(), failedMacro = new Map();
   // Asks (asks.mjs) by ID, as the daemon last showed each (its list, its 'ask' events, an answer's reply): the Asks button,
   // the list's badges and every block read them, so a change seen anywhere shows everywhere. askSending: an answer on its
@@ -330,7 +331,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
   });
   // The card's rows are the open chat's, never the seeded ones: empty until the chat has loaded.
-  const NO_CARD = { macros: [], usage: { windows: [] }, artifacts: [], changes: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] }, git: { st: null, run: null } };
+  const NO_CARD = { goal: null, macros: [], usage: { windows: [] }, artifacts: [], changes: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] }, git: { st: null, run: null } };
   // The card with no open chat: the git line says why there is no status (the list or a chat still loading, or none open).
   const noCard = () => ({ ...NO_CARD, workspace: { ...NO_CARD.workspace, status: active || !ready ? 'Loading…' : 'No chat open' } });
   // An ask by its card's ID (an ask's ID names its request), and one answer sent for it (answerApproval, answerQuestion).
@@ -1041,7 +1042,24 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return r?.body?.terminal ? { name, terminal: r.body.terminal }
         : { name, say: MACRO_WHY[r?.body?.error] ?? `Output did not show: ${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}.` };
     },
-    toggleMacro(macroId, want) {
+    // The open chat's goal line (macro-card.mjs saveGoal): one save at a time per chat, and the newest text always goes; a
+    // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).
+    saveGoal(id, text) {
+      const s = chats.get(id); if (!s?.loaded) return;
+      const g = goals.get(s.id) ?? { busy: false }; g.want = text.trim(); goals.set(s.id, g);
+      if (g.busy) return;
+      g.busy = true;
+      (async () => {
+        let r, sent;
+        try { do { sent = g.want; r = await call('goalLine', { id: s.id, text: sent }); } while (sent !== g.want); } catch { r = null; } finally { g.busy = false; }
+        const c = chats.get(s.id); if (!c) return;
+        if (r?.status === 200) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(s.id)?.startsWith(GOAL_FAIL)) refused.delete(s.id); }
+        else refused.set(s.id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')}).`));
+        emit();
+      })();
+    },
+    // trigger: 'key' when the macro's own key ran it (the daemon records how a run started), else 'click'.
+    toggleMacro(macroId, want, trigger = 'click') {
       const s = chats.get(active), m = s?.loaded && card.macro(s, macroId), key = s?.id + ':' + macroId;
       const run = s?.loaded ? card.run(s, macroId) : null;
       if (!m && !run || macroBusy.has(key)) return false;
@@ -1061,7 +1079,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       else if (m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
       // A macro with inputs asks for them first, through the page's ask (onAskInputs); Cancel (null) runs nothing, and the next click is a new one.
       else (m.args?.length && inputsAsk ? inputsAsk(m).catch(() => null) : Promise.resolve(undefined)).then(inputs => inputs === null ? (clicked.delete(key), done())
-        : call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger: 'click', ...(inputs && { inputs }) }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); if (m.openPreview && m.url) previewOpen?.(m); } else { changed(r); fail(r, m.name + ' did not start'); } }));
+        : call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); if (m.openPreview && m.url) previewOpen?.(m); } else { changed(r); fail(r, m.name + ' did not start'); } }));
       return true;
     },
     // An approval, by the option clicked (labels: two that share a label are told apart); a question, by its form's
