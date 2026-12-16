@@ -607,7 +607,7 @@ export async function createDesktop({ state, open } = {}) {
   });
   let persistent = true, stoppingBeforeQuit = false;
   ipcMain.handle('p9:lifecycle', async (event, action, payload) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== APP_URL
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
         || action !== 'mode' || !payload || Object.keys(payload).join(',') !== 'persistent' || typeof payload.persistent !== 'boolean') throw new Error('ipc-sender-refused');
     persistent = payload.persistent;
     return { ok: true };

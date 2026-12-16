@@ -339,6 +339,26 @@ function Privacy() {
   )
 }
 
+// The Maintenance fixes, for this page's buttons and Ctrl K's rows alike (the old screen's controller.mjs maintain): busy
+// marks the page's button while one runs. Restart and Repair say the old screen's notice (serviceNote).
+type Busy = (id: string | null) => void
+const service = async (repair: boolean, setBusy: Busy) => {
+  setBusy(repair ? "mtRepair" : "mtRestart")
+  const r = await (repair ? p9().repairService() : p9().restartService()).catch(() => ({ error: (repair ? "repair" : "restart") + "-failed" }))
+  setBusy(null)
+  const note = serviceNote(r, repair)
+  if (note) say(note, true)
+}
+const rebuild = async (setBusy: Busy) => {
+  setBusy("mtRebuild")
+  const r = await p9().rebuild().catch(() => ({ error: "build-failed" })) // done: the window reloads
+  setBusy(null)
+  if (r.error) say({ kind: "not rebuilt", txt: "Could not rebuild P9 (" + r.error + (r.detail ? ": " + r.detail : "") + ")", level: "bad" }, true)
+}
+export const MAINTAIN: Record<string, (busy?: Busy) => unknown> = {
+  mtReload: () => location.reload(), mtRestart: (b = () => {}) => service(false, b), mtRepair: (b = () => {}) => service(true, b), mtRebuild: (b = () => {}) => rebuild(b),
+}
+
 // The old screen's Maintenance group (maintenance.mjs): the Updates row, the Nightly switch and the fixes, each where this
 // window offers it. Refresh Mission is left out: /next has no Mission.
 type Updates = { state: string; nightly?: boolean } & Record<string, unknown>
@@ -354,21 +374,7 @@ function Maintenance() {
     return () => clearTimeout(t)
   }, [u, ask])
   const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
-  // Restart and Repair: the old screen's notice (serviceNote).
-  const service = async (repair: boolean) => {
-    setBusy(repair ? "mtRepair" : "mtRestart")
-    const r = await (repair ? p9().repairService() : p9().restartService()).catch(() => ({ error: (repair ? "repair" : "restart") + "-failed" }))
-    setBusy(null)
-    const note = serviceNote(r, repair)
-    if (note) say(note, true)
-  }
-  const rebuild = async () => {
-    setBusy("mtRebuild")
-    const r = await p9().rebuild().catch(() => ({ error: "build-failed" })) // done: the window reloads
-    setBusy(null)
-    if (r.error) say({ kind: "not rebuilt", txt: "Could not rebuild P9 (" + r.error + (r.detail ? ": " + r.detail : "") + ")", level: "bad" }, true)
-  }
-  const run: Record<string, () => void> = { mtReload: () => location.reload(), mtRestart: () => service(false), mtRepair: () => service(true), mtRebuild: rebuild }
+  const run = Object.fromEntries(Object.entries(MAINTAIN).map(([id, go]) => [id, () => go(setBusy)]))
   return (
     <div data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Maintenance</span>

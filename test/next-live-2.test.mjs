@@ -4441,8 +4441,9 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await page.keyboard.press('Control+KeyK');
   await box.waitFor();
   const all = await labels();
-  assert.deepEqual(all.slice(0, 4), ['Notification Center', 'Chats sidebar', 'Settings', 'Usage'], 'the commands first');
-  assert.deepEqual(all.slice(4).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, and no Anymouse without the desktop');
+  assert.deepEqual(all.slice(0, 7), ['Notification Center', 'Chats sidebar', 'Settings', 'Usage', 'Stop all sessions', 'Toggle files pane', 'Reload window'],
+    'the commands first; of Maintenance only Reload window, as the page has no desktop calls');
+  assert.deepEqual(all.slice(7).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, no Anymouse and no New chat rows before the agents answer');
   assert.equal(await rows.first().locator('[data-slot="command-shortcut"]').innerText(), 'Ctrl Shift N', 'a command shows its key');
   assert.ok(!all.includes('Command list'), 'Ctrl+K itself is not a row');
   await box.fill('old');
@@ -4468,6 +4469,108 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await box.fill('notification');
   await page.keyboard.press('Enter');
   await page.locator('[data-slot="notification-center"]').waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  // Toggle files pane: Files counts as open only while the side cards show it.
+  const files = page.locator('[data-slot="files-panel"]'), filesRow = async () => { await page.keyboard.press('Control+KeyK'); await box.fill('files pane'); await page.keyboard.press('Enter'); await box.waitFor({ state: 'detached' }); };
+  await filesRow();
+  await files.waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Toggle side cards' }).click();
+  await files.waitFor({ state: 'hidden' });
+  await filesRow();
+  await files.waitFor({ timeout: 5000 });
+  await filesRow();
+  await files.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});
+
+test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and the Maintenance fixes; Stop all opens Session controls, which stops every session and keeps Persistent', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.calls = []; window.modes = []; window.restarts = 0; window.stopAnswer = { status: 409, body: { error: 'stop-all-running' } };
+    window.p9 = {
+      lifecycle: async (action, body) => { window.modes.push([action, body]); return { ok: true }; },
+      restartService: async () => { window.restarts++; return { restarted: true }; },
+      chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude Code', short: 'Claude', modes: [] }, { id: 'codex', name: 'Codex CLI', short: 'Codex', modes: [] }] } };
+        if (action === 'macros') return { status: 200, body: { macros: body.id === 'p1' ? [{ id: 'm1', rev: 1, name: 'Run tests', kind: 'command', command: 'pnpm t' }] : [] } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        if (action === 'runMacro') return { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return { status: 500, body: { error: 'test-stops-here' } };
+        if (action === 'stopAll') return window.stopAnswer;
+        return new Promise(() => {});
+      },
+    };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => window.modes.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.modes), [['mode', { persistent: true }]], 'the desktop is told the mode at the start: Persistent when never chosen');
+  const box = page.getByRole('combobox', { name: 'Search commands and chats' }), rows = page.locator('[data-slot="command-item"]');
+  const run = async (q, label) => {
+    await page.keyboard.press('Control+KeyK'); await box.fill(q);
+    const row = rows.filter({ hasText: label }); await row.first().waitFor({ timeout: 5000 });
+    return row;
+  };
+  // The chat's macros come with its card's read; the agents with GET /agents.
+  await (await run('deploy', 'Deploy check')).first().click();
+  const macro = await run('run tests', 'Run tests');
+  assert.equal(await macro.locator('[data-slot="command-shortcut"]').innerText(), 'Macro', 'a macro row says it is one');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.calls.some(([a]) => a === 'runMacro'));
+  assert.deepEqual(await page.evaluate(() => { const { op, ...b } = window.calls.find(([a]) => a === 'runMacro')[1]; return b; }),
+    { id: '11111111-1111-4111-8111-111111111111', macro: 'm1', rev: 1, trigger: 'click' }, 'the row runs the macro as the card\'s Run does');
+  await page.keyboard.press('Control+KeyK'); await box.fill('new');
+  await rows.filter({ hasText: 'New Codex chat' }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await rows.locator('span.truncate').allInnerTexts(), ['New Claude chat', 'New Codex chat'], 'a New chat row for each agent this computer has');
+  await rows.filter({ hasText: 'New Codex chat' }).click();
+  await page.waitForFunction(() => window.calls.some(([a]) => a === 'create'));
+  assert.equal(await page.evaluate(() => window.calls.find(([a]) => a === 'create')[1].provider), 'codex', 'it starts on that agent');
+  assert.equal(await page.evaluate(() => window.calls.find(([a]) => a === 'create')[1].project), undefined, 'All projects is picked: no project, as New chat');
+  await (await run('restart', 'Restart daemon')).first().click();
+  await page.waitForFunction(() => window.restarts === 1);
+  await page.locator('[data-slot="toast"]').filter({ hasText: 'P9 restarted.' }).waitFor({ timeout: 5000 });
+  // Session controls from the top bar.
+  const dlg = page.locator('[data-slot="session-controls"]');
+  await page.getByRole('button', { name: 'Stop all' }).click();
+  await dlg.waitFor();
+  for (const c of ['Close Window', 'Quit UI', 'Stop Session', 'Stop All']) await dlg.getByText(c, { exact: true }).waitFor();
+  await dlg.getByText('Persistent is the default.').waitFor();
+  await dlg.getByRole('checkbox', { name: 'Persistent' }).click();
+  await dlg.getByText('Dies with app is on.').waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.modes.at(-1), localStorage.getItem('p9-session-mode')]), [['mode', { persistent: false }], 'dies-with-app'],
+    'Persistent off is kept under the old screen\'s key and told to the desktop');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT session-controls ' + (await page.screenshot()).toString('base64')); }
+  await dlg.getByRole('button', { name: 'Stop sessions' }).click();
+  await dlg.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.calls.some(([a]) => a === 'stopAll'));
+  await page.locator('[data-slot="toast"]').filter({ hasText: 'Stop all did not finish (stop-all-running).' }).waitFor({ timeout: 5000 });
+  // From Ctrl K too; an answered Stop all says nothing more.
+  await page.evaluate(() => { window.stopAnswer = { status: 200, body: { ok: true } }; });
+  await (await run('stop all', 'Stop all sessions')).first().click();
+  await dlg.waitFor();
+  await dlg.getByText('Dies with app is on.').waitFor(); // the choice stays
+  await dlg.getByRole('button', { name: 'Stop sessions' }).click();
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'stopAll').length === 2);
+  // No desktop lifecycle (a phone or browser): no Persistent switch.
+  await page.evaluate(() => { delete window.p9.lifecycle; });
+  await page.getByRole('button', { name: 'Stop all' }).click();
+  await dlg.waitFor();
+  assert.equal(await dlg.getByRole('checkbox', { name: 'Persistent' }).count(), 0, 'no Persistent box where nothing can hold the mode');
   assert.deepEqual(errors, []);
 });
 
