@@ -794,6 +794,47 @@ test('Bento Edit layout on touch: the tile head keeps the edit buttons\' room fr
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-touch-edit ' + (await page.screenshot()).toString('base64'));
 });
 
+// Edit layout, on a mouse and on a touch screen: a Minimal tile's line ends before its two buttons (they show at once
+// there), and on touch a tile just over the desktop's 300px cutoff still shows its whole title.
+test('Bento Edit layout: a Minimal tile\'s line ends before its buttons, and a touch tile over 300px keeps its title', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const KEY = 'folder:ekiben:today';
+  const json = JSON.stringify({ name: 'Release notes today', about: 'What shipped today', size: { w: 7, h: 3 } });
+  const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 1 }, [KEY]: { x: 12, y: 0, w: 7, h: 3 } }, hidden: [], sections: [] }] };
+  for (const touch of [false, true]) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: touch });
+    const page = await ctx.newPage();
+    await page.goto(url);
+    for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+    await page.evaluate(async ({ overview, board, widgets }) => {
+      const { mountK9 } = await import('/k9/k9.mjs');
+      const mem = { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: { 'section:ops': 'min' }, secs: {} } }) };
+      const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+      const bridge = { mission: async (action) => (action === 'overview' ? { status: 200, body: { ...structuredClone(overview), board: structuredClone(board) } } : { status: 404, body: {} }) };
+      await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, widgets });
+    }, { overview: overview(null), board, widgets: [{ from: 'today', json, html: '<p>today</p>\n', group: 'ekiben' }] });
+    assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), touch, 'touch: ' + touch);
+    await page.locator('.k9-min').first().waitFor({ timeout: 10000 });
+    await page.locator('.k9-bar [data-k9="edit"]').click();
+    await page.locator('.k9-hide').first().waitFor();
+    const got = await page.evaluate(() => {
+      const min = document.querySelector('.grid-stack-item[data-view="min"]'), line = min.querySelector('.k9-min').getBoundingClientRect();
+      const left = Math.min(...[...min.querySelectorAll('.k9-hide, .k9-more')].map((b) => b.getBoundingClientRect().left));
+      const h2 = [...document.querySelectorAll('.k9-head h2')].find((e) => e.textContent === 'Release notes today');
+      return { gap: Math.round(left - line.right), tile: (() => { const c = h2.closest('.grid-stack-item-content'), st = getComputedStyle(c); return Math.round(c.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)); })(), title: Math.round(h2.getBoundingClientRect().width), full: h2.scrollWidth };
+    });
+    console.log('MIN_EDIT', touch, JSON.stringify(got));
+    assert.ok(got.gap >= 0, 'the Minimal line ends before its buttons: ' + JSON.stringify(got));
+    if (touch) {
+      assert.ok(got.tile > 300 && got.tile <= 340, 'a tile just over the desktop cutoff (its content box, as the container query reads it): ' + got.tile);
+      assert.ok(got.title >= got.full, 'the whole title shows: ' + JSON.stringify(got));
+    }
+    if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-min-edit-' + (touch ? 'touch' : 'mouse') + ' ' + (await page.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 260 } })).toString('base64'));
+    await ctx.close();
+  }
+});
+
 // The phone column: a Normal tile is as tall as its content, shorter than its desktop size too (Clock stood tall and empty).
 test('Bento phone column: a short tile takes its content height, not the taller desktop size', { timeout: 60000 }, async (t) => {
   const url = await serve(t);

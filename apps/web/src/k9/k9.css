@@ -441,6 +441,8 @@
 .k9-editing .grid-stack-item[data-view="min"] .k9-hide { right: 38px; }
 .k9-grid .grid-stack-item[data-view="min"] .k9-more { box-shadow: -14px 0 10px -2px var(--card); }
 .k9-editing .grid-stack-item[data-view="min"] .k9-head { padding-right: 0; }
+/* In Edit layout both buttons show at once (they cover 66px), so the line ends before them instead of running under. */
+.k9-editing .grid-stack-item[data-view="min"] > .grid-stack-item-content { padding-right: 70px; }
 /* Expanded: the frame takes the height the card says it needs; the tile grows to fit. */
 .k9-grid .grid-stack-item[data-view="exp"] .k9-frame { min-height: 120px; }
 
@@ -520,6 +522,9 @@
   .k9-grid .grid-stack-item[data-view="min"] .k9-more,
   .k9-grid .grid-stack-item[data-view="min"] .k9-hide { width: 44px; height: 44px; right: 2px; }
   .k9-editing .grid-stack-item[data-view="min"] .k9-hide { right: 50px; }
+  .k9-editing .grid-stack-item[data-view="min"] > .grid-stack-item-content { padding-right: 98px; } /* the 44px buttons cover 94px */
+  /* The 44px buttons take 12px more of the head than on desktop, so the icon and about button step aside on wider tiles. */
+  @container (max-width: 340px) { .k9-editing .k9-head > :is(.k9-icon, .k9-info) { display: none; } }
 }
 @media (prefers-reduced-motion: reduce) { .k9-root * { transition: none !important; } }
 
