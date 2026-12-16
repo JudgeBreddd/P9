@@ -1529,7 +1529,7 @@ test('/next: the desktop Bento focus draws the editable widget board, the switch
   assert.equal(await page.getByText('migrates in a later phase').count(), 0, 'the placeholder is gone');
   await page.waitForTimeout(800);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-desk ' + (await page.screenshot({ type: 'png' })).toString('base64'));
-  // An app's Folder: Chat, with Files open at that folder, though the cards started closed (Codex on #1161).
+  // An app's Folder: Chat, with Files open at that folder, though the cards started closed.
   await board.locator('[data-k9a="folder"]').first().click();
   await board.waitFor({ state: 'detached' });
   assert.equal(await modes.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
