@@ -68,12 +68,14 @@ function QuestionForm({
   unsupported,
   draft,
   sending,
+  held,
   onAnswer,
 }: {
   fields: QuestionField[]
   unsupported?: boolean
   draft: string
   sending?: boolean
+  held?: boolean // on the phone a message waits for the answer instead
   onAnswer: (vals: Record<string, string> | null, touched?: Set<string>) => void
 }) {
   const [kept] = useState(() => {
@@ -174,7 +176,7 @@ function QuestionForm({
       {long && (
         <p className="text-[11.5px] text-destructive">This answer is too long to send. Shorten the longest field and try again.</p>
       )}
-      <p className="text-[11.5px] text-muted-foreground">Sending a message declines this question and sends the message instead.</p>
+      <p className="text-xs text-muted-foreground">{held ? "A message sent now waits on this phone until you answer." : "Sending a message declines this question and sends the message instead."}</p>
       <div className="flex gap-1.5">
         {!unsupported && (
           <Button type="submit" size="sm" disabled={sending}>

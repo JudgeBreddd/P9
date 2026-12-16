@@ -1808,7 +1808,7 @@ export default function NextApp() {
     const body = quoted(going, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
-    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }) })
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(isPhone && { phone: true }) })
     if (!sent) return
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
@@ -2656,9 +2656,11 @@ export default function NextApp() {
                                     <PencilIcon />
                                   </Button>
                                 )}
-                                <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
-                                  <Trash2Icon />
-                                </Button>
+                                {(back || !id.startsWith("local:")) && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                    <Trash2Icon />
+                                  </Button>
+                                )}
                               </>
                             )
                           })()}
@@ -2716,6 +2718,7 @@ export default function NextApp() {
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
+                                held={isPhone && !msg.ask.from}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}
                                 onAnswer={(vals, touched) =>
@@ -2737,7 +2740,7 @@ export default function NextApp() {
                               {workerHint(msg.ask.from)}
                               {isLive && !msg.ask.sending && !msg.ask.from && (
                                 <p className="mt-1.5 text-[11.5px] text-muted-foreground">
-                                  Sending a message declines this and sends the message instead.
+                                  {isPhone ? "A message sent now waits on this phone until you answer." : "Sending a message declines this and sends the message instead."}
                                 </p>
                               )}
                             </AskCard>
