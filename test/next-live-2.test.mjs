@@ -921,7 +921,8 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const W = '44444444-4444-4444-8444-444444444444';
   const live = [...LIST.map(c => (c.id === A ? { ...c, state: 'running' } : c)), { id: W, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: A }];
-  const history = [...HISTORY, ev(9, W, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
+  // The last reply before the page opened holds an artifact.
+  const history = [...HISTORY.slice(0, -1), ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n```html artifact Old page\n<p>old</p>\n```\n' }, messageId: 'm2' }), HISTORY.at(-1), ev(9, W, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     let queue = [], wake = null;
     window.push = (...e) => { queue.push(...e); wake?.(); };
@@ -966,6 +967,20 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
     await page.evaluate(n => window.push({ cursor: n + 1, conversation: '11111111-1111-4111-8111-111111111111', type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), n);
     await view.waitFor({ timeout: 10000 });
   };
+  // A turn that ends with the view open or nothing new.
+  const ends = async (n, text) => {
+    await page.evaluate(([n, text]) => window.push({ cursor: n, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(),
+      data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId: 'v' + n } }), [n, text]);
+    // The chat's row says Working while its own turn runs (the box, with its Stop, is behind the open view).
+    const stop = page.getByText(/^Working/);
+    await stop.waitFor({ timeout: 10000 });
+    await page.evaluate(n => window.push({ cursor: n + 1, conversation: '11111111-1111-4111-8111-111111111111', type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), n);
+    await stop.waitFor({ state: 'detached', timeout: 10000 });
+  };
+  // A turn the agent starts with nothing new opens nothing: the artifact from before the page opened counts as seen.
+  await ends(15, 'Nothing new.');
+  await page.getByText('Nothing new.', { exact: true }).waitFor();
+  assert.equal(await view.count(), 0, 'the artifact from before the page opened does not open');
   await turn(20, 'one');
   await frame.getByText('one', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await view.getByRole('heading').innerText(), 'Demo page', 'one version has no version count');
@@ -982,15 +997,6 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await view.getByRole('button', { name: 'Newer version' }).click();
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
   // A turn ending with the view open leaves it as it is (comments not sent yet stay): the new version waits as a chip.
-  const ends = async (n, text) => {
-    await page.evaluate(([n, text]) => window.push({ cursor: n, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(),
-      data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId: 'v' + n } }), [n, text]);
-    // The chat's row says Working while its own turn runs (the box, with its Stop, is behind the open view).
-    const stop = page.getByText(/^Working/);
-    await stop.waitFor({ timeout: 10000 });
-    await page.evaluate(n => window.push({ cursor: n + 1, conversation: '11111111-1111-4111-8111-111111111111', type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), n);
-    await stop.waitFor({ state: 'detached', timeout: 10000 });
-  };
   await ends(40, 'Here:\n\n```html artifact Demo page\n<p>three</p>\n```\n');
   await view.getByRole('heading', { name: 'Demo page · version 2 of 3' }).waitFor({ timeout: 10000 });
   await frame.getByText('two', { exact: true }).waitFor();

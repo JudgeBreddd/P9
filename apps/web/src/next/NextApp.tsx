@@ -1511,7 +1511,7 @@ export default function NextApp() {
   React.useEffect(() => {
     const c = activeChat, was = turnSeen.current
     turnSeen.current = { id: c?.id, running: c?.state === "running" }
-    if (!isLive || !c) return
+    if (!isLive || !c || c.loading) return // seen is filled from the chat's history once it is read
     const msgs = c.messages ?? [], from = msgs.findLastIndex((m) => m.role === "user") + 1
     const arts = (list: typeof msgs) => list.flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p ? [p.artifact] : [])) : []))
     if (!artSeen.current.has(c.id)) artSeen.current.set(c.id, new Set(arts(c.state === "running" ? msgs.slice(0, from) : msgs).map(artSig)))
@@ -1520,7 +1520,7 @@ export default function NextApp() {
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
     if (found.length && !artifact?.open) openArtifact(found.at(-1)!)
-  }, [activeChat?.id, activeChat?.state]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeChat?.id, activeChat?.state, activeChat?.loading]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {
     if (!artifact || !notes?.comments.length) return
