@@ -112,7 +112,7 @@ test('/next: the unused-chats check is one quiet line per check in the bell, clo
       chat: async (action, body) => action === 'list' ? { status: 200, body: { conversations: LIST, lists: {} } }
         : action === 'events' && body.only?.length === 0 ? { status: 200, body: { events: [], cursor } }
         : action === 'events' && !body.only ? new Promise(r => setTimeout(() => r({ status: 200, body: { events: q.splice(0), cursor } }), 150))
-        : action === 'autoArchive' ? (window.__reads++, { status: 200, body: { checks: [{ hours: 720, at: window.__at - 6e5, count: 3 }] } })
+        : action === 'autoArchive' ? (window.__reads++, Object.keys(body).length && (window.__wrote = body), { status: 200, body: { checks: [{ hours: 720, at: window.__at - 6e5, count: 3 }] } })
         : new Promise(() => {}),
     };
   }, LIST);
@@ -123,6 +123,7 @@ test('/next: the unused-chats check is one quiet line per check in the bell, clo
   await page.waitForFunction(() => window.__reads > 0, null, { timeout: 15000 });
   let r = [];
   for (let i = 0; i < 20 && !r.length; i++) { r = await rows(); if (!r.length) await page.waitForTimeout(250); }
+  assert.equal(await page.evaluate(() => window.__wrote), undefined, 'a read with an empty body, which the bridge sends as GET, never a save');
   assert.equal(r.length, 1, JSON.stringify(r));
   assert.ok(r[0].includes('Archived 3 chats unused for 30 days. Nothing was deleted: the Archived page brings them back.'), r[0]);
 
