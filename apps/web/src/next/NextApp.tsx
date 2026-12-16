@@ -114,6 +114,8 @@ import { mountFrame, KIND_NAMES, commentsText, noteKind, artSig } from "../artif
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
+import { GoalLine } from "./goal-line"
+import { canonKey } from "../../../../packages/protocol/index.mjs"
 import type { RemoteStatus } from "./remote-connect"
 import type { MoveBus, MoveEvent, MoveStore } from "./move"
 
@@ -128,6 +130,7 @@ const NewProject = React.lazy(() => import("./new-project"))
 const GitActions = React.lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
+import { MODAL } from "./over-view"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
@@ -290,6 +293,7 @@ type ChatMessage = {
     sending?: boolean // its answer is on its way: the card takes no other
     chosen?: string
     from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
+    at?: number // when it was asked (the card's Waiting on you says how long)
   }
 }
 
@@ -741,6 +745,23 @@ export default function NextApp() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [cmds])
+
+  // A macro's own key runs it on the open chat, as the old card's macroKeys: in the 'macros' group, after the built-in keys
+  // so those win. Not in Ctrl K twice: the palette already lists this chat's macros.
+  const coverRef = React.useRef(false)
+  coverRef.current = !!page || !!projectPage
+  const macroKeys = ((snap.macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key).map((m) => m.id + "=" + m.key).join("\n")
+  React.useEffect(() => {
+    const keyed = ((store.getState().macros ?? []) as { id: string; title: string; key?: string }[]).filter((m) => m.key)
+    cmds.set("macros", keyed.map((m) => [m.title, () => (store as unknown as { toggleMacro: (id: string, w: string, how: string) => void }).toggleMacro(m.id, "run", "key"), {
+      palette: false, key: (e: KeyboardEvent) => canonKey(e) === canonKey(m.key), when: (e?: KeyboardEvent) => {
+        // As the old chatAt: pressed in the open chat (its pane, or nothing focused), never in a dialog, another box, an archived
+        // chat or with a page (Usage, a project's) over the chat.
+        const st = store.getState(), c = st.chats.find((x: ChatThread) => x.id === st.activeChatId) as (ChatThread & { archived?: boolean }) | undefined
+        const at = e?.target as Element | null
+        return st.focus === "chat" && !!c && !c.archived && !coverRef.current && !document.querySelector(MODAL) && (!at || at === document.body || !!at.closest?.('[data-slot="chat-main"]'))
+      } }]))
+  }, [macroKeys, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
@@ -1793,7 +1814,7 @@ export default function NextApp() {
     const body = quoted(going, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
-    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }) })
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(isPhone && { phone: true }) })
     if (!sent) return
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
@@ -2129,8 +2150,16 @@ export default function NextApp() {
                 className={panelClass}
               >
                 <WorkersSection className="border-t border-border pt-3" workers={workers}
+                  // Waiting on you (the old card's sp-asks): the workers' open asks, oldest first; a row goes to the ask in this chat.
+                  asks={workers.length ? (activeChat?.messages ?? []).filter((m: ChatMessage) => m.ask?.from && !m.ask.chosen && !m.ask.sending)
+                    .sort((a: ChatMessage, b: ChatMessage) => (a.ask!.at ?? Infinity) - (b.ask!.at ?? Infinity))
+                    .map((m: ChatMessage) => ({ id: m.id, kind: m.ask!.options ? "Approval" : "Question", text: `${m.ask!.from}: ${m.ask!.question}`, at: m.ask!.at })) : []}
+                  onAsk={(id) => document.querySelector(`[data-msg="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined} />
+                {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
+                  // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
+                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
                 {(on("macros") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
                   <MacroCard
                     className="border-t border-border pt-3"
@@ -2512,6 +2541,8 @@ export default function NextApp() {
                 onAskSprint={askSprint}
                 onScripts={isPhone ? undefined : (lead) => setSprintScripts({ project: projectPage, lead })}
                 folderSprints={!isPhone}
+                newSprint={"live" in snap && !isPhone ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
+                sprintSettings={"live" in snap && !isPhone ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
                 chats={chats}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
@@ -2642,9 +2673,11 @@ export default function NextApp() {
                                     <PencilIcon />
                                   </Button>
                                 )}
-                                <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
-                                  <Trash2Icon />
-                                </Button>
+                                {(back || !id.startsWith("local:")) && (
+                                  <Button type="button" variant="ghost" size="icon-xs" className="-my-1" aria-label="Drop it" title="Drop it (not sent)" onClick={() => void unhold?.(activeChat.id, id, true)}>
+                                    <Trash2Icon />
+                                  </Button>
+                                )}
                               </>
                             )
                           })()}
@@ -2667,7 +2700,7 @@ export default function NextApp() {
                 }
 
                 return (
-                  <div key={msg.id} className="flex flex-col gap-2">
+                  <div key={msg.id} data-msg={msg.id} className="flex flex-col gap-2">
                     <div className="flex items-baseline gap-2 text-[12px]">
                       <span className="font-medium text-ring">
                         {msg.author ?? "Primary Agent · Model Large"}
@@ -2702,6 +2735,7 @@ export default function NextApp() {
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
+                                held={isPhone && !msg.ask.from}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}
                                 onAnswer={(vals, touched) =>
@@ -2723,7 +2757,7 @@ export default function NextApp() {
                               {workerHint(msg.ask.from)}
                               {isLive && !msg.ask.sending && !msg.ask.from && (
                                 <p className="mt-1.5 text-[11.5px] text-muted-foreground">
-                                  Sending a message declines this and sends the message instead.
+                                  {isPhone ? "A message sent now waits on this phone until you answer." : "Sending a message declines this and sends the message instead."}
                                 </p>
                               )}
                             </AskCard>

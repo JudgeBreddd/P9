@@ -949,7 +949,19 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await page.getByText('Asked by the worker “Worker one”. Your answer goes to it.', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await page.getByText('Worker needs approval', { exact: true }).count(), 1);
   assert.equal(await page.getByText('Sending a message declines this', { exact: false }).count(), 0, 'a send here does not decline the worker\'s ask');
+  // The card's Waiting on you (the old card's sprint asks): the worker's open ask, how long it has waited, and a press goes to it.
+  const waiting = page.locator('[data-slot="workspace-worker-asks"]');
+  assert.match((await waiting.innerText()).replace(/\s+/g, ' '), /^Waiting on you Approval Worker one: .+ waited \S/i);
+  // Scrolled to the top first, with the ask out of view, so the press is what brings it back.
+  const inView = () => page.evaluate(() => { const r = document.querySelector('[data-msg$=":ask:r7"]')?.getBoundingClientRect(), v = document.querySelector('[data-slot="chat-main"] .next-gutter-stable')?.getBoundingClientRect(); return !!r && !!v && r.top >= v.top && r.bottom <= v.bottom; });
+  // The thread here is shorter than the window: a tall space above it makes it scroll.
+  await page.evaluate(() => { const el = document.querySelector('[data-slot="chat-main"] .next-gutter-stable'); el.style.paddingTop = '2000px'; el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-main"] .next-gutter-stable').scrollTop === 0);
+  assert.equal(await inView(), false, 'the ask is out of view before the press');
+  await waiting.getByRole('button').click();
+  await page.waitForFunction(() => { const r = document.querySelector('[data-msg$=":ask:r7"]')?.getBoundingClientRect(), v = document.querySelector('[data-slot="chat-main"] .next-gutter-stable')?.getBoundingClientRect(); return !!r && !!v && r.top >= v.top && r.bottom <= v.bottom; });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-ask ' + (await page.screenshot()).toString('base64'));
+  await page.evaluate(() => { document.querySelector('[data-slot="chat-main"] .next-gutter-stable').style.paddingTop = ''; });
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await step.waitFor({ state: 'detached' });
   assert.equal(await page.getByText('Reading it now.', { exact: true }).count(), 1, 'the replies stay');
@@ -1722,7 +1734,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'row100'; i.hidden = true; document.body.append(i); });
   await page.setInputFiles('#row100', path.join(dropDir, 'a.txt'));
   assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(document.getElementById('row100').files[0])), { error: 'not-folder' }, 'the real path reached main');
-  assert.equal(await page.evaluate(() => window.p9.chat('newSprint', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire yet is refused');
+  assert.equal(await page.evaluate(() => window.p9.chat('adminTerminal', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire is refused');
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   for (const act of ['saveMacro', 'deleteMacro']) assert.equal(await page.evaluate(a => window.p9.chat(a, { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), act), 'answered', `the macro form's ${act} goes through`);
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
@@ -3646,6 +3658,101 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
   assert.match(b.id, /^[0-9a-f-]{36}$/, 'the open chat');
   assert.deepEqual({ ...b, id: undefined }, { id: undefined, macro: 'm-ship', rev: 'r1', trigger: 'click', inputs: ['912', 'G3'] }, 'Run (or Enter) sends the inputs in order with the run');
   await page.locator('[data-macro-id="m-ship"][data-running="true"]').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+// /next's macro keys and goal line (the old card's macroKeys and pcGoal): a macro's key is shown on its row and runs it
+// on the open chat as a key run; the goal line shows the saved text, Enter saves, a refused save says why and keeps the
+// text, Escape puts the saved text back.
+test('/next: a macro\'s key runs it on the open chat; the goal line saves on Enter, says a refused save, Escape puts it back', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const list = [{ id: 'm-lint', rev: 'r1', name: 'Lint', kind: 'command', command: 'pnpm lint', key: 'Alt+Shift+L' }];
+    window.sent = []; window.goals = []; window.goalIds = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'macros') return { status: 200, body: { macros: list } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [], goal: 'Ship 0.2' } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+      if (action === 'goalLine') { window.goals.push(body.text); window.goalIds.push(body.id); return body.text.includes('\t') ? { status: 400, body: { error: 'goal-refused' } } : { status: 200, body: { goal: body.text } }; }
+      if (action === 'runMacro') { const { op, ...b } = body; window.sent.push(b); return { status: 201, body: { run: { id: 'r1', macro: b.macro, state: 'running', started: Date.now() } } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const row = page.locator('[data-macro-id="m-lint"]');
+  await row.waitFor({ timeout: 15000 });
+  assert.match(await row.innerText(), /Alt Shift L/, 'the row shows the macro\'s key');
+  const goal = page.getByRole('textbox', { name: 'Goal' });
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
+  assert.equal(await goal.getAttribute('title'), 'Only you see this; it is never sent to the agent');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT macro-goal-line ' + (await page.screenshot()).toString('base64')); }
+  // A page over the chat (Usage) takes the key, nothing focused; with the page gone the same key runs it.
+  const usage = page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true });
+  await usage.click();
+  await page.locator('[data-page="usage"]').waitFor({ timeout: 3000 });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Alt+Shift+L');
+  await page.waitForTimeout(150);
+  assert.equal((await page.evaluate(() => window.sent)).length, 0, 'no run with Usage over the chat');
+  await usage.click();
+  await page.locator('[data-page="usage"]').waitFor({ state: 'detached', timeout: 3000 });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Alt+Shift+L');
+  await page.waitForFunction(() => window.sent.length === 1);
+  const [b] = await page.evaluate(() => window.sent);
+  assert.deepEqual({ macro: b.macro, trigger: b.trigger }, { macro: 'm-lint', trigger: 'key' }, 'the key runs the macro on the open chat as a key run');
+  await row.and(page.locator('[data-running="true"]')).waitFor();
+  await goal.fill('Ship 0.3');
+  await goal.press('Enter');
+  await page.waitForFunction(() => window.goals.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.goals), ['Ship 0.3'], 'Enter saves the typed text');
+  assert.equal(await goal.evaluate(e => document.activeElement === e), false, 'Enter leaves the box');
+  await goal.evaluate(e => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(e, 'Ship\t0.4'); e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await goal.press('Enter');
+  await page.getByText(/The goal line was not saved: it has a character P9 does not keep/).waitFor();
+  assert.equal(await goal.inputValue(), 'Ship\t0.4', 'a refused save keeps the text in the box');
+  await goal.fill('Something else');
+  await goal.press('Escape');
+  assert.equal(await goal.inputValue(), 'Ship 0.3', 'Escape puts back the saved text');
+  assert.equal((await page.evaluate(() => window.goals)).length, 2, 'Escape saves nothing');
+  // The key does nothing in a dialog (Ctrl K) or in another box (the goal line), as the old one ran only in the chat's pane.
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).waitFor();
+  await page.keyboard.press('Alt+Shift+L');
+  await page.keyboard.press('Escape');
+  await goal.focus();
+  await page.keyboard.press('Alt+Shift+L');
+  await page.waitForTimeout(150);
+  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'no run from a dialog or another box');
+  // A draft belongs to its chat: leaving the box for another chat saves it on the chat it was typed in, and the other
+  // chat's box shows its own text.
+  const first = b.id;
+  await goal.fill('Draft for this chat');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
+  await page.waitForFunction(() => window.goals.length === 3);
+  assert.deepEqual(await page.evaluate(() => [window.goals[2], window.goalIds[2]]), ['Draft for this chat', first], 'saved on the chat it was typed in');
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
+  // A refused draft stays on its chat: another chat and back finds it in the box, not the saved text.
+  await goal.focus();
+  await goal.evaluate(e => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(e, 'Ship\t0.5'); e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).click();
+  await page.waitForFunction(() => window.goals.at(-1) === 'Ship\t0.5');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship\t0.5', null, { timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 

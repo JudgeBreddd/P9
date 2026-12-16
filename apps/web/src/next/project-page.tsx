@@ -3,9 +3,11 @@ import { AlertTriangleIcon, FileIcon, FolderIcon, PlusIcon, XIcon } from "lucide
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { cn } from "@/lib/utils"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { askText, sprintAsk } from "../phone-projects.mjs"
+import { ERR } from "../project-rules.mjs"
 
 const FolderSprints = React.lazy(() => import("./folder-sprints"))
 
@@ -22,6 +24,7 @@ type Project = {
   instructions?: string
   files?: { name: string; size: number }[]
   sprints?: { lead: string; title: string; prep: boolean; paused?: boolean; started?: { at: number }; closed?: { at: number } }[]
+  sprint?: { source: string; setup: string } // every sprint's Clone from and Setup command (desktop-only settings)
 }
 type Row = { id: string; title: string; updated: string; state: string; archived: boolean; projectId: string | null }
 type Read = { status?: number; body?: { project?: Project; error?: string; moved?: string[]; files?: Project["files"] } }
@@ -85,7 +88,7 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, chats, onOpenChat, onNewChat, onClose, onArchive }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, chats, onOpenChat, onNewChat, onClose, onArchive }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -97,6 +100,10 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   onAskSprint?: (text: string, leads: string[]) => void // a phone: types a sprint's Start or Close ask into a chat of the project
   onScripts?: (lead: string) => void // the Sprint scripts window (sprint-scripts.tsx); missing on a phone, which the daemon refuses
   folderSprints?: boolean // the Folder sprints list and its review (folder-sprints.tsx); off on a phone, which the daemon refuses
+  // New sprint and the project's sprint settings (projects-view.mjs spnew, saveSprintSet): desktop only, as the daemon
+  // serves those routes to the desktop alone; missing on a phone.
+  newSprint?: (id: string, title: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }>
+  sprintSettings?: (id: string, source: string, setup: string) => Promise<Read>
   chats: Row[]
   onOpenChat: (id: string) => void
   onNewChat: () => void
@@ -171,6 +178,33 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   const openSprint = async (lead: string) => {
     if (pending.current && !(await saveText(pending.current.v))) return
     onOpenSprint?.(lead)
+  }
+  // New sprint: a title, then the new sprint's Setup opens (nothing starts until Start sprint there). Instructions still
+  // waiting to be sent go first, as the old page's kept().
+  const [naming, setNaming] = React.useState<string | null>(null)
+  // A refusal shows beside the button that was pressed (the dialog, the settings), not in the header scrolled away.
+  const [mkErr, setMkErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
+  const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? `That did not work (${r?.body?.error ?? r?.status ?? "no answer from P9"}).`
+  const makeSprint = async () => {
+    const title = naming?.trim()
+    if (!p || !newSprint || !title) return
+    if (pending.current && !(await saveText(pending.current.v))) return
+    setBusy(true)
+    const r = await newSprint(p.id, title)
+    setBusy(false)
+    if (r?.status !== 201 || !r.body?.sprint) { setMkErr(refused(r as Read)); return }
+    setNaming(null); setMkErr(""); setTries((n) => n + 1)
+    onSprint?.(r.body.sprint, true)
+  }
+  // Clone from and Setup command, saved together with Save.
+  const [spSet, setSpSet] = React.useState<{ id: string; source: string; setup: string } | null>(null)
+  const [spSaved, setSpSaved] = React.useState(false)
+  const set = p?.sprint && (spSet?.id === p.id ? spSet : { id: p.id, ...p.sprint })
+  const saveSprintSet = async () => {
+    if (!p || !set || !sprintSettings) return
+    const r = await sprintSettings(p.id, set.source.trim(), set.setup)
+    if (r?.status !== 200 || !r.body?.project) { setSpErr(refused(r)); return }
+    setSpErr(""); adopt(r.body.project); setSpSet(null); setSpSaved(true); setTimeout(() => setSpSaved(false), 1200)
   }
   // Added files: read here and sent as base64, one at a time; the daemon never replaces a name already there.
   const takeFiles = (files?: Project["files"]) => { if (files) setGot((g) => (g?.id === id && g.project ? { ...g, project: { ...g.project, files } } : g)) }
@@ -341,15 +375,17 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
             )}
           </section>
 
-          {!!p.sprints?.length && (
+          {(!!p.sprints?.length || (!!newSprint && !!p.sprint)) && (
             <section aria-labelledby="pj-sprints" className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
                 <h2 id="pj-sprints" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                  Sprints <span className="ml-1 font-normal">{p.sprints.length}</span>
+                  Sprints {!!p.sprints?.length && <span className="ml-1 font-normal">{p.sprints.length}</span>}
                 </h2>
                 {onOpenSprint && !onSprint && <span className="ml-auto pr-2 text-xs text-muted-foreground">Each opens on the old screen; P9 restarts, running chats carry on.</span>}
+                {newSprint && p.sprint && <Button type="button" variant="outline" size="xs" className="ml-auto" onClick={() => setNaming("")}><PlusIcon />New sprint</Button>}
               </div>
-              {p.sprints.map((sp) => {
+              {newSprint && p.sprint && !p.sprints?.length && <p className="px-2 text-xs text-muted-foreground">No sprint yet. New sprint makes one to prepare; nothing starts until you press Start sprint on its page.</p>}
+              {(p.sprints ?? []).map((sp) => {
                 const inner = <>
                   <span className="min-w-0 flex-1 truncate text-sm text-foreground">{sp.title}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{sprintState(sp)}</span>
@@ -369,9 +405,42 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
               })}
               {/* Start and Close stay presses on the desktop: here an agent of the project is asked, and it asks the user in that chat. */}
               {!onOpenSprint && onAskSprint && <p className="px-2 text-xs text-muted-foreground">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>}
+              {sprintSettings && set && (
+                <form data-slot="project-sprint-settings" className="mt-2 flex flex-col gap-2 border-t border-border px-2 pt-2" onSubmit={(e) => { e.preventDefault(); void saveSprintSet() }}>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground">For every sprint in this project</span>
+                    <span role="status" className={cn("ml-auto text-xs", spErr ? "text-destructive" : "text-success")}>{spErr || (spSaved ? "Saved" : "")}</span>
+                    <Button type="submit" variant="ghost" size="xs">Save</Button>
+                  </div>
+                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">Clone from
+                    <Input className="font-mono" maxLength={2000} spellCheck={false} autoComplete="off" placeholder="https://… or git@host:owner/repo.git"
+                      value={set.source} onChange={(e) => setSpSet({ ...set, source: e.target.value })} />
+                  </label>
+                  <p className="text-xs text-muted-foreground">Empty: each sprint is cloned from the folder its workers would start in{p.work.kind === "p9" ? "" : " (this project's work folder)"}, and that folder is only read. With an address here, P9 clones from the address instead and does not read your folder at all. Signing in is your own git sign-in.</p>
+                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">Setup command
+                    <Input className="font-mono" maxLength={2000} spellCheck={false} autoComplete="off" placeholder="for example: pnpm install"
+                      value={set.setup} onChange={(e) => setSpSet({ ...set, setup: e.target.value })} />
+                  </label>
+                  <p className="text-xs text-muted-foreground">Runs in each new worker folder before its worker starts. Empty: nothing runs. Only you set these, here on the desktop; no agent can.</p>
+                </form>
+              )}
             </section>
           )}
           {folderSprints && <React.Suspense fallback={null}><FolderSprints /></React.Suspense>}
+          <Dialog open={naming !== null} onOpenChange={(o) => { if (!o && !busy) { setNaming(null); setMkErr("") } }}>
+            <DialogContent data-slot="new-sprint">
+              <DialogTitle>New sprint</DialogTitle>
+              <DialogDescription>A sprint to prepare: its plan, its roles and each role's files. No chat starts until Start sprint.</DialogDescription>
+              <form onSubmit={(e) => { e.preventDefault(); void makeSprint() }} className="flex flex-col gap-3">
+                <Input aria-label="Sprint title" autoFocus maxLength={120} value={naming ?? ""} onChange={(e) => setNaming(e.target.value)} />
+                {mkErr && <p role="alert" className="text-xs text-destructive">{mkErr}</p>}
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={() => { setNaming(null); setMkErr("") }} disabled={busy}>Cancel</Button>
+                  <Button type="submit" disabled={busy || !naming?.trim()}>Make it</Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
 
           <div>
             {onArchive && p && <Button type="button" variant="ghost" size="xs" className="mr-4 px-0 text-muted-foreground" title="Leaves the panel with its chats; Archived projects in the sidebar puts it back" onClick={() => onArchive({ id: p.id, name: p.name })}>Archive project</Button>}

@@ -760,6 +760,8 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
   const ask = page.getByRole('button', { name: 'Ask to start', exact: true });
   await ask.waitFor({ timeout: 10000 });
   await shot(page, 'phone-next-project-sprint');
+  assert.equal(await page.getByRole('button', { name: 'New sprint' }).count(), 0, 'sprints are made on the desktop');
+  assert.equal(await page.locator('[data-slot="project-sprint-settings"]').count(), 0, 'Clone from and Setup command are set on the desktop');
   await ask.click();
   await page.waitForFunction((want) => document.querySelector('[data-slot="chat-dock"] textarea')?.value === want, `first this\nStart the sprint "Ship" (sprint ${lead}) with start_sprint.`, { timeout: 10000 });
   assert.equal(await page.locator('[data-slot="pinned-fold"]').count(), 1, 'back in the chat that pinned the card');
@@ -851,6 +853,10 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
   await page.goto(server.origin + '/next/#chat=' + linked);
   await until(async () => (await shown()) === linked, 'the linked chat is shown');
   await shot(page, 'phone-next-linked-chat');
+  // Used once: the link leaves the address, so a reload opens the chat picked for you, not the link's again.
+  assert.equal(new URL(page.url()).hash, '');
+  await page.reload();
+  await until(async () => ![null, linked].includes(await shown()), 'a reload shows the default chat');
 
   // A cold link: the first list lacks the chat; it opens once a later list has it (Reload chats reads the list again).
   let hide = true;
@@ -869,6 +875,27 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: 'Reload chats' }).click();
   await until(async () => (await shown()) === fresh, 'the cold link opens once a list has its chat');
+  assert.equal(new URL(page.url()).hash, '');
+  // A chat you open while a link still waits wins: New chat here, then a list with the linked chat does not take over.
+  hide = true;
+  const later = await made();
+  await page.route((u) => u.pathname === '/chat', async (route) => {
+    if (route.request().method() !== 'GET' || !hide) return route.fallback();
+    const u = new URL(route.request().url()), body = (await server.desk(u.pathname + u.search)).body;
+    await route.fulfill({ json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== later) } });
+  });
+  await page.goto('about:blank');
+  await page.goto(server.origin + '/next/#chat=' + later);
+  await until(async () => (await shown()) !== null, 'a chat is shown');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button').filter({ hasText: /\S/ }).first().click(); // New chat
+  await page.locator('[data-slot="chat-folder"] button').waitFor({ timeout: 15000 });
+  assert.equal(new URL(page.url()).hash, '', 'the overridden link leaves the address');
+  hide = false;
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: 'Reload chats' }).click();
+  await page.waitForTimeout(1500);
+  assert.notEqual(await shown(), later, 'the link no longer takes over');
   assert.deepEqual(errors, []);
 });
 
@@ -1371,5 +1398,110 @@ test('a phone\'s /next pauses and resumes the chat\'s scheduled prompts, with no
   assert.deepEqual(await paused(), [[sid, false]], 'Resume did not reach the daemon');
   await dlg.getByRole('button', { name: 'Close' }).click();
   await dlg.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next keeps a message typed offline or while an approval waits on this phone, through a reload, and sends it once', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.conversation, key = 'p9-queue:' + id;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-queue-' + Math.random().toString(36).slice(2, 7));
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  // Online or not is the test's, kept across a reload (the dev space has no network, so Chromium's own says offline).
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => !localStorage.getItem('t-off'), configurable: true }); });
+  const setOnline = (on) => page.evaluate((on) => { if (on) localStorage.removeItem('t-off'); else localStorage.setItem('t-off', '1'); dispatchEvent(new Event(on ? 'online' : 'offline')); }, on);
+  const { page } = device;
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  const stored = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]'), key);
+  const users = async (text) => (await server.desk('/chat/events?after=0&only=' + id)).body.events.filter((e) => e.type === 'user' && e.data?.text === text).length;
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), queued = page.locator('[data-slot="queued-status"]');
+  const prompts = [];
+  await page.route('**/chat/*/prompt', async (route) => {
+    prompts.push(route.request().headers()['x-p9-op']);
+    // The daemon takes the first message, but its answer never reaches the phone.
+    if (prompts.length === 1) { await route.fetch({ url: route.request().url().replace('app.p9.localhost', '127.0.0.1'), headers: { ...route.request().headers(), host: server.host } }); await route.abort(); } else await route.continue();
+  });
+
+  // Offline: the message is kept on this phone, with its time, and the box is cleared; nothing is sent.
+  await setOnline(false);
+  await box.fill('typed offline');
+  await box.press('Enter');
+  await page.getByText('Queued on this phone until it is online', { exact: true }).waitFor({ timeout: 10000 });
+  assert.equal(await box.inputValue(), '');
+  const kept = await stored();
+  assert.deepEqual(kept.map((q) => q.text), ['typed offline']);
+  assert.ok(Math.abs(Date.now() - kept[0].at) < 60000, 'kept with the time it was queued');
+  assert.match(await queued.innerText(), /^1 queued, oldest waiting /);
+  // One behind it queues too; Take back puts it in the box once storage no longer holds it.
+  await box.fill('take me back');
+  await box.press('Enter');
+  await page.getByText('take me back', { exact: true }).waitFor();
+  assert.deepEqual((await stored()).map((q) => q.text), ['typed offline', 'take me back']);
+  await page.getByRole('button', { name: 'Take it back into the box' }).last().click(); // the newer one is drawn last
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'take me back');
+  assert.deepEqual((await stored()).map((q) => q.text), ['typed offline']);
+  await box.fill('');
+  // A queue left for a chat this phone does not list waits; it is never sent or dropped.
+  const stray = 'p9-queue:' + crypto.randomUUID(), strayItem = JSON.stringify([{ qid: crypto.randomUUID(), text: 'for a chat not here', at: Date.now() }]);
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [stray, strayItem]);
+  // It survives a reload.
+  await page.reload();
+  await page.getByText('Queued on this phone until it is online', { exact: true }).waitFor({ timeout: 30000 });
+  await shot(page, 'phone-next-queued-offline');
+  assert.equal(prompts.length, 0, 'nothing is sent while offline');
+
+  // Back online: the first try is lost after the daemon took it; the retry carries the same operation ID, so it goes once.
+  await setOnline(true);
+  await page.getByText('echo:typed offline', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForFunction((key) => !localStorage.getItem(key), key, { timeout: 15000 });
+  assert.ok(prompts.length >= 2, 'the lost one was asked again');
+  assert.equal(new Set(prompts).size, 1, 'under its one operation ID: ' + prompts.join(' '));
+  assert.equal(prompts[0], kept[0].qid, 'its qid is its operation ID');
+  assert.equal(await users('typed offline'), 1, 'sent once');
+  assert.equal(await page.evaluate((k) => localStorage.getItem(k), stray), strayItem, 'the other chat\'s queue is kept');
+  assert.equal(await queued.count(), 0);
+  await page.unroute('**/chat/*/prompt');
+
+  // An approval is open: a message now would decline it, so it waits on this phone and goes after the answer.
+  await box.fill('permission');
+  await box.press('Enter');
+  const allow = page.getByRole('button', { name: 'Allow', exact: true });
+  await allow.waitFor({ timeout: 30000 });
+  await page.getByText('A message sent now waits on this phone until you answer.', { exact: true }).waitFor();
+  await box.fill('after the approval');
+  await box.press('Enter');
+  await page.getByText('Queued until you answer', { exact: true }).waitFor({ timeout: 10000 });
+  assert.deepEqual((await stored()).map((q) => q.text), ['after the approval']);
+  assert.equal(await users('after the approval'), 0, 'not sent while the approval is open');
+  assert.equal(await allow.count(), 1, 'the approval is still open');
+  await shot(page, 'phone-next-queued-ask');
+  // A message with a file cannot wait on the phone: it is refused and stays in the box, and the approval stays open.
+  await box.fill('with a file');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('[data-slot="attach-chip"]').waitFor();
+  await box.press('Enter');
+  await page.getByText('Not sent: attachments go only with a message sent now. Send again when the agent is free.', { exact: true }).waitFor({ timeout: 10000 });
+  assert.equal(await box.inputValue(), 'with a file');
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 1, 'the file stays too');
+  assert.equal(await users('with a file'), 0);
+  assert.equal(await allow.count(), 1, 'the approval is still open');
+  await page.locator('[data-slot="attach-chip"]').getByRole('button').first().click();
+  await box.fill('');
+  await allow.click();
+  await page.getByText('permission:allow', { exact: true }).waitFor({ timeout: 30000 }); // allowed, not declined
+  await page.getByText('echo:after the approval', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForFunction((key) => !localStorage.getItem(key), key, { timeout: 15000 });
+  assert.equal(await users('after the approval'), 1);
   assert.deepEqual(errors, []);
 });
