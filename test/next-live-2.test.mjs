@@ -908,7 +908,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   assert.deepEqual(errors, []);
 });
 
-test('/next live: Hide steps hides the tool calls and is kept; the newest artifact opens at turn end, and its view steps between versions', { timeout: 60000 }, async (t) => {
+test('/next live: Hide steps hides the tool calls and is kept; the newest artifact opens once at turn end, not over an open one, and its view steps between versions; a worker\'s approval shows under its title', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -919,7 +919,9 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  const live = LIST.map(c => (c.id === A ? { ...c, state: 'running' } : c));
+  const W = '44444444-4444-4444-8444-444444444444';
+  const live = [...LIST.map(c => (c.id === A ? { ...c, state: 'running' } : c)), { id: W, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: A }];
+  const history = [...HISTORY, ev(9, W, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     let queue = [], wake = null;
     window.push = (...e) => { queue.push(...e); wake?.(); };
@@ -935,10 +937,15 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
       }
       return new Promise(() => {});
     } };
-  }, { LIST: live, HISTORY });
+  }, { LIST: live, HISTORY: history });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const step = page.locator('[data-slot="step-group"]').first();
   await step.waitFor({ timeout: 15000 });
+  // The worker's open approval, drawn in the chat that started it.
+  await page.getByText('Asked by the worker “Worker one”. Your answer goes to it.', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await page.getByText('Worker needs approval', { exact: true }).count(), 1);
+  assert.equal(await page.getByText('Sending a message declines this', { exact: false }).count(), 0, 'a send here does not decline the worker\'s ask');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-ask ' + (await page.screenshot()).toString('base64'));
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await step.waitFor({ state: 'detached' });
   assert.equal(await page.getByText('Reading it now.', { exact: true }).count(), 1, 'the replies stay');
@@ -953,7 +960,8 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   const turn = async (n, src) => {
     await page.evaluate(([n, src]) => window.push({ cursor: n, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(),
       data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>' + src + '</p>\n```\n' }, messageId: 'v' + n } }), [n, src]);
-    await page.locator('[data-slot="chat-halt"]').waitFor({ timeout: 10000 });
+    // The box's Stop: this chat's own turn runs (the header's Stop all shows for the running worker already).
+    await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await view.count(), 0, 'nothing opens while the turn runs');
     await page.evaluate(n => window.push({ cursor: n + 1, conversation: '11111111-1111-4111-8111-111111111111', type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), n);
     await view.waitFor({ timeout: 10000 });
@@ -973,6 +981,25 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT versions ' + (await page.screenshot()).toString('base64'));
   await view.getByRole('button', { name: 'Newer version' }).click();
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  // A turn ending with the view open leaves it as it is (comments not sent yet stay): the new version waits as a chip.
+  const ends = async (n, text) => {
+    await page.evaluate(([n, text]) => window.push({ cursor: n, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(),
+      data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId: 'v' + n } }), [n, text]);
+    // The chat's row says Working while its own turn runs (the box, with its Stop, is behind the open view).
+    const stop = page.getByText(/^Working/);
+    await stop.waitFor({ timeout: 10000 });
+    await page.evaluate(n => window.push({ cursor: n + 1, conversation: '11111111-1111-4111-8111-111111111111', type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), n);
+    await stop.waitFor({ state: 'detached', timeout: 10000 });
+  };
+  await ends(40, 'Here:\n\n```html artifact Demo page\n<p>three</p>\n```\n');
+  await view.getByRole('heading', { name: 'Demo page · version 2 of 3' }).waitFor({ timeout: 10000 });
+  await frame.getByText('two', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  // A turn with no user message and no new artifact (one the agent started) opens nothing again.
+  await ends(50, 'All done.');
+  await page.getByText('All done.', { exact: true }).waitFor();
+  assert.equal(await view.count(), 0, 'an artifact already seen does not open again');
   assert.deepEqual(errors, []);
 });
 

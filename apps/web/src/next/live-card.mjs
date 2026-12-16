@@ -5,8 +5,7 @@
 import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL } from '../macro-words.mjs';
-import { artifactsIn, KIND_NAMES } from '../artifact.mjs';
-export const artSig = a => JSON.stringify([a.kind, a.lang, a.title, a.src]);
+import { artifactsIn, artSig, KIND_NAMES } from '../artifact.mjs';
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
 
 const LIVE = ['starting', 'running', 'ending'];

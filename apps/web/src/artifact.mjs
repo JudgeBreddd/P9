@@ -7,6 +7,8 @@ import { esc, md } from './helpers.mjs';
 const KINDS = { html: 'html', svg: 'svg', mermaid: 'mermaid', jsx: 'react', tsx: 'react', react: 'react', md: 'markdown', markdown: 'markdown' };
 export const ART_MODES = ['panel', 'pinned', 'full'];
 export const noteKind = k => k === 'plan' ? 'markdown' : k; // #614: the Plan and a Markdown copy of it share one comment state (the reuse checks)
+// One artifact version's identity: two sends of the same title differ by it.
+export const artSig = a => JSON.stringify([a.kind, a.lang, a.title, a.src]);
 export const KIND_NAMES = { html: 'HTML', svg: 'SVG', mermaid: 'Mermaid', react: 'React', markdown: 'Markdown', plan: 'Markdown', code: 'Code', image: 'Image', diff: 'Diff' };
 export function artifactInfo(info) {
   const w = String(info ?? '').trim().split(/\s+/);

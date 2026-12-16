@@ -289,6 +289,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // keys) or its worker was archived. Its line in the chat is left out while it shows there.
   const reportOf = s => openReport(s, SHUT.get(), id => !!chats.get(id.slice(6))?.archived);
   const reportLine = (s, c) => { const e = s.events.findLast(x => x.t === 'report'); return c && e?.id === c.id && e.text === c.text ? e : null; };
+  // A worker's open approval or question is drawn in the chat that started it too (and in that chat's own parent), under
+  // the worker's title: the worker's own ask, so answering here answers it there. A worker whose ask came before this
+  // page loaded is read first (load does nothing while it reads or once it has).
+  const kin = (id, seen = new Set([id])) => [...chats.values()].filter(k => k.parent === id && !seen.has(k.id)).flatMap(k => (seen.add(k.id), [k, ...kin(k.id, seen)]));
+  const workerAsks = s => kin(s.id).filter(k => k.pending && k.state !== 'stopped' && !k.archived).flatMap(k => {
+    const own = toMessages(k).filter(m => m.ask);
+    if (!own.length && !k.loaded) load(k);
+    return own.map(m => ({ ...m, ask: { ...m.ask, from: k.title || 'New chat' } }));
+  });
   const thread = s => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.at(-1)?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
@@ -297,7 +306,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
     goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan } : plan.length ? { title: 'Plan', steps: plan } : null)(planSteps(s)),
-    messages: s.id === active && s.loaded ? toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))).map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m) : [], loading: s.id === active && !s.loaded,
+    messages: s.id === active && s.loaded ? [...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m) : [], loading: s.id === active && !s.loaded,
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null,
@@ -318,12 +327,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // An ask by its card's ID (an ask's ID names its request), and one answer sent for it (answerApproval, answerQuestion).
   // An Ask drawn from a chat's events that the list did not bring (its read failed).
   const findAsk = id => { for (const c of chats.values()) { const e = c.events.find(x => x.t === 'userAsk' && x.ask.id === id); if (e) return e.ask; } return null; };
+  const askerOf = messageId => String(messageId).split(':ask:')[0]; // an ask's ID starts with the chat that asked
   const asked = (chatId, messageId, t) => { const req = String(messageId).split(':ask:')[1]; return chats.get(chatId)?.events.find(x => x.t === t && String(x.request) === req); };
-  const answerOnce = (chatId, e, answer) => {
-    const key = chatId + ':' + e.request;
+  // to: the chat that asked (a worker's ask is answered from its parent's screen); chatId: the one shown, which says a failure.
+  const answerOnce = (chatId, e, answer, to = chatId) => {
+    const key = to + ':' + e.request;
     if (answered.has(key)) return false;
     answered.add(key); emit();
-    call('answer', { id: chatId, request: e.request, answer }).then(r => {
+    call('answer', { id: to, request: e.request, answer }).then(r => {
       // A retry that went through clears the failed try's words: only that request's, and only while they are still the
       // ones shown (a send's or a macro's refusal since, or another card's, stays).
       const [k, words] = failedAnswer.get(chatId) ?? [];
@@ -1039,13 +1050,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // values (chat-events.mjs answerContent), or declined (vals null). Each request is answered once (a second click
     // sends nothing); a failed answer can be sent again. The daemon's answer event closes the card.
     answerApproval(chatId, messageId, choice) {
-      const e = asked(chatId, messageId, 'approval'), option = e && e.options[labels(e.options).indexOf(choice)];
-      return !!option && answerOnce(chatId, e, { optionId: option[0] });
+      const to = askerOf(messageId), e = asked(to, messageId, 'approval'), option = e && e.options[labels(e.options).indexOf(choice)];
+      return !!option && answerOnce(chatId, e, { optionId: option[0] }, to);
     },
     answerQuestion(chatId, messageId, vals, touched) {
-      const e = asked(chatId, messageId, 'question');
+      const to = askerOf(messageId), e = asked(to, messageId, 'question');
       if (!e || (vals && e.unsupported)) return false;
-      return answerOnce(chatId, e, vals ? { action: 'accept', content: answerContent(e.fields, vals, touched) } : { action: 'decline' });
+      return answerOnce(chatId, e, vals ? { action: 'accept', content: answerContent(e.fields, vals, touched) } : { action: 'decline' }, to);
     },
     // A waiting message's Take back, or its Drop (drop: true): the old screen's x (unhold); the daemon hands it back unsent.
     unhold(chatId, held, drop) { return call('unhold', { id: chatId, held, ...(drop && { drop: true }) }); }, // dropped: unheld why 'dropped', back in no box

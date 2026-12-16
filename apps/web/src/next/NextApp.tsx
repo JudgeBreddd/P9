@@ -100,7 +100,7 @@ import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, c
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
+import { mountFrame, KIND_NAMES, commentsText, noteKind, artSig } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
@@ -144,7 +144,6 @@ const PhoneBento = React.lazy(() => import("./phone-board").then((m) => ({ defau
 const DeskBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
 const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
 const Anymouse = React.lazy(() => import("./anymouse"))
-import { artSig } from "./live-card.mjs"
 const CommandListDialog = React.lazy(() => import("./command-list"))
 const SessionControls = React.lazy(() => import("./session-controls"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
@@ -276,6 +275,7 @@ type ChatMessage = {
     unsupported?: boolean
     sending?: boolean // its answer is on its way: the card takes no other
     chosen?: string
+    from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
   }
 }
 
@@ -1499,19 +1499,27 @@ export default function NextApp() {
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
     setArtifact({ a, chat, open: true })
   }
+  const workerHint = (from?: string) => from && <p data-ask-from className="mt-1.5 text-xs text-muted-foreground">Asked by the worker “{from}”. Your answer goes to it.</p>
   const setNote = (f: (n: ArtNotes) => ArtNotes) => setNotes((n) => n && f(n))
   // The open artifact's versions (the same title sent again in its chat, oldest first): the view steps between them.
   const versions = (artifact && artifact.chat === activeChat?.id && (snap.artifacts as { title: string; versions?: Artifact[] }[]).find((r) => r.title === artifact.a.title)?.versions) || []
   const versionAt = versions.length > 1 ? versions.findIndex((v) => artSig(v) === artSig(artifact!.a)) : -1
-  // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits).
-  const turnSeen = React.useRef<{ id?: string; running?: boolean }>({})
+  // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits). Each artifact
+  // opens once: what was on screen when the chat opened (but a turn still going) counts as seen. An open
+  // artifact view is left as it is (its comments not sent yet stay); the new one waits as a chip.
+  const turnSeen = React.useRef<{ id?: string; running?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
   React.useEffect(() => {
     const c = activeChat, was = turnSeen.current
     turnSeen.current = { id: c?.id, running: c?.state === "running" }
-    if (!isLive || !c || !chatShown || was.id !== c.id || !was.running || !["idle", "stopped"].includes(c.state)) return
+    if (!isLive || !c) return
     const msgs = c.messages ?? [], from = msgs.findLastIndex((m) => m.role === "user") + 1
-    const found = msgs.slice(from).flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p ? [p.artifact] : [])) : []))
-    if (found.length) openArtifact(found.at(-1)!)
+    const arts = (list: typeof msgs) => list.flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p ? [p.artifact] : [])) : []))
+    if (!artSeen.current.has(c.id)) artSeen.current.set(c.id, new Set(arts(c.state === "running" ? msgs.slice(0, from) : msgs).map(artSig)))
+    const seen = artSeen.current.get(c.id)!
+    if (!chatShown || was.id !== c.id || !was.running || !["idle", "stopped"].includes(c.state)) return
+    const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
+    found.forEach((a) => seen.add(artSig(a)))
+    if (found.length && !artifact?.open) openArtifact(found.at(-1)!)
   }, [activeChat?.id, activeChat?.state]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {
@@ -2387,8 +2395,8 @@ export default function NextApp() {
                   )
                 }
                 if (msg.role === "steps") {
-                  // Hide steps: the tool calls and thinking (and a tool's pictures) go; a notice stays.
-                  if (hideSteps && msg.steps) return null
+                  // Hide steps: the tool calls and thinking go; a notice and a tool's pictures stay.
+                  if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
                       {msg.divider && (
@@ -2397,7 +2405,7 @@ export default function NextApp() {
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents")}>Sign in</Button>}
                         </div>
                       )}
-                      {msg.steps && <StepGroup steps={msg.steps} summary={msg.summary} />}
+                      {msg.steps && !hideSteps && <StepGroup steps={msg.steps} summary={msg.summary} />}
                       {pictures(msg.images, "Picture from a tool")}
                     </div>
                   )
@@ -2473,7 +2481,8 @@ export default function NextApp() {
                           </Tag>
                         ) : (
                           msg.ask.fields ? (
-                            <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : "Needs your answer"} question={msg.ask.question}>
+                            <AskCard eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker asks" : "Needs your answer"} question={msg.ask.question}>
+                              {workerHint(msg.ask.from)}
                               <QuestionForm
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
@@ -2487,7 +2496,7 @@ export default function NextApp() {
                             </AskCard>
                           ) : (
                             <AskCard
-                              eyebrow={msg.ask.sending ? "Sending your answer…" : "Needs your decision"}
+                              eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker needs approval" : "Needs your decision"}
                               question={msg.ask.question}
                               options={msg.ask.options}
                               onAnswer={
@@ -2496,7 +2505,8 @@ export default function NextApp() {
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
                             >
-                              {isLive && !msg.ask.sending && (
+                              {workerHint(msg.ask.from)}
+                              {isLive && !msg.ask.sending && !msg.ask.from && (
                                 <p className="mt-1.5 text-[11.5px] text-muted-foreground">
                                   Sending a message declines this and sends the message instead.
                                 </p>

@@ -974,6 +974,31 @@ test('live store: an approval is answered once, by the option clicked', async (t
   assert.equal(store.answerApproval(A, a.messages[0].id, 'Allow'), false, 'a message that is no approval');
 });
 
+test('live store: a worker\'s open approval and its own worker\'s question show in the chat that started them, and are answered to the worker', async (t) => {
+  const W = '44444444-4444-4444-8444-444444444444', V = '55555555-5555-4555-8555-555555555555', X = '66666666-6666-4666-8666-666666666666';
+  const list = [...LIST,
+    { id: W, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: A },
+    { id: V, provider: 'claude', title: 'Its worker', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: W },
+    { id: X, provider: 'claude', title: 'Stopped worker', folder: '/w', project: 'p1', created: T0, used: T0, state: 'stopped', waiting: true, parent: A }];
+  const form = { fields: [{ key: 'env', label: 'Where', kind: 'choice', required: true, options: [['prod', 'Production'], ['dev', 'Dev']] }] };
+  const history = [...HISTORY,
+    ev(9, W, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] }),
+    ev(10, V, 'question', { request: 'q1', message: 'Deploy where?', form }),
+    ev(11, X, 'question', { request: 'q2', message: 'Never shown', form })];
+  const b = bridge({ list, history, act: a => a === 'answer' && { status: 200, body: {} } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const asks = () => store.getState().chats.find(c => c.id === A).messages.filter(m => m.ask);
+  await until(store, () => asks().length === 2);
+  const [approval, question] = asks();
+  assert.deepEqual([approval.ask.question, approval.ask.from, question.ask.question, question.ask.from], ['Edit server.ts', 'Worker one', 'Deploy where?', 'Its worker'], 'under each worker\'s title; a stopped worker\'s ask is not drawn');
+  assert.equal(store.answerApproval(A, approval.id, 'Reject'), true);
+  assert.equal(store.answerQuestion(A, question.id, { f0: 'dev' }, new Set(['f0'])), true);
+  await waitFor(() => b.calls.filter(([act]) => act === 'answer').length === 2, 'both answers');
+  assert.deepEqual(b.calls.filter(([act]) => act === 'answer').map(([, x]) => [x.id, x.request]), [[W, 'r7'], [V, 'q1']], 'each answer goes to the worker that asked');
+  assert.ok(asks().every(m => m.ask.sending), 'both cards wait for their answers');
+});
+
 test('live store: a question is drawn as its form and answered once, by its values or a decline; one P9 cannot show only declined', async (t) => {
   const form = { fields: [{ key: 'env', label: 'Where', kind: 'choice', required: true, options: [['prod', 'Production'], ['dev', 'Dev']] }, { key: 'note', label: 'Note', kind: 'text', required: false }] };
   const asks = [ev(9, A, 'question', { request: 'q1', message: 'Deploy where?', form }), ev(10, A, 'question', { request: 'q2', message: 'Odd form', form: null })];
