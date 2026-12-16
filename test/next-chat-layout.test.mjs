@@ -632,6 +632,10 @@ test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; ma
     await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: focus }).waitFor({ timeout: 5000 });
   }
   assert.match(await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Bento' }).getAttribute('title'), /Ctrl 3/, 'Bento says its key');
+  // Windows sends AltGr as Ctrl+Alt: AltGr+2 types a character (² on a German layout) and leaves the focus alone.
+  await page.keyboard.press('Control+Alt+Digit2');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]').innerText(), 'Chat', 'Ctrl+Alt+2 (AltGr) leaves Chat focus');
   const card = (name, on = '') => page.locator(`[data-slot="sidebar-chats"] [data-slot="sidebar-thread-card"]${on}`, { hasText: name });
   await card('P9 0.1.9 Coordinator').click();
   await card('Sandbox code mode').click();

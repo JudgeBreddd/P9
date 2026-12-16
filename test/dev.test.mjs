@@ -559,6 +559,11 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   const log = (await readFile(openLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(log.map(({ file, line, reason }) => ({ file, line, reason })), [{ file: 'sample.ts', line: 1, reason: 'test reason' }]);
 
+  stage('// Ctrl+Alt+1'); // Windows sends AltGr as Ctrl+Alt: AltGr+1 types in the editor and leaves the focus alone.
+  await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(contents => contents.getURL().startsWith('p9://dev/'))
+    .sendInputEvent({ type: 'keyDown', keyCode: '1', modifiers: ['control', 'alt'] }));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(await shell.evaluate(() => document.querySelector('.shell').dataset.focus), 'dev', 'Ctrl+Alt+1 (AltGr) left Dev Focus');
   stage('// Ctrl+1'); // Ctrl+1 inside the editor still switches focus.
   // Playwright's keys go straight to the page over CDP; sendInputEvent takes the real input path, so before-input-event sees it.
   await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(contents => contents.getURL().startsWith('p9://dev/'))
