@@ -95,7 +95,8 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (e.t === 'tool') {
-      const step = { id: String(e.id ?? id), label: e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
+      // A failed or killed command's exit (helpers.mjs exitTag) is on its line, as the old screen's red tag.
+      const step = { id: String(e.id ?? id), label: e.exit ? `${e.title} · ${e.exit}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
       if (steps) steps.steps.push(step); else out.push(steps = { id, role: 'steps', steps: [step] });
       // A tool's pictures (a data: address, or shot:<place> fetched by imageOf) show under its group of steps.
       if (e.images?.length) steps.images = [...steps.images ?? [], ...e.images];
@@ -115,14 +116,16 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
       // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
-      const who = e.ask || e.info || e.from, by = who ? senderName(who, e.fromTitle, titleOf) : null;
+      // A message P9 sent again after a restart (repeat) says so, as the agent was told.
+      const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && { time: hhmm(e.at) }), ...(e.images?.length && { images: e.images }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
     else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
-    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text });
+    // An agent not signed in here: its error has the old screen's Sign in, which opens the setup wizard.
+    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }) });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff or Markdown; the old screen's Open plan view is not here yet.

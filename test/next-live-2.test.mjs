@@ -7506,3 +7506,43 @@ test('live store: a search pick pages back to its message; opening another chat 
   release(); slow = null;
   assert.equal(await pick, 'left');
 });
+
+// The old screen's chat marks (chat-view.mjs event()): a message sent again after a restart, a failed command's exit tag,
+// and Sign in on a not-signed-in error, which opens the setup wizard.
+test('/next: a repeat after a restart, a command\'s exit and Sign in on a not-signed-in error are drawn', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const history = [ev(1, A, 'user', { text: 'Run the build', repeat: true }),
+    ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run make', kind: 'execute', status: 'in_progress' }),
+    ev(3, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed', _meta: { 'p9/exit': { exitCode: 2 } } }),
+    ev(4, A, 'error', { message: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app.', ends: true })];
+  await page.addInitScript(({ LIST, history }) => {
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 4 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 4 } };
+        return new Promise(() => {});
+      },
+    };
+  }, { LIST, history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('You · sent again after a restart, may be a repeat').waitFor({ timeout: 15000 });
+  const steps = page.getByText('Run make · exit 2');
+  if (!(await steps.isVisible())) await page.getByRole('button', { name: /1 step|Ran|step/ }).first().click();
+  await steps.waitFor({ timeout: 5000 });
+  const sign = page.getByRole('button', { name: 'Sign in', exact: true });
+  await sign.waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT next-chat-marks ' + (await page.screenshot()).toString('base64'));
+  await sign.click();
+  await page.locator('[data-slot="setup-wizard"], [data-slot="setup-missing"]').first().waitFor({ timeout: 10000 });
+  assert.deepEqual(errors, []);
+});

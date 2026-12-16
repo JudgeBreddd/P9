@@ -191,3 +191,21 @@ test('chat-events: the daemon keeps a too-big call\'s command under its size onc
   const small = { command: 'ls', cwd: '/w' };
   assert.equal(inputKept(small), small, 'a small input is kept as it came');
 });
+
+// The old screen's chat marks on /next: a message sent again after a restart says so, a failed command's exit is on its
+// line, and an agent not signed in here gets Sign in.
+test('chat-events: /next marks a repeat, a command\'s exit and a not-signed-in error as the old screen does', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'hi', repeat: true }, at: 1 });
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't9', title: 'Run make', kind: 'execute', status: 'in_progress' }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't9', status: 'failed', _meta: { 'p9/exit': { exitCode: 2 } } }));
+  applyEvent(s, { conversation: 'c1', type: 'error', data: { message: 'Codex is not signed in on this computer. Sign in from Settings.' }, at: 3 });
+  applyEvent(s, { conversation: 'c1', type: 'error', data: { message: 'Something else failed.' }, at: 4 });
+  const m = toMessages(s);
+  assert.equal(m[0].author, 'You · sent again after a restart, may be a repeat');
+  assert.equal(m[1].steps[0].label, 'Run make · exit 2');
+  assert.deepEqual(m.slice(2).map((x) => [x.divider, !!x.signIn]), [['Codex is not signed in on this computer. Sign in from Settings.', true], ['Something else failed.', false]]);
+  const plain = chat();
+  applyEvent(plain, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 });
+  assert.equal(toMessages(plain)[0].author, undefined, 'a first send names no one: the row says You');
+});
