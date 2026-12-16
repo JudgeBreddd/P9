@@ -151,7 +151,7 @@ test('Bento on the phone: Mission shows the widget board read-only when Bento is
 
 // The built-in community widgets load as chunks of their own when the board starts. One that does not load (P9's daemon
 // rebuilt under an open page, a dropped connection) leaves Try again, which draws the board once it loads.
-test('Bento: a built-in widget chunk that does not load offers Try again, then Reload, which draws the board', { timeout: 120000 }, async (t) => {
+test('Bento: a built-in widget chunk that does not load offers Try again and Reload, and Try again draws the board', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const { page } = await phone(t, server);
   let down = true, refused = 0;
@@ -162,12 +162,11 @@ test('Bento: a built-in widget chunk that does not load offers Try again, then R
   assert.ok(refused > 0, 'a widget chunk was asked for and refused');
   assert.doesNotMatch(await page.locator('#missionBoard').innerText(), /did not start/, 'not the dead end');
   assert.equal(await page.locator('#missionBoard [data-k9="retry"]').count(), 1, 'Try again is offered');
-  // Try again that fails too offers Reload (Safari may keep the failed module, so the same import would keep failing).
-  await page.locator('#missionBoard [data-k9="retry"]').click();
-  await page.locator('#missionBoard [data-k9="reload"]').waitFor({ timeout: 20000 });
-  assert.match(await page.locator('#missionBoard').innerText(), /Reload the page/, 'says to reload');
-  down = false;
+  // Reload beside it (Safari may keep the failed module, so Try again would keep failing): the page loads again.
   await Promise.all([page.waitForEvent('load'), page.locator('#missionBoard [data-k9="reload"]').click()]);
   await page.click('[data-nav="mission"]');
+  await page.locator('#missionBoard [data-k9="retry"]').waitFor({ timeout: 20000 });
+  down = false;
+  await page.locator('#missionBoard [data-k9="retry"]').click();
   await page.locator('#missionBoard .k9-root .grid-stack-item').first().waitFor({ timeout: 20000 });
 });
