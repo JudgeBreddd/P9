@@ -375,7 +375,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
                 <p>Changed on disk since you opened it. Your text is still here.</p>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={() => { if (d) Object.assign(d, { text: conflict.diskContent ?? "", saved: conflict.diskContent ?? "", hash: conflict.diskHash }); setConflict(null) }}>Load disk version</Button>
-                  <Button size="sm" disabled={offline} onClick={() => void save(conflict.diskHash)}>Save mine over it</Button>
+                  <Button size="sm" disabled={offline} title={offline ? "Offline: saves once online" : undefined} onClick={() => void save(conflict.diskHash)}>Save mine over it</Button>
                 </div>
               </>
             ) : (

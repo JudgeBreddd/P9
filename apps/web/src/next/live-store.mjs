@@ -712,7 +712,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const head = await call('events', { after: 0, only: [], tail: TAIL }), l = await call('list', {});
     if (stopped) return true;
     if (head?.status !== 200 || l?.status !== 200) { error = why(head?.status === 200 ? l : head); emit(); return false; }
-    era++; cursor = head.body.cursor;
+    era++; cursor = head.body.cursor; memory = head.body.memory?.txt ?? null;
     // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
     const was = new Map(chats); chats.clear();
     for (const c of l.body.conversations ?? []) {
