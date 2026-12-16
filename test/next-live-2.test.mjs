@@ -8241,10 +8241,10 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   t.after(() => browser.close());
   const W = [1, 2, 3].map(n => `7777777${n}-7777-4777-8777-777777777777`), MINE = '66666666-6666-4666-8666-666666666666';
   const SCHEDS = [{ id: MINE, text: 'Summarise the day', by: 'you', paused: false, chat: A, nextRun: new Date(Date.now() + 7200000).toISOString() }];
-  const open = async (list) => {
+  const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [] } = {}) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
-    await page.addInitScript(({ LIST, HISTORY, SCHEDS }) => {
+    await page.addInitScript(({ LIST, HISTORY, SCHEDS, sprints, refuse }) => {
       window.__calls = [];
       window.p9 = { chat: async (action, body) => {
         window.__calls.push([action, body]);
@@ -8255,11 +8255,12 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
         if (action === 'macros') return { status: 200, body: { macros: [{ id: 'm1', name: 'Lint', kind: 'command', command: 'pnpm lint', rev: 'r1' }], damaged: true } };
         if (action === 'macroRuns') return { status: 200, body: { runs: [], refused: 'tmux' } };
         if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
-        if (action === 'project') return { status: 200, body: { project: { id: 'p1', name: 'P9 · Event Horizon', work: { kind: 'folder', folder: '/w' }, files: [], archived: false, sprints: [{ lead: LIST[0].id, title: 'Sprint 1', workers: [], files: [] }] } } };
-        if (action === 'archiveChat') return { status: 200, body: {} };
+        if (action === 'project') return { status: 200, body: { project: { id: 'p1', name: 'P9 · Event Horizon', work: { kind: 'folder', folder: '/w' }, files: [], archived: false, sprints } } };
+        if (action === 'archiveChat') return refuse.includes(body.id) ? { status: 409, body: { error: 'busy' } } : { status: 200, body: {} };
+        if (action === 'scriptLibrary') return { status: 200, body: { library: [{ name: 'lint', command: '/usr/bin/true', point: 'before-step' }], points: ['before-step'], blocking: [], allowed: false } };
         return new Promise(() => {});
       } };
-    }, { LIST: list, HISTORY, SCHEDS });
+    }, { LIST: list, HISTORY, SCHEDS, sprints, refuse });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     return { page, errors, calls: (a) => page.evaluate(a => window.__calls.filter(([x]) => x === a).map(([, b]) => b), a) };
   };
@@ -8304,9 +8305,31 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   await wk2.locator('[data-slot="workspace-workers-clear"]').click();
   await c.page.getByText('Archived Deploy check').waitFor({ timeout: 10000 });
   assert.deepEqual((await c.calls('archiveChat')).map(b => b.id), [A]);
+  // An archived lead no longer offers to clear itself again.
+  await wk2.waitFor({ state: 'detached', timeout: 10000 });
   // No project: Sprint Setup is off and says why.
   await c.page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
   const setup = c.page.locator('[data-slot="macro-sprint-setup"]');
   assert.deepEqual([await setup.getAttribute('aria-disabled'), await setup.getAttribute('title')], ['true', 'This chat has no project']);
   assert.deepEqual(c.errors, []);
+  // A closed sprint whose lead still has a worker not stopped: Clear takes the stopped ones, goes on past a refusal, and the
+  // lead stays while a worker is left. A project with no sprint: Sprint Setup opens the script library alone.
+  const V = ['55555551-5555-4555-8555-555555555555', '55555552-5555-4555-8555-555555555555', '55555553-5555-4555-8555-555555555555'];
+  const d = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
+    ...V.map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: i === 2 ? 'idle' : 'stopped', parent: A }))], { sprints: [], refuse: [V[0]] });
+  const clear3 = d.page.locator('[data-slot="workspace-workers-clear"]');
+  await clear3.waitFor({ timeout: 15000 });
+  assert.equal(await clear3.innerText(), 'Clear 2 stopped and this chat');
+  await clear3.click();
+  await d.page.getByText('Archived Helper 2. One chat was not archived (busy).').waitFor({ timeout: 10000 });
+  assert.deepEqual((await d.calls('archiveChat')).map(b => b.id), [V[0], V[1]], 'the lead stays: a worker is left');
+  await d.page.locator('[data-slot="macro-sprint-setup"]').click();
+  const lib = d.page.locator('[data-slot="sprint-scripts"]');
+  await lib.getByRole('heading', { name: 'Your script library' }).waitFor({ timeout: 10000 });
+  await lib.locator('[data-slot="script-row"][data-where="library"]', { hasText: 'lint' }).waitFor();
+  assert.deepEqual(await lib.locator('[data-slot="script-row"]').getByRole('button').allInnerTexts(), ['Edit', 'Remove'], 'no Add to sprint');
+  assert.equal(await lib.getByRole('button', { name: 'Save to sprint' }).count(), 0);
+  assert.equal((await d.calls('scriptLibrary')).at(-1).sprint, undefined, 'the library, for no sprint');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-library ' + (await d.page.screenshot()).toString('base64'));
+  assert.deepEqual(d.errors, []);
 });

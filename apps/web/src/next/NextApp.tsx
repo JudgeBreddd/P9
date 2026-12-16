@@ -696,7 +696,7 @@ export default function NextApp() {
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
-  const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string } | null>(null)
+  const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string | null } | null>(null)
   // The sprint whose Setup (prep: not started yet; setup: a started one's, opened from its page) or page shows in the
   // project page's place; leaving or changing the project page leaves it too.
   const [sprintOpen, setSprintOpen] = React.useState<{ lead: string; prep: boolean; setup?: boolean } | null>(null)
@@ -1716,20 +1716,28 @@ export default function NextApp() {
   const archiveChat = (t: ChatThread, on: boolean) =>
     chatAct(t, "archive", on, on ? { text: `Archived ${t.title}`, undo: () => archiveChat(t, false) } : undefined)
   // Sprint Setup, as the old card's menu: the project's page, and the scripts of the sprint this chat leads or works in, else
-  // the project's newest open one. A project with no sprint shows its page, where one is started.
+  // the project's newest open one; with none, the library alone over the project page, where a sprint starts.
   const openSprintSetup = async (t: ChatThread) => {
     const pid = t.projectId; if (!pid) return
     setProjectPage(pid)
     const r = await readProject(pid) as { status?: number; body?: { project?: { sprints?: { lead: string; closed?: unknown }[] } } }
     const all = r.status === 200 ? r.body?.project?.sprints ?? [] : []
     const sp = all.find((x) => x.lead === t.id || x.lead === t.parentId) ?? all.filter((x) => !x.closed).at(-1)
-    if (sp) setSprintScripts({ project: pid, lead: sp.lead })
+    // No sprint: the library alone, as the old window's (it is for any sprint in any project).
+    if (r.status === 200) setSprintScripts({ project: pid, lead: sp?.lead ?? null })
   }
-  // Clear N stopped: archived one at a time; a refusal says why and stops there, so the card shows where it stopped and
-  // Clear can be pressed again, as the old card's.
-  const clearWorkers = async (ts: ChatThread[]) => {
-    for (const t of ts) if (!await chatAct(t, "archive", true)) return
-    setRowNote({ text: ts.length === 1 ? `Archived ${ts[0].title}` : `Archived ${ts.length} chats`, undo: () => { for (const t of ts) void chatAct(t, "archive", false) } })
+  // Clear N stopped, as the old card's: each archived in turn, a refused one skipped (the card keeps it, so Clear can be
+  // pressed again); a closed sprint's lead goes last, only once every worker went. One note says what went, with Undo,
+  // and why one did not.
+  const clearWorkers = async (ts: ChatThread[], lead: ChatThread | null) => {
+    const act = (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction
+    const done: ChatThread[] = []; let why = "", left = 0
+    for (const t of ts) { const e = await act(t.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(t) }
+    if (lead && !left) { const e = await act(lead.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(lead) }
+    setMobileDrawer(null)
+    const went = done.length === 1 ? `Archived ${done[0].title}` : done.length ? `Archived ${done.length} chats` : ""
+    const not = left ? `${left === 1 ? "One chat was" : `${left} chats were`} not archived (${why}).` : ""
+    setRowNote({ text: went && not ? `${went}. ${not}` : went || "That did not work: " + not, undo: done.length ? () => { for (const t of done) void act(t.id, "archive", false) } : undefined })
   }
   // A project archived from its page (or put back from Archived projects), as the old screen's: its chats keep it; Undo for 6 s.
   const archiveProject = async (p: { id: string; name: string }, on: boolean) => {
@@ -2218,8 +2226,8 @@ export default function NextApp() {
                   onAsk={(id) => document.querySelector(`[data-msg="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined}
-                  closed={live && !!activeChat?.sprintClosed}
-                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers([...ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean), ...(self ? [activeChat] : [])] as ChatThread[]) : undefined}
+                  closed={live && !!activeChat?.sprintClosed && !activeChat.archived}
+                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self && ids.length === workers.length ? activeChat : null) : undefined}
                   onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} />
                 {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
