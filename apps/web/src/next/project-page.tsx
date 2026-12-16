@@ -144,15 +144,14 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   // Saves of each field still out: a value put back while one is out is sent too, or that save (or its retry, live-store
   // updateProject) would land after it.
   const out = React.useRef<Record<string, number>>({})
-  const isOut = (key: string) => p ? !!out.current[p.id + " " + key] : false
   const send = async (pid: string, body: Record<string, string>) => {
-    const k = pid + " " + Object.keys(body)[0]
+    const k = Object.keys(body)[0]
     out.current[k] = (out.current[k] ?? 0) + 1
     try { return await update(pid, body) } finally { out.current[k] -= 1 }
   }
   const saveField = async (key: "name" | "about", v: string) => {
     if (!p || (key === "name" && !v)) return false
-    if (v === (p[key] ?? "") && !isOut(key)) return true
+    if (v === (p[key] ?? "") && !out.current[key]) return true
     const r = await send(p.id, { [key]: v })
     if (r?.status === 200 && r.body?.project) { setNote(""); adopt(r.body.project); return true }
     setNote(said(r)); return false
@@ -161,7 +160,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   const saveText = async (v: string) => {
     if (!p) return true
     clearTimeout(timer.current); pending.current = null
-    if (v === (p.instructions ?? "") && !isOut("instructions")) { drafts.delete(p.id); return true }
+    if (v === (p.instructions ?? "") && !out.current.instructions) { drafts.delete(p.id); return true }
     drafts.set(p.id, v)
     const r = await send(p.id, { instructions: v })
     if (r?.status !== 200 || !r.body?.project) { setNote(said(r)); return false }
