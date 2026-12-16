@@ -854,6 +854,7 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
     const u = new URL(route.request().url()), body = (await server.desk(u.pathname + u.search)).body;
     await route.fulfill({ json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== fresh) } });
   });
+  await page.goto('about:blank'); // a cold load: on the open page the chat's created event would add it
   await page.goto(server.origin + '/next/#chat=' + fresh);
   await until(async () => (await shown()) !== null, 'a chat is shown');
   await page.waitForTimeout(500);

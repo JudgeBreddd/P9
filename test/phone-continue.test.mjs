@@ -79,9 +79,10 @@ test('PH1: the link carries the chat id, the QR is drawn in the window, and the 
     const id = await newChat(page, agent);
     const other = await newChat(page, agent === 'claude' ? 'codex' : 'claude'); // the newest chat is the default pick
     assert.notEqual(other, id);
-    // The path and hash of the link the window shows, on this daemon's own origin (the dev space has no https host).
+    // The link's hash on the old phone page, on this daemon's own origin (the dev space has no https host); the link's
+    // own /next/ path is checked in next-phone.test.mjs.
     const url = new URL(phoneLink('https://test-server', id));
-    await page.goto(server.origin + url.pathname + url.hash);
+    await page.goto(server.origin + '/phone' + url.hash);
     await page.waitForSelector('#conversation option', { state: 'attached' });
     await until(async () => (await page.inputValue('#conversation')) === id, 'the linked chat is picked');
     if (agent === 'claude') await shot(page, 'phone-linked-chat');
