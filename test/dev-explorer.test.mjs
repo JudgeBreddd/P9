@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { daemon, http, authenticated, ledgerPath } from './helpers.mjs';
 import { MAX_BYTES } from '../packages/protocol/index.mjs';
+import { explorerWords } from '../apps/desktop/dev-folder.mjs';
 
 // Dev Focus's file explorer: New Folder, rename and delete go to the daemon's guarded /files routes (POST with folder, PATCH,
 // POST /files/remove). Each works inside the workspace and is refused for a locked name and for a path whose real folder is outside it.
@@ -25,13 +26,17 @@ test('dev explorer: new folder, rename and delete work in the workspace, refused
   await writeFile(path.join(ws, '.env'), 'SECRET=1\n');
   await writeFile(path.join(ws, 'taken.txt'), 'taken\n');
   const refused = { status: 400, body: { error: 'request-refused' } };
+  // A locked name's refusal names it (body.locked), and the explorer says which name and which setting.
+  const lockedBy = (locked) => ({ status: 400, body: { error: 'request-refused', locked } });
+  assert.equal(explorerWords('request-refused', '_private'), '"_private" is a name File protection locks (_private, .env files, .git, secrets); File protection is in Settings, Security');
+  assert.equal(explorerWords('request-refused'), 'a locked name, a link, or a folder outside this one');
 
   // New Folder.
   assert.deepEqual(await call(instance, 'POST', { path: 'made', folder: true }), { status: 201, body: { kind: 'created' } });
   assert.ok((await stat(path.join(ws, 'made'))).isDirectory());
   assert.deepEqual(await call(instance, 'POST', { path: 'made', folder: true }), { status: 409, body: { error: 'file-exists' } }, 'never over a name');
-  assert.deepEqual(await call(instance, 'POST', { path: '.git', folder: true }), refused, 'locked name');
-  assert.deepEqual(await call(instance, 'POST', { path: 'made/.git', folder: true }), refused, 'locked name in a folder');
+  assert.deepEqual(await call(instance, 'POST', { path: '.git', folder: true }), lockedBy('.git'), 'locked name');
+  assert.deepEqual(await call(instance, 'POST', { path: 'made/.git', folder: true }), lockedBy('.git'), 'locked name in a folder');
   assert.equal((await call(instance, 'POST', { path: 'away/sub', folder: true })).status, 400, 'real folder outside');
   assert.deepEqual(await readdir(outside), ['b.txt']);
 
@@ -41,8 +46,8 @@ test('dev explorer: new folder, rename and delete work in the workspace, refused
   assert.equal(await exists(path.join(ws, 'note.txt')), false);
   assert.deepEqual(await call(instance, 'PATCH', { path: 'made/renamed.txt', to: 'taken.txt' }), { status: 409, body: { error: 'file-exists' } }, 'never over a name');
   assert.equal(await readFile(path.join(ws, 'taken.txt'), 'utf8'), 'taken\n');
-  assert.deepEqual(await call(instance, 'PATCH', { path: 'made/renamed.txt', to: '.env.local' }), refused, 'to a locked name');
-  assert.deepEqual(await call(instance, 'PATCH', { path: '.env', to: 'plain.txt' }), refused, 'from a locked name');
+  assert.deepEqual(await call(instance, 'PATCH', { path: 'made/renamed.txt', to: '.env.local' }), lockedBy('.env.local'), 'to a locked name');
+  assert.deepEqual(await call(instance, 'PATCH', { path: '.env', to: 'plain.txt' }), lockedBy('.env'), 'from a locked name');
   assert.equal((await call(instance, 'PATCH', { path: 'made/renamed.txt', to: 'away/in.txt' })).status, 400, 'into a real folder outside');
   assert.equal((await call(instance, 'PATCH', { path: 'away/b.txt', to: 'b.txt' })).status, 400, 'out of a real folder outside');
   assert.deepEqual(await readdir(outside), ['b.txt']);
@@ -56,7 +61,7 @@ test('dev explorer: new folder, rename and delete work in the workspace, refused
   assert.deepEqual([removed.status, removed.body.kind], [200, 'removed']);
   assert.equal(await exists(path.join(ws, 'made', 'renamed.txt')), false);
   assert.equal(await readFile(path.join(instance.recovery, removed.body.recovery), 'utf8'), 'original', 'the copy is in recovery');
-  assert.deepEqual(await call(instance, 'REMOVE', { path: '.env', hash: hash('SECRET=1\n') }), refused, 'locked name');
+  assert.deepEqual(await call(instance, 'REMOVE', { path: '.env', hash: hash('SECRET=1\n') }), lockedBy('.env'), 'locked name');
   assert.equal((await call(instance, 'REMOVE', { path: 'away/b.txt', hash: hash('outside\n') })).status, 400, 'real folder outside');
   assert.equal(await readFile(path.join(ws, '.env'), 'utf8'), 'SECRET=1\n');
   assert.equal(await readFile(path.join(outside, 'b.txt'), 'utf8'), 'outside\n');

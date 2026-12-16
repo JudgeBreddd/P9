@@ -48,7 +48,7 @@ const why = (r: Answer) => r.body?.error || String(r.status)
 // A save's hash, and the text the daemon wrote when it wrote another than the one sent.
 const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
 // A guarded route's answer: a refusal by its error, or a delete's by its kind (changed, gone, too-big).
-const done = (r: Answer): Done => r.status < 300 ? { ok: true } : { error: explorerWords(r.body?.error || (typeof r.body?.kind === "string" ? r.body.kind : String(r.status))) }
+const done = (r: Answer): Done => r.status < 300 ? { ok: true } : { error: explorerWords(r.body?.error || (typeof r.body?.kind === "string" ? r.body.kind : String(r.status)), r.body?.locked) }
 
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words.
