@@ -1914,6 +1914,11 @@ export default function NextApp() {
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
     onSlashKey(e)
     for (const f of [midTurnKey, escKey, recallKey]) if (!e.isPropagationStopped()) f(e)
+    // A touch screen's return adds a new line; its Send button sends. Stopped here, the box's own Enter-sends never sees it
+    // and the key does what a text box does. Before this it sent unless the keyboard was mid-word (a suggestion showing:
+    // keyCode 229, which the box leaves alone), so it sent only sometimes. A mouse screen keeps Enter sends.
+    if (!e.isPropagationStopped() && e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.target === composerBox()
+      && matchMedia("(pointer: coarse)").matches) e.stopPropagation()
   }
   // how: Steer (Enter, the send mark, its button) or Interrupt; none queues it (Tab, Queue) or, with no turn running, sends it.
   const handleSend = (text: string, how?: "steer" | "now") => {
