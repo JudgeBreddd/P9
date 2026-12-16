@@ -559,7 +559,7 @@ function OldScreen() {
   if (!nextChat && document.querySelector('meta[name="p9-remote"]')) return (
     <div className="mt-4 flex flex-col items-center gap-1">
       <Button type="button" variant="outline" size="sm"
-        onClick={() => { localStorage.removeItem("p9-next-chat"); location.replace("/phone/") }}>Back to the old screen</Button>
+        onClick={() => { localStorage.setItem("p9-next-chat", "0"); location.replace("/phone/") }}>Back to the old screen</Button>
     </div>
   )
   if (!nextChat) return null

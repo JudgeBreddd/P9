@@ -178,7 +178,13 @@ test('the phone\'s Usage switch opens /next, and its Back returns to the phone p
   await page.waitForURL((u) => u.pathname === '/phone/');
   await page.locator('nav [data-nav="terminal"]').waitFor();
   assert.equal(new URL(page.url()).pathname, '/phone/', 'off again: the phone page stays');
-  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-chat')), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-chat')), '0');
+  // The choice stays: a bare / (where a sign-in and the installed app land) and a Continue-on-phone link open the old
+  // screen, the link with its chat.
+  await page.goto(server.origin + '/');
+  await page.waitForURL((u) => u.pathname === '/phone/');
+  await page.goto(server.origin + '/next/#chat=' + created.body.conversation);
+  await page.waitForURL((u) => u.pathname === '/phone/' && u.hash === '#chat=' + created.body.conversation);
 });
 
 test('a phone\'s /next hides what only the desktop can do, and its message box keeps its width', { timeout: 120000 }, async (t) => {
