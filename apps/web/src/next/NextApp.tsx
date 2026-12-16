@@ -2260,9 +2260,10 @@ export default function NextApp() {
                     )}
                   </div>
                 )}
-                {live && on("macros") && activeChat && (
+                {/* Desktop only: a phone reads a chat's schedules only when it has some, from its Scheduled prompts button. */}
+                {live && on("macros") && activeChat && !isPhone && (
                   <React.Suspense fallback={null}>
-                    <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} phone={isPhone} stamp={schedStamp}
+                    <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp}
                       edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3" />
                   </React.Suspense>
                 )}
