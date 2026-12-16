@@ -39,7 +39,7 @@ export const ESC_AGAIN = 'Press Esc again to stop this turn.';
 // A Stop tapped within STOP_GUARD ms of a send from this window was meant for Send (the button swapped under the finger,
 // or a double tap): it is not taken, and STOP_AGAIN says why.
 export const STOP_GUARD = 700;
-export const STOP_AGAIN = 'Tap Stop again to stop this turn.';
+export const STOP_AGAIN = 'Tap again to stop.';
 
 // CP4: a tool's edit as a line diff (longest common subsequence): unchanged lines show 3 either side of a change, and a
 // run of them cut out shows as one "⋯" line. ponytail: an n*m table, so an edit past 1M line pairs shows as all removed

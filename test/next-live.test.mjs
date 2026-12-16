@@ -1969,13 +1969,14 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   const cancels = () => page.evaluate(() => window.unholds.filter(u => u === 'cancel').length);
   await box.fill('one more');
   await box.press('Enter');
-  await stop.click();
-  await page.getByText('Tap Stop again to stop this turn.', { exact: true }).waitFor();
+  // Clicked from the page the moment it shows: a click waiting on a slow runner could land after the guard.
+  await page.waitForFunction(() => { const b = document.querySelector('button[aria-label="Stop"]'); b?.click(); return !!b; });
+  await page.getByText('Tap again to stop.', { exact: true }).waitFor();
   assert.equal(await cancels(), 1, 'the tap just after Send did not stop');
   await page.waitForTimeout(800);
   await stop.click();
   await page.waitForFunction(() => window.unholds.filter(u => u === 'cancel').length === 2);
-  await page.getByText('Tap Stop again to stop this turn.', { exact: true }).waitFor({ state: 'detached' });
+  await page.getByText('Tap again to stop.', { exact: true }).waitFor({ state: 'detached' });
   await page.evaluate(([A]) => window.push({ conversation: A, type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), [A]);
   await again.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);

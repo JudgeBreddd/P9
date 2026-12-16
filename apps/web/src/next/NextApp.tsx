@@ -1047,7 +1047,9 @@ export default function NextApp() {
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
-  React.useEffect(() => setAttachSay(null), [activeId])
+  // When this window last sent (the Stop guard, STOP_GUARD): another chat opened starts clean.
+  const sentAt = React.useRef(0)
+  React.useEffect(() => { setAttachSay(null); sentAt.current = 0 }, [activeId])
   // A reply's link opens outside P9 through main (p9:open-link checks the address again), after the old screen's question
   // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
   // no preload follows it. A code block's Copy copies the block and says so on the button.
@@ -1897,17 +1899,16 @@ export default function NextApp() {
     const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0, acted: acted.current, now: Date.now() })
     if (does === "pass") return
     e.preventDefault(); e.stopPropagation()
-    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN ? null : s)); store.toggleThreadState(activeChat.id); return }
+    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id); return }
     acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
   }
   // The turn the hint was about is over.
   const stoppable = !!activeChat && (isLive ? !!activeChat.canStop : activeChat.state === "running")
   React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)) }, [stoppable])
   // The composer's Stop and the header's Stop all: a tap just after this window sent was meant for Send (STOP_GUARD).
-  const sentAt = React.useRef(0)
   const guarded = (stop: () => void) => () => {
     if (Date.now() - sentAt.current < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
-    setAttachSay((s) => (s === STOP_AGAIN ? null : s)); stop()
+    setAttachSay((s) => (s === STOP_AGAIN || s === ESC_AGAIN ? null : s)); stop()
   }
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
     onSlashKey(e)
@@ -1917,7 +1918,6 @@ export default function NextApp() {
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
     if ((!trimmed && !quotes.length && !(isLive && files.length)) || !activeChat) return
-    sentAt.current = Date.now()
     // A slash command the agent (or P9: /goal) answers goes alone, its quotes left in the box, as the old screen sends it.
     const cmd = /^\/(\S+)/.exec(trimmed)?.[1], bare = !!cmd && (cmd === "goal" || !!activeChat.commands?.some((c) => c.name === cmd))
     const going = bare ? [] : quotes
@@ -1928,6 +1928,7 @@ export default function NextApp() {
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(isPhone && { phone: true }) })
     if (!sent) return
+    sentAt.current = Date.now()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
