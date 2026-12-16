@@ -32,7 +32,8 @@ const keep = <T,>(was: T, now: T): T => (JSON.stringify(was) === JSON.stringify(
 
 export default function SprintScripts({ project, lead, read, close }: {
   project: string
-  lead: string
+  /** null: the project has no sprint, so the window is the user's library alone. */
+  lead: string | null
   read: (id: string) => Promise<{ status?: number; body?: { project?: { sprints?: Sprint[] } } }>
   close: () => void
 }) {
@@ -51,6 +52,7 @@ export default function SprintScripts({ project, lead, read, close }: {
   // read keeps what is drawn.
   const sprintRead = React.useRef(0), standsRead = React.useRef(0)
   const readSprint = React.useCallback(async () => {
+    if (lead === null) return ""
     const n = ++sprintRead.current
     const r = await read(project).catch(() => ({} as Answer))
     const got = r.status === 200 ? r.body?.project?.sprints?.find((x: Sprint) => x.lead === lead) : undefined
@@ -59,7 +61,7 @@ export default function SprintScripts({ project, lead, read, close }: {
   }, [read, project, lead])
   const readStands = React.useCallback(async () => {
     const n = ++standsRead.current
-    const r = await call("scriptLibrary", { sprint: lead })
+    const r = await call("scriptLibrary", { sprint: lead ?? undefined })
     if (r.status !== 200 || !open.current || n !== standsRead.current) return r
     setLib((was) => keep(was, { library: r.body.library, points: r.body.points, blocking: r.body.blocking })); setSt((was) => keep(was, stands(r.body)))
     setForm((f) => (f.point ? f : { ...f, point: r.body.points[0] }))
@@ -79,6 +81,7 @@ export default function SprintScripts({ project, lead, read, close }: {
     return () => clearInterval(t)
   }, [both])
 
+  const libOnly = lead === null
   const canBlock = !!lib?.blocking.includes(form.point)
   const edit = (s: Script) => { setForm({ name: s.name, command: s.command, point: s.point, blocking: s.blocking === true, every: String(s.every ?? "") }); setSaid({ text: "", bad: false }) }
   const typed = (): Script => ({ name: form.name.trim(), command: form.command.trim(), point: form.point,
@@ -86,7 +89,7 @@ export default function SprintScripts({ project, lead, read, close }: {
 
   // One press: what it sends, and what it says when P9 took it. Waiting is the daemon's word, read again after.
   const act = async (action: string, body: object, done: (r: Answer, now: Stands) => string, running?: string) => {
-    if (busy || !sp) return
+    if (busy || (!sp && !libOnly)) return
     setBusy(true); setWarn(false); setSaid({ text: running ?? "", bad: false })
     const r = await call(action, body), good = r.status === 200
     if (good && r.body.library) setLib((l) => l && { ...l, library: r.body.library })
@@ -120,9 +123,11 @@ export default function SprintScripts({ project, lead, read, close }: {
   return (
     <Dialog open onOpenChange={(o) => { if (!o) close() }}>
       <DialogContent data-slot="sprint-scripts" className="max-h-[calc(100%-2rem)] overflow-y-auto sm:max-w-2xl">
-        <DialogTitle>Sprint scripts{sp ? ": " + sp.title : ""}</DialogTitle>
-        <DialogDescription>A script is a command P9 runs as you at a point in the sprint, outside every agent's mode. P9 runs the copies you approved by pressing Start sprint; what is added later is under Added after Start. You and the sprint's agents can both write these rows.</DialogDescription>
-        {sp && lib && <>
+        <DialogTitle>{libOnly ? "Your script library" : "Sprint scripts" + (sp ? ": " + sp.title : "")}</DialogTitle>
+        {libOnly && <DialogDescription>A script is a command P9 runs as you at a point in a sprint. This project has no sprint yet: what you save here is ready to add to any sprint you start, in any project.</DialogDescription>}
+        {!libOnly && <DialogDescription>A script is a command P9 runs as you at a point in the sprint, outside every agent's mode. P9 runs the copies you approved by pressing Start sprint; what is added later is under Added after Start. You and the sprint's agents can both write these rows.</DialogDescription>}
+        {(sp || libOnly) && lib && <>
+          {sp && <>
           <section aria-label="Approved at Start" className="flex flex-col gap-1.5">
             {heading("Approved at Start")}
             {rows("approved", ok, [["Run now", (s) => run(s.name)]], sp.started ? "None: the Start you pressed had no scripts." : "None yet: nothing is approved before Start sprint.")}
@@ -162,10 +167,11 @@ export default function SprintScripts({ project, lead, read, close }: {
                 ["Save to library", (s) => act("saveScript", { script: s }, () => `In your library: ${s.name}.`)],
                 ["Remove", (s) => act("removeScript", { name: s.name, sprint: lead }, () => `Removed from this sprint: ${s.name}. An approved copy still runs until you press Start sprint again.`)]], "No scripts in this sprint.")}
           </section>
+          </>}
           <section aria-label="Your library" className="flex flex-col gap-1.5">
             {heading("Your library, for any sprint in any project")}
             {rows("library", lib.library, [["Edit", edit],
-              ["Add to sprint", (s) => act("addScript", { name: s.name, sprint: lead }, (r, now) => `In this sprint: ${s.name}.${later(r, s.name, now)}`)],
+              ...(libOnly ? [] : [["Add to sprint", (s: Script) => act("addScript", { name: s.name, sprint: lead }, (r, now) => `In this sprint: ${s.name}.${later(r, s.name, now)}`)] as [string, (s: Script) => void]]),
               ["Remove", (s) => act("removeScript", { name: s.name }, () => `Removed from your library: ${s.name}. Sprints that took a copy keep it.`)]], "Nothing saved yet.")}
           </section>
           <fieldset disabled={busy} aria-label="A script" className="grid grid-cols-2 gap-3 text-sm">
@@ -195,8 +201,8 @@ export default function SprintScripts({ project, lead, read, close }: {
         <DialogFooter className="items-center">
           <p role={said.bad ? "alert" : "status"} data-slot="scripts-said" className={"mr-auto text-xs " + (said.bad ? "text-destructive" : "text-muted-foreground")}>{said.text}</p>
           <Button type="button" variant="ghost" size="sm" onClick={close}>Close</Button>
-          <Button type="button" variant="outline" size="sm" disabled={busy || !lib} onClick={() => { const s = typed(); act("saveScript", { script: s }, () => `In your library: ${s.name}.`) }}>Save to library</Button>
-          <Button type="button" size="sm" disabled={busy || !lib} onClick={() => { const s = typed(); act("saveScript", { script: s, sprint: lead }, (r, now) => `In this sprint: ${s.name}.${later(r, s.name, now)}`) }}>Save to sprint</Button>
+          <Button type="button" variant={libOnly ? "default" : "outline"} size="sm" disabled={busy || !lib} onClick={() => { const s = typed(); act("saveScript", { script: s }, () => `In your library: ${s.name}.`) }}>Save to library</Button>
+          {!libOnly && <Button type="button" size="sm" disabled={busy || !lib} onClick={() => { const s = typed(); act("saveScript", { script: s, sprint: lead }, (r, now) => `In this sprint: ${s.name}.${later(r, s.name, now)}`) }}>Save to sprint</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

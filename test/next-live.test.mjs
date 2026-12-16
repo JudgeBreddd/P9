@@ -496,7 +496,8 @@ test('live store: a chat moved in is stopped and in no project here, before and 
   assert.deepEqual([row().state, row().projectId, row().archived], ['stopped', null, false], 'its replayed history ends at the move');
   assert.ok(row().messages.some(x => /Moved here from another computer/.test(x.divider)), 'the move notice, from the history read');
   assert.ok(b.calls.some(([a, body]) => a === 'events' && body.only?.[0] === M), 'its history was read, not taken from the live events');
-  assert.equal(b.calls.filter(([a]) => a === 'list').length, lists, 'no list read: nothing to fail or come back late');
+  // At most the sprint sync's read after the batch, which copies only sprintClosed: the row above is the events' own.
+  assert.ok(b.calls.filter(([a]) => a === 'list').length <= lists + 1, 'no list read for the move: nothing to fail or come back late');
   // After the boundary this computer's events apply as any chat's.
   history.push(ev(16, M, 'project', { project: 'p1' })); b.push(ev(16, M, 'project', { project: 'p1' }));
   await until(store, s => s.chats.find(c => c.id === M).projectId === 'p1');

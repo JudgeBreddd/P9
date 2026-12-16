@@ -35,6 +35,7 @@ import {
   SquareTerminalIcon,
   Trash2Icon,
   XIcon,
+  SettingsIcon,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -144,6 +145,7 @@ import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 const ScheduleDialog = React.lazy(() => import("./schedule"))
+const ScheduledSection = React.lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
 const SprintScripts = React.lazy(() => import("./sprint-scripts"))
 const SprintPage = React.lazy(() => import("./sprint-page"))
 const SprintSetup = React.lazy(() => import("./sprint-setup"))
@@ -489,6 +491,7 @@ type ChatThread = {
   askable?: boolean // live: other chats in its project may ask it a question
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
+  sprintClosed?: boolean // live: it leads a sprint that was closed
   depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
   goal: { title: string; steps: { id: string; label: string; done: boolean }[]; plan?: string; agent?: { status: string; checks: number; lastCheck: string | null; fixed: boolean } } | null // plan: the entries as Markdown (Open)
   cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
@@ -693,12 +696,14 @@ export default function NextApp() {
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
-  const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string } | null>(null)
+  const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string | null } | null>(null)
   // The sprint whose Setup (prep: not started yet; setup: a started one's, opened from its page) or page shows in the
   // project page's place; leaving or changing the project page leaves it too.
   const [sprintOpen, setSprintOpen] = React.useState<{ lead: string; prep: boolean; setup?: boolean } | null>(null)
   const sprintLead = sprintOpen?.lead
-  React.useEffect(() => setSprintOpen(null), [projectPage])
+  // Sprint view on the card opens the page and the sprint together, so that one change keeps it.
+  const sprintWith = React.useRef<string | null>(null)
+  React.useEffect(() => { if (sprintWith.current === null || sprintWith.current !== projectPage) setSprintOpen(null); sprintWith.current = null }, [projectPage])
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
@@ -937,7 +942,8 @@ export default function NextApp() {
   // A macro row's Output (live-store macroOutput): an ended run's kept end, a running one's terminal, or why not.
   const [macroOut, setMacroOut] = React.useState<import("./macro-form").MacroOut | null>(null)
   // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
-  const [sched, setSched] = React.useState<{ id: string; start: string } | null>(null)
+  const [sched, setSched] = React.useState<{ id: string; start: string; editing?: string } | null>(null)
+  const [schedStamp, setSchedStamp] = React.useState(0) // the card's Scheduled list reads again when the dialog closes
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
     if (!project) return
@@ -1717,6 +1723,30 @@ export default function NextApp() {
     chatAct(t, "move", to, undo ? undefined : { text: to ? `Moved to ${projectName(to)}` : `Removed from ${projectName(t.projectId)}`, undo: () => moveChat(t, t.projectId, true) })
   const archiveChat = (t: ChatThread, on: boolean) =>
     chatAct(t, "archive", on, on ? { text: `Archived ${t.title}`, undo: () => archiveChat(t, false) } : undefined)
+  // Sprint Setup, as the old card's menu: the project's page, and the scripts of the sprint this chat leads or works in, else
+  // the project's newest open one; with none, the library alone over the project page, where a sprint starts.
+  const openSprintSetup = async (t: ChatThread) => {
+    const pid = t.projectId; if (!pid) return
+    setProjectPage(pid)
+    const r = await readProject(pid) as { status?: number; body?: { project?: { sprints?: { lead: string; closed?: unknown }[] } } }
+    const all = r.status === 200 ? r.body?.project?.sprints ?? [] : []
+    const sp = all.find((x) => x.lead === t.id || x.lead === t.parentId) ?? all.filter((x) => !x.closed).at(-1)
+    // No sprint, or the project not read: the library alone, as the old window's (it is for any sprint in any project).
+    setSprintScripts({ project: pid, lead: sp?.lead ?? null })
+  }
+  // Clear N stopped, as the old card's: each archived in turn, a refused one skipped (the card keeps it, so Clear can be
+  // pressed again); a closed sprint's lead goes last, only once every worker went. One note says what went, with Undo,
+  // and why one did not.
+  const clearWorkers = async (ts: ChatThread[], lead: ChatThread | null) => {
+    const act = (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction
+    const done: ChatThread[] = []; let why = "", left = 0
+    for (const t of ts) { const e = await act(t.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(t) }
+    if (lead && !left) { const e = await act(lead.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(lead) }
+    setMobileDrawer(null)
+    const went = done.length === 1 ? `Archived ${done[0].title}` : done.length ? `Archived ${done.length} chats` : ""
+    const not = left ? `${left === 1 ? "One chat was" : `${left} chats were`} not archived (${why}).` : ""
+    setRowNote({ text: went && not ? `${went}. ${not}` : went || "That did not work: " + not, undo: done.length ? () => { for (const t of done) void act(t.id, "archive", false) } : undefined })
+  }
   // A project archived from its page (or put back from Archived projects), as the old screen's: its chats keep it; Undo for 6 s.
   const archiveProject = async (p: { id: string; name: string }, on: boolean) => {
     setMobileDrawer(null) // a phone's modal Chats drawer would cover the note and its Undo, as chatAct
@@ -2236,7 +2266,11 @@ export default function NextApp() {
                     .map((m: ChatMessage) => ({ id: m.id, kind: m.ask!.options ? "Approval" : "Question", text: `${m.ask!.from}: ${m.ask!.question}`, at: m.ask!.at })) : []}
                   onAsk={(id) => document.querySelector(`[data-msg="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })}
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
-                  onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined} />
+                  onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined}
+                  // With Workers hidden the list is empty, not done: no Clear this chat then.
+                  closed={on("workers") && live && !!activeChat?.sprintClosed && !activeChat.archived}
+                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self && ids.length === workers.length ? activeChat : null) : undefined}
+                  onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} />
                 {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
@@ -2262,6 +2296,26 @@ export default function NextApp() {
                     askCount={openAsks.filter((a) => a.state === "open").length}
                     onOpenAsks={() => setShowAsks((v) => !v)}
                   />
+                )}
+                {live && on("macros") && activeChat && (((snap as { macroNotes?: string[] }).macroNotes ?? []).length > 0 || !isPhone) && (
+                  // The old card's notes under its macros, and its menu's Sprint Setup (a sprint's scripts and the script library).
+                  <div data-slot="macro-extras" className="-mt-2 flex flex-col gap-1.5">
+                    {((snap as { macroNotes?: string[] }).macroNotes ?? []).map((n) => <p key={n} data-slot="macro-note" className="text-xs text-muted-foreground">{n}</p>)}
+                    {!isPhone && !activeChat.archived && (
+                      <Button type="button" variant="ghost" size="xs" data-slot="macro-sprint-setup" aria-disabled={!activeChat.projectId || undefined}
+                        title={activeChat.projectId ? "Sprint scripts and your script library" : "This chat has no project"}
+                        onClick={() => void openSprintSetup(activeChat)} className="self-start gap-1 text-xs text-muted-foreground hover:text-foreground aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">
+                        <SettingsIcon className="size-3" />Sprint Setup
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {/* Desktop only: a phone reads a chat's schedules only when it has some, from its Scheduled prompts button. */}
+                {live && on("macros") && activeChat && !isPhone && !activeChat.archived && (
+                  <React.Suspense fallback={null}>
+                    <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp}
+                      edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3" />
+                  </React.Suspense>
                 )}
                 {showUsage && (
                   <UsagePace
@@ -3500,8 +3554,8 @@ export default function NextApp() {
         )}
         {sched && (
           <React.Suspense fallback={null}>
-            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any} phone={isPhone}
-              close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null) }} />
+            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any} phone={isPhone} editing={sched.editing}
+              close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null); setSchedStamp((n) => n + 1) }} />
           </React.Suspense>
         )}
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} files={filesPress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}

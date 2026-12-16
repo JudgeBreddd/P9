@@ -8306,3 +8306,144 @@ test('/next sidebar: right-click opens a row\'s menu, a project archives from it
   await shot('sidebar-bots-strip-phone');
   assert.deepEqual(errors, []);
 });
+
+test('/next: the macro card says why command macros cannot run and a damaged macros file, lists the chat\'s Scheduled prompts with Edit, opens Sprint view and Sprint Setup, and clears stopped workers', { timeout: 90000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const W = [1, 2, 3].map(n => `7777777${n}-7777-4777-8777-777777777777`), MINE = '66666666-6666-4666-8666-666666666666';
+  const SCHEDS = [{ id: MINE, text: 'Summarise the day', by: 'you', paused: false, chat: A, nextRun: new Date(Date.now() + 7200000).toISOString() }];
+  const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [], hidden = [] } = {}) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(({ LIST, HISTORY, SCHEDS, sprints, refuse, hidden }) => {
+      localStorage.setItem('p9-next-workspace-card', JSON.stringify(hidden));
+      window.__calls = [];
+      window.p9 = { chat: async (action, body) => {
+        window.__calls.push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: window.__closed ? LIST.map(x => (x.id === window.__closed ? { ...x, sprintClosed: true } : x)) : LIST, lists: {} } };
+        // The live poll: one event batch once a test sets __push (the sprint closed elsewhere sends nothing of its own).
+        if (action === 'events' && body.wait) return new Promise(r => { const t = setInterval(() => { if (window.__push) { clearInterval(t); const events = window.__push; window.__push = null; r({ status: 200, body: { events, cursor: 9 } }); } }, 100); });
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: [{ id: 'm1', name: 'Lint', kind: 'command', command: 'pnpm lint', rev: 'r1' }], damaged: true } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [], refused: 'tmux' } };
+        // __noScheds: the row removed elsewhere; the read waits until the test lets it go (window.__go).
+        if (action === 'schedules' && window.__noScheds) return new Promise(r => (window.__held ??= []).push(() => r({ status: 200, body: { schedules: [] } })));
+        if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
+        if (action === 'project' && window.__noProject) return { status: 500, body: { error: 'read-failed' } };
+        if (action === 'project') return { status: 200, body: { project: { id: 'p1', name: 'P9 · Event Horizon', work: { kind: 'folder', folder: '/w' }, files: [], archived: false, sprints } } };
+        if (action === 'archiveChat') return refuse.includes(body.id) ? { status: 409, body: { error: 'busy' } } : { status: 200, body: {} };
+        if (action === 'scriptLibrary') return { status: 200, body: { library: [{ name: 'lint', command: '/usr/bin/true', point: 'before-step' }], points: ['before-step'], blocking: [], allowed: false } };
+        return new Promise(() => {});
+      } };
+    }, { LIST: list, HISTORY, SCHEDS, sprints, refuse, hidden });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    return { page, errors, calls: (a) => page.evaluate(a => window.__calls.filter(([x]) => x === a).map(([, b]) => b), a) };
+  };
+  const { page, errors, calls } = await open([...LIST, ...W.map((id, i) => ({ id, provider: 'codex', title: `Worker ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))]);
+  // The notes under the macros: no terminal service for a command macro, and a macros file read only in part.
+  const notes = page.locator('[data-slot="macro-note"]');
+  await notes.nth(1).waitFor({ timeout: 15000 });
+  assert.match(await notes.nth(0).innerText(), /^Command macros need P9's terminal service/);
+  assert.equal(await notes.nth(1).innerText(), 'Some entries in this project\'s macros file could not be read. The others still run.');
+  // Scheduled: the chat's prompts on the card; Edit opens the dialog on that row; closing it reads the list again.
+  const sched = page.locator('[data-slot="workspace-scheduled"]');
+  await sched.getByText('Summarise the day').waitFor();
+  const reads = (await calls('schedules')).length;
+  await sched.getByRole('button', { name: 'Edit', exact: true }).click();
+  const dlg = page.locator('[data-slot="schedule-dialog"]');
+  await page.waitForFunction(() => document.querySelector('[data-slot="schedule-dialog"] [name="text"]')?.value === 'Summarise the day', null, { timeout: 10000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-card ' + (await page.screenshot()).toString('base64'));
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  await waitFor(async () => (await calls('schedules')).length > reads, 'the card read its list again');
+  // The Workers header: Sprint view opens the project's page on this sprint.
+  const wk = page.locator('[data-slot="workspace-workers"]');
+  await wk.locator('[data-slot="workspace-sprint-view"]').click();
+  await page.locator('[data-slot="sprint-page"]').waitFor({ timeout: 10000 });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  // Clear 3 stopped archives each one.
+  const clear = wk.locator('[data-slot="workspace-workers-clear"]');
+  assert.equal(await clear.innerText(), 'Clear 3 stopped');
+  await clear.click();
+  await page.getByText('Archived 3 chats').waitFor({ timeout: 10000 });
+  assert.deepEqual((await calls('archiveChat')).map(b => [b.id, b.archived]), W.map(id => [id, true]));
+  await wk.waitFor({ state: 'detached' });
+  // Sprint Setup: the sprint this chat leads, its scripts.
+  await page.locator('[data-slot="macro-sprint-setup"]').click();
+  await page.locator('[data-slot="sprint-scripts"]').waitFor({ timeout: 10000 });
+  assert.deepEqual(errors, []);
+  // A closed sprint's lead with no workers left: the section stays to clear the chat itself.
+  const c = await open(LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)));
+  const wk2 = c.page.locator('[data-slot="workspace-workers"]');
+  await wk2.waitFor({ timeout: 15000 });
+  assert.match((await wk2.innerText()).replace(/\s+/g, ' '), /Sprint Closed · no workers left Clear this chat/i);
+  await wk2.locator('[data-slot="workspace-workers-clear"]').click();
+  await c.page.getByText('Archived Deploy check').waitFor({ timeout: 10000 });
+  assert.deepEqual((await c.calls('archiveChat')).map(b => b.id), [A]);
+  // An archived lead no longer offers to clear itself again, nor Sprint Setup or its Scheduled rows (the old card's).
+  await wk2.waitFor({ state: 'detached', timeout: 10000 });
+  await c.page.locator('[data-slot="workspace-scheduled"]').waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal(await c.page.locator('[data-slot="macro-sprint-setup"]').count(), 0);
+  // No project: Sprint Setup is off and says why.
+  await c.page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  const setup = c.page.locator('[data-slot="macro-sprint-setup"]');
+  assert.deepEqual([await setup.getAttribute('aria-disabled'), await setup.getAttribute('title')], ['true', 'This chat has no project']);
+  assert.deepEqual(c.errors, []);
+  // A closed sprint whose lead still has a worker not stopped: Clear takes the stopped ones, goes on past a refusal, and the
+  // lead stays while a worker is left. A project with no sprint: Sprint Setup opens the script library alone.
+  const V = ['55555551-5555-4555-8555-555555555555', '55555552-5555-4555-8555-555555555555', '55555553-5555-4555-8555-555555555555'];
+  const d = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
+    ...V.map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: i === 2 ? 'idle' : 'stopped', parent: A }))], { sprints: [], refuse: [V[0]] });
+  const clear3 = d.page.locator('[data-slot="workspace-workers-clear"]');
+  await clear3.waitFor({ timeout: 15000 });
+  assert.equal(await clear3.innerText(), 'Clear 2 stopped and this chat');
+  await clear3.click();
+  await d.page.getByText('Archived Helper 2. One chat was not archived (busy).').waitFor({ timeout: 10000 });
+  assert.deepEqual((await d.calls('archiveChat')).map(b => b.id), [V[0], V[1]], 'the lead stays: a worker is left');
+  await d.page.locator('[data-slot="macro-sprint-setup"]').click();
+  const lib = d.page.locator('[data-slot="sprint-scripts"]');
+  await lib.getByRole('heading', { name: 'Your script library' }).waitFor({ timeout: 10000 });
+  await lib.locator('[data-slot="script-row"][data-where="library"]', { hasText: 'lint' }).waitFor();
+  assert.deepEqual(await lib.locator('[data-slot="script-row"]').getByRole('button').allInnerTexts(), ['Edit', 'Remove'], 'no Add to sprint');
+  assert.equal(await lib.getByRole('button', { name: 'Save to sprint' }).count(), 0);
+  assert.equal((await d.calls('scriptLibrary')).at(-1).sprint, undefined, 'the library, for no sprint');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-library ' + (await d.page.screenshot()).toString('base64'));
+  assert.deepEqual(d.errors, []);
+  // Workers hidden in the card's checklist: the empty list is not "no workers left", so no Clear this chat.
+  const e = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
+    { id: V[0], provider: 'codex', title: 'Helper 1', folder: '/w', project: 'p1', created: T0, used: T0, state: 'idle', parent: A }], { hidden: ['workers'] });
+  await e.page.locator('[data-slot="macro-note"]').first().waitFor({ timeout: 15000 });
+  assert.equal(await e.page.locator('[data-slot="workspace-workers"]').count(), 0);
+  assert.deepEqual(e.errors, []);
+  // A sprint closed while the page is open: the next batch of events reads the list again, and the lead offers Clear this chat.
+  const f = await open(LIST);
+  await f.page.locator('[data-slot="macro-note"]').first().waitFor({ timeout: 15000 });
+  assert.equal(await f.page.locator('[data-slot="workspace-workers"]').count(), 0);
+  await f.page.evaluate(A => { window.__closed = A; window.__push = [{ type: 'sprint', conversation: A, data: {} }]; }, A);
+  await f.page.locator('[data-slot="workspace-workers"]').getByText('Clear this chat').waitFor({ timeout: 10000 });
+  // Edit on a row another window removed meanwhile does nothing (the dialog reads the list and closes), as the old card's.
+  await f.page.evaluate(() => { window.__noScheds = true; });
+  await f.page.locator('[data-slot="workspace-scheduled"]').getByRole('button', { name: 'Edit', exact: true }).click();
+  const dlg2 = f.page.locator('[data-slot="schedule-dialog"]');
+  await dlg2.waitFor({ timeout: 10000 });
+  // Save while its row is still being read adds nothing and says why.
+  await dlg2.locator('[name="text"]').fill('Something else');
+  await dlg2.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg2.getByText('This prompt is still being read. Try again in a moment.').waitFor({ timeout: 10000 });
+  await f.page.evaluate(() => { for (const go of window.__held ?? []) go(); });
+  await dlg2.waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal((await f.calls('saveSchedule')).length, 0);
+  // The project not read: Sprint Setup opens the script library alone, as the old window's.
+  await f.page.evaluate(() => { window.__noProject = true; });
+  await f.page.locator('[data-slot="macro-sprint-setup"]').click();
+  await f.page.locator('[data-slot="sprint-scripts"]').getByRole('heading', { name: 'Your script library' }).waitFor({ timeout: 10000 });
+  assert.deepEqual(f.errors, []);
+});

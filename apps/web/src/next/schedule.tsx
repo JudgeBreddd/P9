@@ -1,6 +1,7 @@
 // A live chat's scheduled prompts on /next: the old card's Scheduled list and its Schedule a prompt form (schedule-card.mjs)
 // in one dialog, opened from the clock beside the paperclip. NextApp loads it lazily. The words and checks are
 // schedule-rules.mjs's, shared with the old card; the daemon keeps and sends them (schedules.mjs) and checks again.
+// ScheduledSection is the same list on the Workspace card, as the old card's Scheduled rows; its Edit opens the dialog on that row.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -18,12 +19,73 @@ export type ScheduleCalls = {
   removeSchedule: (id: string, schedule: string, by: string) => Promise<Answer>
 }
 const why = (r: Answer) => r.body?.detail ?? r.body?.error ?? r.status
+const STALE = 60000 // the card reads the list again this often, as the old card
+
+// The list and its Pause or Remove, for the dialog and the card. removed: a row Remove took away.
+function useScheds(chatId: string, calls: ScheduleCalls, removed?: (id: string) => void) {
+  const [list, setList] = React.useState<Sched[] | null>(null)
+  const [readErr, setReadErr] = React.useState(false)
+  const [rowErr, setRowErr] = React.useState("")
+  const [acting, setActing] = React.useState<string | null>(null) // the row whose Pause or Remove is out: its buttons are off
+  const refresh = React.useCallback(async () => {
+    const r = await calls.schedules(chatId), ok = r.status === 200 && Array.isArray(r.body?.schedules)
+    // A failed read keeps the last list and says so, instead of looking like no schedules.
+    setReadErr(!ok); if (ok) setList(r.body.schedules)
+  }, [calls, chatId])
+  React.useEffect(() => { void refresh() }, [refresh])
+  const act = async (id: string, go: () => Promise<Answer>, fail: string) => {
+    setRowErr(""); setActing(id); const r = await go()
+    if (r.status !== 200) setRowErr(`${fail}: ${why(r)}.`)
+    else if (fail === "Not removed") removed?.(id)
+    await refresh(); setActing(null)
+  }
+  return { list, readErr, rowErr, acting, act, refresh }
+}
+
+function SchedRows({ chatId, calls, phone, busy, edit, s }: { chatId: string; calls: ScheduleCalls; phone?: boolean; busy?: boolean; edit: (x: Sched) => void; s: ReturnType<typeof useScheds> }) {
+  const { list, readErr, rowErr, acting, act } = s
+  return (<>
+    {readErr && <span className="text-xs text-muted-foreground">Couldn't read the scheduled prompts; the list may be out of date.</span>}
+    <ul className="flex flex-col gap-1">
+      {(list ?? []).map((x) => (
+        <li key={x.id} data-slot="schedule-row" data-paused={x.paused} className="flex items-start gap-2 rounded-md border border-border px-2 py-1.5 text-sm">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <b className="line-clamp-3 font-medium wrap-anywhere" title={x.text}>{x.text}</b>
+            <span className="text-xs text-muted-foreground">{schedMeta(x, chatId)}</span>
+            {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
+          </span>
+          <span className="flex shrink-0 gap-0.5">
+            {x.by === "you" && !phone && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => edit(x)}>Edit</Button>}
+            <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.saveSchedule(chatId, { id: x.id, by: x.by, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
+            {!phone && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>}
+          </span>
+        </li>
+      ))}
+    </ul>
+    {rowErr && <p role="alert" className="text-xs text-destructive">{rowErr}</p>}
+  </>)
+}
+
+// The card's Scheduled rows; none: nothing (the clock beside the paperclip adds the first). stamp: read again when it
+// changes (the dialog closed). edit: open the dialog on that row.
+export function ScheduledSection({ chatId, calls, phone, stamp, edit, className }: { chatId: string; calls: ScheduleCalls; phone?: boolean; stamp: number; edit: (id: string) => void; className?: string }) {
+  const s = useScheds(chatId, calls), { refresh } = s
+  const first = React.useRef(true)
+  React.useEffect(() => { if (first.current) first.current = false; else void refresh() }, [stamp, refresh])
+  React.useEffect(() => { const t = setInterval(() => void refresh(), STALE); return () => clearInterval(t) }, [refresh])
+  if (!s.readErr && !s.list?.length) return null
+  return (
+    <section aria-label="Scheduled" data-slot="workspace-scheduled" className={`flex flex-col gap-1.5 ${className ?? ""}`}>
+      <span className="px-0.5 text-xs font-medium uppercase tracking-wider text-muted-foreground">Scheduled</span>
+      <SchedRows chatId={chatId} calls={calls} phone={phone} edit={(x) => edit(x.id)} s={s} />
+    </section>
+  )
+}
 
 // chatId: the live chat; start: what was in the box (scheduled, the box is emptied by done(true)). phone: the list with
 // Pause and Resume only, as the daemon lets a phone do no more (server.mjs).
-export default function ScheduleDialog({ chatId, start, calls, close, phone }: { chatId: string; start: string; calls: ScheduleCalls; close: (sent: boolean) => void; phone?: boolean }) {
-  const [list, setList] = React.useState<Sched[] | null>(null)
-  const [readErr, setReadErr] = React.useState(false)
+// editing: the row to open on (the card's Edit), once the list is in.
+export default function ScheduleDialog({ chatId, start, calls, close, phone, editing }: { chatId: string; start: string; calls: ScheduleCalls; close: (sent: boolean) => void; phone?: boolean; editing?: string }) {
   const [edit, setEdit] = React.useState<Sched | null>(null)
   const [text, setText] = React.useState(start)
   const [repeat, setRepeat] = React.useState(false)
@@ -32,28 +94,23 @@ export default function ScheduleDialog({ chatId, start, calls, close, phone }: {
   const [err, setErr] = React.useState("")
   // While a save is out the form is shut (fields off, Escape and outside clicks refused), as the old dialog.
   const [busy, setBusy] = React.useState(false)
-  const [rowErr, setRowErr] = React.useState("")
-  const [acting, setActing] = React.useState<string | null>(null) // the row whose Pause or Remove is out: its buttons are off
-
-  const refresh = React.useCallback(async () => {
-    const r = await calls.schedules(chatId), ok = r.status === 200 && Array.isArray(r.body?.schedules)
-    // A failed read keeps the last list and says so, instead of looking like no schedules.
-    setReadErr(!ok); if (ok) setList(r.body.schedules)
-  }, [calls, chatId])
-  React.useEffect(() => { void refresh() }, [refresh])
+  const editRef = React.useRef(edit); editRef.current = edit
+  // An Edit form whose schedule was removed would save to one that is gone.
+  const sc = useScheds(chatId, calls, (id) => { if (editRef.current?.id === id) pick(null) }), { list, readErr, refresh } = sc
 
   const pick = (x: Sched | null) => {
     setEdit(x); setErr(""); setText(x ? x.text : start); setRepeat(!!x?.everyMinutes)
     setAt(local(x && !x.everyMinutes ? x.nextRun : Date.now() + 3600000)); setEvery(String(x?.everyMinutes ?? 60))
   }
-  const act = async (id: string, go: () => Promise<Answer>, fail: string) => {
-    setRowErr(""); setActing(id); const r = await go()
-    if (r.status !== 200) setRowErr(`${fail}: ${why(r)}.`)
-    else if (edit?.id === id && fail === "Not removed") pick(null) // its Edit form would save to a schedule that is gone
-    await refresh(); setActing(null)
-  }
+  const opened = React.useRef(false)
+  React.useEffect(() => {
+    const x = editing && !opened.current && list?.find((y) => y.id === editing)
+    if (list && editing && !opened.current) { opened.current = true; if (!x) close(false) } // a row gone meanwhile: Edit does nothing, as the old card's
+    if (x) pick(x)
+  }, [list, editing]) // eslint-disable-line react-hooks/exhaustive-deps
   const submit = async () => {
     if (busy) return
+    if (editing && !opened.current) return setErr("This prompt is still being read. Try again in a moment.") // Save would add a new one
     const { no, schedule } = schedBody({ x: edit, text, repeat, every, at })
     if (no) return setErr(no)
     setBusy(true)
@@ -74,24 +131,7 @@ export default function ScheduleDialog({ chatId, start, calls, close, phone }: {
         {(readErr || !!list?.length) && (
           <section aria-label="Scheduled" className="flex flex-col gap-1.5">
             {!phone && <span className="text-xs font-medium text-muted-foreground uppercase">Scheduled</span>}
-            {readErr && <span className="text-xs text-muted-foreground">Couldn't read the scheduled prompts; the list may be out of date.</span>}
-            <ul className="flex flex-col gap-1">
-              {(list ?? []).map((x) => (
-                <li key={x.id} data-slot="schedule-row" data-paused={x.paused} className="flex items-start gap-2 rounded-md border border-border px-2 py-1.5 text-sm">
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <b className="line-clamp-3 font-medium wrap-anywhere" title={x.text}>{x.text}</b>
-                    <span className="text-xs text-muted-foreground">{schedMeta(x, chatId)}</span>
-                    {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
-                  </span>
-                  <span className="flex shrink-0 gap-0.5">
-                    {x.by === "you" && !phone && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => pick(x)}>Edit</Button>}
-                    <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.saveSchedule(chatId, { id: x.id, by: x.by, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
-                    {!phone && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {rowErr && <p role="alert" className="text-xs text-destructive">{rowErr}</p>}
+            <SchedRows chatId={chatId} calls={calls} phone={phone} busy={busy} edit={pick} s={sc} />
           </section>
         )}
         {phone ? <DialogFooter><Button type="button" variant="ghost" size="sm" onClick={() => close(false)}>Close</Button></DialogFooter> : <form noValidate onSubmit={(e) => { e.preventDefault(); void submit() }} className="contents">
