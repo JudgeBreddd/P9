@@ -259,7 +259,11 @@ test('Server mode macro preview in the window: the saved address through the pro
     return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
   };
   const local = await daemon(t), remote = await daemon(t, undefined, false, markers), s = await stage(remote), call = macroCall(remote);
-  const saved = await freePort(), url = `http://localhost:${saved}/`, hosts = [];
+  // A program here on the saved port, held from the start: a port picked free and bound later was taken in between in a full run.
+  const taken = createServer((req, res) => res.end('this computer'));
+  await new Promise(resolve => taken.listen(0, '127.0.0.1', resolve));
+  t.after(() => taken.close(() => {}));
+  const saved = taken.address().port, url = `http://localhost:${saved}/`, hosts = [];
   const site = createServer((req, res) => {
     hosts.push(req.headers.host);
     if (req.url === '/go') { res.writeHead(302, { location: url + 'landed' }); return res.end(); }
@@ -306,10 +310,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   await page.waitForTimeout(1500);
   assert.equal(await view(), null, 'a view opened after the close');
   assert.equal(joins, before, 'the server joined the page after the close: ' + pvTrace.join(', '));
-  // A program here on the saved port is not the page, and does not stop the preview (the "in use" line is gone).
-  const taken = createServer((req, res) => res.end('this computer'));
-  await new Promise(resolve => taken.listen(saved, '127.0.0.1', resolve));
-  t.after(() => taken.close(() => {}));
+  // The program held on the saved port since the start is not the page, and does not stop the preview (the "in use" line is gone).
   const card = page.locator('.pane[data-id="' + id + '"] > .pcard');
   await card.locator('[data-pc-menu]').click({ timeout: 30000 });
   await page.locator(`.lp-menu.pc-menu [data-pc-preview="${macro}"]`).click();
