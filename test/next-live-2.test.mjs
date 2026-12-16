@@ -3932,6 +3932,13 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.waitForFunction(() => window.asks.at(-1)?.visible === false, null, { timeout: 3000 });
   await note.waitFor({ state: 'detached', timeout: 8000 });
   await viewOnArea();
+  // The grip moves to the editor's chat side, and widening it is a move to the left.
+  const gripEl = pane.locator('[data-slot="dev-grip"]');
+  assert.ok(Math.abs((await gripEl.boundingBox()).x + 4 - (await pane.boundingBox()).x) <= 2, 'the grip is on the editor\'s left edge');
+  const narrow = (await pane.boundingBox()).width;
+  await gripEl.focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction((w) => document.querySelector('[data-slot="dev-focus"]').getBoundingClientRect().width > w, narrow, { timeout: 3000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-chat-left ' + (await page.screenshot()).toString('base64'));
   await swap.click();
   await page.waitForFunction(() => localStorage.getItem('eh-side-edge:dev') === 'right');

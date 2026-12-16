@@ -95,13 +95,15 @@ export function DevFocus({ chat, setChat, left, setLeft, setFocus, clear, term, 
   }
   const s = span()
   const wide = s ? Math.round(Math.max(s.least, Math.min(s.most, s.now))) : null, gripped = wide !== null
-  const spanRef = React.useRef(s)
+  const spanRef = React.useRef(s), leftRef = React.useRef(left)
   spanRef.current = s
+  leftRef.current = left
   React.useEffect(() => {
     const el = grip.current
     if (!el) return
     const stop = new AbortController()
-    dragBar(el, { axis: "x", get: () => root.current?.offsetWidth ?? 0, min: () => spanRef.current?.least ?? 0, max: () => spanRef.current?.most ?? 0,
+    // Swapped, the grip is on the editor's left: dragging left widens it.
+    dragBar(el, { axis: "x", dir: () => (leftRef.current ? -1 : 1), get: () => root.current?.offsetWidth ?? 0, min: () => spanRef.current?.least ?? 0, max: () => spanRef.current?.most ?? 0,
       set: (px: number) => { const k = spanRef.current?.key, all = root.current?.parentElement?.clientWidth; if (k === "split" && all) width.current.split = px / all; else if (k === "only") width.current.only = px; redraw() },
       done: () => { const v = width.current.split; if (spanRef.current?.key === "split" && v !== null) try { localStorage.setItem(SPLIT_KEY, String(v)) } catch {} },
       signal: stop.signal })
@@ -208,7 +210,8 @@ export function DevFocus({ chat, setChat, left, setLeft, setFocus, clear, term, 
       {term && <TerminalDrawer onHide={() => setTerm(false)} />}
       {wide !== null && (
         <div ref={grip} data-slot="dev-grip" role="separator" aria-orientation="vertical" aria-label="Resize the editor (arrow keys)" tabIndex={0}
-          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-ring/30 focus-visible:bg-ring/30 focus-visible:outline-hidden" />
+          className={cn("absolute inset-y-0 z-10 w-2", left ? "-left-1" : "-right-1",
+            "cursor-col-resize transition-colors hover:bg-ring/30 focus-visible:bg-ring/30 focus-visible:outline-hidden")} />
       )}
     </div>
   )

@@ -1804,7 +1804,7 @@ export default function NextApp() {
 
     store.sendMessage(
       activeChat.id,
-      "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
+      "Recorded in the in-memory fake controller. In the P9 app, the agent answers here.",
       "assistant",
       { author: replyAuthor() }
     )
