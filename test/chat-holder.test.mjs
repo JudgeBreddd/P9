@@ -123,6 +123,25 @@ test('under a pass a new P9 reattaches: asked the open approval again, its ids k
   assert.ok(await until(() => !alive(h.tool)));
 });
 
+test('under a pass, an approval the old P9 already answered is not asked again after a reattach', async (t) => {
+  const h = await start(t, { pass: 60_000 });
+  h.send({ id: 1, method: 'session/prompt', params: {} });
+  await h.out.next((m) => m.id === 'perm-1');
+  h.send({ id: 'perm-1', result: { outcome: { outcome: 'selected', optionId: 'yes' } } });
+  assert.deepEqual((await h.out.next((m) => m.id === 1)).result, { stopReason: 'end_turn', answered: 'yes' });
+  h.holder.stdin.end();
+  assert.ok(await h.waiting());
+  const socket = await new Promise((resolve, reject) => { const s = net.connect(h.sock, () => resolve(s)); s.once('error', reject); });
+  const child = heldChild(socket, 1000);
+  const out = reader(child.stdout);
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: {} }) + '\n');
+  await out.next((m) => m.id === 0); // anything asked again is written before this answer
+  await assert.rejects(out.next((m) => m.id === 'perm-1', 300), /no message matched/, 'an answered approval was asked again');
+  await rm(h.passFile);
+  socket.destroy();
+  await h.exited;
+});
+
 test('a reattached connection that closes ends as an exit, so the chat\'s own stop path runs', async (t) => {
   const h = await start(t, { pass: 60_000 });
   h.holder.stdin.end();
