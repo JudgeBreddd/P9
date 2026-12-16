@@ -2523,6 +2523,40 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await pj.getByText('Saved on the retry', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.refuseLeave), 0, 'the first send was refused');
   assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved on the retry: no note');
+  // A timer save (600 ms after typing) still out when the page closes: the next visit waits for it, so it shows the saved
+  // text, with no note.
+  await page.evaluate(() => { window.holdOk = true; window.land = null; });
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Saved by the timer');
+  await page.waitForFunction(() => typeof window.land === 'function');
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.getByTitle("Open this project's page").click();
+  await pj.waitFor();
+  await page.waitForTimeout(400); // time for a page that read at once to have read the project before the save lands
+  await page.evaluate(() => window.land());
+  await pj.getByText('Saved by the timer', { exact: true }).waitFor();
+  assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved by the timer: no note');
+  // A leave-save that never answers holds the next visit about 2 s, not until P9 gives up on it.
+  await page.evaluate(() => { window.holdOk = true; window.land = null; });
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Never answered');
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => typeof window.land === 'function');
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByText('Saved by the timer', { exact: true }).waitFor({ timeout: 4000 });
+  await page.evaluate(() => window.land());
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByText('Never answered', { exact: true }).waitFor();
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Saved on the retry'); // back to the text the next step starts from
+  await pj.getByRole('button', { name: 'Done' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByText('Saved on the retry', { exact: true }).waitFor();
   // Leaving right after typing, and the lock refuses that save and its retry: the next visit says the text was not saved,
   // Edit shows it, and Save sends it.
   await page.evaluate(() => { window.refuseLeave = 2; });

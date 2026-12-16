@@ -50,8 +50,18 @@ const STATE: Record<string, string> = { running: "Working", "needs-review": "Nee
 // Instructions typed and refused by the daemon, per project: kept for the session and sent again, so a refusal never
 // loses text (the old page's instrDrafts).
 const drafts = new Map<string, string>()
-// The save sent on leaving each project's page, so its next visit reads the project after it lands, not before.
+// Each project's instructions saves still out (the leave-save, a timer save), so its next visit reads the project after
+// they land, not before.
 const leaving = new Map<string, Promise<unknown>>()
+const track = <T,>(pid: string, sent: Promise<T>) => {
+  const all = Promise.allSettled([leaving.get(pid), sent])
+  leaving.set(pid, all)
+  void all.then(() => { if (leaving.get(pid) === all) leaving.delete(pid) })
+  return sent
+}
+// ponytail: a save that never answers holds the next visit this long, then the page reads what is saved; it does not
+// read again when that save lands late.
+const LEAVE_WAIT_MS = 2000
 const SAVE_AFTER_MS = 600
 
 // The name or the line, edited where it is shown: saved when the box is left or Enter is pressed. Escape, an empty
@@ -131,7 +141,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   React.useEffect(() => {
     let live = true
     setAll(false); setEditing(false); setNote(""); setAsking(false)
-    Promise.allSettled([leaving.get(id)]).then(() => read(id)).then((r) => {
+    Promise.race([Promise.allSettled([leaving.get(id)]), new Promise((r) => setTimeout(r, LEAVE_WAIT_MS))]).then(() => read(id)).then((r) => {
       if (!live) return
       if (r?.status === 200 && r.body?.project) setGot({ id, project: r.body.project })
       else setGot({ id, gone: r?.status === 404, failed: r?.status !== 404 })
@@ -164,7 +174,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
     clearTimeout(timer.current); pending.current = null
     if (v === (p.instructions ?? "") && !out.current.instructions) { drafts.delete(p.id); return true }
     drafts.set(p.id, v)
-    const r = await send(p.id, { instructions: v })
+    const r = await track(p.id, send(p.id, { instructions: v }))
     if (r?.status !== 200 || !r.body?.project) { setNote(said(r)); return false }
     if (drafts.get(p.id) === v) drafts.delete(p.id)
     setNote(""); adopt(r.body.project); setSaved(true); setTimeout(() => setSaved(false), 1500)
@@ -185,7 +195,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   React.useEffect(() => () => {
     clearTimeout(timer.current)
     const q = pending.current
-    if (q) leaving.set(q.pid, sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) }))
+    if (q) track(q.pid, sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) }))
   }, [])
   // P9 restarts onto the old screen, so instructions still waiting to be sent go first; a refused save stays here with its note.
   const openSprint = async (lead: string) => {
