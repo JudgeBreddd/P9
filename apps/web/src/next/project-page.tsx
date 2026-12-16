@@ -59,8 +59,7 @@ const track = <T,>(pid: string, sent: Promise<T>) => {
   void all.then(() => { if (leaving.get(pid) === all) leaving.delete(pid) })
   return sent
 }
-// ponytail: a save that never answers holds the next visit this long, then the page reads what is saved; it does not
-// read again when that save lands late.
+// A save that never answers holds the next visit this long; the page then reads what is saved, and again when it lands.
 const LEAVE_WAIT_MS = 2000
 const SAVE_AFTER_MS = 600
 
@@ -139,14 +138,20 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   const sendRef = React.useRef(update)
   sendRef.current = update
   React.useEffect(() => {
-    let live = true
+    let live = true, cap: ReturnType<typeof setTimeout> | undefined
     setAll(false); setEditing(false); setNote(""); setAsking(false)
-    Promise.race([Promise.allSettled([leaving.get(id)]), new Promise((r) => setTimeout(r, LEAVE_WAIT_MS))]).then(() => read(id)).then((r) => {
-      if (!live) return
+    const saving = Promise.allSettled([leaving.get(id)])
+    const late = Promise.race([saving.then(() => false), new Promise<boolean>((r) => { cap = setTimeout(() => r(true), LEAVE_WAIT_MS) })])
+    late.then(() => (live ? read(id) : null)).then((r) => {
+      if (!live || !r) return
       if (r?.status === 200 && r.body?.project) setGot({ id, project: r.body.project })
       else setGot({ id, gone: r?.status === 404, failed: r?.status !== 404 })
     })
-    return () => { live = false }
+    // A save that took longer than the wait: read again once it lands, so the page shows what was saved.
+    void late.then((was) => (was ? saving.then(() => (live ? read(id) : null)) : null)).then((r) => {
+      if (live && r?.status === 200 && r.body?.project) adopt(r.body.project)
+    })
+    return () => { live = false; clearTimeout(cap) }
   }, [id, read, tries])
   const p = got?.id === id ? got.project : undefined
   const adopt = (project: Project) => setGot((g) => (g?.id === project.id ? { ...g, project } : g))

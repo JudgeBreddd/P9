@@ -2546,10 +2546,8 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.waitForFunction(() => typeof window.land === 'function');
   await page.getByTitle("Open this project's page").click();
   await pj.getByText('Saved by the timer', { exact: true }).waitFor({ timeout: 4000 });
+  // When it lands at last, the open page reads again and shows it.
   await page.evaluate(() => window.land());
-  await pj.getByRole('button', { name: 'Done' }).click();
-  await pj.waitFor({ state: 'detached' });
-  await page.getByTitle("Open this project's page").click();
   await pj.getByText('Never answered', { exact: true }).waitFor();
   await pj.getByRole('button', { name: 'Edit' }).click();
   await instr.fill('Saved on the retry'); // back to the text the next step starts from
