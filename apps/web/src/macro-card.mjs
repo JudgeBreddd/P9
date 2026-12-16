@@ -2,6 +2,7 @@
 // and the sprint section it carries. Moved out of chat-view.mjs so the shell's startup JS stays inside its budget
 // (shell-bundle.test.mjs): chat-view loads this file with the first chat pane it draws, then draws the card from here.
 import { esc, svg, cardRows, cardLoader } from './helpers.mjs';
+import { DEV_WHY } from './dev-why.mjs';
 import { NEED_TMUX, MACRO_WHY, RUN_LABEL } from './macro-words.mjs';
 import { projectOf } from './panel.mjs';
 import { SHUT, reportKey } from './pinned.mjs';
@@ -173,13 +174,6 @@ function fillMenu(menu, s) {
 }
 // Open in Dev Focus (F10 a): the chat's folder becomes Dev Focus's folder, with Open Folder's checks (main's p9:dev-open-chat),
 // then Dev Focus shows. A host without the bridge (the browser) only switches. Cancel on the outside-folder ask stays put.
-const DEV_WHY = {
-  'folder-unavailable': 'this chat\'s folder is not there any more',
-  'root-refused': 'it holds the workspace, your home folder or P9\'s own files. Turn on Unrestricted mode in Settings to open it',
-  'root-not-found': 'the folder is not there any more',
-  'daemon-unavailable': 'P9\'s background service is not answering. Try again in a few seconds',
-  'daemon-outdated': 'the P9 on the server is older than this app. Update it first',
-};
 async function openInDev(s) {
   const devOpen = globalThis.window?.p9?.devOpenChat;
   if (!devOpen) return outer.setFocus('dev');

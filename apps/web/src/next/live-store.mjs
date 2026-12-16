@@ -324,7 +324,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
   });
   // The card's rows are the open chat's, never the seeded ones: empty until the chat has loaded.
-  const NO_CARD = { macros: [], usage: { windows: [] }, artifacts: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] }, git: { st: null, run: null } };
+  const NO_CARD = { macros: [], usage: { windows: [] }, artifacts: [], changes: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] }, git: { st: null, run: null } };
   // The card with no open chat: the git line says why there is no status (the list or a chat still loading, or none open).
   const noCard = () => ({ ...NO_CARD, workspace: { ...NO_CARD.workspace, status: active || !ready ? 'Loading…' : 'No chat open' } });
   // An ask by its card's ID (an ask's ID names its request), and one answer sent for it (answerApproval, answerQuestion).

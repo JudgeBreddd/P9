@@ -100,6 +100,8 @@ import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
 import { ESC_AGAIN, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
+import { DEV_WHY } from "../dev-why.mjs"
+import { changeDiff } from "./live-card.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
@@ -178,6 +180,8 @@ type FileNode = {
 }
 
 type Artifact = { kind: string; lang: string; mode: string; title: string; src: string }
+// A file this chat changed (live-card.mjs changesOf): one row per file, at its newest write.
+type Change = { id: string; path: string; name: string; kind: string; add: number; del: number; line: number; deleted: boolean; from?: string; diffs: unknown[] }
 
 // An artifact in the old screen's sandboxed frame (artifact.mjs mountFrame: scripts only, no same-origin, its own page:
 // p9://frame/ in the window, the server's /frame/ in a browser). It runs nothing in this page; an error it reports shows below it.
@@ -735,6 +739,10 @@ export default function NextApp() {
   const [showFiles, setShowFiles] = React.useState(false)
   filesShown.current = showFiles && cardsOpen
   const [showArtifacts, setShowArtifacts] = React.useState(false)
+  const [artTab, setArtTab] = React.useState<"artifacts" | "changes">("artifacts")
+  const changes = ((snap as { changes?: Change[] }).changes ?? [])
+  // Open in Dev shows where the desktop can open a file and Dev Focus is on in Settings.
+  const devOn = !!(window as { p9?: { openInDev?: unknown } }).p9?.openInDev && focusOn(settings.get(), "dev")
   const [showAsks, setShowAsks] = React.useState(false)
   // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
   const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
@@ -1079,6 +1087,40 @@ export default function NextApp() {
     if (overCap([...quotes, { text }], draft.trim())) return setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
     patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg: "", text, comment: "", file }] }))
     setAttachSay(null)
+  }
+  // Open in Dev Focus: the chat's folder becomes Dev's folder (the desktop's Open Folder checks), then Dev shows. Without the
+  // bridge (the browser, the samples) it only switches; a cancelled outside-folder ask stays put.
+  const openChatInDev = async () => {
+    const devOpen = (window as { p9?: { devOpenChat?: (id: string) => Promise<{ ok?: boolean; error?: string }> } }).p9?.devOpenChat
+    if (!devOpen || !isLive || !activeChat) return store.setFocus("dev")
+    const r = await devOpen(activeChat.id).catch(() => ({ ok: false, error: "daemon-unavailable" }))
+    if (r?.ok) return store.setFocus("dev")
+    if (r?.error) setRowNote({ text: `Dev Focus did not open this chat's folder: ${DEV_WHY[r.error as keyof typeof DEV_WHY] ?? r.error}.` })
+  }
+  // A changed file in Dev at its newest write's first changed line (the desktop checks it is a file inside the workspace).
+  // The desktop's own Dev switch reaches only a mounted Dev Focus, so the page switches itself.
+  const openFileInDev = async (c: Change, btn: HTMLButtonElement) => {
+    const open = (window as { p9?: { openInDev?: (path: string, line: number) => Promise<{ ok?: boolean }> } }).p9?.openInDev
+    const r = open ? await open(c.path, c.line).catch(() => null) : null
+    if (r?.ok) return store.setFocus("dev")
+    btn.textContent = "Could not open"; setTimeout(() => { btn.textContent = "Open in Dev" }, 2000)
+  }
+  // Create PR (the old screen's): this chat's agent is asked, in a message of its own, to commit the Changes list on a new
+  // branch and open the pull request. The box is not read or changed; a refusal is said under the list.
+  const [prSay, setPrSay] = React.useState<string | null>(null)
+  React.useEffect(() => setPrSay(null), [activeChat?.id])
+  const createPr = async (list: Change[]) => {
+    if (!activeChat) return
+    const files = list.map((f) => ({ path: f.path, from: f.from || undefined, deleted: f.deleted || undefined }))
+    const t = "Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file's old path) and deleted. "
+      + "First check each repository for staged files not in the list and unpushed commits: if there are any, name them, ask me whether to include them and wait. "
+      + "Then commit only these files on a new branch, push it and open the pull request, one per repository. Reply with the links.\n"
+      + "```json\n" + JSON.stringify(files, null, 1) + "\n```"
+    if (t.length > MAX_TEXT) return setPrSay(`Not sent: the list of ${files.length} files is ${t.length.toLocaleString()} characters, over the ${MAX_TEXT.toLocaleString()} one message can hold.`)
+    setPrSay(null)
+    const r = store.sendMessage(activeChat.id, t)
+    const why = r ? await r : "this chat takes no messages"
+    if (why) setPrSay(`Not sent: ${why}`)
   }
   React.useEffect(() => {
     if (toChatWired) return
@@ -1997,7 +2039,7 @@ export default function NextApp() {
                 tasks={snap.tasks}
                 // No agent takes a stop for one background task; the header's Stop all ends them on a live chat.
                 onStopTask={live ? undefined : (id) => store.stopTask(id)}
-                onOpenDev={() => store.setFocus("dev")}
+                onOpenDev={() => void openChatInDev()}
                 onToggleScript={(id) => store.toggleWorkspaceScript(workspaceProjectId, id)}
                 onAddScript={() =>
                   store.addWorkspaceScript(workspaceProjectId, {
@@ -2129,7 +2171,48 @@ export default function NextApp() {
               onClose={() => setShowArtifacts(false)}
               className={panelClass}
             >
-              <div className="flex flex-col gap-1 px-3 pt-1 pb-3">
+              <div role="tablist" className="flex gap-1 px-3 pt-1">
+                {(["artifacts", "changes"] as const).map((t) => (
+                  <Button key={t} role="tab" aria-selected={artTab === t} variant={artTab === t ? "secondary" : "ghost"} size="xs" onClick={() => setArtTab(t)}>
+                    {t === "artifacts" ? "Artifacts" : "Changes"}
+                    <span className="text-muted-foreground tabular-nums">{t === "artifacts" ? snap.artifacts.length : changes.length}</span>
+                  </Button>
+                ))}
+              </div>
+              {artTab === "changes" ? (
+                <div role="tabpanel" data-slot="changes-list" className="flex flex-col gap-1 px-3 pt-1 pb-3">
+                  {changes.length ? changes.map((c) => (
+                    <div key={c.id} className="flex flex-col">
+                      <PanelRow title={`Show the changes to ${c.name} (read-only)`} className="items-center justify-between gap-2 py-1.5"
+                        onClick={() => openArtifact({ kind: "diff", lang: "diff", mode: "panel", title: c.name, src: changeDiff(c.diffs) })}>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Tag className="text-[10.5px]">Diff</Tag>
+                          <span className="truncate text-[12.5px] font-medium">{c.name}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
+                          {(c.add > 0 || c.del > 0) && <span title={`${c.add} added, ${c.del} removed`}><span className="text-emerald-500">+{c.add}</span> <span className="text-red-500">-{c.del}</span></span>}
+                          <Tag className="text-[10.5px]">{c.kind}</Tag>
+                        </span>
+                      </PanelRow>
+                      <span className="flex flex-wrap gap-1 pl-2">
+                        <Button variant="ghost" size="xs" title={`Copy ${c.path}`} onClick={(e) => void copy(c.path, e.currentTarget)}>Copy path</Button>
+                        {devOn && /^(\/|[A-Za-z]:[\\/])/.test(c.path) && !c.deleted && (
+                          <Button variant="ghost" size="xs" title={`Open ${c.name} in Dev at the first changed line`} onClick={(e) => void openFileInDev(c, e.currentTarget)}>Open in Dev</Button>
+                        )}
+                        {!c.deleted && <Button variant="ghost" size="xs" title={`Add ${c.name} to this chat's message`} onClick={() => toChatNow({ path: c.path })}>Send to chat</Button>}
+                      </span>
+                    </div>
+                  )) : <p className="text-xs text-muted-foreground">No changes yet. The files this chat edits show here; click one to read its diff.</p>}
+                  {changes.length > 0 && isLive && (
+                    <Button variant="outline" size="sm" className="mt-1 self-start" disabled={activeChat?.state === "running"}
+                      title={activeChat?.state === "running" ? "The chat is working. Create PR when it is done." : "Ask this chat's agent to commit these files on a new branch and open a pull request"}
+                      onClick={() => void createPr(changes)}>Create PR</Button>
+                  )}
+                  {prSay && <p role="status" className="text-xs text-destructive">{prSay}</p>}
+                  {changes.length > 0 && <p className="text-[11px] text-muted-foreground">Files changed through the shell are listed only when this chat's folder is in a normal git repository, not a linked worktree or submodule.</p>}
+                </div>
+              ) : (
+              <div role="tabpanel" className="flex flex-col gap-1 px-3 pt-1 pb-3">
                 {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string; open?: Artifact }) => (
                   // A live chat's row opens its artifact, as its chip in the reply does; a sample row attaches a chip.
                   <PanelRow
@@ -2147,6 +2230,7 @@ export default function NextApp() {
                   </PanelRow>
                 ))}
               </div>
+              )}
             </Panel>
           </div>
         )}

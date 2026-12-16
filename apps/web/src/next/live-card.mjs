@@ -6,6 +6,7 @@ import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL } from '../macro-words.mjs';
 import { artifactsIn, artSig, KIND_NAMES } from '../artifact.mjs';
+import { kindOf, linesOf } from '../chat-files.mjs';
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
 
 const LIVE = ['starting', 'running', 'ending'];
@@ -158,6 +159,21 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     }
     return Array.from(rows.values(), (versions, i) => { const a = versions.at(-1); return { id: 'art-' + i, title: a.title, kind: KIND_NAMES[a.kind] ?? a.kind, detail: a.lang, open: a, versions }; });
   };
+  // The Changes tab (the old screen's chat-files.mjs list): one row per file a finished edit call wrote, newest write first,
+  // with what the writes did (kindOf), the lines added and removed, and each write's line diff for the diff view (changeDiff).
+  // A renamed file keeps its old path (from), as Create PR still removes it.
+  const changesOf = s => {
+    const by = new Map();
+    for (const e of s.events) if (e.t === 'tool' && e.status === 'completed' && e.files) for (const f of e.files) {
+      const ws = by.get(f.path) ?? []; by.delete(f.path); by.set(f.path, [...ws, f]);
+    }
+    const base = String(s.cwd || s.folder || '').replace(/[\\/]+$/, '');
+    return [...by].reverse().map(([path, ws]) => {
+      const kind = kindOf(ws), from = ws.findLast(w => w.from)?.from;
+      return { id: 'chg-' + path, path, name: base && path.startsWith(base + '/') ? path.slice(base.length + 1) : path, kind, ...linesOf(ws),
+        line: ws.at(-1).line ?? 1, deleted: kind === 'Deleted', ...(from && { from }), diffs: ws.map(w => w.diff ?? null) };
+    });
+  };
   const newest = (s, mid) => (s.mruns || []).find(r => r.macro === mid);
   // An idle row's line: a command changed outside P9 says so and what it runs (it asks before running: live-store's
   // toggleMacro), else how its last run ended.
@@ -193,6 +209,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
         // cacheFrom: the cache clock's start (helpers.mjs cacheFrom, shared with the old screen); absent = no clock.
         usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / s.context.size * 100) }), ...(cacheFrom(s) !== undefined && { cacheFrom: cacheFrom(s) }), windows: windows(s.agent) },
         artifacts: artifactsOf(s),
+        changes: changesOf(s),
         workspace: {
           folder: s.cwd || s.folder || '',
           hasGit: !!st, branch: st ? st.branch ?? 'Detached HEAD' : s.branch ?? null,
@@ -268,3 +285,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     lastRun: (s, mid) => newest(s, mid) ?? null,
   };
 }
+
+// A changed file's writes as one read-only diff (the old screen's openChange): each write's line diff, oldest first.
+export const changeDiff = diffs => diffs.map((rows, i) => (diffs.length > 1 ? `@@ Edit ${i + 1} of ${diffs.length} @@\n` : '')
+  + (rows?.length ? rows.map(([k, l]) => (k === 'file' || k === 'hunk' ? '' : k === 'add' ? '+ ' : k === 'del' ? '- ' : '  ') + l).join('\n') : 'No diff was recorded for this edit.')).join('\n\n');
