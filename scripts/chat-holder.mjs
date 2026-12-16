@@ -33,7 +33,11 @@ agent.on('exit', (code, signal) => end(code ?? (signal ? 128 : 1)));
 const home = { write: (line) => process.stdout.write(line) };
 let client = home, timer = null, held = [], size = 0, stopping = false;
 const open = new Map(); // the agent's requests still unanswered: id -> line, asked again on reattach
-const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
+// Only a line that can be a request (from the agent) or an answer to one still open (from P9) is parsed: the agent's
+// session/update stream is most of its output and is passed on as text (one with a nested "id" key is parsed, harmlessly).
+// A request or answer has these keys unescaped: ACP writes compact JSON, one message a line.
+// The holder's heap is left at Node's default: it holds up to CAP of output while no P9 is attached.
+const parse = (line, key) => { if (!line.includes(key)) return null; try { return JSON.parse(line); } catch { return null; } };
 const lines = (stream, on) => {
   let rest = '';
   stream.setEncoding('utf8');
@@ -41,7 +45,7 @@ const lines = (stream, on) => {
 };
 
 lines(agent.stdout, (line) => {
-  const m = parse(line);
+  const m = line.includes('"method"') ? parse(line, '"id"') : null;
   if (m?.method && m.id !== undefined) open.set(JSON.stringify(m.id), line);
   if (client) return client.write(line + '\n');
   held.push(line); size += line.length;
@@ -49,7 +53,7 @@ lines(agent.stdout, (line) => {
 });
 const fromClient = (from) => (line) => {
   if (from !== client) return;
-  const m = parse(line);
+  const m = open.size ? parse(line, '"id"') : null;
   if (m && !m.method && m.id !== undefined) open.delete(JSON.stringify(m.id));
   agent.stdin.write(line + '\n');
 };
