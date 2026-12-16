@@ -208,6 +208,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // said about it going away ('closing' or 'lost'), and fails: polls failed in a row.
   let boot = null, down = null, fails = 0;
   const tell = n => { import('./say').then(({ say }) => say(n), () => {}); };
+  // The unused-chats check's quiet line in the bell (archive-notice.ts).
+  const archive = fn => { import('./archive-notice').then(fn, () => {}); };
+  // Its read goes straight through the desktop bridge with an empty body (an op would make it a save); a phone is refused it.
+  const readArchived = () => { const raw = globalThis.window?.p9?.chat; if (raw) archive(m => m.readArchived((a, b) => raw(a, b).catch(() => ({})))); };
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
@@ -438,6 +442,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
   const take = ev => {
+    if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }));
     // An Ask's change comes on the asking chat, or on a chat its answer opened: it is kept by its ID either way.
     if (ev.type === 'ask' && typeof ev.data?.id === 'string') { asks.set(ev.data.id, ev.data); askTouched.add(ev.data.id);
       globalThis.dispatchEvent?.(new Event('p9:asks')); // Bento's widgets that use Asks read them again (k9/widgets/card.mjs), as chat-view.mjs
@@ -659,13 +664,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
   let catching = null;
   const catchUp = () => catching ||= (async () => {
-    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); show(chats.has(active) ? active : pick()); }
+    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : pick()); }
   })().finally(() => { catching = null; });
   const run = async () => {
     while (!(await readNow())) await pause(2000);
     if (stopped) return;
     error = null; ready = true;
-    loadProjects(); loadAgents(); loadProfiles();
+    loadProjects(); loadAgents(); loadProfiles(); readArchived();
     show(pick()); flushNew();
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
