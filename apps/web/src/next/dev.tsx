@@ -6,7 +6,7 @@
 // floating one would be drawn under the view. In a browser there is no view, and the pane says where Dev Focus opens.
 // Loaded on first open.
 import * as React from "react"
-import { ChevronDownIcon, MessageSquareIcon, PanelBottomIcon, PictureInPicture2Icon, PlusIcon, SquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
+import { ArrowLeftRightIcon, ChevronDownIcon, MessageSquareIcon, PanelBottomIcon, PictureInPicture2Icon, PlusIcon, SquareIcon, SquareTerminalIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -42,7 +42,7 @@ function wire() {
 
 // clear: how far the floating cards reach in from the stage's right edge. They float only with the chat off (beside the chat
 // they are the drawer), and the pane (its header, the view and the terminal) keeps that clear, as the chat's own header does.
-export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; setFocus: (f: string) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
+export function DevFocus({ chat, setChat, left, setLeft, setFocus, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; left: boolean; setLeft: (left: boolean) => void; setFocus: (f: string) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
   const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
   const [files, setFiles] = React.useState<Shows>(shows)
@@ -95,13 +95,15 @@ export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { ch
   }
   const s = span()
   const wide = s ? Math.round(Math.max(s.least, Math.min(s.most, s.now))) : null, gripped = wide !== null
-  const spanRef = React.useRef(s)
+  const spanRef = React.useRef(s), leftRef = React.useRef(left)
   spanRef.current = s
+  leftRef.current = left
   React.useEffect(() => {
     const el = grip.current
     if (!el) return
     const stop = new AbortController()
-    dragBar(el, { axis: "x", get: () => root.current?.offsetWidth ?? 0, min: () => spanRef.current?.least ?? 0, max: () => spanRef.current?.most ?? 0,
+    // Swapped, the grip is on the editor's left: dragging left widens it.
+    dragBar(el, { axis: "x", dir: () => (leftRef.current ? -1 : 1), get: () => root.current?.offsetWidth ?? 0, min: () => spanRef.current?.least ?? 0, max: () => spanRef.current?.most ?? 0,
       set: (px: number) => { const k = spanRef.current?.key, all = root.current?.parentElement?.clientWidth; if (k === "split" && all) width.current.split = px / all; else if (k === "only") width.current.only = px; redraw() },
       done: () => { const v = width.current.split; if (spanRef.current?.key === "split" && v !== null) try { localStorage.setItem(SPLIT_KEY, String(v)) } catch {} },
       signal: stop.signal })
@@ -112,7 +114,7 @@ export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { ch
   // Files-only changing places the view again without taking it down first.
   const onlyNow = React.useRef(only), kick = React.useRef(() => {})
   onlyNow.current = only
-  React.useEffect(() => kick.current(), [only])
+  React.useEffect(() => kick.current(), [only, left]) // a swap moves the pane without resizing it
   // Placing the view: on every resize, scroll and change to the page; a placement that moved nothing asks nothing.
   React.useEffect(() => {
     const el = area.current
@@ -187,6 +189,12 @@ export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { ch
           onClick={() => setChat(!chat)} className={cn("text-muted-foreground hover:text-foreground", chat && "text-foreground")}>
           <MessageSquareIcon className="size-4" />
         </Button>
+        {chat && (
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Swap the editor and the chat" title="Swap the editor and the chat"
+            onClick={() => setLeft(!left)} className="text-muted-foreground hover:text-foreground">
+            <ArrowLeftRightIcon className="size-4" />
+          </Button>
+        )}
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Terminal" aria-pressed={term} title="Terminal (it keeps running when hidden)"
           disabled={!p9()?.terminalOpen} onClick={() => setTerm(!term)} className={cn("text-muted-foreground hover:text-foreground", term && "text-foreground")}>
           <SquareTerminalIcon className="size-4" />
@@ -202,7 +210,8 @@ export function DevFocus({ chat, setChat, setFocus, clear, term, setTerm }: { ch
       {term && <TerminalDrawer onHide={() => setTerm(false)} />}
       {wide !== null && (
         <div ref={grip} data-slot="dev-grip" role="separator" aria-orientation="vertical" aria-label="Resize the editor (arrow keys)" tabIndex={0}
-          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-ring/30 focus-visible:bg-ring/30 focus-visible:outline-hidden" />
+          className={cn("absolute inset-y-0 z-10 w-2", left ? "-left-1" : "-right-1",
+            "cursor-col-resize transition-colors hover:bg-ring/30 focus-visible:bg-ring/30 focus-visible:outline-hidden")} />
       )}
     </div>
   )

@@ -616,7 +616,7 @@ type FooterPage = Exclude<SidebarFooterAction, "settings"> | "files" | "bento"
 const termFocus = (f: string) => (f === "mission" ? "bento" : f)
 const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
   terminal: { title: "Terminal", body: "The terminal opens in the P9 desktop app." },
-  split: { title: "Split view", body: "Two chats side by side wires in Phase 3 Part 2." },
+  split: { title: "Split view", body: "Two chats side by side is not on this screen yet." },
 }
 
 // In the app (the window's bridge is there) the chats are live, and on a phone (the daemon marks the page it serves one) they
@@ -703,6 +703,9 @@ export default function NextApp() {
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
+  // Which side that chat sits on, under the old screen's key for the Dev side panel's edge: right unless moved.
+  const [devLeft, setDevLeftNow] = React.useState(() => { try { return localStorage.getItem("eh-side-edge:dev") === "left" } catch { return false } })
+  const setDevLeft = (left: boolean) => { setDevLeftNow(left); try { localStorage.setItem("eh-side-edge:dev", left ? "left" : "right") } catch {} }
   // In Dev, what the user sends to the chat column (a footer page, a chat picked or made, Send to chat) turns Chat beside
   // on, so it is seen. Only their actions: a chat the store opens in place of a deleted one leaves it as it was.
   const showChat = () => { const f = store.getState().focus; if (f === "dev") setDevChat(true); else if (f === "bento" || f === "mission") store.setFocus("chat") }
@@ -1852,7 +1855,7 @@ export default function NextApp() {
 
     store.sendMessage(
       activeChat.id,
-      "Recorded in the in-memory fake controller. Wiring to the live daemon happens in Phase 3 Part 2.",
+      "Recorded in the in-memory fake controller. In the P9 app, the agent answers here.",
       "assistant",
       { author: replyAuthor() }
     )
@@ -2372,10 +2375,10 @@ export default function NextApp() {
   React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
-    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div className={cn("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", dev && devChat && devLeft && "flex-row-reverse")}>
       {dev && (
         <React.Suspense fallback={null}>
-          <DevFocus chat={devChat} setChat={setDevChat} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0}
+          <DevFocus chat={devChat} setChat={setDevChat} left={devLeft} setLeft={setDevLeft} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0}
             term={!!term.dev} setTerm={(on) => setTerm((t) => ({ ...t, dev: on }))} />
         </React.Suspense>
       )}
@@ -2597,7 +2600,7 @@ export default function NextApp() {
                   Dev Focus opens in the P9 desktop app
                 </div>
                 <p className="mt-1 text-[12.5px] text-muted-foreground">
-                  Phase 3 Part 1 covers the Chat Focus layout on /next. Switch back to Chat to inspect the workspace.
+                  This browser shows Chat and Bento. Switch back to Chat to keep working.
                 </p>
                 <OldScreen />
                 <Button
