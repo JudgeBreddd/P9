@@ -353,7 +353,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The card's Background tasks: the open chat's, as the daemon lists them (a start time, not a clock: the list is not redrawn each second).
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
-  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), tasks: taskRows(chats.get(active)), chats: order().map(thread), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), tasks: taskRows(chats.get(active)), chats: order().map(thread), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, archivedProjects: shelved, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -555,13 +555,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   // The daemon's projects, read again when they may have changed; a failed read keeps the last list and tries again.
   // Asked again while a read is out, it reads once more after it: that read may have left before the change.
+  // shelved: the archived projects, for the sidebar's Archived projects (Unarchive puts one back).
+  let shelved = [];
   const loadProjects = () => { if (projectsRead) { projectsAgain = true; return projectsRead; } return projectsRead = (async () => {
     do {
       projectsAgain = false;
       for (;;) {
         const r = await call('projects', {});
         if (stopped) break;
-        if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work })); emit(); break; }
+        if (r?.status === 200 && Array.isArray(r.body?.projects)) { projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work }));
+          shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name })); emit(); break; }
         await pause(2000);
       }
     } while (projectsAgain && !stopped);
@@ -891,7 +894,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The paths the daemon finds in a chat's reply (chat-paths.mjs pathAsk.ask): its found list, or null with no answer.
     paths: (id, list) => call('chatPaths', { id, paths: list }).then(r => r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found : null),
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.
-    updateProject: (id, body) => call('updateProject', { id, ...body }).then(r => { if (r?.status === 200 && ('name' in body)) loadProjects(); return r; }),
+    updateProject: (id, body) => call('updateProject', { id, ...body }).then(r => { if (r?.status === 200 && ('name' in body || 'archived' in body)) loadProjects(); return r; }),
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.
     createProject: body => call('createProject', body).then(r => { if (r?.status === 201) loadProjects(); return r; }),

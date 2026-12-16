@@ -7900,3 +7900,91 @@ test('/next: a repeat after a restart, a command\'s exit and Sign in on a not-si
   await page.locator('[data-slot="setup-wizard"][data-step="agents"]').waitFor({ timeout: 10000 });
   assert.deepEqual(errors, []);
 });
+
+test('/next sidebar: right-click opens a row\'s menu, a project archives from its page with Undo and comes back from Archived projects, the bots strip shows the chats going with the sidebar shut', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const D = '55555555-5555-4555-8555-555555555555', W = '66666666-6666-4666-8666-666666666666';
+  // Old chat is stopped and read (no strip); Failed run is stopped with a failed turn not read yet; Worker is in a turn.
+  const list = [...LIST, { id: D, provider: 'codex', title: 'Failed run', folder: '/w', project: null, created: T0, used: T0 + 3000, state: 'stopped' },
+    { id: W, provider: 'codex', title: 'Worker', folder: '/w', project: 'p1', created: T0, used: T0 + 2000, state: 'turn' }];
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: '', archived: false, work: { kind: 'folder', folder: '/w' }, found: true, agentFiles: [], instructions: '', files: [], sprints: [] };
+  await page.addInitScript(({ list, project, HISTORY, D, W }) => {
+    localStorage.setItem('p9-unseen', JSON.stringify({ [D]: 'failed', [W]: 'done' }));
+    window.calls = [];
+    const shelf = { p1: false, p2: true };
+    window.p9 = { chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w', archived: shelf.p1 }, { id: 'p2', name: 'Old site', folder: '/s', archived: shelf.p2 }] } };
+      if (action === 'project') return body.id === 'p1' ? { status: 200, body: { project } } : { status: 404, body: {} };
+      if (action === 'updateProject') { shelf[body.id] = body.archived; return { status: 200, body: {} }; }
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { list, project, HISTORY, D, W });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+  const shot = async name => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
+  const updates = () => page.evaluate(() => window.calls.filter(c => c[0] === 'updateProject').map(c => { const { op, ...b } = c[1]; return b; }));
+  const note = page.locator('[data-slot="row-note"]'), shelved = page.locator('[data-slot="sidebar-archived-projects"]');
+
+  // Right-click on a row: its ⋯ menu, not the browser's.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Pin', exact: true }).waitFor({ timeout: 3000 });
+  await page.keyboard.press('Escape');
+  await page.getByRole('menuitem', { name: 'Pin', exact: true }).waitFor({ state: 'detached' });
+
+  // Archived projects lists Old site; Unarchive puts it back and the group goes with nothing left in it.
+  await shelved.getByRole('button', { name: /Archived projects/ }).click();
+  await shelved.locator('[data-slot="archived-project"]', { hasText: 'Old site' }).getByRole('button', { name: 'Unarchive' }).click();
+  await note.getByText('Old site is back in the projects').waitFor();
+  assert.deepEqual(await updates(), [{ id: 'p2', archived: false }]);
+  await shelved.waitFor({ state: 'detached' });
+
+  // Archive project, from its page, with that project picked in the switcher: the page closes, the project goes to
+  // Archived projects, the list shows every project's chats again (not only those with none), and Undo brings it back.
+  const rows = () => page.locator('[data-slot="sidebar-thread-card"] [data-slot="thread-title"]').allInnerTexts();
+  await page.getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name: 'P9 · Event Horizon' }).click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-slot="thread-title"]')].some(e => e.textContent === 'Old chat'));
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-page"]');
+  await pj.getByRole('button', { name: 'Archive project' }).click();
+  await note.getByText('Archived P9 · Event Horizon').waitFor();
+  assert.deepEqual((await updates())[1], { id: 'p1', archived: true });
+  await pj.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).waitFor();
+  assert.deepEqual((await rows()).sort(), ['Deploy check', 'Failed run', 'Old chat', 'Worker'], 'every project\'s chats, not only those with none');
+  await shelved.getByRole('button', { name: /Archived projects/ }).click();
+  await shelved.locator('[data-slot="archived-project"]', { hasText: 'P9 · Event Horizon' }).waitFor();
+  await shot('sidebar-project-archived');
+  await note.getByRole('button', { name: 'Undo' }).click();
+  assert.deepEqual(await page.waitForFunction(() => window.calls.filter(c => c[0] === 'updateProject').length >= 3).then(updates).then(u => u[2]), { id: 'p1', archived: false });
+  await shelved.waitFor({ state: 'detached' });
+
+  // Sidebar shut: the strip has the chats going (idle, in a turn, failed unread), not the stopped read one or the archived one.
+  assert.equal(await page.locator('[data-slot="bots-strip"]').count(), 0, 'no strip while the sidebar is open');
+  await page.getByRole('button', { name: 'Chats sidebar' }).click();
+  const strip = page.locator('[data-slot="bots-strip"]');
+  await strip.waitFor();
+  assert.deepEqual(await strip.locator('[data-slot="bots-strip-chat"]').evaluateAll(b => b.map(x => x.getAttribute('aria-label'))),
+    ['Deploy check · Idle', 'Failed run · Failed', 'Worker · Running']);
+  await shot('sidebar-bots-strip');
+  await strip.getByRole('button', { name: 'Worker · Running' }).click();
+  await strip.locator('[aria-current="true"][aria-label="Worker · Running"]').waitFor();
+  // A phone has the Chats drawer, not the strip.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await strip.waitFor({ state: 'detached' });
+  await shot('sidebar-bots-strip-phone');
+  assert.deepEqual(errors, []);
+});

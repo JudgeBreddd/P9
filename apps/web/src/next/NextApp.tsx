@@ -1,6 +1,9 @@
 import * as React from "react"
 import {
   ArchiveIcon,
+  ArchiveRestoreIcon,
+  BotIcon,
+  HandIcon,
   CheckIcon,
   CalendarClockIcon,
   ClockIcon,
@@ -61,6 +64,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { UsagePage } from "./usage-page"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
@@ -1644,6 +1648,24 @@ export default function NextApp() {
     chatAct(t, "move", to, undo ? undefined : { text: to ? `Moved to ${projectName(to)}` : `Removed from ${projectName(t.projectId)}`, undo: () => moveChat(t, t.projectId, true) })
   const archiveChat = (t: ChatThread, on: boolean) =>
     chatAct(t, "archive", on, on ? { text: `Archived ${t.title}`, undo: () => archiveChat(t, false) } : undefined)
+  // A project archived from its page (or put back from Archived projects), as the old screen's: its chats keep it; Undo for 6 s.
+  const archiveProject = async (p: { id: string; name: string }, on: boolean) => {
+    setMobileDrawer(null) // a phone's modal Chats drawer would cover the note and its Undo, as chatAct
+    const r = await (store as unknown as { updateProject: (id: string, b: object) => Promise<{ status?: number; body?: { error?: string } } | null> }).updateProject(p.id, { archived: on })
+    if (r?.status !== 200) return setRowNote({ text: `That did not work (${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}).` })
+    if (on) { setProjectPage((cur) => (cur === p.id ? null : cur)); if (store.getState().selectedProjectId === p.id) store.setSelectedProject("all") }
+    setRowNote(on ? { text: `Archived ${p.name}`, undo: () => archiveProject(p, false) } : { text: `${p.name} is back in the projects` })
+  }
+  const archivedProjects: { id: string; name: string }[] = (snap as { archivedProjects?: { id: string; name: string }[] }).archivedProjects ?? []
+  // The bots strip, with the sidebar closed (the old panel's collapsed strip): every chat not stopped, and a stopped one with a
+  // result not seen yet, across all projects, in the list's order. Its mark says waiting on you, failed or finished unread.
+  const stripThreads = (snap.chats as ChatThread[]).filter((c) => !c.archived && (c.state !== "stopped" || c.unseen))
+  const stripLabel = (c: ChatThread) => c.state === "needs-review" ? "Waiting on you" : c.state === "running" ? "Running" : c.unseen === "failed" ? "Failed" : c.unseen === "done" ? "Finished, not read yet" : "Idle"
+  // Right-click on a row opens its ⋯ menu, as the old row's right-click did (the row itself is a pinned part).
+  const rowRightClick = (e: React.MouseEvent) => {
+    const more = (e.target as Element).closest('[data-slot="sidebar-thread"]')?.querySelector<HTMLElement>('[data-slot="thread-more"]')
+    if (more) { e.preventDefault(); more.click() }
+  }
   const rowMenu = (t: ChatThread) => (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -1893,6 +1915,7 @@ export default function NextApp() {
           <Loader2Icon className="size-4 animate-spin" aria-hidden="true" />Loading chats…
         </div>
       ) : (
+      <div onContextMenu={isLive ? rowRightClick : undefined} className="flex min-h-0 flex-1 flex-col">
       <SidebarNav
         activeId={activeChat?.id ?? ""}
         threads={threads}
@@ -1900,6 +1923,25 @@ export default function NextApp() {
         onSelect={handleSelectThread}
         menu={isLive ? (t) => rowMenu(t as ChatThread) : undefined}
       />
+      </div>
+      )}
+      {/* Archived projects (the old screen's Archived page): only while there is one; Unarchive puts it back. */}
+      {isLive && archivedProjects.length > 0 && (
+        <Collapsible data-slot="sidebar-archived-projects" className="border-t border-border pt-2">
+          <CollapsibleTrigger render={<Button type="button" variant="ghost" size="xs" className="group/ap h-7 w-full justify-between rounded-lg px-1.5 text-[12px] text-muted-foreground hover:bg-accent/50 hover:text-foreground" />}>
+            <span className="flex items-center gap-1.5"><ChevronRightIcon className="size-3.5 group-data-[panel-open]/ap:rotate-90" />Archived projects</span>
+            <span className="tabular-nums">{archivedProjects.length}</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-1 flex flex-col gap-0.5">
+            {archivedProjects.map((p) => (
+              <div key={p.id} data-slot="archived-project" className="flex items-center gap-2 px-1.5 text-[12.5px]">
+                <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                <Button type="button" variant="ghost" size="xs" onClick={() => void archiveProject(p, false)}><ArchiveRestoreIcon />Unarchive</Button>
+              </div>
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
       )}
 
       <SidebarFooter
@@ -2450,6 +2492,7 @@ export default function NextApp() {
             ) : projectPage && isLive && !page ? (
               <ProjectPage
                 id={projectPage}
+                onArchive={isLive ? (p) => void archiveProject(p, true) : undefined}
                 read={readProject}
                 update={updateProject}
                 remove={deleteProject}
@@ -3084,8 +3127,22 @@ export default function NextApp() {
                 className="w-1.5 bg-transparent transition-colors hover:bg-ring/30"
               />
             )}
-            <ResizablePanel id="next-main" minSize={420} className="h-full min-w-0">
-              {renderChatStage()}
+            <ResizablePanel id="next-main" minSize={420} className="flex h-full min-w-0">
+              {sidebarShut && isLive && stripThreads.length > 0 && (
+                <nav data-slot="bots-strip" aria-label="Chats going" className="next-scroll flex shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-border px-1.5 py-3">
+                  {stripThreads.map((c) => (
+                    <Button key={c.id} type="button" variant="ghost" size="icon-sm" data-slot="bots-strip-chat" data-state={c.state} title={`${c.title} · ${stripLabel(c)}`}
+                      aria-label={`${c.title} · ${stripLabel(c)}`} aria-current={c.id === activeChat?.id || undefined} onClick={() => handleSelectThread(c.id)}
+                      className={cn("relative text-muted-foreground aria-[current]:bg-accent aria-[current]:text-foreground", c.state === "running" && "text-ring")}>
+                      <BotIcon className={cn(c.state === "running" && "animate-pulse")} />
+                      {c.state === "needs-review" ? <HandIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-ring" aria-hidden="true" />
+                        : c.state === "running" ? null : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
+                        : c.unseen === "done" ? <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-ring" aria-hidden="true" /> : null}
+                    </Button>
+                  ))}
+                </nav>
+              )}
+              <div className="h-full min-w-0 flex-1">{renderChatStage()}</div>
             </ResizablePanel>
           </ResizablePanelGroup>
         ) : (
