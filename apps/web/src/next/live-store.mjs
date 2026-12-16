@@ -739,8 +739,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // how: a mid-turn button's pick (the old screen's chip). Interrupt goes 'now': the daemon holds it first, stops the turn and
     // sends it at that end. Steer goes into the turn when its step ends, but only with nothing ahead of it: one behind a send on
     // its way or a held message still queues, never past them.
+    // 'idle' (Create PR, as the old screen sends it): the daemon takes it only while no turn runs or waits on an ask. A refusal
+    // puts nothing back in the box and adds no line under it; the caller gets the daemon's code (null once taken), and says it.
     const s = chats.get(id), mid = !s.pending && !!s.working, behind = sending.get(id) || !s.pending && s.held?.length;
-    const when = how === 'now' && mid ? 'now' : behind ? 'queue' : mid ? (how === 'steer' ? 'steer' : 'queue') : undefined;
+    const when = how === 'idle' ? 'idle' : how === 'now' && mid ? 'now' : behind ? 'queue' : mid ? (how === 'steer' ? 'steer' : 'queue') : undefined;
     store('p9-agent-last', s.agent); // the old screen's usedAgent: New chat starts on the agent last sent to
     // The picks as they are now go with it (the old screen's rule): one changed while it waits is the next message's. The mode
     // always goes (as the old screen sends it), so two messages waiting under different modes are never run as one; so does
@@ -773,6 +775,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     return mine.then(why => {
       sending.set(id, sending.get(id) - 1); shares.delete(id);
       if (cargo && !filing.set(id, filing.get(id) - 1).get(id)) flush(id, true);
+      if (how === 'idle' && why) { if (!stopped) emit(); return code || 'outcome-unknown'; }
       if (why) {
         refused.set(id, why); failedAnswer.delete(id);
         const put = () => back(id, text, files, keep);

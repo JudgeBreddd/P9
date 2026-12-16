@@ -6,7 +6,7 @@ import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL } from '../macro-words.mjs';
 import { artifactsIn, artSig, KIND_NAMES } from '../artifact.mjs';
-import { kindOf, linesOf } from '../chat-files.mjs';
+import { kindOf, linesOf, fwd, diffText } from '../chat-files.mjs';
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
 
 const LIVE = ['starting', 'running', 'ending'];
@@ -167,10 +167,10 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     for (const e of s.events) if (e.t === 'tool' && e.status === 'completed' && e.files) for (const f of e.files) {
       const ws = by.get(f.path) ?? []; by.delete(f.path); by.set(f.path, [...ws, f]);
     }
-    const base = String(s.cwd || s.folder || '').replace(/[\\/]+$/, '');
+    const base = String(s.cwd || s.folder || '');
     return [...by].reverse().map(([path, ws]) => {
       const kind = kindOf(ws), from = ws.findLast(w => w.from)?.from;
-      return { id: 'chg-' + path, path, name: base && path.startsWith(base + '/') ? path.slice(base.length + 1) : path, kind, ...linesOf(ws),
+      return { id: 'chg-' + path, path, name: changeName(path, base), kind, ...linesOf(ws),
         line: ws.at(-1).line ?? 1, deleted: kind === 'Deleted', ...(from && { from }), diffs: ws.map(w => w.diff ?? null) };
     });
   };
@@ -287,5 +287,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
 }
 
 // A changed file's writes as one read-only diff (the old screen's openChange): each write's line diff, oldest first.
-export const changeDiff = diffs => diffs.map((rows, i) => (diffs.length > 1 ? `@@ Edit ${i + 1} of ${diffs.length} @@\n` : '')
-  + (rows?.length ? rows.map(([k, l]) => (k === 'file' || k === 'hunk' ? '' : k === 'add' ? '+ ' : k === 'del' ? '- ' : '  ') + l).join('\n') : 'No diff was recorded for this edit.')).join('\n\n');
+export const changeDiff = diffText;
+// A changed file's name in the list: its path under the chat's folder, else as written. A Windows folder's paths compare with /
+// (fwd: there a backslash is a separator; on Linux it stays part of a name).
+export const changeName = (path, base) => { const W = { ws: base || null }, b = fwd(base, W).replace(/\/+$/, ''), p = fwd(path, W);
+  return b && p.startsWith(b + '/') ? p.slice(b.length + 1) : p; };

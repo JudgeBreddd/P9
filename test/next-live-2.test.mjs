@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
-import { liveCard } from '../apps/web/src/next/live-card.mjs';
+import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
@@ -1025,6 +1025,12 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   assert.deepEqual(errors, []);
 });
 
+test('/next Changes: a name under a Windows folder drops the folder; a Linux backslash stays in the name', () => {
+  assert.equal(changeName('C:\\w\\src\\a.ts', 'C:\\w'), 'src/a.ts');
+  assert.equal(changeName('/w/src/a\\b.ts', '/w/'), 'src/a\\b.ts');
+  assert.equal(changeName('/else/x.ts', '/w'), '/else/x.ts');
+});
+
 test('/next live: a chat starts with no sample chips; an artifact opens in its frame from its chip or its row, which add no chip', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -1038,9 +1044,9 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
   const react = ev(10, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n```jsx artifact Counter\nexport default function Counter() { return <p>drawn by react</p> }\n```\nThat is all.' }, messageId: 'm3' });
-  // The chat's edit calls, for the Changes tab: a.ts written twice, gone.ts once, a relative name once.
+  // The chat's edit calls, for the Changes tab: a.ts written twice, gone.ts once, a relative name once, one outside the workspace.
   const edit = (n, id, p, oldText, newText) => ev(n, A, 'update', { sessionUpdate: 'tool_call', toolCallId: id, title: 'Edit ' + p, kind: 'edit', status: 'completed', content: [{ type: 'diff', path: p, oldText, newText }] });
-  const edits = [edit(11, 'c1', '/w/src/a.ts', 'one\ntwo', 'one\nTWO'), edit(12, 'c2', '/w/src/gone.ts', 'x', 'y'), edit(13, 'c3', '/w/src/a.ts', 'one\nTWO', 'ONE\nTWO\nthree'), edit(14, 'c4', 'rel.md', 'a', 'b')];
+  const edits = [edit(11, 'c1', '/w/src/a.ts', 'one\ntwo', 'one\nTWO'), edit(12, 'c2', '/w/src/gone.ts', 'x', 'y'), edit(13, 'c3', '/w/src/a.ts', 'one\nTWO', 'ONE\nTWO\nthree'), edit(14, 'c4', 'rel.md', 'a', 'b'), edit(15, 'c5', '/else/x.ts', 'p', 'q')];
   const fake = [({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
@@ -1048,6 +1054,9 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'setup') return { status: 200, body: { workspace: '/w', writable: true, claude: true, claudeCli: true, tmux: null } };
+      // Create PR is sent 'idle'; the first is refused as the daemon does while a turn runs.
+      if (action === 'prompt' && body.when === 'idle' && !window.__prOk) { window.__prOk = true; return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'prompt') return { status: 202, body: {} };
       return new Promise(() => {});
     }, openInDev: async (p, line) => { (window.__dev ||= []).push([p, line]); return { ok: !p.endsWith('gone.ts') }; },
@@ -1119,11 +1128,11 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const list = page.locator('[data-slot="changes-list"]');
   const rows = (await list.locator('[data-slot="panel-row"]').allInnerTexts()).map(r => r.replace(/\s+/g, ' ').trim());
   console.log('NOTE changes rows: ' + JSON.stringify(rows));
-  assert.equal(rows.length, 3, 'one row per file');
-  assert.ok(rows[0].includes('rel.md') && rows[1].includes('a.ts') && rows[2].includes('gone.ts'), 'newest write first: ' + JSON.stringify(rows));
-  assert.ok(rows[1].includes('Edited ×2'), 'a.ts says it was written twice: ' + rows[1]);
+  assert.equal(rows.length, 4, 'one row per file');
+  assert.ok(rows[0].includes('x.ts') && rows[1].includes('rel.md') && rows[2].includes('a.ts') && rows[3].includes('gone.ts'), 'newest write first: ' + JSON.stringify(rows));
+  assert.ok(rows[2].includes('Edited ×2'), 'a.ts says it was written twice: ' + rows[2]);
   await shot('next-chat-changes');
-  await list.locator('[data-slot="panel-row"]').nth(1).click();
+  await list.locator('[data-slot="panel-row"]').nth(2).click();
   await view.waitFor();
   await page.frameLocator('[data-slot="artifact-view"] iframe').getByText(/Edit 2 of 2/).waitFor({ timeout: 15000 });
   await shot('next-chat-change-diff');
@@ -1133,6 +1142,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   // Open in Dev only on an absolute path; it asks the desktop for the newest write's first changed line.
   const fileRow = name => list.locator(':scope > div').filter({ has: page.locator('[data-slot="panel-row"]', { hasText: name }) });
   assert.equal(await fileRow('rel.md').getByRole('button', { name: 'Open in Dev' }).count(), 0, 'a relative path has no Open in Dev');
+  assert.equal(await fileRow('x.ts').getByRole('button', { name: 'Open in Dev' }).count(), 0, 'nor one outside the workspace /setup reports');
   assert.equal(await fileRow('rel.md').getByRole('button', { name: 'Copy path' }).count(), 1);
   // Send to chat puts the path in the box as a chip.
   await fileRow('rel.md').getByRole('button', { name: 'Send to chat' }).click();
@@ -1145,14 +1155,20 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   assert.equal(await prBtn.getAttribute('title'), 'The chat is working. Create PR when it is done.');
   // Once the turn has ended it asks this chat's agent, in a message of its own, with the list as JSON.
   const idle = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await idle.addInitScript(fake[0], { LIST, HISTORY: [...fake[1].HISTORY, ev(15, A, 'turn-end', { stopReason: 'end_turn' })] });
+  await idle.addInitScript(fake[0], { LIST, HISTORY: [...fake[1].HISTORY, ev(16, A, 'turn-end', { stopReason: 'end_turn' })] });
   await idle.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await idle.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   await idle.getByRole('button', { name: 'Artifacts (2)' }).click();
   await idle.locator('[data-slot="artifacts-panel"]').getByRole('tab', { name: /^Changes/ }).click();
+  // A refusal is said once, under the list, in the old screen's words; nothing goes back in the box.
   await idle.locator('[data-slot="changes-list"]').getByRole('button', { name: 'Create PR' }).click();
-  await idle.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
-  const pr = await idle.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].text);
+  await idle.getByText('Not sent: the chat is working. Press Create PR when it is done.', { exact: true }).waitFor();
+  assert.equal(await idle.getByText(/Not sent/).count(), 1, 'one line says it');
+  assert.equal(await idle.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '', 'the box is left alone');
+  await idle.locator('[data-slot="changes-list"]').getByRole('button', { name: 'Create PR' }).click();
+  await idle.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 2);
+  const [sent, pr] = await idle.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').map(c => c[1]).slice(-1).flatMap(b => [b.when, b.text]));
+  assert.equal(sent, 'idle', 'only an idle chat is asked');
   assert.ok(pr.startsWith('Create a pull request for the files this chat changed') && ['rel.md', '/w/src/a.ts', '/w/src/gone.ts'].every(p => pr.includes(JSON.stringify(p))), pr);
   await idle.close();
   // A refused open says so on its button and stays in Chat; an opened one goes to Dev.

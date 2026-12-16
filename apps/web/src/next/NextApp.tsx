@@ -102,6 +102,7 @@ import { ESC_AGAIN, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { changeDiff } from "./live-card.mjs"
+import { wsPath, prText } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
@@ -130,7 +131,7 @@ import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type
 import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
 const ChatPet = React.lazy(() => import("./pets"))
-import { SetupHost, firstStart, openSetup } from "./setup-open"
+import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = React.lazy(() => import("./macro-form"))
 const ScheduleDialog = React.lazy(() => import("./schedule"))
@@ -743,8 +744,13 @@ export default function NextApp() {
   // localStorage p9-chat-files:<id>); keep it per chat if switching chats on the wrong tab turns out to cost clicks.
   const [artTab, setArtTab] = React.useState<"artifacts" | "changes">("artifacts")
   const changes = ((snap as { changes?: Change[] }).changes ?? [])
-  // Open in Dev shows where the desktop can open a file and Dev Focus is on in Settings.
-  const devOn = !!(window as { p9?: { openInDev?: unknown } }).p9?.openInDev && focusOn(settings.get(), "dev")
+  // Open in Dev shows where the desktop can open a file, Dev Focus is on in Settings and the file is inside the workspace /setup
+  // reports (the old screen's CF.ws: none known yet, no button). Send to chat and Create PR show while the chat takes messages
+  // (not moving or moved: the box's own rule).
+  const savedSettings = React.useSyncExternalStore(settings.subscribe, settings.get)
+  const ws = React.useSyncExternalStore(setupStore.subscribe, () => setupStore.get()?.workspace ?? null) as string | null
+  const devOn = !!(window as { p9?: { openInDev?: unknown } }).p9?.openInDev && focusOn(savedSettings, "dev")
+  const inWs = (p: string) => !!ws && /^(\/|[A-Za-z]:[\\/])/.test(p) && wsPath({ ws }, p, "") !== null
   const [showAsks, setShowAsks] = React.useState(false)
   // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
   const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
@@ -1101,28 +1107,34 @@ export default function NextApp() {
   }
   // A changed file in Dev at its newest write's first changed line (the desktop checks it is a file inside the workspace).
   // The desktop's own Dev switch reaches only a mounted Dev Focus, so the page switches itself.
+  const say = (btn: HTMLButtonElement, text: string) => { btn.textContent = text; setTimeout(() => { btn.textContent = "Open in Dev" }, 2000) }
   const openFileInDev = async (c: Change, btn: HTMLButtonElement) => {
     const open = (window as { p9?: { openInDev?: (path: string, line: number) => Promise<{ ok?: boolean }> } }).p9?.openInDev
+    // Dev turned off in Settings since the list was drawn: said on the button, nothing asked (the old screen's dev-off).
+    if (!focusOn(settings.get(), "dev")) return say(btn, "Dev is off in Settings")
     const r = open ? await open(c.path, c.line).catch(() => null) : null
     if (r?.ok) return store.setFocus("dev")
-    btn.textContent = "Could not open"; setTimeout(() => { btn.textContent = "Open in Dev" }, 2000)
+    say(btn, "Could not open")
   }
   // Create PR (the old screen's): this chat's agent is asked, in a message of its own, to commit the Changes list on a new
-  // branch and open the pull request. The box is not read or changed; a refusal is said under the list.
+  // branch and open the pull request. Sent 'idle' (the daemon refuses it while a turn runs or an ask waits). The box is not
+  // read or changed; a refusal is said under the list, in the old screen's words, and only while the same chat is shown.
   const [prSay, setPrSay] = React.useState<string | null>(null)
-  React.useEffect(() => setPrSay(null), [activeChat?.id])
+  const prChat = React.useRef<string | null>(null)
+  React.useEffect(() => { prChat.current = activeChat?.id ?? null; setPrSay(null) }, [activeChat?.id])
   const createPr = async (list: Change[]) => {
-    if (!activeChat) return
-    const files = list.map((f) => ({ path: f.path, from: f.from || undefined, deleted: f.deleted || undefined }))
-    const t = "Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file's old path) and deleted. "
-      + "First check each repository for staged files not in the list and unpushed commits: if there are any, name them, ask me whether to include them and wait. "
-      + "Then commit only these files on a new branch, push it and open the pull request, one per repository. Reply with the links.\n"
-      + "```json\n" + JSON.stringify(files, null, 1) + "\n```"
-    if (t.length > MAX_TEXT) return setPrSay(`Not sent: the list of ${files.length} files is ${t.length.toLocaleString()} characters, over the ${MAX_TEXT.toLocaleString()} one message can hold.`)
+    const id = activeChat?.id
+    if (!id) return
+    const t = prText(list)
+    if (t.length > MAX_TEXT) return setPrSay(`Not sent: the list of ${list.length} files is ${t.length.toLocaleString()} characters, over the ${MAX_TEXT.toLocaleString()} one message can hold.`)
     setPrSay(null)
-    const r = store.sendMessage(activeChat.id, t)
-    const why = r ? await r : "this chat takes no messages"
-    if (why) setPrSay(`Not sent: ${why}`)
+    const r = store.sendMessage(id, t, "user", { when: "idle" }) as Promise<string | null> | null
+    const code = r ? await r : "no-messages"
+    if (!code || prChat.current !== id) return
+    setPrSay(code === "no-messages" ? "Not sent: this chat takes no messages."
+      : code === "turn-running" || code === "sprint-paused" ? "Not sent: the chat is working. Press Create PR when it is done."
+      : code === "outcome-unknown" ? "The chat did not confirm the pull request request. It may still have reached it: check the chat before pressing Create PR again."
+      : `Not sent: the chat refused it (${code}).`)
   }
   React.useEffect(() => {
     if (toChatWired) return
@@ -2192,22 +2204,23 @@ export default function NextApp() {
                           <span className="truncate text-sm font-medium">{c.name}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
-                          {(c.add > 0 || c.del > 0) && <span title={`${c.add} added, ${c.del} removed`}><span className="text-emerald-500">+{c.add}</span> <span className="text-red-500">-{c.del}</span></span>}
+                          {(c.add > 0 || c.del > 0) && <span title={`${c.add} added, ${c.del} removed`}><span className="text-success">+{c.add}</span> <span className="text-destructive">-{c.del}</span></span>}
                           <Tag>{c.kind}</Tag>
                         </span>
                       </PanelRow>
                       <span className="flex flex-wrap gap-1 pl-2">
                         <Button variant="ghost" size="xs" title={`Copy ${c.path}`} onClick={(e) => void copy(c.path, e.currentTarget)}>Copy path</Button>
-                        {devOn && /^(\/|[A-Za-z]:[\\/])/.test(c.path) && !c.deleted && (
+                        {devOn && inWs(c.path) && !c.deleted && (
                           <Button variant="ghost" size="xs" title={`Open ${c.name} in Dev at the first changed line`} onClick={(e) => void openFileInDev(c, e.currentTarget)}>Open in Dev</Button>
                         )}
-                        {!c.deleted && <Button variant="ghost" size="xs" title={`Add ${c.name} to this chat's message`} onClick={() => toChatNow({ path: c.path })}>Send to chat</Button>}
+                        {!c.deleted && isLive && !awayLine && <Button variant="ghost" size="xs" title={`Add ${c.name} to this chat's message`} onClick={() => toChatNow({ path: c.path })}>Send to chat</Button>}
                       </span>
                     </div>
                   )) : <p className="text-xs text-muted-foreground">No changes yet. The files this chat edits show here; click one to read its diff.</p>}
-                  {changes.length > 0 && isLive && (
-                    <Button variant="outline" size="sm" className="mt-1 self-start" disabled={activeChat?.state === "running"}
-                      title={activeChat?.state === "running" ? "The chat is working. Create PR when it is done." : "Ask this chat's agent to commit these files on a new branch and open a pull request"}
+                  {changes.length > 0 && isLive && !awayLine && (
+                    <Button variant="outline" size="sm" className="mt-1 self-start" disabled={activeChat?.state !== "idle"}
+                      title={activeChat?.state === "needs-review" ? "The chat is waiting on your answer. Create PR when it is done."
+                        : activeChat?.state !== "idle" ? "The chat is working. Create PR when it is done." : "Ask this chat's agent to commit these files on a new branch and open a pull request"}
                       onClick={() => void createPr(changes)}>Create PR</Button>
                   )}
                   {prSay && <p role="status" className="text-xs text-destructive">{prSay}</p>}

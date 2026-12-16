@@ -87,8 +87,14 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, cre
 // A changed file's diffs, read-only, in the artifact view as plain text (artifact.mjs frameDoc 'diff'): every finished edit call
 // of the loaded chat that wrote it, oldest first, each as the line diff the chat shows (editFiles keeps one per file).
 function openChange(CF, s, it, openArtifact) {
-  const edits = writes(s, it.path).map(f => f.diff);
-  const src = edits.map((rows, i) => (edits.length > 1 ? `@@ Edit ${i + 1} of ${edits.length} @@\n` : '')
-    + (rows?.length ? rows.map(([k, l]) => (k === 'file' || k === 'hunk' ? '' : k === 'add' ? '+ ' : k === 'del' ? '- ' : '  ') + l).join('\n') : 'No diff was recorded for this edit.')).join('\n\n');
-  openArtifact({ kind: 'diff', lang: 'diff', mode: 'panel', title: wsPath(CF, it.path, s.folder) ?? fwd(it.path, CF), src, sid: s.id, list: true });
+  openArtifact({ kind: 'diff', lang: 'diff', mode: 'panel', title: wsPath(CF, it.path, s.folder) ?? fwd(it.path, CF), src: diffText(writes(s, it.path).map(f => f.diff)), sid: s.id, list: true });
 }
+// The diffs of a file's writes as one text, oldest first (the old screen's panel and /next's Changes tab both show it).
+export const diffText = edits => edits.map((rows, i) => (edits.length > 1 ? `@@ Edit ${i + 1} of ${edits.length} @@\n` : '')
+  + (rows?.length ? rows.map(([k, l]) => (k === 'file' || k === 'hunk' ? '' : k === 'add' ? '+ ' : k === 'del' ? '- ' : '  ') + l).join('\n') : 'No diff was recorded for this edit.')).join('\n\n');
+// Create PR's message (both screens): the Changes list as one JSON array, so quotes, commas and newlines in names are kept and
+// no line of it starts with ```.
+export const prText = files => 'Create a pull request for the files this chat changed, listed below as JSON: path, from (a renamed file\'s old path) and deleted. '
+  + 'First check each repository for staged files not in the list and unpushed commits: if there are any, name them, ask me whether to include them and wait. '
+  + 'Then commit only these files on a new branch, push it and open the pull request, one per repository. Reply with the links.\n'
+  + '```json\n' + JSON.stringify(files.map(f => ({ path: f.path, from: f.from || undefined, deleted: f.deleted || undefined })), null, 1) + '\n```';
