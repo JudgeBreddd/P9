@@ -63,6 +63,13 @@ test('Code colours: ts, python, json and shell blocks coloured in Azure and the 
   assert.deepEqual(blocks.map((b) => [b.lang, b.spans > 0, b.copy]), [['language-ts', true, true], ['language-python', true, true], ['language-json', true, true],
     ['language-bash', true, true], ['language-zz', false, true], ['language-constructor', false, true], ['language-toString', false, true],
     ['language-__proto__', false, true], ['language-ts', true, true], ['language-py', false, true]]);
+  // A wide block scrolled to its end keeps Copy in its corner, in view, and on top (it was in the block and scrolled away).
+  await reply.evaluate((m) => m.querySelector('pre code').append(' ' + 'x'.repeat(600)));
+  await reply.evaluate((m) => new Promise((done) => requestAnimationFrame(() => { m.querySelector('[data-codewrap]').scrollIntoView({ block: 'center', behavior: 'instant' }); done(); })));
+  const kept = await reply.evaluate((m) => { const pre = m.querySelector('pre'); pre.scrollLeft = pre.scrollWidth;
+    const btn = pre.previousElementSibling, b = btn.getBoundingClientRect(), r = pre.getBoundingClientRect();
+    return { scrolled: pre.scrollLeft > 0, inside: b.left >= r.left && b.right <= r.right, onTop: document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === btn }; });
+  assert.deepEqual(kept, { scrolled: true, inside: true, onTop: true }, 'Copy stays in view and on top on a block scrolled sideways');
   // The text in each block is the code exactly as sent (colouring adds spans, never characters).
   assert.equal(blocks[0].text, FIXTURE.ts);
   assert.equal(blocks[2].text, OTHERS['data.json']);

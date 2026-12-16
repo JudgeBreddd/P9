@@ -71,6 +71,9 @@ test('P3, P5, P16, P19, K8: running chat bar, named and capped context, a readab
   await page.click('#events [data-codewrap] > [data-copycode]');
   await page.waitForSelector('#events [data-codewrap] > [data-copycode]:text("Copied")', { timeout: 5000 });
   assert.equal((await page.evaluate(() => navigator.clipboard.readText())).trim(), 'echo copied-c23');
+  // Code wraps here rather than scrolling sideways; Copy sits on the box around the block, on top of it.
+  assert.ok(await page.evaluate(() => { const btn = document.querySelector('#events [data-codewrap] > [data-copycode]'), b = btn.getBoundingClientRect();
+    return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === btn; }), 'Copy is on top of its block');
 
   // P5: the Usage tab names the context bar by its chat and shows it against 200,000 tokens.
   await page.goto(server.origin + '/phone/'); await page.waitForSelector('h1:text("Chats")');

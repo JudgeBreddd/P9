@@ -46,6 +46,8 @@ test('remote update: the toast has no command and is under 120 characters; the s
   assert.equal(await dlg.locator('[data-codewrap] > [data-copycode]').count(), 1, 'one Copy button');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o301-setup-dialog ' + (await page.screenshot()).toString('base64'));
   await dlg.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  // The code block sits behind no other layer: Copy takes the click (a positioned pre once drew over it).
+  await dlg.locator('[data-copycode]').click({ trial: true, timeout: 3000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o301-setup-command ' + (await page.screenshot()).toString('base64'));
   await page.keyboard.press('Escape');
   const after = async (n, u, why) => { await send(u); await page.waitForTimeout(300); assert.equal(await told(), n, why); };
