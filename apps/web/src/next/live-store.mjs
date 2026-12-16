@@ -789,7 +789,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     loadProjects(); loadAgents(); loadProfiles(); readArchived();
     show(pick()); flushNew();
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
+    let sprintStale = false, sprintAt = 0;
     while (!stopped) {
+      // A sprint closed sends no field of its own: after a batch of events (at most once a second) the list is read again and
+      // its sprintClosed copied onto the chats here, as the old screen's sprintSync does, so a lead's card offers Clear this chat.
+      if (sprintStale && Date.now() - sprintAt > 1000) {
+        sprintStale = false; sprintAt = Date.now();
+        const l = await call('list', {});
+        if (stopped) return;
+        let moved = false;
+        if (l?.status === 200) for (const c of l.body.conversations ?? []) { const s = chats.get(c.id); if (s && s.sprintClosed !== !!c.sprintClosed) { s.sprintClosed = !!c.sprintClosed; moved = true; } }
+        if (moved) emit();
+      }
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
       // the page shown again or back online asks again at once. One that answers after a catch-up (era) is from the old cursor.
       const was0 = era;
@@ -813,6 +824,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r.body.events.length >= PAGE) { await catchUp(); if (error) await pause(2000); continue; }
       const was = error; error = null;
       for (const ev of r.body.events) take(ev);
+      if (r.body.events.length) sprintStale = true;
       if (r.body.events.length) drainAll(); // an ask answered lets a queue kept on this phone go
       // A project saved or deleted (a rename has no chat event): the daemon's count moved, so read the projects again. The
       // first reply reads once too: a change between the first read and it has no other sign.
