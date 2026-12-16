@@ -484,7 +484,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await text.fill('kept through sign-in\n');
   await page.route((u) => u.pathname === '/files', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 401, json: { error: 'login-required' } }) : r.fallback(), { times: 1 });
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.waitForURL(/\/login$/);
+  await page.waitForURL(/\/login(#chat=[0-9a-f-]{36})?$/);
   await page.goto(server.origin + '/next/');
   await editor.getByText('draft', { exact: true }).waitFor({ timeout: 30000 });
   assert.equal(await text.inputValue(), 'kept through sign-in\n');
