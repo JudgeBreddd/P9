@@ -1241,6 +1241,7 @@ test('toMessages: an approval shows its plan or its diff, under an ID naming its
     { t: 'approval', request: 'r2', title: 'Edit a.ts', options: [['ok', 'Yes', 'allow_once']], diff: [['hunk', '@@ -1 +1 @@'], ['del', 'old'], ['add', 'new'], ['ctx', 'same']] },
   ] });
   assert.deepEqual(m.map(x => [x.id, x.text]), [['x:ask:r1', '# Plan\n1. Do it'], ['x:ask:r2', '@@ -1 +1 @@\n− old\n+ new\n  same']]);
+  assert.deepEqual(m.map(x => x.ask.plan), ['# Plan\n1. Do it', undefined], 'the plan one opens in the Plan view');
 });
 
 test('live store: a card answers its own request after the one before it went', async (t) => {
@@ -1283,7 +1284,7 @@ test('live store: an edit\'s diff, the agent\'s thinking and its plan are drawn:
   assert.equal(steps[0].detail, 'The typo is in a.ts.', 'the whole thought, inside the closed row');
   assert.ok(steps[1].patch.startsWith('@@'), 'the edit is a patch');
   assert.deepEqual(steps[1].patch.split('\n').filter(l => /^[+-]/.test(l)), ['-teh', '+the'], 'its removed and added lines');
-  assert.deepEqual(a.goal, { title: 'Plan', steps: [{ id: `${A}:plan:0`, label: 'Find it', done: true }, { id: `${A}:plan:1`, label: 'Fix it', done: false }] }, 'with no goal the plan is the bar');
+  assert.deepEqual(a.goal, { title: 'Plan', steps: [{ id: `${A}:plan:0`, label: 'Find it', done: true }, { id: `${A}:plan:1`, label: 'Fix it', done: false }], plan: '- [x] Find it\n- [ ] Fix it' }, 'with no goal the plan is the bar; its Markdown opens in the Plan view');
   b.push(up(9, { sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Find it' }, { status: 'completed', content: 'Fix it' }] }));
   const g = (await until(store, s => s.chats.find(c => c.id === A).goal?.steps.every(x => x.done))).chats.find(c => c.id === A).goal;
   assert.equal(g.steps.length, 2, 'a plan update replaces the steps');
