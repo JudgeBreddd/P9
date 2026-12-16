@@ -246,12 +246,12 @@ export function createSeededFakeStore() {
       { id: 'fast', name: 'Fast Agent', icon: 'zap' },
     ],
     models: [
-      { id: 'model-large', name: 'Model Large', agentId: 'primary', favorite: true, shortcut: 'Ctrl+1', extra: false },
-      { id: 'model-balanced', name: 'Model Balanced', agentId: 'primary', favorite: true, shortcut: 'Ctrl+2', extra: false },
-      { id: 'model-review', name: 'Model Review', agentId: 'review', favorite: true, shortcut: 'Ctrl+3', extra: false },
-      { id: 'model-fast', name: 'Model Fast', agentId: 'fast', favorite: false, shortcut: 'Ctrl+4', extra: false },
-      { id: 'model-deep', name: 'Model Deep', agentId: 'primary', favorite: false, shortcut: 'Ctrl+5', extra: true },
-      { id: 'model-compact', name: 'Model Compact', agentId: 'fast', favorite: false, shortcut: 'Ctrl+6', extra: true },
+      { id: 'model-large', name: 'Model Large', agentId: 'primary', favorite: true, shortcut: '', extra: false },
+      { id: 'model-balanced', name: 'Model Balanced', agentId: 'primary', favorite: true, shortcut: '', extra: false },
+      { id: 'model-review', name: 'Model Review', agentId: 'review', favorite: true, shortcut: '', extra: false },
+      { id: 'model-fast', name: 'Model Fast', agentId: 'fast', favorite: false, shortcut: '', extra: false },
+      { id: 'model-deep', name: 'Model Deep', agentId: 'primary', favorite: false, shortcut: '', extra: true },
+      { id: 'model-compact', name: 'Model Compact', agentId: 'fast', favorite: false, shortcut: '', extra: true },
     ],
     modelConfig: {
       agentId: 'primary',
