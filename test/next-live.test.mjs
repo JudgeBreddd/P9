@@ -2362,7 +2362,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   const list = [...LIST, { id: D, provider: 'codex', title: 'Second in project', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle' }];
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [], sprints: [] };
   await page.addInitScript(({ list, project, HISTORY }) => {
-    window.calls = []; let refuse = 2, locked = 1;
+    window.calls = []; let refuse = 2, locked = 1, busy = 1;
     window.p9 = { chat: async (action, body) => {
       window.calls.push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
@@ -2370,7 +2370,9 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       if (action === 'project') return { status: 200, body: { project } };
       // The first rename meets the project's lock once (sent again, saved). The first instructions save meets it twice (its
       // retry too), so the typed text must stay and go again.
-      if (action === 'updateProject') { if ('name' in body && locked-- > 0 || 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } }; const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
+      // The first line save is refused another way: shown at once, not sent again.
+      if (action === 'updateProject') { if ('name' in body && locked-- > 0 || 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
+        if ('about' in body && busy-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
       if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -2387,11 +2389,15 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'P9 · Event Horizon');
   const updates = () => page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, { op, ...b }]) => b)); // op: the bridge's own call id
   // Rename: Enter saves, and the box keeps the new name.
-  await name.fill('  Event   Horizon app ');
+  // The first rename meets the lock; a newer one goes out before its retry, so the retry does not write the older name back.
+  await name.fill('Event Horizon ap');
   await name.press('Enter');
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.name));
+  await name.fill('  Event   Horizon app ');
+  await name.press('Enter');
   await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'updateProject' && b.name).length === 2);
-  assert.deepEqual(await updates(), [{ id: 'p1', name: 'Event Horizon app' }, { id: 'p1', name: 'Event Horizon app' }], 'the name, spaces tidied, sent again after the lock');
+  await page.waitForTimeout(600);
+  assert.deepEqual(await updates(), [{ id: 'p1', name: 'Event Horizon ap' }, { id: 'p1', name: 'Event Horizon app' }], 'the name, spaces tidied; the older one is not sent again');
   assert.equal(await pj.getByText('Not saved', { exact: false }).count(), 0, 'a refusal the retry got past is not shown');
   assert.equal(await name.inputValue(), 'Event Horizon app');
   // The rows and the breadcrumb read the new name too (the daemon sends no event for a rename).
@@ -2406,12 +2412,18 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await about.fill('The desktop app');
   await about.press('Enter');
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.about));
-  assert.deepEqual((await updates()).length, 3, 'Escape and the empty name sent nothing');
+  await pj.getByText('Not saved: busy.').waitFor();
+  await page.waitForTimeout(500);
+  assert.deepEqual((await updates()).length, 3, 'Escape and the empty name sent nothing, and a busy refusal is not sent again');
+  assert.equal(await about.inputValue(), 'The app itself', 'the refused line goes back');
+  await about.fill('The desktop app');
+  await about.press('Enter');
+  await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'updateProject' && b.about).length === 2);
   // Instructions: saved as typed. The first save is refused: the text stays, says so, and goes again on the next key.
   await pj.getByRole('button', { name: 'Edit' }).click();
   const instr = pj.getByRole('textbox', { name: 'Instructions' });
   await instr.fill('Keep it short');
-  await pj.getByText('Not saved: locating.').waitFor();
+  await pj.getByText('Not saved. This project is being changed right now', { exact: false }).waitFor();
   assert.equal(await instr.inputValue(), 'Keep it short', 'the refused text is still in the box');
   await pj.getByText('Kept here, not saved yet.', { exact: false }).waitFor();
   await instr.press('End'); await instr.type('.');

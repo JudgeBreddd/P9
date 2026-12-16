@@ -966,6 +966,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   // A press kept while connecting is made once the daemon answered and an agent is known.
   const flushNew = () => { if (!newWait || !ready || stopped || !(agentList ?? preload?.agents ?? []).length) return; const w = newWait; newWait = null; newChat(w).then(w.res); };
+  // project:fields -> its newest updateProject call: a 409 retry it overtook hands back its answer. One entry per project
+  // and field set, never cleared (a cleared one would leave that retry with no answer).
+  const lastSave = new Map();
   return {
     ...base,
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
@@ -1021,10 +1024,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     paths: (id, list) => call('chatPaths', { id, paths: list }).then(r => r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found : null),
     // The daemon sends no event for a rename or a delete, so the list (the rows' and breadcrumb's names) is read again.
     // A save that meets another read-then-save of the project is refused 409 locating, never queued (projects.mjs locked):
-    // it goes once more after a moment, and only a second refusal is shown.
-    updateProject: (id, body) => call('updateProject', { id, ...body })
-      .then(r => r?.status === 409 && r.body?.error === 'locating' ? new Promise(go => setTimeout(go, 300)).then(() => call('updateProject', { id, ...body })) : r)
-      .then(r => { if (r?.status === 200 && ('name' in body || 'archived' in body)) loadProjects(); return r; }),
+    // it goes once more after a moment, and only a second refusal is shown. A newer save of the same fields sent meanwhile
+    // wins: the retry hands back its answer instead of writing the older text over it.
+    updateProject: (id, body) => {
+      const key = id + ':' + Object.keys(body).sort().join(',');
+      const save = call('updateProject', { id, ...body })
+        .then(r => r?.status !== 409 || r.body?.error !== 'locating' ? r : new Promise(go => setTimeout(go, 300))
+          .then(() => lastSave.get(key) === save ? call('updateProject', { id, ...body }) : lastSave.get(key)))
+        .then(r => { if (r?.status === 200 && ('name' in body || 'archived' in body)) loadProjects(); return r; });
+      lastSave.set(key, save);
+      return save;
+    },
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.
     createProject: body => call('createProject', body).then(r => { if (r?.status === 201) loadProjects(); return r; }),

@@ -138,7 +138,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   }, [id, read, tries])
   const p = got?.id === id ? got.project : undefined
   const adopt = (project: Project) => setGot((g) => (g?.id === project.id ? { ...g, project } : g))
-  const said = (r: Read) => `Not saved: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.`
+  const said = (r: Read) => { const plain = (ERR as Record<string, string>)[r?.body?.error ?? ""]
+    return plain ? `Not saved. ${plain}` : `Not saved: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.` }
 
   const saveField = async (key: "name" | "about", v: string) => {
     if (!p || (key === "name" && !v)) return false
