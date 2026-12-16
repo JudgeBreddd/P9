@@ -1611,11 +1611,19 @@ export default function NextApp() {
   // One list in the store's order (pinned first, then the last message sent). A chat another chat started sits right
   // under it, one step in, so a child is never listed above its parent (the old screen's panel.mjs nested()). A chat
   // whose parent is not listed here (archived, another project, filtered out) stands on its own.
-  // ponytail: no fold for a big family, as the old screen has for more than three; 8 steps deep at most.
+  // More than three workers under a chat start folded, as the old screen's: the user's own Show or Hide is kept for the
+  // session, and a group holding the chat on screen, a pinned chat or one waiting on the user stays open. 8 steps deep at most.
   const open = visibleChats.filter((c) => !c.archived)
   const listed = new Set(open.map((c) => c.id))
-  const under = (c: ChatThread, depth: number): ChatThread[] =>
-    depth > 8 ? [] : open.filter((k) => k.parentId === c.id && k.id !== c.id).flatMap((k) => [{ ...k, depth }, ...under(k, depth + 1)])
+  const [opened, setOpened] = React.useState<Record<string, boolean>>({})
+  const kidsOf = (c: ChatThread) => open.filter((k) => k.parentId === c.id && k.id !== c.id)
+  const holds = (c: ChatThread, d = 0): boolean => d < 8 && kidsOf(c).some((k) => k.id === snap.activeChatId || k.pinned || k.state === "needs-review" || holds(k, d + 1))
+  const folds: Record<string, { n: number; open: boolean; held: boolean }> = {}
+  const under = (c: ChatThread, depth: number): ChatThread[] => {
+    const kids = depth > 8 ? [] : kidsOf(c)
+    if (kids.length > 3) { const held = holds(c); folds[c.id] = { n: kids.length, held, open: held || !!opened[c.id] } }
+    return folds[c.id] && !folds[c.id].open ? [] : kids.flatMap((k) => [{ ...k, depth }, ...under(k, depth + 1)])
+  }
   const families = open
     .filter((c) => !c.parentId || c.parentId === c.id || !listed.has(c.parentId))
     .map((c) => [{ ...c, depth: 0 }, ...under(c, 1)])
@@ -1756,6 +1764,36 @@ export default function NextApp() {
   const rowRightClick = (e: React.MouseEvent) => {
     const more = (e.target as Element).closest('[data-slot="sidebar-thread"]')?.querySelector<HTMLElement>('[data-slot="thread-more"]')
     if (more) { e.preventDefault(); more.click() }
+  }
+  // Beside the ⋯ menu on a row: its unread or failed mark, Stop while a turn runs, and a big family's Show/Hide N workers.
+  const rowExtras = (t: ChatThread) => {
+    const f = folds[t.id]
+    return (
+      <>
+        {t.state !== "running" && t.state !== "needs-review" && t.unseen && (
+          <span data-slot="thread-unseen" data-unseen={t.unseen} role="img" aria-label={t.unseen === "failed" ? "Failed" : "Finished, not read yet"} title={t.unseen === "failed" ? "Failed" : "Finished, not read yet"}
+            className="pointer-events-none absolute top-1.5 left-1 grid size-2 place-items-center">
+            {t.unseen === "failed" ? <XIcon className="size-2 stroke-4 text-destructive" /> : <span className="size-1.5 rounded-full bg-foreground" />}
+          </span>
+        )}
+        {t.canStop && (
+          <Button variant="ghost" size="icon-xs" data-slot="thread-stop" aria-label={`Stop ${t.title}`} title={`Stop ${usageNames[t.agent as keyof typeof usageNames] ?? t.agent} in this chat`}
+            onClick={() => store.toggleThreadState(t.id)}
+            className="absolute top-1 right-8 bg-card text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/thread:opacity-100 [@media(hover:none)]:hidden">
+            <SquareIcon className="size-3" />
+          </Button>
+        )}
+        {f && (
+          <Button variant="ghost" size="xs" data-slot="thread-workers" aria-expanded={f.open} aria-disabled={f.held || undefined}
+            title={f.held ? "Stays open: a worker here is on screen, pinned or waiting on you" : undefined}
+            onClick={() => { if (!f.held) setOpened((o) => ({ ...o, [t.id]: !f.open })) }}
+            className="mt-0.5 ml-3 h-6 justify-start gap-1 px-2 text-xs text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-disabled:opacity-50 aria-disabled:hover:text-muted-foreground">
+            <ChevronRightIcon className={cn("size-3.5", f.open && "rotate-90")} />{f.open ? "Hide" : "Show"} {f.n} workers
+          </Button>
+        )}
+        {rowMenu(t)}
+      </>
+    )
   }
   const rowMenu = (t: ChatThread) => (
     <DropdownMenu>
@@ -1921,7 +1959,10 @@ export default function NextApp() {
     // A New chat row for each agent this computer has (the old screen's New Claude and New Codex session).
     const starts = ((store as { startable?: () => { id: string; name: string }[] }).startable?.() ?? [])
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
-    return [...cmds.rows(q), ...starts, ...macros, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
+    // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
+    const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
+      .map((p) => [p.name, () => { store.setFocus("chat"); setPage(null); setProjectPage(p.id) }, undefined, "Project"] as import("./command-list").Row) : []
+    return [...cmds.rows(q), ...starts, ...macros, ...projects, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
   }
 
   const handleAttachChip = (label: string) => {
@@ -2014,7 +2055,7 @@ export default function NextApp() {
         threads={threads}
         archivedThreads={archivedThreads}
         onSelect={handleSelectThread}
-        menu={isLive ? (t) => rowMenu(t as ChatThread) : undefined}
+        menu={isLive ? (t) => rowExtras(t as ChatThread) : undefined}
       />
       </div>
       )}
@@ -3242,6 +3283,17 @@ export default function NextApp() {
           <OctagonXIcon className="size-4" />
         </Button>
         {sessionOpen && <React.Suspense fallback={null}><SessionControls open={sessionOpen} close={() => setSessionOpen(false)} stop={(store as { stopAll?: () => void }).stopAll} /></React.Suspense>}
+        {(() => { // Who is working: the old top bar's line while an agent works or waits on you.
+          const waiting = chats.filter((c) => !c.archived && c.state === "needs-review").length, working = chats.filter((c) => !c.archived && c.state === "running").length
+          if (!waiting && !working) return null
+          const text = waiting ? (waiting > 1 ? `${waiting} agents wait on you` : "An agent waits on you") : working > 1 ? `${working} agents working…` : "Working…"
+          return (
+            <span data-slot="agent-ind" data-state={waiting ? "waiting" : "working"} role="status" title={text} className="inline-flex shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
+              {waiting ? <span className="size-2 rounded-full bg-ring" aria-hidden="true" /> : <Loader2Icon className="size-3.5 animate-spin text-ring" aria-hidden="true" />}
+              <span className="max-lg:sr-only">{text}</span>
+            </span>
+          )
+        })()}
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}

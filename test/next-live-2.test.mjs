@@ -3860,6 +3860,83 @@ test('/next: the agent\'s goal shows its checks and last check, Set again and Cl
   assert.deepEqual(errors, []);
 });
 
+// /next's chats list, as the old panel's rows: an unread or failed mark, Stop on a row whose turn runs, more than three
+// workers folded under a Show N workers row, project jumps in Ctrl K and the top bar's who-is-working line.
+test('/next: rows show unread and failed marks and a Stop, big worker families fold, Ctrl K jumps to projects, the top bar says who works', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const W = [1, 2, 3, 4, 5].map(n => `7777777${n}-7777-4777-8777-777777777777`);
+  const list = [{ ...LIST[0], state: 'turn', turnAt: T0 }, ...LIST.slice(1),
+    ...W.map((id, i) => ({ id, provider: 'codex', title: `Worker ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: LIST[0].id })),
+    // Old chat's four workers, one waiting on you: that group stays open.
+    ...[1, 2, 3, 4].map(n => ({ id: `6666666${n}-6666-4666-8666-666666666666`, provider: 'codex', title: `Helper ${n}`, folder: '/w', project: 'p1', created: T0, used: T0 - 9 - n, state: 'stopped', parent: LIST[1].id, ...(n === 1 && { state: 'idle', waiting: true }) }))];
+  await page.addInitScript(({ LIST, HISTORY, unseen }) => {
+    localStorage.setItem('p9-unseen', JSON.stringify(unseen));
+    window.acts = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'cancel') { window.acts.push([action, body.id]); return { status: 200, body: {} }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST: list, HISTORY: HISTORY.slice(0, -1), unseen: { [LIST[1].id]: 'failed', [W[0]]: 'done', '66666661-6666-4666-8666-666666666666': 'failed' } }); // A's turn has not ended
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const row = name => page.locator('[data-slot="sidebar-thread"]', { has: page.locator('[data-slot="thread-title"]', { hasText: new RegExp(`^${name}$`) }) });
+  await row('Old chat').locator('[data-slot="thread-unseen"]').waitFor({ timeout: 15000 });
+  assert.equal(await row('Old chat').locator('[data-slot="thread-unseen"]').getAttribute('aria-label'), 'Failed');
+  // The top bar: one waits on you, which outranks the one working.
+  const ind = page.locator('[data-slot="agent-ind"]');
+  await ind.waitFor();
+  assert.deepEqual([await ind.getAttribute('data-state'), await ind.innerText()], ['waiting', 'An agent waits on you']);
+  // A group holding a chat that waits on you stays open, and its button says why instead of folding it.
+  const held = row('Old chat').locator('[data-slot="thread-workers"]');
+  assert.deepEqual([await held.innerText(), await held.getAttribute('aria-disabled'), await held.getAttribute('title')],
+    ['Hide 4 workers', 'true', 'Stays open: a worker here is on screen, pinned or waiting on you']);
+  await held.dispatchEvent('click'); // a press does nothing (Playwright will not press an aria-disabled button)
+  assert.equal(await row('Helper 4').count(), 1, 'still open');
+  assert.equal(await row('Helper 1').locator('[data-slot="thread-unseen"]').count(), 0, 'no mark while it waits on you');
+  // Five workers start folded under the chat that started them.
+  const fold = row('Deploy check').locator('[data-slot="thread-workers"]');
+  assert.equal(await fold.innerText(), 'Show 5 workers');
+  assert.equal(await row('Worker 1').count(), 0, 'folded away');
+  await fold.click();
+  await row('Worker 5').waitFor();
+  assert.equal(await fold.innerText(), 'Hide 5 workers');
+  assert.equal(await row('Worker 1').locator('[data-slot="thread-unseen"]').getAttribute('aria-label'), 'Finished, not read yet');
+  if (!process.env.GITHUB_ACTIONS) { await row('Deploy check').hover(); await page.waitForTimeout(300); console.log('P9_SHOT next-chats-list ' + (await page.screenshot()).toString('base64')); }
+  // Stop on the running row stops that chat.
+  const stop = row('Deploy check').locator('[data-slot="thread-stop"]');
+  assert.equal(await stop.getAttribute('aria-label'), 'Stop Deploy check');
+  await stop.click();
+  await page.waitForFunction(() => window.acts.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.acts), [['cancel', LIST[0].id]]);
+  assert.equal(await row('Old chat').locator('[data-slot="thread-stop"]').count(), 0, 'no Stop where no turn runs');
+  await fold.click();
+  await row('Worker 1').waitFor({ state: 'detached' });
+  // Ctrl K: a typed name finds the project too, and it opens its page.
+  const box = page.getByRole('combobox', { name: 'Search commands and chats' });
+  await page.keyboard.press('Control+KeyK');
+  await box.fill('event');
+  const proj = page.locator('[data-slot="command-item"]', { has: page.locator('span.truncate', { hasText: /^P9 · Event Horizon$/ }) });
+  assert.equal(await proj.locator('[data-slot="command-shortcut"]').innerText(), 'Project');
+  await proj.click();
+  await page.locator('[data-slot="project-page"]').waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+KeyK');
+  await box.waitFor();
+  assert.deepEqual(await page.locator('[data-slot="command-shortcut"]').allInnerTexts().then(h => h.filter(x => x === 'Project')), [], 'no project rows with nothing typed');
+  assert.deepEqual(errors, []);
+});
+
 // /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
 // view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
 // view aside while a dialog is open, says the old refusal words, and ends the view when closed.
