@@ -1594,16 +1594,17 @@ export default function NextApp() {
     chatAct(t, "archive", on, on ? { text: `Archived ${t.title}`, undo: () => archiveChat(t, false) } : undefined)
   // A project archived from its page (or put back from Archived projects), as the old screen's: its chats keep it; Undo for 6 s.
   const archiveProject = async (p: { id: string; name: string }, on: boolean) => {
+    setMobileDrawer(null) // a phone's modal Chats drawer would cover the note and its Undo, as chatAct
     const r = await (store as unknown as { updateProject: (id: string, b: object) => Promise<{ status?: number; body?: { error?: string } } | null> }).updateProject(p.id, { archived: on })
     if (r?.status !== 200) return setRowNote({ text: `That did not work (${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}).` })
-    if (on) { setProjectPage((cur) => (cur === p.id ? null : cur)); if (store.getState().selectedProjectId === p.id) store.setSelectedProject(null) }
+    if (on) { setProjectPage((cur) => (cur === p.id ? null : cur)); if (store.getState().selectedProjectId === p.id) store.setSelectedProject("all") }
     setRowNote(on ? { text: `Archived ${p.name}`, undo: () => archiveProject(p, false) } : { text: `${p.name} is back in the projects` })
   }
   const archivedProjects: { id: string; name: string }[] = (snap as { archivedProjects?: { id: string; name: string }[] }).archivedProjects ?? []
   // The bots strip, with the sidebar closed (the old panel's collapsed strip): every chat not stopped, and a stopped one with a
   // result not seen yet, across all projects, in the list's order. Its mark says waiting on you, failed or finished unread.
   const stripThreads = (snap.chats as ChatThread[]).filter((c) => !c.archived && (c.state !== "stopped" || c.unseen))
-  const stripLabel = (c: ChatThread) => c.state === "needs-review" ? "Waiting on you" : c.unseen === "failed" ? "Failed" : c.unseen === "done" ? "Finished, not read yet" : c.state === "running" ? "Running" : "Idle"
+  const stripLabel = (c: ChatThread) => c.state === "needs-review" ? "Waiting on you" : c.state === "running" ? "Running" : c.unseen === "failed" ? "Failed" : c.unseen === "done" ? "Finished, not read yet" : "Idle"
   // Right-click on a row opens its ⋯ menu, as the old row's right-click did (the row itself is a pinned part).
   const rowRightClick = (e: React.MouseEvent) => {
     const more = (e.target as Element).closest('[data-slot="sidebar-thread"]')?.querySelector<HTMLElement>('[data-slot="thread-more"]')
@@ -3037,7 +3038,7 @@ export default function NextApp() {
                       className={cn("relative text-muted-foreground aria-[current]:bg-accent aria-[current]:text-foreground", c.state === "running" && "text-ring")}>
                       <BotIcon className={cn(c.state === "running" && "animate-pulse")} />
                       {c.state === "needs-review" ? <HandIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-ring" aria-hidden="true" />
-                        : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
+                        : c.state === "running" ? null : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
                         : c.unseen === "done" ? <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-ring" aria-hidden="true" /> : null}
                     </Button>
                   ))}

@@ -7836,8 +7836,8 @@ test('/next sidebar: right-click opens a row\'s menu, a project archives from it
   const list = [...LIST, { id: D, provider: 'codex', title: 'Failed run', folder: '/w', project: null, created: T0, used: T0 + 3000, state: 'stopped' },
     { id: W, provider: 'codex', title: 'Worker', folder: '/w', project: 'p1', created: T0, used: T0 + 2000, state: 'turn' }];
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: '', archived: false, work: { kind: 'folder', folder: '/w' }, found: true, agentFiles: [], instructions: '', files: [], sprints: [] };
-  await page.addInitScript(({ list, project, HISTORY, D }) => {
-    localStorage.setItem('p9-unseen', JSON.stringify({ [D]: 'failed' }));
+  await page.addInitScript(({ list, project, HISTORY, D, W }) => {
+    localStorage.setItem('p9-unseen', JSON.stringify({ [D]: 'failed', [W]: 'done' }));
     window.calls = [];
     const shelf = { p1: false, p2: true };
     window.p9 = { chat: async (action, body) => {
@@ -7850,7 +7850,7 @@ test('/next sidebar: right-click opens a row\'s menu, a project archives from it
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       return new Promise(() => {});
     } };
-  }, { list, project, HISTORY, D });
+  }, { list, project, HISTORY, D, W });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const shot = async name => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
@@ -7870,13 +7870,20 @@ test('/next sidebar: right-click opens a row\'s menu, a project archives from it
   assert.deepEqual(await updates(), [{ id: 'p2', archived: false }]);
   await shelved.waitFor({ state: 'detached' });
 
-  // Archive project, from its page: the page closes, the project goes to Archived projects, and Undo brings it back.
+  // Archive project, from its page, with that project picked in the switcher: the page closes, the project goes to
+  // Archived projects, the list shows every project's chats again (not only those with none), and Undo brings it back.
+  const rows = () => page.locator('[data-slot="sidebar-thread-card"] [data-slot="thread-title"]').allInnerTexts();
+  await page.getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name: 'P9 · Event Horizon' }).click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-slot="thread-title"]')].some(e => e.textContent === 'Old chat'));
   await page.getByTitle("Open this project's page").click();
   const pj = page.locator('[data-slot="project-page"]');
   await pj.getByRole('button', { name: 'Archive project' }).click();
   await note.getByText('Archived P9 · Event Horizon').waitFor();
   assert.deepEqual((await updates())[1], { id: 'p1', archived: true });
   await pj.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).waitFor();
+  assert.deepEqual((await rows()).sort(), ['Deploy check', 'Failed run', 'Old chat', 'Worker'], 'every project\'s chats, not only those with none');
   await shelved.getByRole('button', { name: /Archived projects/ }).click();
   await shelved.locator('[data-slot="archived-project"]', { hasText: 'P9 · Event Horizon' }).waitFor();
   await shot('sidebar-project-archived');
