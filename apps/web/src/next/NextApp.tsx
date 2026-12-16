@@ -2609,7 +2609,7 @@ export default function NextApp() {
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
                       {msg.divider && (
-                        <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-[11.5px]", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-amber-500" : "text-muted-foreground/80")}>
+                        <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents")}>Sign in</Button>}
                           {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
