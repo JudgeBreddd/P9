@@ -1964,6 +1964,19 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await again.waitFor();
   assert.equal((await page.evaluate(() => window.unholds)).filter(u => u === 'cancel').length, 1, 'one Esc from nowhere does not stop');
   await shot('esc-again-1440');
+  // A Stop tapped right after a send was meant for Send (the button swapped under the finger): it is not taken and says
+  // why; a tap after the guard stops.
+  const cancels = () => page.evaluate(() => window.unholds.filter(u => u === 'cancel').length);
+  await box.fill('one more');
+  await box.press('Enter');
+  // Clicked from the page the moment it shows: a click waiting on a slow runner could land after the guard.
+  await page.waitForFunction(() => { const b = document.querySelector('button[aria-label="Stop"]'); b?.click(); return !!b; });
+  await page.getByText('Tap again to stop.', { exact: true }).waitFor();
+  assert.equal(await cancels(), 1, 'the tap just after Send did not stop');
+  await page.waitForTimeout(800);
+  await stop.click();
+  await page.waitForFunction(() => window.unholds.filter(u => u === 'cancel').length === 2);
+  await page.getByText('Tap again to stop.', { exact: true }).waitFor({ state: 'detached' });
   await page.evaluate(([A]) => window.push({ conversation: A, type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), [A]);
   await again.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);

@@ -105,7 +105,7 @@ import { machineLine, type Machine } from "./machine"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
-import { ESC_AGAIN, escapeDoes } from "../composer.mjs"
+import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { changeDiff } from "./live-card.mjs"
@@ -1047,7 +1047,9 @@ export default function NextApp() {
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
-  React.useEffect(() => setAttachSay(null), [activeId])
+  // When this window last sent (the Stop guard, STOP_GUARD): another chat opened starts clean.
+  const sentAt = React.useRef(0)
+  React.useEffect(() => { setAttachSay(null); sentAt.current = 0 }, [activeId])
   // A reply's link opens outside P9 through main (p9:open-link checks the address again), after the old screen's question
   // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
   // no preload follows it. A code block's Copy copies the block and says so on the button.
@@ -1897,12 +1899,17 @@ export default function NextApp() {
     const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0, acted: acted.current, now: Date.now() })
     if (does === "pass") return
     e.preventDefault(); e.stopPropagation()
-    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN ? null : s)); store.toggleThreadState(activeChat.id); return }
+    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id); return }
     acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
   }
   // The turn the hint was about is over.
   const stoppable = !!activeChat && (isLive ? !!activeChat.canStop : activeChat.state === "running")
-  React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN ? null : s)) }, [stoppable])
+  React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)) }, [stoppable])
+  // The composer's Stop and the header's Stop all: a tap just after this window sent was meant for Send (STOP_GUARD).
+  const guarded = (stop: () => void) => () => {
+    if (Date.now() - sentAt.current < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
+    setAttachSay((s) => (s === STOP_AGAIN || s === ESC_AGAIN ? null : s)); stop()
+  }
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
     onSlashKey(e)
     for (const f of [midTurnKey, escKey, recallKey]) if (!e.isPropagationStopped()) f(e)
@@ -1921,6 +1928,7 @@ export default function NextApp() {
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(isPhone && { phone: true }) })
     if (!sent) return
+    sentAt.current = Date.now()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
@@ -2556,7 +2564,7 @@ export default function NextApp() {
               {isLive && activeChat && (activeChat.canHalt || activeChat.halting) && (
                 <Button type="button" variant="destructive" size="xs" data-slot="chat-halt" disabled={activeChat.halting}
                   title="Stop everything this chat is running: the turn, its background commands and the chats it started. Send a message to carry on."
-                  onClick={() => (store as unknown as { haltChat: (id: string) => boolean }).haltChat(activeChat.id)} className="h-7 shrink-0 gap-1 px-2 text-xs">
+                  onClick={guarded(() => (store as unknown as { haltChat: (id: string) => boolean }).haltChat(activeChat.id))} className="h-7 shrink-0 gap-1 px-2 text-xs">
                   <SquareIcon className="size-3" />{activeChat.halting ? "Stopping…" : "Stop all"}
                 </Button>
               )}
@@ -3083,7 +3091,7 @@ export default function NextApp() {
                 onSubmit={(text) => handleSend(text, midTurn ? "steer" : undefined)}
                 canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
                 running={isLive ? !!activeChat?.canStop && !activeChat?.stopping : activeChat?.state === "running"}
-                onStop={() => activeChat && store.toggleThreadState(activeChat.id)}
+                onStop={guarded(() => activeChat && store.toggleThreadState(activeChat.id))}
                 disabled={!!awayLine}
                 placeholder={
                   away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
