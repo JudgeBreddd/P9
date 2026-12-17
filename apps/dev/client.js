@@ -3,7 +3,7 @@
 // guarded save (packages/files). Writes extensions, terminals or language servers make on the host are "runs as you, not guarded".
 import { initialize, getService, IFileService, IThemeService, IExtensionService, ITextFileService, IFileDialogService, IStorageService, IWorkbenchLayoutService } from '@codingame/monaco-vscode-api';
 import getWorkbench from '@codingame/monaco-vscode-workbench-service-override';
-import { explorerWords, folderError } from '../desktop/dev-folder.mjs';
+import { explorerWords, deletedWords, folderError } from '../desktop/dev-folder.mjs';
 import { MAX_BYTES } from '../../packages/protocol/index.mjs';
 import getModel from '@codingame/monaco-vscode-model-service-override';
 import getAuthentication from '@codingame/monaco-vscode-authentication-service-override';
@@ -105,9 +105,10 @@ const pending = new Map(), loaded = new Map();
 const lines = text => text.replace(/\r\n?/g, '\n');
 const guarded = RemoteFileSystemProviderClient.prototype, base = Object.getPrototypeOf(guarded);
 const baseCapabilities = Object.getOwnPropertyDescriptor(base, 'capabilities').get;
-// No open/read/write handles (4), folder copy (8), read streams (16), trash (4096) or clones (131072): every workspace read and
-// write uses readFile/writeFile below, and with no trash a delete is permanent, so VS Code always asks first.
-Object.defineProperty(guarded, 'capabilities', { get() { return baseCapabilities.call(this) & ~4 & ~8 & ~16 & ~4096 & ~131072; }, configurable: true });
+// No open/read/write handles (4), folder copy (8), read streams (16) or clones (131072): every workspace read and write uses
+// readFile/writeFile below. Trash (4096) on: the explorer's Delete asks Move to Trash and Shift+Delete asks Delete
+// permanently, and delete below sends which (the daemon's system trash, or its recovery folder where there is none).
+Object.defineProperty(guarded, 'capabilities', { get() { return (baseCapabilities.call(this) | 4096) & ~4 & ~8 & ~16 & ~131072; }, configurable: true });
 for (const op of ['open', 'write', 'readFileStream', 'copy', 'cloneFile']) guarded[op] = () => { throw new Error('P9 turned off ' + op + ' for editor files.'); };
 guarded.readFile = async function (uri, ...rest) {
   const bytes = await base.readFile.call(this, uri, ...rest), name = relative(uri);
@@ -144,10 +145,12 @@ guarded.writeFile = async function (uri, bytes, options) {
 };
 // The file explorer's New Folder, rename (or move) and delete inside the workspace go to the daemon's guarded routes
 // (packages/files: locked names refused, no link followed, the real folder inside the root, never over a name that exists).
-// Delete asks first (Trash is off above, so VS Code always confirms a permanent delete) and the daemon keeps a copy in the
-// recovery folder. A whole folder renames or deletes only in a folder opened outside the workspace (the daemon refuses it in
-// the workspace, where a folder may hold names File protection locks); a deleted folder moves whole into the recovery folder.
+// Delete asks first (VS Code's own question) and goes to the system trash, or the recovery folder where there is none;
+// Delete permanently (useTrash false) keeps nothing. A whole folder renames or deletes only in a folder opened outside the
+// workspace (the daemon refuses it in the workspace, where a folder may hold names File protection locks).
 const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + explorerWords(code, result.locked));
+// Where a delete went, in the status bar for a few seconds.
+const deleted = (name, done) => v.window.setStatusBarMessage(name.split('/').pop() + ': ' + deletedWords(done.where), 8000);
 for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (uri, ...rest) {
   const paths = op === 'rename' ? [uri, rest[0]] : [uri], host = paths.map(passThrough);
   if (host.every(Boolean)) {
@@ -164,8 +167,9 @@ for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (ur
   }
   const { type, size } = await base.stat.call(this, uri);
   if (type & 2) {
-    const to = op === 'rename' && relative(rest[0]), done = to ? await window.p9dev.renameFolder(name, to) : await window.p9dev.removeFolder(name);
+    const to = op === 'rename' && relative(rest[0]), done = to ? await window.p9dev.renameFolder(name, to) : await window.p9dev.removeFolder(name, rest[0]?.useTrash === false);
     if (done.kind !== (to ? 'moved' : 'removed')) throw failed(to ? 'rename the folder' : 'delete the folder', done);
+    if (!to) deleted(name, done);
     // The editor's saved hashes of files inside follow the folder (rename) or go (delete).
     for (const file of [...loaded.keys()].filter((file) => file.startsWith(name + '/'))) {
       if (to) loaded.set(to + file.slice(name.length), loaded.get(file));
@@ -182,8 +186,9 @@ for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (ur
     return;
   }
   // The hash of the bytes on disk now: a file changed between this read and the delete is refused, not lost.
-  const removed = await window.p9dev.remove(name, await sha256(await base.readFile.call(this, uri)));
+  const removed = await window.p9dev.remove(name, await sha256(await base.readFile.call(this, uri)), rest[0]?.useTrash === false);
   if (removed.kind !== 'removed') throw failed('delete', removed);
+  deleted(name, removed);
   loaded.delete(name);
 };
 

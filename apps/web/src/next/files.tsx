@@ -8,7 +8,7 @@ import { ChevronDownIcon, ChevronRightIcon, FilePlusIcon, FileTextIcon, FolderIc
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { explorerName, explorerWords } from "../../../desktop/dev-folder.mjs"
+import { deletedWords, explorerName, explorerWords } from "../../../desktop/dev-folder.mjs"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Textarea } from "@/components/ui/textarea"
@@ -35,12 +35,14 @@ export type Files = {
   edit?: {
     make: (path: string, folder: boolean) => Promise<Done>
     move: (path: string, to: string) => Promise<Done>
-    remove: (path: string, hash: string) => Promise<Done>
+    // permanent: Delete permanently (no system trash, no recovery copy).
+    remove: (path: string, hash: string, permanent?: boolean) => Promise<Done>
     // Rename and delete of a whole folder: only in a folder opened outside the workspace (the daemon refuses it in the workspace).
-    folder?: { move: (path: string, to: string) => Promise<Done>; remove: (path: string) => Promise<Done> }
+    folder?: { move: (path: string, to: string) => Promise<Done>; remove: (path: string, permanent?: boolean) => Promise<Done> }
   }
 }
-type Done = { ok: true } | Failed
+// where: a delete's place (trash, recovery or gone), for its toast.
+type Done = { ok: true; where?: string } | Failed
 type Answer = { status: number; body?: Record<string, unknown> & { error?: string } }
 type Mission = (action: string, body: Record<string, unknown>) => Promise<Answer>
 
@@ -50,7 +52,7 @@ const why = (r: Answer) => r.body?.error || String(r.status)
 // A save's hash, and the text the daemon wrote when it wrote another than the one sent.
 const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
 // A guarded route's answer: a refusal by its error, or a delete's by its kind (changed, gone, too-big).
-const done = (r: Answer): Done => r.status < 300 ? { ok: true } : { error: explorerWords(r.body?.error || (typeof r.body?.kind === "string" ? r.body.kind : String(r.status)), r.body?.locked) }
+const done = (r: Answer): Done => r.status < 300 ? { ok: true, ...(typeof r.body?.where === "string" && { where: r.body.where }) } : { error: explorerWords(r.body?.error || (typeof r.body?.kind === "string" ? r.body.kind : String(r.status)), r.body?.locked) }
 
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words.
@@ -71,7 +73,7 @@ export function desktopFiles(mission: Mission, host?: string): Files {
     edit: {
       make: async (path, folder) => done(await ask("fileMake", { path, folder })),
       move: async (path, to) => done(await ask("fileRename", { path, to })),
-      remove: async (path, hash) => done(await ask("fileRemove", { path, hash })),
+      remove: async (path, hash, permanent) => done(await ask("fileRemove", { path, hash, ...(permanent && { permanent }) })),
     },
   }
 }
@@ -115,13 +117,13 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     for (const [k, d] of [...docs]) if (k.startsWith(keyOf(from) + "/")) { docs.delete(k); if (to !== undefined) docs.set(keyOf(to) + k.slice(keyOf(from).length), d) }
     setOpen((s) => new Set([...s].flatMap((o) => (o === from || o.startsWith(from + "/") ? (to === undefined ? [] : [to + o.slice(from.length)]) : [o]))))
   }
-  const run = async (send: () => Promise<Done>, failed: string, after: () => void) => {
+  const run = async (send: () => Promise<Done>, failed: string, after: (r: { ok: true; where?: string }) => void) => {
     if (going.current) return
     going.current = true; setBusy(true)
     try {
       const r = await send()
       if ("error" in r) setNote(failed + r.error + ".")
-      else { after(); setAsking(null) }
+      else { after(r); setAsking(null) }
     } finally { going.current = false; setBusy(false) }
   }
   const submitName = (e: React.FormEvent) => {
@@ -156,11 +158,13 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     if ("hash" in r) return { hash: r.hash }
     return { error: r.error === "request-refused" ? "P9 deletes only text files and pictures here; use the terminal" : explorerWords(r.error) }
   }
-  const remove = () => {
+  // Where it went, said once it is gone: the system trash, P9's recovery folder, or nowhere (Delete permanently).
+  const went = (p: string, where?: string) => void toast.add({ title: deletedWords(where), description: p, type: "success" })
+  const remove = (permanent: boolean) => {
     if (!edit || asking?.kind !== "remove") return
     const p = asking.path
-    if (asking.dir && edit.folder) return void run(() => edit.folder!.remove(p), "Not deleted: ", () => { under(p); relist(parentOf(p)) })
-    void run(async () => { const h = await hashNow(p); return "error" in h ? h : edit.remove(p, h.hash) }, "Not deleted: ", () => { docs.delete(keyOf(p)); relist(parentOf(p)) })
+    if (asking.dir && edit.folder) return void run(() => edit.folder!.remove(p, permanent), "Not deleted: ", (r) => { under(p); relist(parentOf(p)); went(p, r.where) })
+    void run(async () => { const h = await hashNow(p); return "error" in h ? h : edit.remove(p, h.hash, permanent) }, "Not deleted: ", (r) => { docs.delete(keyOf(p)); relist(parentOf(p)); went(p, r.where) })
   }
   const removing = asking?.kind === "remove" ? asking.path : null, draft = removing ? docs.get(keyOf(removing)) : undefined
   const more = (p: string, dir: boolean) => edit && (
@@ -253,11 +257,12 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
         <DialogContent data-slot="file-delete-ask" showCloseButton={false} className="max-sm:z-[60] sm:max-w-md">
           <DialogTitle>Delete “{removing?.split("/").pop()}”?</DialogTitle>
           <DialogDescription role="status">
-            {note || (asking?.kind === "remove" && asking.dir ? <>Deletes {removing} and everything in it. P9 keeps the folder in its recovery folder for 2 hours.{[...docs].some(([k, d]) => k.startsWith(keyOf(removing!) + "/") && d.text !== d.saved) ? " Unsaved changes inside go too." : ""}</> : <>Deletes {removing}. P9 keeps a copy in its recovery folder for 2 hours.{draft && draft.text !== draft.saved ? " Its unsaved changes go too." : ""}</>)}
+            {note || (asking?.kind === "remove" && asking.dir ? <>Moves {removing} and everything in it to the trash (where there is none, P9's recovery folder keeps it for 2 hours). Delete permanently frees the space now.{[...docs].some(([k, d]) => k.startsWith(keyOf(removing!) + "/") && d.text !== d.saved) ? " Unsaved changes inside go too." : ""}</> : <>Moves {removing} to the trash (where there is none, P9's recovery folder keeps a copy for 2 hours). Delete permanently frees the space now.{draft && draft.text !== draft.saved ? " Its unsaved changes go too." : ""}</>)}
           </DialogDescription>
           <DialogFooter>
             <Button variant="outline" autoFocus disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
-            <Button variant="destructive" disabled={busy} onClick={remove}>Delete</Button>
+            <Button variant="outline" className="text-destructive" disabled={busy} onClick={() => remove(true)}>Delete permanently</Button>
+            <Button variant="destructive" disabled={busy} onClick={() => remove(false)}>Delete</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -627,8 +632,8 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
     edit: {
       make: (path, folder) => change("POST", "/files", folder ? { path, folder } : { path, content: "" }),
       move: (path, to) => change("PATCH", "/files", { path, to }),
-      remove: (path, hash) => change("POST", "/files/remove", { path, hash }),
-      ...(place && { folder: { move: (path: string, to: string) => change("PATCH", "/files", { path, to, folder: true }), remove: (path: string) => change("POST", "/files/remove", { path, folder: true }) } }),
+      remove: (path, hash, permanent) => change("POST", "/files/remove", { path, hash, ...(permanent && { permanent }) }),
+      ...(place && { folder: { move: (path: string, to: string) => change("PATCH", "/files", { path, to, folder: true }), remove: (path: string, permanent?: boolean) => change("POST", "/files/remove", { path, folder: true, ...(permanent && { permanent }) }) } }),
     },
   }
 }
