@@ -1048,7 +1048,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // U11 hooks: a chat's lifecycle generation, two counters: stop (Stop, archive, delete's stop, a move to another project)
   // and turn (each prompt, as it claims the chat).
   // A hook run carries what it read at its event, and its claim refuses once that has moved (macros.mjs run, #648 r2).
-  // ponytail: in memory, never pruned (two numbers per chat stopped or prompted since start); a restart ends every pending hook anyway.
+  // In memory, two numbers per chat stopped or prompted since start, dropped when the chat is deleted; a restart ends every pending hook anyway.
   const gens = new Map(), bump = (id, kind) => { const g = gens.get(id) ?? { stop: 0, turn: 0 }; g[kind] += 1; gens.set(id, g); };
   // The name of the mode last set on a chat's agent (its 'mode' event), so a sender not running still has one.
   const lastMode = (id) => db.prepare("SELECT data ->> '$.name' AS name FROM events WHERE conversation = ? AND type = 'mode' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.name ?? null;
@@ -2522,6 +2522,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const { usage, unused } = ledger.remove(id);
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
+      goals.delete(id); gens.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
       try { dropTmp(id); } catch {} // #633: a folder left behind never fails the delete
       if (imageDir) for (const hash of unused) if (/^[0-9a-f]{64}$/.test(hash)) for (const ext of new Set(Object.values(EXT))) rmSync(path.join(imageDir, hash + ext), { force: true });
