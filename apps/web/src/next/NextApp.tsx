@@ -2334,11 +2334,11 @@ export default function NextApp() {
                     )}
                   </div>
                 )}
-                {/* Desktop only: a phone reads a chat's schedules only when it has some, from its Scheduled prompts button. */}
-                {live && on("macros") && activeChat && !isPhone && !activeChat.archived && (
+                {live && on("macros") && activeChat && !activeChat.archived && (
                   <React.Suspense fallback={null}>
                     <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp}
-                      edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3" />
+                      edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3"
+                      add={isPhone ? () => setSched({ id: activeChat.id, start: "" }) : undefined} />
                   </React.Suspense>
                 )}
                 {showUsage && (
@@ -3197,10 +3197,9 @@ export default function NextApp() {
                 }
                 leading={
                   <>
-                  {/* A phone only pauses or resumes the chat's scheduled prompts (server.mjs), so its button opens the list alone. Its own
-                      calendar icon keeps it apart from the cache light's clock. */}
+                  {/* Its own calendar icon keeps it apart from the cache light's clock. */}
                   {isLive && activeChat && (
-                    <Button type="button" variant="ghost" size="icon-xs" aria-label={isPhone ? "Scheduled prompts" : "Schedule a prompt"} title={isPhone ? "Pause or resume this chat's scheduled prompts" : "A prompt P9 sends here later, once or on repeat"} disabled={!!activeChat.loading}
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
                       onClick={() => setSched({ id: activeChat.id, start: draft })} className="size-7 text-muted-foreground hover:text-foreground">
                       <CalendarClockIcon className="size-3.5" />
                     </Button>
@@ -3571,7 +3570,7 @@ export default function NextApp() {
         )}
         {sched && (
           <React.Suspense fallback={null}>
-            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any} phone={isPhone} editing={sched.editing}
+            <ScheduleDialog chatId={sched.id} start={sched.start} calls={store as any} editing={sched.editing}
               close={(sent) => { if (sent && sched.start && activeIdRef.current === sched.id) setDraft(""); setSched(null); setSchedStamp((n) => n + 1) }} />
           </React.Suspense>
         )}

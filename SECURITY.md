@@ -922,8 +922,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   under Workers per chat (none free: it is not sent). The agent lock or an archived chat stops it. Each due prompt
   is read again just before it goes, so one changed, paused or removed meanwhile goes as it is now, or not at all.
   A restart keeps them; runs missed while P9 was down go once. The person schedules their own on the chat's Macro
-  card (`GET`/`POST /chat/:id/schedules`, `DELETE /chat/:id/schedules/:sid`, the desktop's own sign-in; a paired phone
-  reads them and may only pause or resume one, a `POST` of `{id, by?, paused}` and nothing else): one goes to
+  card (`GET`/`POST /chat/:id/schedules`, `DELETE /chat/:id/schedules/:sid`, the desktop's own sign-in or a paired
+  phone's session, CSRF and op ledger; a phone sets, changes and removes them as the desktop does): one goes to
   that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
@@ -1033,7 +1033,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   **Ask me first** (the default): P9 asks you in the parent chat before that chat's first
   worker, in every mode, Unrestricted included; your Allow covers that chat's later workers,
   which follow the rule above. **Agent decides**: only the rule above applies. The setting is
-  changed from the desktop's Settings only; no MCP tool reads or writes it. A setting never
+  changed from Settings only, on the desktop or a paired phone (`GET`/`POST /delegation`, behind the phone's session,
+  CSRF and op ledger, as the agent lock is); no MCP tool reads or writes it. A setting never
   widens a mode: the mode rule above is unchanged.
 - **Workers per chat, and what each runs on.** The same section holds how many workers one chat
   may have running at once, and one row per worker: an agent (the parent's own, Claude, Codex, or

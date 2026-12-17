@@ -34,20 +34,21 @@ test('U11 PR6 phone 403 and run/stop: edits refused on the phone; its sheet runs
   const added = await server.remote(`/projects/${project}/macros/${randomUUID()}`, { method: 'PUT', session, body: { name: 'New', kind: 'command', command: 'true' }, headers: op() });
   const del = await server.remote(`/projects/${project}/macros/${lint}`, { method: 'DELETE', session, headers: op() });
   assert.deepEqual([put, added, del].map((r) => [r.status, r.body?.error]), [[403, 'desktop-only'], [403, 'desktop-only'], [403, 'desktop-only']]);
-  // Scheduled prompts: the phone reads them and pauses or resumes one; setting, changing and removing are the desktop's.
-  const at = new Date(Date.now() + 3600000).toISOString();
+  // Scheduled prompts: the phone reads, sets, changes, pauses, resumes and removes them, as the desktop does.
+  const at = new Date(Date.now() + 3600000).toISOString(), later = new Date(Date.now() + 7200000).toISOString();
   const sid = (await desk(`/chat/${chat}/schedules`, 'POST', { text: 'nightly check', at })).body.id;
   const sch = (method, body, tail = '') => server.remote(`/chat/${chat}/schedules${tail}`, { method, session, ...(body ? { body } : {}), headers: op() });
-  const sched = [await sch('POST', { text: 'from the phone', at }), await sch('POST', { id: sid, text: 'changed on the phone', paused: true }),
-    await sch('POST', { id: sid, at }), await sch('DELETE', undefined, `/${sid}?by=you`)];
-  assert.deepEqual(sched.map((r) => [r.status, r.body?.error]), [[403, 'desktop-only'], [403, 'desktop-only'], [403, 'desktop-only'], [403, 'desktop-only']]);
-  const kept = async () => (await desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.nextRun === at, x.paused]);
-  assert.deepEqual(await kept(), [['nightly check', true, false]], 'the phone changed or added a schedule');
+  const kept = async () => (await desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.nextRun, x.paused]);
   assert.deepEqual((await sch('GET')).body.schedules.map((x) => [x.id, x.text, x.by]), [[sid, 'nightly check', 'you']], 'the phone reads them');
+  const made = await sch('POST', { text: 'from the phone', at });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  assert.equal((await sch('POST', { id: sid, text: 'changed on the phone', at: later })).status, 200);
   assert.equal((await sch('POST', { id: sid, by: 'you', paused: true })).status, 200);
-  assert.deepEqual(await kept(), [['nightly check', true, true]], 'the phone paused it');
+  assert.deepEqual((await kept()).sort(), [['changed on the phone', later, true], ['from the phone', at, false]], 'the phone set, changed and paused them');
   assert.equal((await sch('POST', { id: sid, paused: false })).status, 200);
-  assert.deepEqual(await kept(), [['nightly check', true, false]], 'the phone resumed it');
+  assert.equal((await sch('DELETE', undefined, `/${made.body.id}?by=you`)).status, 200);
+  assert.deepEqual(await kept(), [['changed on the phone', later, false]], 'the phone resumed one and removed the other');
+  assert.deepEqual([(await sch('POST', { nope: 1 })).status, (await sch('POST', { text: '', at })).status >= 400], [400, true], 'a bad body is refused from the phone too');
   const listed = (await server.remote(`/projects/${project}/macros`, { session })).body;
   assert.deepEqual(listed.macros.map((m) => [m.name, m.command ?? m.text]), [['Serve', command], ['Lint', 'pnpm lint'], ['Review', 'Review the diff']], 'the phone reads the list; nothing changed');
 
