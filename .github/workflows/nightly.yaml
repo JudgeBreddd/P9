@@ -86,7 +86,9 @@ jobs:
           # main's last finished scheduled Tests run and its runs by hand, newest first; nightly.mjs takes the newest full one (fullRun):
           # the only kind with the editor host, so the only one that runs the Dev Focus tests. Two lists, so push runs never crowd one out.
           runs() { gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -s completed "$@" --json headSha,conclusion,event,displayTitle,createdAt; }
-          full=$( { runs -e schedule -L 1; runs -e workflow_dispatch -L 50; } | jq -cs 'add | sort_by(.createdAt) | reverse')
+          # Each list on its own line, so a failed gh stops the step (-e) instead of leaving one list out.
+          scheduled=$(runs -e schedule -L 1); by_hand=$(runs -e workflow_dispatch -L 50)
+          full=$(printf '%s\n%s' "$scheduled" "$by_hand" | jq -cs 'add | sort_by(.createdAt) | reverse')
           node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$docs" "$tags" "$releases" "$compare" "$full" > out.txt
           cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
