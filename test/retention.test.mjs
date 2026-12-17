@@ -57,7 +57,7 @@ test('a save deletes archived chats past the days, in steps, and keeps pinned, o
   for (let i = 0; i < 300 && (await rows(instance)).some((c) => c.id === old); i += 1) await pause(100);
   const left = new Set((await rows(instance)).map((c) => c.id));
   assert.deepEqual([old, pinned, open, recent, scheduled].map((id) => left.has(id)), [false, true, true, true, true], 'old, pinned, open, recent, scheduled');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM events WHERE conversation = ?').get(old).n, 0, 'every event of the old chat');
+  assert.deepEqual(db.prepare('SELECT type FROM events WHERE conversation = ?').all(old).map((r) => r.type), ['deleted'], 'only the event saying it was deleted');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prefs WHERE key LIKE ?').get('%' + old).n, 0, 'its prefs');
   for (const [id, rowsBefore] of Object.entries(kept)) assert.deepEqual(snapshot(id), rowsBefore, id);
   // The freed pages went back to the disk.
