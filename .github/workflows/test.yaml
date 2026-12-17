@@ -8,6 +8,9 @@
 # The machine gets what the tests need and a laptop has: Chromium's sandbox and unshare (user namespaces),
 # a systemd user manager, tmux, ss, GTK 3, a display (Xvfb) and gitleaks 8.19 or newer.
 name: Tests
+# A run by hand with evidence and no files, bare or windows is a full run, as the scheduled one: the nightly counts either
+# (scripts/nightly.mjs FULL_TITLE). Every other run keeps GitHub's own name (a run-name of only whitespace).
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.evidence && inputs.files == '' && !inputs.bare && !inputs.windows && 'Tests full' || ' ' }}
 
 on:
   # What a push, a draft and a ready PR each run, and when to mark ready: AGENTS.md section 9.

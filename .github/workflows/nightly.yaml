@@ -1,6 +1,6 @@
 # The nightly cuts itself with no version PR when a maintainers' timer dispatches it (its times: AGENTS.md section 9), and by hand
 # (Actions -> Nightly -> Run workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
-# run is green (waited on up to an hour), main's last scheduled full Tests run is green, and it is ahead of the last published nightly. Order: the draft pre-release, then its tag on that commit (a tag before its release fails the
+# run is green (waited on up to an hour), main's last full Tests run is green, and it is ahead of the last published nightly. Order: the draft pre-release, then its tag on that commit (a tag before its release fails the
 # Installers run), then every installer built with that version and attached, the merged feeds, a check that every
 # file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly),
 # and a check that the update feeds answer with the new version. A failure before
@@ -83,8 +83,12 @@ jobs:
             base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
             compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" -q .status)
           fi
-          # The last finished scheduled run on main: the only Tests run with the editor host, so the only one that runs the Dev Focus tests.
-          full=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e schedule -s completed -L 1 --json headSha,conclusion)
+          # main's last finished scheduled Tests run and its runs by hand, newest first; nightly.mjs takes the newest full one (fullRun):
+          # the only kind with the editor host, so the only one that runs the Dev Focus tests. Two lists, so push runs never crowd one out.
+          runs() { gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -s completed "$@" --json headSha,conclusion,event,displayTitle,createdAt; }
+          # Each list on its own line, so a failed gh stops the step (-e) instead of leaving one list out.
+          scheduled=$(runs -e schedule -L 1); by_hand=$(runs -e workflow_dispatch -L 50)
+          full=$(printf '%s\n%s' "$scheduled" "$by_hand" | jq -cs 'add | sort_by(.createdAt) | reverse')
           node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$docs" "$tags" "$releases" "$compare" "$full" > out.txt
           cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
