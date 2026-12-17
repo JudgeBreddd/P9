@@ -5,6 +5,7 @@ import {
   ChartNoAxesColumnIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CircleArrowUpIcon,
   Columns2Icon,
   Loader2Icon,
   SettingsIcon,
@@ -258,22 +259,26 @@ export function SidebarNav({
 }
 
 /* Quiet single-row icon footer: Usage, Terminal, Split view, Settings. */
-export type SidebarFooterAction = "usage" | "terminal" | "split" | "settings"
+export type SidebarFooterAction = "usage" | "terminal" | "split" | "updates" | "settings"
 
 const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
   { id: "terminal", label: "Terminal", Icon: TerminalIcon },
   { id: "split", label: "Split view", Icon: Columns2Icon },
+  { id: "updates", label: "Updates", Icon: CircleArrowUpIcon },
   { id: "settings", label: "Settings", Icon: SettingsIcon },
 ]
 
 export function SidebarFooter({
   active,
   onAction,
+  update,
   className,
 }: {
   active?: SidebarFooterAction | null
   onAction: (action: SidebarFooterAction) => void
+  // The Updates arrow: undefined hides it (a window with no updater), true colors it (an update waits).
+  update?: boolean
   className?: string
 }) {
   return (
@@ -281,7 +286,7 @@ export function SidebarFooter({
       data-slot="sidebar-footer"
       className={cn("flex shrink-0 items-center gap-1 border-t border-border pt-2.5", className)}
     >
-      {FOOTER_ITEMS.map(({ id, label, Icon }) => (
+      {FOOTER_ITEMS.filter(({ id }) => id !== "updates" || update !== undefined).map(({ id, label, Icon }) => (
         <Tooltip key={id}>
           <TooltipTrigger
             render={
@@ -290,12 +295,14 @@ export function SidebarFooter({
                 variant="ghost"
                 size="icon-sm"
                 data-slot={`sidebar-footer-${id}`}
-                aria-label={label}
+                aria-label={id === "updates" && update ? "Update available" : label}
                 aria-pressed={active === id}
                 onClick={() => onAction(id)}
                 className={cn(
                   "size-8 rounded-lg",
-                  active === id
+                  id === "updates" && update
+                    ? "text-(--status-green) hover:bg-accent/60"
+                    : active === id
                     ? "bg-accent text-foreground"
                     : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                 )}
@@ -304,7 +311,7 @@ export function SidebarFooter({
           >
             <Icon className="size-4" />
           </TooltipTrigger>
-          <TooltipContent side="top">{label}</TooltipContent>
+          <TooltipContent side="top">{id === "updates" && update ? "Update available" : label}</TooltipContent>
         </Tooltip>
       ))}
     </div>

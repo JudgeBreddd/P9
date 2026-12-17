@@ -107,7 +107,7 @@ export function Box({ title, note, on, busy, change }: { title: string; note: st
   )
 }
 
-function General({ back, follow, runners, close, stop, show }: { back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean }) {
+function General({ back, follow, runners, close, stop, show, updates }: { back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean; updates?: boolean }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
@@ -174,7 +174,7 @@ function General({ back, follow, runners, close, stop, show }: { back: React.Rea
       <Security follow={follow} />
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
-      <Maintenance />
+      <Maintenance show={updates} />
       {back}
     </div>
   )
@@ -377,7 +377,9 @@ export const MAINTAIN: Record<string, (busy?: Busy) => unknown> = {
 // The old screen's Maintenance group (maintenance.mjs): the Updates row, the Nightly switch and the fixes, each where this
 // window offers it. Refresh Mission is left out: /next has no Mission.
 type Updates = { state: string; nightly?: boolean } & Record<string, unknown>
-function Maintenance() {
+// show: opened from the sidebar's Updates arrow, so the group scrolls into view.
+function Maintenance({ show }: { show?: boolean }) {
+  const top = React.useRef<HTMLDivElement>(null)
   const [u, setU] = React.useState<Updates | null>(null)
   const [busy, setBusy] = React.useState<string | null>(null)
   const ask = React.useCallback((a?: object) => p9().updates(...(a ? [a] : [])).then(setU, () => {}), [])
@@ -392,9 +394,10 @@ function Maintenance() {
   const phone = onPhone(), [build, setBuild] = React.useState<{ available?: boolean; running?: boolean } | null>(null)
   React.useEffect(() => { if (phone) void phoneRequest("GET", "/rebuild").then((r) => setBuild(r.status === 200 ? r.body : null)) }, [phone])
   const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
+  React.useEffect(() => { if (show && shown) top.current?.scrollIntoView({ block: "start" }) }, [show, !!shown])
   const run = Object.fromEntries(Object.entries(MAINTAIN).map(([id, go]) => [id, () => go(setBusy)]))
   return (
-    <div data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
+    <div ref={top} data-slot="settings-maintenance" className="flex flex-col divide-y divide-border">
       <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Maintenance</span>
       {shown && (
         <Row title="Updates" note={updateLine(shown)}>
@@ -435,7 +438,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
               ))}
             </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
-              {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
+              {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} updates={at?.id === "updates"} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
