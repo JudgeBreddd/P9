@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
 import { daemon, restart, root } from './helpers.mjs';
 
-test('#646: a save stops the running chats idle past the set minutes, quietly, and leaves the ones in use, waiting, with a background task or a running worker; a message resumes one', { timeout: 120000 }, async (t) => {
+test('#646: a save stops the running chats idle past the set minutes, quietly, workers on their own clock, and leaves the ones in use, waiting, with a background task or a running sprint worker; a message resumes one', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // so open_chat below does not ask first
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
@@ -32,10 +33,10 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   // A Codex chat with no background work: stopped like a Claude one.
   const codex = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
   await said(codex, 'hello');
-  // A chat and the worker its agent opened, both idle: they stop together.
+  // A chat and the worker its agent opened, both idle: both stop.
   const a = await agent(t, instance), parent = a.conversation, child = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   for (const id of [parent, child]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
-  // A worker idle past the minutes under a lead used just now: they count as one, so the worker keeps its place.
+  // A worker idle past the minutes under a lead used just now: the worker stops on its own clock, the lead runs on.
   const b = await agent(t, instance), lead = b.conversation, kept = (await b.tool('open_chat', { text: 'hello', key: 'k' })).chat;
   for (const id of [lead, kept]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
   // A sprint worker (opened with an item) and its lead, both idle: kept, so Sprint View keeps its buttons.
@@ -48,10 +49,18 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   assert.equal(await state(old), 'live', 'Never stopped a chat');
 
   const saved = await call(instance, '/idle-stop', 'POST', { minutes: 61 });
-  assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 4], JSON.stringify(saved.body));
-  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'live', 'stopped', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker');
+  assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 5], JSON.stringify(saved.body));
+  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'stopped', 'stopped', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker');
+  // A stopped worker holds no process: its agent is gone, whatever its lead is doing.
+  const running = async (pid) => { try { return !/\) Z /.test(await readFile('/proc/' + pid + '/stat', 'utf8')); } catch { return false; } };
+  for (const id of [child, kept]) {
+    const pid = Number(/-(\d+)-\d+$/.exec(db.prepare('SELECT session FROM conversations WHERE id = ?').get(id)?.session ?? '')?.[1]);
+    assert.ok(pid > 0, 'no agent pid in the session id');
+    for (let i = 0; i < 50 && await running(pid); i += 1) await pause(100);
+    assert.equal(await running(pid), false, 'a stopped worker left its agent running');
+  }
   // Each stopped event says P9 stopped it for idle time, and after how long, so a screen names the chat in a notice.
-  for (const id of [old, codex]) assert.deepEqual((({ by, minutes }) => [by, minutes])((await events(instance, id)).findLast((e) => e.type === 'stopped')?.data ?? {}), ['idle', 61]);
+  for (const id of [old, codex, kept]) assert.deepEqual((({ by, minutes }) => [by, minutes])((await events(instance, id)).findLast((e) => e.type === 'stopped')?.data ?? {}), ['idle', 61]);
   // The next check finds nothing new.
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0);
   assert.equal((await call(instance, '/idle-stop')).body.minutes, 61, 'the setting was not kept');
@@ -61,7 +70,7 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, a
   await said(old, 'again', 'resumed');
   for (let i = 0; i < 300 && !(await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'); i += 1) await pause(100);
   assert.ok((await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'), 'the resumed chat did not answer');
-  console.log('PASS #646: 4 of 11 chats stopped (old, a Codex chat, and a worker with its lead together); fresh, waiting, background-task chats a worker under a used lead and a sprint ran on; a message resumed one');
+  console.log('PASS #646: 5 of 11 chats stopped (old, a Codex chat, a worker and its lead, and a worker under a lead in use); fresh, waiting, background-task chats, the lead in use and a sprint ran on; a message resumed one');
 });
 
 test('#646: archiving a chat stops its agent once it is idle, at once or at its turn\'s end, never mid-turn, with the setting at Never too; a message resumes it', { timeout: 60000 }, async (t) => {
@@ -210,7 +219,7 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
   });
 }
 
-test('an archived worker stops once quiet while its lead is in use, and its lead keeps running', async () => {
+test('workers stop once quiet on their own clock while their lead is in use, and the lead keeps running', async () => {
   const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
   const now = Date.now();
   const chats = [
@@ -222,12 +231,12 @@ test('an archived worker stops once quiet while its lead is in use, and its lead
     isLive: () => true, info: () => ({ state: 'idle' }), stopIdle: (id) => { stopped.push(id); return true; },
   };
   const db = { prepare: () => { throw new Error('no schedules table'); } };
-  assert.deepEqual(idleStop({ chat, db, now }), ['done'], 'the archived worker stops; the open worker keeps its place by its lead in use');
-  assert.deepEqual(idleStop({ chat, db, now, only: 'done' }), ['done'], 'its own archive stops it');
-  assert.deepEqual(stopped, ['done', 'done']);
+  assert.deepEqual(idleStop({ chat, db, now }), ['done', 'open'], 'the archived worker and the open worker unused for the minutes stop; the lead in use runs on');
+  assert.deepEqual(idleStop({ chat, db, now, only: 'done' }), ['done'], 'its own archive stops only it');
+  assert.deepEqual(stopped, ['done', 'open', 'done']);
 });
 
-test('an archived worker mid-turn still counts as use of its lead, so the lead is not stopped', async () => {
+test('a worker mid-turn, archived or not, holds every lead above it', async () => {
   const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
   const chats = [{ id: 'lead', used: 0, state: 'idle' }, { id: 'busy', parent: 'lead', archived: true, used: 0, state: 'turn' }].map((c) => ({ ...c, provider: 'claude' }));
   const chat = {
@@ -238,9 +247,16 @@ test('an archived worker mid-turn still counts as use of its lead, so the lead i
   assert.deepEqual(idleStop({ chat, db }), [], 'the lead of a worker mid-turn keeps running');
   chats[1].state = 'idle';
   assert.deepEqual(idleStop({ chat, db }), ['lead'], 'its turn over, the lead stops at its own idle time');
+  // Two levels, nothing archived: a worker's worker mid-turn holds both chats above it; once done, all three stop.
+  const tree = [{ id: 'top', used: 0, state: 'idle' }, { id: 'mid', parent: 'top', used: 0, state: 'idle' }, { id: 'leaf', parent: 'mid', used: 0, state: 'turn' }].map((c) => ({ ...c, provider: 'claude' }));
+  const live = ['top', 'mid'];
+  const nested = { ...chat, idleLive: () => live, list: () => tree };
+  assert.deepEqual(idleStop({ chat: nested, db }), [], 'the worker mid-turn holds its lead and its lead\'s lead');
+  tree[2].state = 'idle'; live.push('leaf');
+  assert.deepEqual(idleStop({ chat: nested, db }), ['top', 'mid', 'leaf']);
 });
 
-test('a stop that throws for one family still stops the other families of the pass', async () => {
+test('a stop that throws for one chat still stops the other chats of the pass', async () => {
   const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
   const chats = [{ id: 'a', archived: true }, { id: 'b', archived: true }].map((c) => ({ ...c, provider: 'claude', used: 0, state: 'idle' }));
   const chat = {
