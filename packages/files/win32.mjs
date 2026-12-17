@@ -443,7 +443,8 @@ export async function renameAt(parent, from, to, replace = true) {
 // Linux: renameFile's link then unlink, moveFile's renameat2. Without REPLACE_IF_EXISTS a name already there fails with
 // STATUS_OBJECT_NAME_COLLISION (EEXIST), so a rename never replaces a file; RootDirectory keeps it in the same folder.
 // folder (Mission folder archive): the parts of another folder in the same root to rename into; its handle is RootDirectory.
-export async function renameNamed(root, parts, to, folder) {
+// whole.folder: the source is a folder (moveFile's folder move); whole.recovery: rename into that folder (a folder delete).
+export async function renameNamed(root, parts, to, folder, whole = {}) {
   const handles = [];
   try {
     let parent = openRoot(root);
@@ -451,10 +452,11 @@ export async function renameNamed(root, parts, to, folder) {
     for (const part of parts.slice(0, -1)) { parent = openDirectory(parent, part); handles.push(parent); }
     let into = parent;
     if (folder) { into = openRoot(root); handles.push(into); for (const part of folder) { into = openDirectory(into, part); handles.push(into); } }
-    const source = openRelative(parent, parts.at(-1), { access: DELETE, options: FILE_NON_DIRECTORY_FILE });
+    if (whole.recovery) { into = openDirectoryPath(whole.recovery); handles.push(into); }
+    const source = openRelative(parent, parts.at(-1), { access: DELETE, options: whole.folder ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE });
     handles.push(source);
     const stat = information(source.handle);
-    if (!stat.isFile() || stat.nlink !== 1) throw new Error('unsafe-file');
+    if (whole.folder ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1) throw new Error('unsafe-file');
     // Round 3: every path here is compared without case (NTFS names are case-insensitive), so Undo of a file archived into
     // an existing _Archive under a configured _archive finds it; an 8.3 alias still differs in more than case and is refused.
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -463,7 +465,7 @@ export async function renameNamed(root, parts, to, folder) {
     // folder swapped since cannot send the file somewhere File protection never checked.
     // Round 2: compared without case (NTFS folders are case-insensitive), so a configured _archive opens an existing
     // _Archive; an 8.3 alias (ARCHIV~1) still differs in more than case and is refused.
-    if (into !== parent && !same(finalPath(into.handle), path.join(root, ...folder))) throw new Error('path-changed');
+    if (into !== parent && !same(finalPath(into.handle), whole.recovery ?? path.join(root, ...folder))) throw new Error('path-changed');
     const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
     info.writeUInt32LE(0x2 /* POSIX_SEMANTICS */, 0);
     info.writeBigUInt64LE(BigInt(into.handle), 8);

@@ -57,6 +57,8 @@ export const desktopFolders = ({ platform = process.platform, home = os.homedir(
 };
 const within = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // Review 3 L8: for the U4 folder picker, which lists folders by absolute path outside packages/files' reads.
+// A whole folder that holds the workspace or is inside it (a folder move from a root above it, Unrestricted mode).
+export const holdsWorkspace = (full, ...workspaces) => workspaces.some((w) => w && [path.resolve(w), realOf(path.resolve(w))].some((each) => within(full, each) || within(each, full)));
 export const isGuarded = (full) => { for (const folder of guarded) if (within(folder, full)) return true; return false; };
 function notPrivate(root, parts, privateRoot = false) {
   const full = path.join(path.resolve(root), ...parts);
@@ -73,6 +75,11 @@ export const pathAllowed = (relative) => { try { partsFor(relative); return true
 // P11 (no restriction on access to a person's own machine or files): Mission's own reads of the folders the
 // person's space names ({ space: true }) see _private too. Keys (.env, secrets, .git) stay hidden, and writes keep the lock.
 const spaceLocked = (name) => locked(name) && !/^_private$/i.test(name);
+// A folder the person opened outside the workspace (Dev Focus's or the phone's, { opened: true }): their own files, so File
+// protection locks no name there but P9's own temporary .p9- names. P9's own folders stay refused
+// (notPrivate), links are still not followed.
+const unlocked = (name) => protect && /^\.p9-/i.test(name);
+const lockOf = ({ opened = false, space = false } = {}) => (opened ? unlocked : space ? spaceLocked : locked);
 
 // Folders P9 never crawls (walking them must never run P9 out of memory): the file tree, Dev
 // Focus's tree, search and watcher, and a tunnel send of a folder that is not a git repo.
@@ -82,7 +89,8 @@ export const HEAVY = Object.freeze(['node_modules', '.venv', 'venv', '__pycache_
 export const WALK_SKIP = Object.freeze([...HEAVY, '_archive', '_private', '_intake', '_templates', 'templates', 'recommended-delete', 'agent_skills']);
 
 // Walk with O_NOFOLLOW directory handles; subsequent access stays on these inodes.
-async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = locked, privateRoot = false) {
+// folder: the last part is a folder, opened and checked the same way (moveFile's folder move).
+async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = locked, privateRoot = false, folder = false) {
   const parts = partsFor(relative, root, isLocked, privateRoot);
   if (win) return win.resolveSafe(root, parts, maxBytes);
   const handles = [];
@@ -97,10 +105,10 @@ async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = lock
       handles.push(parent);
     }
     const anchored = `/proc/self/fd/${parent.fd}/${parts.at(-1)}`;
-    const file = await open(anchored, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const file = await open(anchored, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | (folder ? constants.O_DIRECTORY : 0));
     handles.push(file);
     const stat = await file.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('unsafe-file');
+    if (folder ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('unsafe-file');
     const actual = await realpath(anchored);
     if (actual !== path.join(canonicalRoot, ...parts)) throw new Error('path-changed');
     return { file, parent, stat, anchored, close: () => Promise.all(handles.map((handle) => handle.close())) };
@@ -142,8 +150,8 @@ export const imageType = (bytes) => {
 // A workspace image for the Chat Focus file window (rows 23/26/27 adds): readFile's walk (no links, locked names refused, a
 // regular file opened non-blocking), then row 27's checks: 12 bytes to 6 MiB, and the type from the bytes. Read-only.
 export const MAX_IMAGE = 6 * 1024 * 1024;
-export async function readImage(root, relative, { privateRoot = false } = {}) {
-  const safe = await resolveSafe(root, relative, MAX_IMAGE, locked, privateRoot);
+export async function readImage(root, relative, { privateRoot = false, opened = false } = {}) {
+  const safe = await resolveSafe(root, relative, MAX_IMAGE, lockOf({ opened }), privateRoot);
   try {
     const bytes = Buffer.alloc(safe.stat.size);
     let length = 0;
@@ -161,8 +169,8 @@ export async function readImage(root, relative, { privateRoot = false } = {}) {
   } finally { await safe.close(); }
 }
 
-export async function readFile(root, relative, { space = false, privateRoot = false } = {}) {
-  const safe = await resolveSafe(root, relative, MAX_BYTES, space ? spaceLocked : locked, privateRoot);
+export async function readFile(root, relative, { space = false, privateRoot = false, opened = false } = {}) {
+  const safe = await resolveSafe(root, relative, MAX_BYTES, lockOf({ opened, space }), privateRoot);
   try {
     const buffer = await contents(safe.file);
     return { content: textFrom(buffer), hash: hash(buffer) };
@@ -171,8 +179,8 @@ export async function readFile(root, relative, { space = false, privateRoot = fa
 
 // Regular files and subdirectories directly inside one workspace directory ('' is the root), walked like resolveSafe
 // (no symlinks; locked names refused in the path and left out of the listing).
-export async function listDirectory(root, relative, { space = false, privateRoot = false } = {}) {
-  const isLocked = space ? spaceLocked : locked;
+export async function listDirectory(root, relative, { space = false, privateRoot = false, opened = false } = {}) {
+  const isLocked = lockOf({ opened, space });
   const parts = relative === '' ? [] : partsFor(relative, root, isLocked, privateRoot);
   notPrivate(root, parts, privateRoot);
   if (win) return win.listDirectory(root, parts, isLocked);
@@ -242,12 +250,12 @@ async function preserveDraft(root, recovery, record) {
 // A new file only (Mission's New idea): the name must not exist (O_EXCL / FILE_CREATE), so it never replaces anything,
 // and the parent walk is the same no-symlink walk as resolveSafe. A failed write removes the half-written file.
 // A Buffer is written as it is (Mission's Quick note files: the caller checked its name and size).
-export async function createFile(root, relative, content, { privateRoot = false } = {}) {
+export async function createFile(root, relative, content, { privateRoot = false, opened = false } = {}) {
   if (!Buffer.isBuffer(content)) {
     if (typeof content !== 'string' || !content.isWellFormed()) throw new Error('invalid-save');
     textFrom(Buffer.from(content));
   }
-  const parts = partsFor(relative, root, locked, privateRoot), canonicalRoot = path.resolve(root);
+  const parts = partsFor(relative, root, lockOf({ opened }), privateRoot), canonicalRoot = path.resolve(root);
   if (win) {
     // Windows deletes through the handle it created, so the cleanup can only remove its own file.
     const created = await win.createNamed(canonicalRoot, parts);
@@ -292,8 +300,8 @@ export async function createFile(root, relative, content, { privateRoot = false 
 
 // A new folder only (the setup wizard's starter files, threat model row 17): the same no-symlink walk as createFile,
 // then mkdir (Linux) or FILE_CREATE (Windows), so an existing name fails with EEXIST and is never replaced or followed.
-export async function createDirectory(root, relative, { privateRoot = false } = {}) {
-  const parts = partsFor(relative, root, locked, privateRoot), canonicalRoot = path.resolve(root);
+export async function createDirectory(root, relative, { privateRoot = false, opened = false } = {}) {
+  const parts = partsFor(relative, root, lockOf({ opened }), privateRoot), canonicalRoot = path.resolve(root);
   if (win) return win.createDirectory(canonicalRoot, parts);
   const handles = [];
   try {
@@ -360,22 +368,33 @@ export function movedBackName(name) {
 // root and to have moved the file checked, so a file swapped in at the old name is moved, never deleted, and a crash
 // leaves one name. Windows renames into that folder's handle. A move undone under a fresh name throws path-changed with
 // movedBack (that name).
-export async function moveFile(root, relative, to, { privateRoot = false } = {}) {
-  const parts = partsFor(relative, root, locked, privateRoot), toParts = partsFor(to, root, locked, privateRoot), canonicalRoot = path.resolve(root);
-  if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), toParts.slice(0, -1));
+// folder: a whole folder moves, only in a folder the person opened (opened: File protection locks no name inside it), and
+// never one holding P9's own folders. recovery (with folder): a delete; the folder moves into the recovery folder under
+// the name to, so it can be brought back. A recovery folder on another drive fails with EXDEV and nothing moves.
+export async function moveFile(root, relative, to, { privateRoot = false, opened = false, folder = false, recovery = null } = {}) {
+  if (folder && !opened) throw new Error('folder-in-workspace');
+  const lock = lockOf({ opened }), parts = partsFor(relative, root, lock, privateRoot), canonicalRoot = path.resolve(root);
+  if (recovery && (!folder || !/^[^\\/\0]{1,255}$/.test(to) || to === '.' || to === '..')) throw new Error('bad-input: recovery name');
+  const toParts = recovery ? [to] : partsFor(to, root, lock, privateRoot);
+  if (folder) for (const own of guarded) if (within(path.join(canonicalRoot, ...parts), own)) throw new Error('private-folder');
+  // A folder moved into itself is refused here, the same on every system: Windows says EPERM for it, like a file held open.
+  if (folder && !recovery && toParts.length > parts.length && parts.every((part, i) => win ? part.toLowerCase() === toParts[i].toLowerCase() : part === toParts[i])) throw Object.assign(new Error('into-itself'), { code: 'EINVAL' });
+  // The folder moves into: one in the root, or the recovery folder (the daemon gives its real path).
+  const into = recovery ? path.resolve(recovery) : path.join(canonicalRoot, ...toParts.slice(0, -1));
+  if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), recovery ? null : toParts.slice(0, -1), { folder, recovery: recovery && into });
   // A move reads no bytes, so any size moves (Windows' renameNamed has no limit either); the link and nlink checks stay.
-  const safe = await resolveSafe(root, relative, Infinity, locked, privateRoot), handles = [];
+  const safe = await resolveSafe(root, relative, Infinity, lock, privateRoot, folder), handles = [];
   try {
-    let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    let parent = await open(recovery ? into : canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     handles.push(parent);
-    if (await realpath(`/proc/self/fd/${parent.fd}`) !== canonicalRoot) throw new Error('path-changed');
+    if (await realpath(`/proc/self/fd/${parent.fd}`) !== (recovery ? into : canonicalRoot)) throw new Error('path-changed');
     for (const part of toParts.slice(0, -1)) {
       parent = await open(`/proc/self/fd/${parent.fd}/${part}`, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
       handles.push(parent);
     }
     // Both opened folders are still where the walk says, inside the root (a folder moved away after it was opened is refused).
     const inPlace = async () => await realpath(`/proc/self/fd/${safe.parent.fd}`) === path.join(canonicalRoot, ...parts.slice(0, -1))
-      && await realpath(`/proc/self/fd/${parent.fd}`) === path.join(canonicalRoot, ...toParts.slice(0, -1));
+      && await realpath(`/proc/self/fd/${parent.fd}`) === into;
     if (!await inPlace()) throw new Error('path-changed');
     if ((await lstat(safe.anchored)).ino !== safe.stat.ino) throw new Error('path-changed');
     await moveRace.beforeMove?.();
@@ -418,22 +437,23 @@ function isPathConflict(error) {
 
 // ready (optional): run after any earlier save of the same file finishes and right before this one starts; it throws to
 // cancel, so a caller gone while it waited in line (a revoked device, a dropped agent call) writes nothing.
-export async function guardedSave(root, relative, expectedHash, content, recovery, ready, { privateRoot = false } = {}) {
+export async function guardedSave(root, relative, expectedHash, content, recovery, ready, { privateRoot = false, opened = false } = {}) {
   if (typeof content !== 'string' || typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedHash)) throw new Error('invalid-save');
   if (!content.isWellFormed()) throw new Error('invalid-save');
   textFrom(Buffer.from(content));
-  partsFor(relative, root, locked, privateRoot);
+  const lock = lockOf({ opened });
+  partsFor(relative, root, lock, privateRoot);
   // The daemon supplies its canonical startup root; do not follow a later root swap.
   const canonicalRoot = path.resolve(root);
   const key = path.join(canonicalRoot, relative);
-  const operation = (pending.get(key) ?? Promise.resolve()).then(() => { ready?.(); return save(canonicalRoot, relative, expectedHash, content, recovery, privateRoot); });
+  const operation = (pending.get(key) ?? Promise.resolve()).then(() => { ready?.(); return save(canonicalRoot, relative, expectedHash, content, recovery, privateRoot, lock); });
   const settled = operation.catch(() => {});
   pending.set(key, settled);
   try { return await operation; }
   finally { if (pending.get(key) === settled) pending.delete(key); }
 }
 
-async function save(root, relative, expectedHash, content, recovery, privateRoot) {
+async function save(root, relative, expectedHash, content, recovery, privateRoot, lock = locked) {
   let safe;
   let temporary;
   let draft;
@@ -444,7 +464,7 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
     draft = await preserveDraft(root, recovery, { workspace: root, path: relative, expectedHash, content, draftHash: hash(content),
       reason: 'save-pending', createdAt: new Date().toISOString() });
     let current;
-    try { safe = await resolveSafe(root, relative, MAX_BYTES, locked, privateRoot); current = await contents(safe.file); }
+    try { safe = await resolveSafe(root, relative, MAX_BYTES, lock, privateRoot); current = await contents(safe.file); }
     catch (error) {
       if (!isPathConflict(error)) throw error;
       await safe?.close();
@@ -470,7 +490,7 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
       await file.sync();
     } finally { await file.close(); }
     let latest;
-    try { latest = await resolveSafe(root, relative, MAX_BYTES, locked, privateRoot); }
+    try { latest = await resolveSafe(root, relative, MAX_BYTES, lock, privateRoot); }
     catch (error) {
       if (isPathConflict(error)) return await conflict('path-conflict');
       throw error;
@@ -513,8 +533,8 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
 // made since the plan. The walk is resolveSafe's, creating missing folders on the way; the current file must hash to
 // `expect` (null: must not exist). The old copy goes to <recovery>/replaced/<tag>/<path> (0600, fsynced) first.
 // Windows (win32.mjs anchored): the same walk on NT handles, the file held without write sharing until the rename or delete.
-async function anchored(root, relative, create, privateRoot = false) {
-  const parts = partsFor(relative, root, locked, privateRoot), canonicalRoot = path.resolve(root), handles = [];
+async function anchored(root, relative, create, privateRoot = false, lock = locked) {
+  const parts = partsFor(relative, root, lock, privateRoot), canonicalRoot = path.resolve(root), handles = [];
   if (win) return win.anchored(canonicalRoot, parts, create);
   try {
     let parent = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
@@ -632,8 +652,8 @@ export async function replaceFile(root, relative, staged, expect, recovery, tag)
 }
 
 // maxBytes: a bigger file is refused (too-big) before it is read, so the recovery copy stays small (Dev Focus's delete).
-export async function removeFile(root, relative, expect, recovery, tag, { privateRoot = false, maxBytes = Infinity } = {}) {
-  const safe = await anchored(root, relative, false, privateRoot).catch((error) => {
+export async function removeFile(root, relative, expect, recovery, tag, { privateRoot = false, maxBytes = Infinity, opened = false } = {}) {
+  const safe = await anchored(root, relative, false, privateRoot, lockOf({ opened })).catch((error) => {
     if (error.code === 'ENOENT') return null; // a parent folder is gone, so the file is too
     throw error;
   });

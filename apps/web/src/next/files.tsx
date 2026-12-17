@@ -36,6 +36,8 @@ export type Files = {
     make: (path: string, folder: boolean) => Promise<Done>
     move: (path: string, to: string) => Promise<Done>
     remove: (path: string, hash: string) => Promise<Done>
+    // Rename and delete of a whole folder: only in a folder opened outside the workspace (the daemon refuses it in the workspace).
+    folder?: { move: (path: string, to: string) => Promise<Done>; remove: (path: string) => Promise<Done> }
   }
 }
 type Done = { ok: true } | Failed
@@ -101,13 +103,18 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
   const q = query.trim().toLowerCase()
   // New file or folder, rename and delete: only where files can change them, never on a project's own files.
   const edit = !PROJECT.test(root) ? files.edit : undefined
-  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string } | null>(null)
+  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | null>(null)
   const [typed, setTyped] = React.useState(""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
   const going = React.useRef(false) // one request per click, a double click included
   const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? a.path.split("/").pop()! : "") }
   const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")
   const relist = (dir: string) => { asked.current.delete(dir); want(dir) }
   const keyOf = (p: string) => (files.place ?? "") + "\0" + p
+  // The drafts under a folder that moved or went: moved with it to its new name, or dropped.
+  const under = (from: string, to?: string) => {
+    for (const [k, d] of [...docs]) if (k.startsWith(keyOf(from) + "/")) { docs.delete(k); if (to !== undefined) docs.set(keyOf(to) + k.slice(keyOf(from).length), d) }
+    setOpen((s) => new Set([...s].flatMap((o) => (o === from || o.startsWith(from + "/") ? (to === undefined ? [] : [to + o.slice(from.length)]) : [o]))))
+  }
   const run = async (send: () => Promise<Done>, failed: string, after: () => void) => {
     if (going.current) return
     going.current = true; setBusy(true)
@@ -128,6 +135,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
     }
     const from = asking.path, dir = parentOf(from), to = dir ? dir + "/" + typed : typed
     if (to === from) return setAsking(null)
+    if (asking.dir && edit.folder) return void run(() => edit.folder!.move(from, to), "Not renamed: ", () => { under(from, to); relist(dir) })
     void run(() => edit.move(from, to), "Not renamed: ", () => {
       const d = docs.get(keyOf(from))
       if (d) { docs.delete(keyOf(from)); docs.set(keyOf(to), d) }
@@ -151,6 +159,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
   const remove = () => {
     if (!edit || asking?.kind !== "remove") return
     const p = asking.path
+    if (asking.dir && edit.folder) return void run(() => edit.folder!.remove(p), "Not deleted: ", () => { under(p); relist(parentOf(p)) })
     void run(async () => { const h = await hashNow(p); return "error" in h ? h : edit.remove(p, h.hash) }, "Not deleted: ", () => { docs.delete(keyOf(p)); relist(parentOf(p)) })
   }
   const removing = asking?.kind === "remove" ? asking.path : null, draft = removing ? docs.get(keyOf(removing)) : undefined
@@ -169,6 +178,12 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
           <>
             <DropdownMenuItem onClick={() => ask({ kind: "make", dir: p, folder: false })}><FilePlusIcon />New file…</DropdownMenuItem>
             <DropdownMenuItem onClick={() => ask({ kind: "make", dir: p, folder: true })}><FolderPlusIcon />New folder…</DropdownMenuItem>
+            {edit.folder && (
+              <>
+                <DropdownMenuItem onClick={() => ask({ kind: "rename", path: p, dir: true })}><PencilIcon />Rename…</DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onClick={() => ask({ kind: "remove", path: p, dir: true })}><Trash2Icon />Delete…</DropdownMenuItem>
+              </>
+            )}
           </>
         ) : (
           <>
@@ -238,7 +253,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
         <DialogContent data-slot="file-delete-ask" showCloseButton={false} className="max-sm:z-[60] sm:max-w-md">
           <DialogTitle>Delete “{removing?.split("/").pop()}”?</DialogTitle>
           <DialogDescription role="status">
-            {note || <>Deletes {removing}. P9 keeps a copy in its recovery folder.{draft && draft.text !== draft.saved ? " Its unsaved changes go too." : ""}</>}
+            {note || (asking?.kind === "remove" && asking.dir ? <>Deletes {removing} and everything in it. P9 keeps the folder in its recovery folder.{[...docs].some(([k, d]) => k.startsWith(keyOf(removing!) + "/") && d.text !== d.saved) ? " Unsaved changes inside go too." : ""}</> : <>Deletes {removing}. P9 keeps a copy in its recovery folder.{draft && draft.text !== draft.saved ? " Its unsaved changes go too." : ""}</>)}
           </DialogDescription>
           <DialogFooter>
             <Button variant="outline" autoFocus disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>
@@ -613,6 +628,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       make: (path, folder) => change("POST", "/files", folder ? { path, folder } : { path, content: "" }),
       move: (path, to) => change("PATCH", "/files", { path, to }),
       remove: (path, hash) => change("POST", "/files/remove", { path, hash }),
+      ...(place && { folder: { move: (path: string, to: string) => change("PATCH", "/files", { path, to, folder: true }), remove: (path: string) => change("POST", "/files/remove", { path, folder: true }) } }),
     },
   }
 }

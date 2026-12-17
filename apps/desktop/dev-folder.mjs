@@ -30,7 +30,9 @@ export function folderError(error, server) {
 const EXPLORER_WORDS = { 'request-refused': 'a locked name, a link, or a folder outside this one', 'unsafe-file': 'it is a link or has another name (a hard link)',
   gone: 'it is no longer there', 'not-found': 'it is no longer there', changed: 'it changed on disk since it was read', 'private-folder': "it is in P9's own folders",
   'file-exists': 'that name is taken', 'registry-read-only': 'File protection keeps it read-only', 'too-big': 'it is over 2 MB; use the terminal',
-  'daemon-unavailable': 'P9 did not answer; try again', 'dev-root-changed': 'the folder changed; open it again', 'dev-root-unset': 'the outside folder closed; open it again' };
+  'daemon-unavailable': 'P9 did not answer; try again', 'dev-root-changed': 'the folder changed; open it again', 'dev-root-unset': 'the outside folder closed; open it again',
+  'folder-in-workspace': 'P9 renames and deletes whole folders only in a folder you opened outside the workspace, and never the workspace or a folder holding it; use the terminal here',
+  'into-itself': 'a folder cannot move into itself', 'file-open': 'a file inside is open in another program; close it and try again', 'recovery-elsewhere': "P9's recovery folder is on another drive, so it cannot keep a copy; use the terminal" };
 // locked: the name File protection refused (the reply's locked), said by name with the setting that turns it off.
 export const explorerWords = (code, locked) => typeof locked === 'string'
   ? `"${locked}" is a name File protection locks (_private, .env files, .git, secrets); File protection is in Settings, Security`

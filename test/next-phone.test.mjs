@@ -597,6 +597,11 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await ask.getByRole('button', { name: 'Create' }).click();
   await view.locator('[data-file="box/made.txt"]').waitFor();
   assert.equal(await on('box/made.txt'), '', 'an empty file is made');
+  // A whole folder is not renamed or deleted in the workspace: its menu has no such items.
+  await view.getByRole('button', { name: 'More for box' }).click();
+  await page.getByRole('menuitem', { name: 'New file…' }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: /Rename|Delete/ }).count(), 0);
+  await page.keyboard.press('Escape');
   await shot(page, 'phone-next-files-edit');
   // A locked name (File protection is on by default): refused by the daemon, in words, nothing made.
   await view.getByRole('button', { name: 'New file' }).click();
@@ -638,6 +643,23 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await view.locator('[data-file="away.txt"]').waitFor();
   assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), '');
   assert.equal(await on('away.txt'), null);
+  // There a whole folder renames and deletes (test/dev-root.test.mjs checks the recovery copy).
+  await view.getByRole('button', { name: 'New folder' }).click();
+  await name.fill('stuff');
+  await ask.getByRole('button', { name: 'Create' }).click();
+  await view.locator('[data-dir="stuff"]').waitFor();
+  await writeFile(path.join(outside, 'stuff', 'in.txt'), 'in\n');
+  await menu('stuff', 'Rename…');
+  await name.fill('stuff2');
+  await ask.getByRole('button', { name: 'Rename' }).click();
+  await view.locator('[data-dir="stuff2"]').waitFor();
+  assert.equal(await readFile(path.join(outside, 'stuff2', 'in.txt'), 'utf8'), 'in\n');
+  await menu('stuff2', 'Delete…');
+  await del.getByText(/and everything in it/).waitFor();
+  await shot(page, 'phone-next-files-folder-delete');
+  await del.getByRole('button', { name: 'Delete' }).click();
+  await view.locator('[data-dir="stuff2"]').waitFor({ state: 'detached' });
+  assert.equal(await readFile(path.join(outside, 'stuff2', 'in.txt'), 'utf8').catch(() => null), null);
   // A refusal in front of the route (a CSRF token that no longer matches) says to sign in again, not that the name is locked.
   await page.evaluate(() => sessionStorage.setItem('p9-csrf', 'stale'));
   await view.getByRole('button', { name: 'New file' }).click();
