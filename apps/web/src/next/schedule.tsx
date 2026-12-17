@@ -69,13 +69,13 @@ function SchedRows({ chatId, calls, busy, edit, s }: { chatId: string; calls: Sc
 // The card's Scheduled rows; none: nothing (the clock beside the paperclip adds the first). stamp: read again when it
 // changes (the dialog closed). edit: open the dialog on that row. add (a phone, whose clock is small and unnamed): the
 // section always shows, with a named button that opens the dialog. pending (the card's Scheduled switched off): without
-// add, shows only while one is not paused.
+// add, shows only while one is not paused, and not for a failed read.
 export function ScheduledSection({ chatId, calls, stamp, edit, add, pending, className }: { chatId: string; calls: ScheduleCalls; stamp: number; edit: (id: string) => void; add?: () => void; pending?: boolean; className?: string }) {
   const s = useScheds(chatId, calls), { refresh } = s
   const first = React.useRef(true)
   React.useEffect(() => { if (first.current) first.current = false; else void refresh() }, [stamp, refresh])
   React.useEffect(() => { const t = setInterval(() => void refresh(), STALE); return () => clearInterval(t) }, [refresh])
-  if (!add && !s.readErr && !s.list?.some((x) => !pending || !x.paused)) return null
+  if (!add && !(s.readErr && !pending) && !s.list?.some((x) => !pending || !x.paused)) return null
   return (
     <section aria-label="Scheduled" data-slot="workspace-scheduled" className={`flex flex-col gap-1.5 ${className ?? ""}`}>
       <span className="flex items-center justify-between px-0.5 text-xs font-medium uppercase tracking-wider text-muted-foreground">Scheduled
