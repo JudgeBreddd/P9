@@ -4,6 +4,16 @@ import { TAIL_MAX } from '../../packages/protocol/index.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+// The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel, a
+// closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs): with /next the window's page,
+// the old screen is never loaded, so an action not here is refused for good (test/next-mission-actions.test.mjs).
+export const NEXT_MISSION = [
+  'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove',
+  'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply',
+  // Bento: tiles, cards, lists, runs, Allow, notes, Archive, Fix with Claude, the saved layout and community widgets.
+  'data', 'dataAllow', 'card', 'checklist', 'checklistSet', 'run', 'output', 'launch', 'folder', 'folderFile', 'folderArchive',
+  'noteCreate', 'noteAttach', 'fix', 'board', 'community',
+];
 // The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
 // macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
 // missionFiles: settings.json's paths and, on the desktop only, the remote address Continue on phone links to.

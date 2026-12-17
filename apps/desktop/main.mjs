@@ -42,12 +42,11 @@ import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, sendPing } from './ping.mjs';
-import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS } from './chat-routes.mjs';
+import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
 
 export const APP_URL = 'p9://app/';
 // The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
 export const NEXT_URL = 'p9://app/next/index.html';
-const NEXT_MISSION = ['folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove', 'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply'];
 // Loaded only for a bug note: doctor reaches ledger.mjs and node:sqlite, which stay out of the startup graph (test/release-install.test.mjs).
 const doctor = () => import('../../scripts/doctor.mjs');
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
