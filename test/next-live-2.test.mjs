@@ -1713,9 +1713,14 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   const out = page.locator('[data-slot="macro-output-view"]');
   await out.getByText('Deploy check stopped here. Press Enter in the terminal to go on in Claude Code Remote Control (claude.ai or the Claude app).').waitFor();
   assert.equal(await out.getByRole('heading').innerText(), 'Hand off to Remote Control');
+  // The terminal keeps Escape and Tab: from it, F6 reaches its X by keyboard, and Enter closes the dialog.
+  const typed = out.locator('.xterm-helper-textarea');
+  await typed.waitFor({ state: 'attached' });
+  await typed.focus();
+  await page.keyboard.press('F6');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Hide the terminal');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT handoff-dialog ' + (await page.screenshot()).toString('base64'));
-  // Closed by a press outside it: the dialog's live terminal can take the focus first, and a terminal keeps Escape for itself.
-  await page.mouse.click(5, 5);
+  await page.keyboard.press('Enter');
   await out.waitFor({ state: 'detached' });
   assert.equal(await page.getByRole('menu').count(), 0, 'no menu left open after the hand-off dialog');
 
