@@ -1635,7 +1635,7 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
       if (action === 'handoff') return window.__handoff;
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY });
+  }, { LIST: [...LIST, { id: 'chat-mv', provider: 'claude', title: 'Moved away', folder: '/w', project: null, created: T0 - 1e7, used: T0 - 1e7, state: 'moved', session: 's2' }], HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const sent = async (action, n = 1) => { await page.waitForFunction(([a, k]) => window.__calls.filter(c => c[0] === a).length >= k, [action, n]); const { op, ...b } = await page.evaluate(a => window.__calls.filter(c => c[0] === a).at(-1)[1], action); assert.ok(op, action + ' carries an operation ID'); return b; };
@@ -1686,6 +1686,12 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   assert.equal(await page.getByRole('menuitem', { name: 'Hand off to Remote Control' }).count(), 0, 'a Codex chat cannot be handed off');
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Moved away' }).hover();
+  await page.getByRole('button', { name: 'More for Moved away' }).click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: 'Hand off to Remote Control' }).count(), 0, 'a chat moved to another machine cannot be handed off here');
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu').waitFor({ state: 'detached' });
   await page.evaluate(() => { window.__handoff = { status: 503, body: { error: 'terminal-unavailable', command: 'claude --resume s --remote-control' } }; });
   await menu('Deploy check', 'Hand off to Remote Control');
   await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 });
@@ -1695,6 +1701,10 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await menu('Deploy check', 'Hand off to Remote Control');
   await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 });
   await note().getByText('This chat cannot be handed off: it needs a Claude session that has started.').waitFor();
+  await page.evaluate(() => { window.__handoff = { status: 500, body: { error: 'stop-failed', result: 'x' } }; });
+  await menu('Deploy check', 'Hand off to Remote Control');
+  await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 });
+  await note().getByText('The chat did not stop, so it was not handed off. Try again in a moment.').waitFor();
   await page.evaluate(() => { window.__handoff = { status: 200, body: { session: 's', terminal: 'p9-t1' } }; });
   await menu('Deploy check', 'Hand off to Remote Control');
   await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 });
