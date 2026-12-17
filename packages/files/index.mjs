@@ -23,7 +23,10 @@ function partsFor(relative, root, isLocked = locked, privateRoot = false) {
   if (typeof relative !== 'string' || !relative || !relative.isWellFormed() || relative.length > 4096
       || path.isAbsolute(relative) || /[\\\x00-\x1f:]/.test(relative)) throw new Error('unsafe-path');
   const parts = relative.split('/');
-  if (parts.some((part) => !part || Buffer.byteLength(part) > 255 || part === '.' || part === '..' || isLocked(part))) throw new Error('locked-path');
+  if (parts.some((part) => !part || Buffer.byteLength(part) > 255 || part === '.' || part === '..')) throw new Error('locked-path');
+  // The name File protection locks goes with the refusal (error.locked), so the person is told which one and why.
+  const lockedPart = parts.find((part) => isLocked(part));
+  if (lockedPart !== undefined) throw Object.assign(new Error('locked-path'), { locked: lockedPart });
   if (root !== undefined) notPrivate(root, parts, privateRoot);
   return parts;
 }

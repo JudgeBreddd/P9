@@ -31,7 +31,10 @@ const EXPLORER_WORDS = { 'request-refused': 'a locked name, a link, or a folder 
   gone: 'it is no longer there', 'not-found': 'it is no longer there', changed: 'it changed on disk since it was read', 'private-folder': "it is in P9's own folders",
   'file-exists': 'that name is taken', 'registry-read-only': 'File protection keeps it read-only', 'too-big': 'it is over 2 MB; use the terminal',
   'daemon-unavailable': 'P9 did not answer; try again', 'dev-root-changed': 'the folder changed; open it again', 'dev-root-unset': 'the outside folder closed; open it again' };
-export const explorerWords = (code) => EXPLORER_WORDS[code] ?? code;
+// locked: the name File protection refused (the reply's locked), said by name with the setting that turns it off.
+export const explorerWords = (code, locked) => typeof locked === 'string'
+  ? `"${locked}" is a name File protection locks (_private, .env files, .git, secrets); File protection is in Settings, Security`
+  : EXPLORER_WORDS[code] ?? code;
 
 // A name typed for a new file or folder or a rename: one name in the shown folder, as the routes take each part of a path.
 // null when it may be sent; the routes check it again (locked names, links, the folder). The limit is in bytes, as file

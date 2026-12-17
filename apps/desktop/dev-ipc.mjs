@@ -33,7 +33,7 @@ export function devIpc(outer) {
     if (!outer.state) return { kind: 'failed', error: 'daemon-unavailable' };
     try {
       const result = await devWrite('POST', { path: input.path, content: input.content });
-      return result.status === 201 ? result.body : { kind: 'failed', error: result.body?.error ?? String(result.status) };
+      return result.status === 201 ? result.body : { kind: 'failed', error: result.body?.error ?? String(result.status), locked: result.body?.locked };
     } catch { return { kind: 'failed', error: 'daemon-unavailable' }; }
   });
   // The file explorer's New Folder, rename and delete: the daemon's guarded /files routes, as save and create. Keys sorted.
@@ -44,7 +44,7 @@ export function devIpc(outer) {
     if (!outer.state) return { kind: 'failed', error: 'daemon-unavailable' };
     try {
       const result = await devWrite(method, shape(input), route);
-      return result.status < 300 ? result.body : { kind: 'failed', error: result.body?.error ?? result.body?.kind ?? String(result.status) };
+      return result.status < 300 ? result.body : { kind: 'failed', error: result.body?.error ?? result.body?.kind ?? String(result.status), locked: result.body?.locked };
     } catch { return { kind: 'failed', error: 'daemon-unavailable' }; }
   });
   ipcMain.handle('p9dev:host-path', async (event, ...args) => {

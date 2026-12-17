@@ -134,7 +134,7 @@ guarded.writeFile = async function (uri, bytes, options) {
     if (!options?.create) throw new Error('P9 saves only files it has opened.');
     const made = await window.p9dev.create(name, text);
     if (made.kind === 'created') { loaded.set(name, made.hash); return; }
-    if (made.error !== 'file-exists') throw new Error('P9 could not create the file: ' + made.error);
+    if (made.error !== 'file-exists') throw failed('create the file', made);
     basis = await sha256(await base.readFile.call(this, uri));
   }
   const result = await window.p9dev.save(name, basis, text);
@@ -147,7 +147,7 @@ guarded.writeFile = async function (uri, bytes, options) {
 // Delete asks first (Trash is off above, so VS Code always confirms a permanent delete) and the daemon keeps a copy in the
 // recovery folder. ponytail: a rename or delete acts on one file; a folder is refused (use the terminal), as packages/files
 // has no guarded folder walk for it.
-const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + explorerWords(code));
+const failed = (what, result, code = result.error ?? result.kind ?? 'daemon-unavailable') => new Error(`P9 could not ${what}: ` + explorerWords(code, result.locked));
 for (const op of ['rename', 'delete', 'mkdir']) guarded[op] = async function (uri, ...rest) {
   const paths = op === 'rename' ? [uri, rest[0]] : [uri], host = paths.map(passThrough);
   if (host.every(Boolean)) {

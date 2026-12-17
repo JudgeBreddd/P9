@@ -231,7 +231,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       'binary-or-oversize', 'invalid-save', 'json-required'].includes(error.message) || ['ELOOP', 'ENOTDIR'].includes(error.code);
     const code = Object.hasOwn(statuses, error.code) ? error.code : invalid ? 'REQUEST_REFUSED' : 'INTERNAL_FAILURE';
     if (code !== 'REQUEST_REFUSED') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code }));
-    return new Response(JSON.stringify({ error: code === 'REQUEST_REFUSED' ? 'request-refused' : 'storage-unavailable' }), {
+    // locked: the name in the path File protection locks (packages/files partsFor), so a refusal can say which one.
+    const locked = code === 'REQUEST_REFUSED' && typeof error.locked === 'string' ? { locked: error.locked } : {};
+    return new Response(JSON.stringify({ error: code === 'REQUEST_REFUSED' ? 'request-refused' : 'storage-unavailable', ...locked }), {
       status: statuses[code] ?? (invalid ? 400 : 500), headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     });
   };

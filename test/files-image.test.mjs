@@ -59,7 +59,7 @@ test('Chat Focus Files pane: a workspace image shows read-only through GET /file
   assert.equal((await ask({ path: 'proj/pics/photo.jpg' })).body.mimeType, 'image/jpeg');
   for (const name of ['notes.png', 'script.png', 'tiny.png']) assert.deepEqual(await ask({ path: 'proj/pics/' + name }), { status: 415, body: { error: 'not-an-image' } }, name);
   for (const name of ['proj/pics/huge.png', 'proj/pics/link.png', 'proj/pics/hard.png', 'proj/pics/pipe.png', 'proj/pics/folder.png', '_' + 'private/locked.png', '../outside.png', '/etc/passwd'])
-    assert.deepEqual(await ask({ path: name }), { status: 400, body: { error: 'request-refused' } }, name);
+    assert.deepEqual(await ask({ path: name }), { status: 400, body: { error: 'request-refused', ...(name.startsWith('_') ? { locked: '_' + 'private' } : {}) } }, name);
   assert.equal((await ask({ path: 'proj/pics/missing.png' })).status, 404);
   assert.deepEqual(await ask({ path: 1 }), { status: 400, body: { error: 'request-refused' } }, 'main sends only a string path');
 
