@@ -89,12 +89,11 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   const prepare = db.prepare.bind(db);
   db.prepare = (sql) => { if (/AS turnAt/.test(sql)) listSql = sql; return prepare(sql); };
   const times = [];
-  for (let i = 0; i < 7; i++) { const start = performance.now(); chat.list(); times.push(performance.now() - start); }
+  try { for (let i = 0; i < 7; i++) { const start = performance.now(); chat.list(); times.push(performance.now() - start); } } finally { db.prepare = prepare; }
   times.sort((a, b) => a - b);
   console.log('P9_TIME chat-list ' + JSON.stringify({ chats: 37, mb: Math.round(bytes / 1e6), events: db.prepare('SELECT count(*) AS n FROM events').get().n,
     medianMs: Math.round(times[3]), maxMs: Math.round(times[6]) }));
   assert.ok(times[3] < 250, 'list() median ' + times[3] + ' ms on 36 chats over 200 MB');
-  db.prepare = prepare;
   const plan = db.prepare('EXPLAIN QUERY PLAN ' + listSql).all().map((row) => row.detail).join('; ');
   assert.match(plan, /USING (COVERING )?INDEX events_renamed/, plan);
 
