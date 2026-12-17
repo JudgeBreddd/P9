@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
-import { readdir, readFile as readAsset, writeFile, rename, stat, lstat, access, mkdir, open, realpath, link, unlink } from 'node:fs/promises';
+import { readdir, readFile as readAsset, writeFile, rename, stat, lstat, access, mkdir, open, realpath, link, unlink, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,6 +127,23 @@ export const AGENTS_FETCH_MS = 1_300_000;
 // The rebuild's test stand-ins count only under the test home (P9_TEST_HOME, the daemon's test switch): P9_PACKAGED=1
 // answers as a packaged app would, P9_BUILD runs instead of pnpm build. Outside it both are ignored.
 export const rebuildStandIns = (env) => ({ packaged: !!env.P9_TEST_HOME && env.P9_PACKAGED === '1', build: (env.P9_TEST_HOME && env.P9_BUILD) || null });
+
+// What Dev Focus and Files deleted stays in the recovery folder for DELETED_KEEP_MS, then goes for good, so a delete
+// frees its space the same afternoon: a whole folder (dev-delete-<time>-<id>-<name>) and a file's copy (replaced/
+// dev-delete-<time>-<id>). The age is the time in the name, since a move keeps the folder's own times. Copies kept by a
+// save, an upload or a sync (other names under replaced/) stay.
+export const DELETED_KEEP_MS = 2 * 3600_000;
+export async function pruneDeleted(recovery, now = Date.now()) {
+  const old = (name) => {
+    const at = /^dev-delete-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z-/.exec(name);
+    return at && now - Date.parse(`${at[1]}:${at[2]}:${at[3]}.${at[4]}Z`) > DELETED_KEEP_MS;
+  };
+  for (const folder of [recovery, path.join(recovery, 'replaced')]) {
+    const names = await readdir(folder).catch(() => []);
+    // ponytail: rm on a folder P9 owns (0700); a link inside is removed, never followed.
+    for (const name of names.filter(old)) await rm(path.join(folder, name), { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateTurnMs, polls = {}, accountApi = {} }) {
   // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
@@ -493,7 +510,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       try { await moveFile(asked.root, asked.input.path, kept, { ...asked.options, recovery }); return c.json({ kind: 'removed', recovery: path.join(recovery, kept) }); }
       catch (error) { if (error.code === 'ENOENT') return c.json({ kind: 'gone' }, 404); return moveRefused(c, error); }
     }
-    // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (never pruned) stays small.
+    // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (kept DELETED_KEEP_MS) stays small.
     const result = await removeFile(asked.root, asked.input.path, asked.input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES });
     return c.json(result, { removed: 200, gone: 404, 'too-big': 413 }[result.kind] ?? 409);
   });
@@ -1250,8 +1267,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     setInterval(() => { try { autoArchive(); } catch { /* the next hour tries again */ } }, 3600_000)];
   // #646: the idle-chats stop, every 5 minutes; saving its setting runs it too (/idle-stop).
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
+  // Deleted items past their keep time: at start, then every 15 minutes.
+  if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   archiveTimers.forEach((timer) => timer.unref());
-  server.on('close', () => { clearTimeout(archiveTimers[0]); clearInterval(archiveTimers[1]); clearInterval(archiveTimers[2]); memory.close(); });
+  server.on('close', () => { clearTimeout(archiveTimers[0]); archiveTimers.slice(1).forEach(clearInterval); memory.close(); });
   if (auth) server.remote = remoteListener();
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers

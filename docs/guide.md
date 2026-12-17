@@ -212,7 +212,7 @@ A code editor (VSCodium's server) on your workspace folder, with its file tree, 
 - **Guarded save.** If a file changed on disk after you opened it, P9 won't overwrite it. It shows the conflict and keeps your text as a recovery draft. [Where P9 keeps things](#where-p9-keeps-things) says how to get a draft back.
 - **Editor server.** Dev needs VSCodium's server. The install script, the AppImage and the Windows installer carry it. If it is missing, Dev offers an **Install the editor server** button (on a remote, **Install the editor server on the remote**).
 - **New File** creates a file. It never replaces one that exists. **Save As** onto a name that already exists asks you whether to replace it.
-- **New Folder, Rename and Delete** work from the file tree inside the workspace. Delete asks first, and P9 keeps a copy in its recovery folder. Names File protection locks are refused. A whole folder renames or deletes only in a folder opened outside the workspace.
+- **New Folder, Rename and Delete** work from the file tree inside the workspace. Delete asks first, and P9 keeps a copy in its recovery folder for 2 hours, then removes it to free the space. Names File protection locks are refused. A whole folder renames or deletes only in a folder opened outside the workspace.
 - From any terminal, `p9 edit <file>[:line]` opens a file in Dev, and `p9 diff <a> <b>` compares two.
 
 ### File protection
