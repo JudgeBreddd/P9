@@ -2638,7 +2638,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     turning: (unkept = false) => db.prepare("SELECT id FROM conversations WHERE state = 'turn'").all().filter(({ id }) => !unkept || !keepable(live.get(id))).length,
     // A chat an update kept (reattach): a bridge to finish its work on the old version, stopped at its first idle point (idle-stop.mjs).
     kept: (id) => !!live.get(id)?.kept,
-    list: (plans = new Map()) => db.prepare(`SELECT id, provider, title, state, created, folder, project, archived, parent, key,
+    // only: just these chat IDs (a caller that needs a few chats skips every other chat's per-row reads).
+    list: (plans = new Map(), only = null) => db.prepare(`SELECT id, provider, title, state, created, folder, project, archived, parent, key,
         COALESCE((SELECT at FROM events WHERE conversation = c.id AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) ORDER BY cursor DESC LIMIT 1), created) AS used,
         EXISTS (SELECT 1 FROM events WHERE conversation = c.id AND type = 'user') AS sent,
         NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = c.id AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
@@ -2655,7 +2656,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
               ORDER BY cursor LIMIT 1))
           FROM (SELECT COALESCE((SELECT cursor FROM events WHERE conversation = c.id AND (type IN ('turn-end', 'interrupted', 'exited', 'stopped', 'closed')
             OR (type = 'error' AND json_valid(data) AND data ->> '$.ends')) ORDER BY cursor DESC LIMIT 1), 0) AS n) e) AS turnAt
-      FROM conversations c ORDER BY used DESC, created DESC`).all()
+      FROM conversations c ${only ? 'WHERE c.id IN (SELECT value FROM json_each(?))' : ''} ORDER BY used DESC, created DESC`).all(...(only ? [JSON.stringify([...only])] : []))
       // named: the title stays over the agent's (the user's rename, or O172 a sprint chat's role name, as the title update above).
       // unprompted (O253): a run nobody prompted is open (its state stays 'idle'), so a list row not loaded yet says Working.
       // waiting: a question or approval not answered since the chat's last turn ended (the phone's own rule, digest() in
@@ -3554,6 +3555,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
     isLive: (id) => live.has(id),
+    // The live chats, any chat mid-turn, stopping or moving, and every chat above them: all idle-stop and the memory guard read.
+    liveFamily: () => { const rows = db.prepare('SELECT id, parent, state FROM conversations').all(), up = new Map(rows.map((c) => [c.id, c.parent])), ids = new Set();
+      for (const c of rows) if (live.has(c.id) || ['turn', 'stopping', 'moving'].includes(c.state)) for (let at = c.id, n = 0; at && !ids.has(at) && n < 9; at = up.get(at), n += 1) ids.add(at);
+      return ids; },
     // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
     idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size).map(([id]) => id),

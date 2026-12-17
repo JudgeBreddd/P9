@@ -71,7 +71,7 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
   if (!ids.length) return [];
   // Never: only an archived chat can stop, so with none running there is no list to read.
   if (!minutes && !oldest) { let any = true; try { const one = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND archived = 1'); any = ids.some((id) => chat.kept?.(id) || one.get(id)); } catch { /* no table: read the list */ } if (!any) return []; }
-  const before = oldest ? now - RECENT : minutes ? now - minutes * 60_000 : -Infinity, all = list ?? chat.list(), idle = new Set(ids);
+  const before = oldest ? now - RECENT : minutes ? now - minutes * 60_000 : -Infinity, all = list ?? chat.list(undefined, chat.liveFamily?.()), idle = new Set(ids);
   // A chat an update kept runs the old version's agent: it counts as unused, so it stops at its first idle point and its
   // next prompt resumes it on this version. A background task it still has open keeps it out of idleLive, as for any chat
   // (its marks come across the update, chat.mjs detach), so it stops once that work ends.

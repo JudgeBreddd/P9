@@ -180,7 +180,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // Under the test home it checks only when a test asks, so a slow test machine says nothing to other tests' screens.
     everyMs: testing ? Number(process.env.P9_MEMORY_CHECK_MS) || 0 : undefined,
     act: () => {
-      const list = chat.list(), byId = new Map(list.map((c) => [c.id, c]));
+      const list = chat.list(undefined, chat.liveFamily()), byId = new Map(list.map((c) => [c.id, c]));
       const live = list.filter((c) => chat.isLive(c.id)).map((c) => ({ id: c.id, state: c.state }));
       return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list }).map((id) => ({ id, title: byId.get(id)?.title })) };
     } });

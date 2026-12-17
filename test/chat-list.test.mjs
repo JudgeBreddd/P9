@@ -116,3 +116,24 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   assert.equal(rows.get(id(12)).raised, db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'turn-end' ORDER BY cursor DESC LIMIT 1").get(id(12)).at);
 
 });
+
+// A caller that needs a few chats (the archived check before a send, a sprint's workers, idle-stop) reads only those rows,
+// and idle-stop's set is the running chats with every chat above them, never the whole ledger.
+test('list(plans, only) reads just those chats; liveFamily is the busy chats and their leads', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-chat-only-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ledger = openLedger(path.join(dir, 'ledger.db'));
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'),
+    instance: 'only-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  const add = ledger.db.prepare('INSERT INTO conversations (id, provider, title, state, created, parent, archived) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  add.run('lead', 'claude', 'Lead', 'idle', 1, null, 0);
+  add.run('worker', 'claude', 'Worker', 'turn', 2, 'lead', 0);
+  add.run('done', 'claude', 'Done', 'idle', 3, null, 1);
+  for (let n = 0; n < 50; n++) add.run('other' + n, 'claude', 'Other ' + n, 'idle', 10 + n, null, 0);
+  assert.equal(chat.list().length, 53);
+  assert.deepEqual(chat.list(undefined, ['done']).map((c) => [c.id, c.archived]), [['done', true]]);
+  assert.deepEqual(chat.list(undefined, ['lead', 'worker']).map((c) => c.id).sort(), ['lead', 'worker']);
+  assert.deepEqual(chat.list(undefined, []), []);
+  assert.deepEqual([...chat.liveFamily()].sort(), ['lead', 'worker']);
+});
