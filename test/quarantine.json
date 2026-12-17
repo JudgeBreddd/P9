@@ -16,5 +16,11 @@
     "name": "Pets: crafted folders refused; each waiting agent and each chat shows its own pet, per focus, dragged spots kept; add and remove (threat model row 16)",
     "row": "O424",
     "since": "2026-12-12"
+  },
+  {
+    "file": "test/settings-chats.test.mjs",
+    "name": "Settings > Notices (O197 gaps): a failed or hung first read says so and offers Try again",
+    "row": "O433",
+    "since": "2026-12-17"
   }
 ]
