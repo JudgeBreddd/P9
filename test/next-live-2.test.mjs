@@ -2503,6 +2503,7 @@ test('/next desktop: a chat idle after its turn with a background task counts as
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'stop') (window.__stops ||= []).push(body.id);
       if (action === 'stop') return { status: 500, body: { error: 'stop-failed' } };
       return new Promise(() => {});
     } };
@@ -2531,6 +2532,13 @@ test('/next desktop: a chat idle after its turn with a background task counts as
   await page.getByRole('button', { name: 'More for Codex watcher' }).click();
   await halt.click();
   await page.locator('[data-slot="toast"]', { hasText: 'Codex chat “Codex watcher” was not stopped (stop-failed).' }).first().waitFor();
+  // Stop session on the lead chat, not open, asks the daemon to stop the lead itself (its stop ends the workers).
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Codex lead' }).hover();
+  await page.getByRole('button', { name: 'More for Codex lead' }).click();
+  await halt.click();
+  await page.waitForFunction(n => window.__stops?.length === n, 2);
+  assert.equal((await page.evaluate(() => window.__stops))[1], F, 'the stop goes to the lead chat');
   assert.equal(await count.innerText(), '3 running');
   assert.deepEqual(errors, []);
 });

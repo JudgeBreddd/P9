@@ -321,7 +321,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let profiles = [];
   const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
-  // What the chat itself still runs: the turn, an ask it waits on, or background tasks past the turn. The header's Stop all
+  // What the chat itself still runs: the turn, an ask it waits on, or background tasks past the turn. The side bar's Stop session
   // shows for it and the status line counts it as running.
   const runs = s => s.state !== 'stopped' && !!(s.working || s.pending || s.tasks);
   const state = s => s.pending ? 'needs-review' : s.working || sending.get(s.id) ? 'running' : ['stopped', 'moved'].includes(s.state) ? 'stopped' : 'idle';
@@ -1125,7 +1125,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     stopAll() {
       call('stopAll', {}).then(r => { if (!stopped && r?.status !== 200) tell({ kind: 'stop all', txt: 'Stop all did not finish (' + (r?.body?.error || r?.body?.result || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + ').', level: 'bad' }); });
     },
-    // The header's Stop all: the daemon's Stop ends the chat's whole process tree (and the chats it started); its
+    // The side bar's Stop session: the daemon's Stop ends the chat's whole process tree (and the chats it started); its
     // 'stopped' event says what ended. The next message starts the agent again on the same session.
     haltChat(chatId) {
       if (!chats.has(chatId) || halts.has(chatId)) return false;
@@ -1136,7 +1136,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           const why = r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9'), s = chats.get(chatId);
           refused.set(chatId, `Not stopped (${why}).`);
           // Stopped from the side bar on a chat that is not open: its message box is not on screen, so the bell says it.
-          if (chatId !== active && s) tell({ kind: 'chat stopped', level: 'bad', txt: `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}” was not stopped (${why}).` });
+          if (!stopped && chatId !== active && s) tell({ kind: 'stop session', level: 'bad', txt: `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}” was not stopped (${why}).` });
         }
         if (!stopped) emit();
       });
