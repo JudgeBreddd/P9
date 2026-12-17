@@ -377,6 +377,8 @@ export async function moveFile(root, relative, to, { privateRoot = false, opened
   if (recovery && (!folder || !/^[^\\/\0]{1,255}$/.test(to) || to === '.' || to === '..')) throw new Error('bad-input: recovery name');
   const toParts = recovery ? [to] : partsFor(to, root, lock, privateRoot);
   if (folder) for (const own of guarded) if (within(path.join(canonicalRoot, ...parts), own)) throw new Error('private-folder');
+  // A folder moved into itself is refused here, the same on every system: Windows says EPERM for it, like a file held open.
+  if (folder && !recovery && toParts.length > parts.length && parts.every((part, i) => win ? part.toLowerCase() === toParts[i].toLowerCase() : part === toParts[i])) throw Object.assign(new Error('into-itself'), { code: 'EINVAL' });
   // The folder moves into: one in the root, or the recovery folder (the daemon gives its real path).
   const into = recovery ? path.resolve(recovery) : path.join(canonicalRoot, ...toParts.slice(0, -1));
   if (win) return win.renameNamed(canonicalRoot, parts, toParts.at(-1), recovery ? null : toParts.slice(0, -1), { folder, recovery: recovery && into });
