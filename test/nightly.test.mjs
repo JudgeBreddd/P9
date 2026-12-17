@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { nextNightly, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease } from '../scripts/nightly.mjs';
+import { nextNightly, fullRun, FULL_TITLE, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease } from '../scripts/nightly.mjs';
 import { candidateVersion, buildVersion } from '../scripts/candidate-version.mjs';
 import { pathToFileURL } from 'node:url';
 import { root } from './helpers.mjs';
@@ -50,6 +50,11 @@ test('refuses when main is red, its head is untested or still testing, or main i
   assert.match(at(green, false, { headSha: old, conclusion: 'failure' }).stop, new RegExp(`last full Tests run is not green: failure on ${old}`));
   assert.match(at(green, false, null).stop, /no finished full Tests run/);
   assert.throws(() => at({ headSha: old, conclusion: 'success' }), /not for main's head/);
+  // The full run: the newest scheduled one or a full run by hand; a push run or a dispatch naming files is not one.
+  const runs = (...list) => list.map(([event, displayTitle, conclusion]) => ({ headSha: old, event, displayTitle, conclusion }));
+  assert.equal(fullRun(runs(['push', 'x', 'success'], ['workflow_dispatch', 'Tests', 'success'], ['workflow_dispatch', FULL_TITLE, 'success'], ['schedule', 'Tests', 'failure'])).conclusion, 'success', 'a full run by hand after a red scheduled one counts');
+  assert.equal(fullRun(runs(['push', 'x', 'success'], ['schedule', 'Tests', 'failure'], ['workflow_dispatch', FULL_TITLE, 'success'])).conclusion, 'failure', 'the newest full run decides');
+  assert.equal(fullRun(runs(['push', FULL_TITLE, 'success'], ['workflow_dispatch', 'Tests', 'success'])), null);
   assert.match(nextNightly({ version: '0.1.9-beta.22', head, tests: green, full, tags, released: ['v0.1.9-beta.21', 'v0.1.9-beta.22'] }).stop,
     /unchanged since v0\.1\.9-beta\.22/);
   assert.throws(() => nextNightly({ version: '0.1.9-beta.22', head: 'main', tests: green, full, tags, released: [] }), /bad-input/);
@@ -70,11 +75,11 @@ test('the notes are the lines added since the last nightly; the build carries th
     const { stdout } = await run(process.execPath, ['scripts/nightly.mjs', 'notes', before, path.join(root, 'apps/web/src/whats-new.mjs')], { cwd: root });
     const { WHATS_NEW: coming } = await import(pathToFileURL(path.join(root, 'apps/web/src/whats-new.mjs')).href);
     assert.deepEqual(JSON.parse(stdout), coming.changes);
-    const next = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, '[{"tagName":"v0.1.9-beta.22","isDraft":false},{"tagName":"v0.1.9-beta.40","isDraft":true}]', 'identical', '[{"headSha":"' + old + '","conclusion":"success"}]'], { cwd: root });
+    const next = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, '[{"tagName":"v0.1.9-beta.22","isDraft":false},{"tagName":"v0.1.9-beta.40","isDraft":true}]', 'identical', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]'], { cwd: root });
     assert.match(next.stdout, /^go=false\nstop=main is unchanged/);
     const releases = '[{"tagName":"v0.1.9-beta.21","isDraft":false},{"tagName":"v0.1.9-beta.40","isDraft":true}]';
-    const fresh = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"success"}]'], { cwd: root });
-    const red = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"failure"}]'], { cwd: root });
+    const fresh = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]'], { cwd: root });
+    const red = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"failure","event":"schedule"}]'], { cwd: root });
     assert.match(red.stdout, /^go=false\nstop=main's last full Tests run is not green/);
     const none = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead', '[]'], { cwd: root });
     assert.match(none.stdout, /^go=false\nstop=main has no finished full Tests run/);
