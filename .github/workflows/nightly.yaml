@@ -83,9 +83,10 @@ jobs:
             base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
             compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" -q .status)
           fi
-          # main's finished Tests runs, newest first; nightly.mjs takes the newest full one (fullRun): the only kind with the editor host,
-          # so the only one that runs the Dev Focus tests.
-          full=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -s completed -L 100 --json headSha,conclusion,event,displayTitle)
+          # main's last finished scheduled Tests run and its runs by hand, newest first; nightly.mjs takes the newest full one (fullRun):
+          # the only kind with the editor host, so the only one that runs the Dev Focus tests. Two lists, so push runs never crowd one out.
+          runs() { gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -s completed "$@" --json headSha,conclusion,event,displayTitle,createdAt; }
+          full=$( { runs -e schedule -L 1; runs -e workflow_dispatch -L 50; } | jq -cs 'add | sort_by(.createdAt) | reverse')
           node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$docs" "$tags" "$releases" "$compare" "$full" > out.txt
           cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"

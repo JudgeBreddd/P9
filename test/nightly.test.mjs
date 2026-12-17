@@ -39,7 +39,7 @@ test('next version is the highest beta tag plus one, drafts included', () => {
     { version: '0.2.0-beta.1', tag: 'v0.2.0-beta.1', last: null });
 });
 
-test('refuses when main is red, its head is untested or still testing, or main is unchanged since the last nightly', () => {
+test('refuses when main is red, its head is untested or still testing, or main is unchanged since the last nightly', async () => {
   const at = (tests, docs = false, ran = full) => nextNightly({ version: '0.1.9-beta.22', head, tests, docs, full: ran, tags, released: ['v0.1.9-beta.21'], compare: 'ahead' });
   assert.match(at({ headSha: head, conclusion: 'failure' }).stop, /not green: Tests failure/);
   assert.match(at({ headSha: head, conclusion: 'cancelled' }).stop, /not green/);
@@ -55,6 +55,8 @@ test('refuses when main is red, its head is untested or still testing, or main i
   assert.equal(fullRun(runs(['push', 'x', 'success'], ['workflow_dispatch', 'Tests', 'success'], ['workflow_dispatch', FULL_TITLE, 'success'], ['schedule', 'Tests', 'failure'])).conclusion, 'success', 'a full run by hand after a red scheduled one counts');
   assert.equal(fullRun(runs(['push', 'x', 'success'], ['schedule', 'Tests', 'failure'], ['workflow_dispatch', FULL_TITLE, 'success'])).conclusion, 'failure', 'the newest full run decides');
   assert.equal(fullRun(runs(['push', FULL_TITLE, 'success'], ['workflow_dispatch', 'Tests', 'success'])), null);
+  // test.yaml names that run by hand with the same words, or it would never count.
+  assert.ok((await readFile(path.join(root, '.github/workflows/test.yaml'), 'utf8')).includes(`'${FULL_TITLE}'`), 'test.yaml run-name says ' + FULL_TITLE);
   assert.match(nextNightly({ version: '0.1.9-beta.22', head, tests: green, full, tags, released: ['v0.1.9-beta.21', 'v0.1.9-beta.22'] }).stop,
     /unchanged since v0\.1\.9-beta\.22/);
   assert.throws(() => nextNightly({ version: '0.1.9-beta.22', head: 'main', tests: green, full, tags, released: [] }), /bad-input/);
