@@ -19,7 +19,7 @@ const exactly = (value, keys) => value && typeof value === 'object' && !Array.is
 const oldPetsOk = (file) => exactly(file.pet, 'chat,dev,mission') && ['chat', 'dev', 'mission'].every((f) => exactly(file.pet[f], 'claude,codex,on,pane,size,system,top'));
 const PETS = { chat: look(true), dev: look(false), mission: look(false) };
 const SKIPPER = { system: 'skipper' }, DEFAULT_PETS = { chat: look(false, SKIPPER), dev: look(false, SKIPPER), mission: look(false, SKIPPER) };
-const DOCS_URL = 'https://github.com/' + REPO + '#readme'; // main.mjs loads only inside Electron
+const DOCS_URL = 'https://github.com/' + REPO + '/blob/main/docs/guide.md'; // main.mjs loads only inside Electron
 const RELEASES_URL = 'https://github.com/' + REPO + '/releases/latest';
 const PETDEX_URL = 'https://petdex.dev';
 // 0.1.8: Mode, Model and Effort are pills in the message bar (controller.mjs pillMenu); each opens a menu of menuitemradio choices.

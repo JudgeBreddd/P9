@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs P9 for this user from this clone: checks the tools, installs pnpm if missing, builds, and starts the
-# daemon as a user service (the README's Linux steps in one command).
+# daemon as a user service (the guide's Linux steps in one command).
 # Usage: bash scripts/install.sh [--headless [--background]] [workspace folder, default ~/work]
 # --headless: a server with no screen. The daemon only, no Electron download; desktops and phones connect to it.
 # --background: the desktop's "No" to Keep P9 running there (threat model row I1): no linger and no service; P9 runs as a

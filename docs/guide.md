@@ -1,6 +1,111 @@
 # Using P9
 
-What each part of P9 does, for you and for the agent helping you set it up. Installing, updating and removing P9 are in the [README](../README.md). What P9 protects, and what it does not, is in [SECURITY.md](../SECURITY.md).
+What each part of P9 does, for you and for the agent helping you set it up. Installing, updating and removing P9 come first; the rest goes part by part. What P9 protects, and what it does not, is in [SECURITY.md](../SECURITY.md).
+
+## Install
+
+The repository is public, so downloading and updating need no GitHub account. Every installer is on the [latest release](https://github.com/JudgeBreddd/P9/releases/latest).
+
+### Requirements
+
+- **Linux** with a graphical session, systemd user services and Chromium sandbox support (user namespaces). P9 is built and tested daily on Arch-based CachyOS, and runs headless on Ubuntu Server. `tmux` and util-linux `flock` are needed; without a system `tmux`, P9 uses a pinned copy of its own (no admin password).
+- **Windows 11**, x64 or Arm. A per-user install, no admin rights.
+- **macOS** is not supported.
+- **For chat:** a Claude and/or Codex account. P9 ships both CLIs and puts a launcher for each in its own `bin` folder. The setup wizard's *Claude, Codex or both?* step installs the ones you pick, and its next step signs you in. P9 never stores your provider login.
+- **For Remote Connect, Send to remote and Send files:** an `ssh` client here, and a Linux machine there that takes your key or your password. P9 need not be on the remote; the first connect installs it.
+- **Optional:** `konsole` for buttons marked `"terminal": true`, `xdg-open` for apps and pages that open a link, and VS Code at `/usr/bin/code` for **Open in VS Code**. Everything else works without them.
+
+### Windows
+
+1. Download `p9-event-horizon-<version>-windows-x64.exe`, or `...-windows-arm64.exe` on an Arm laptop (Settings > System > About says "ARM-based processor"). [Check the download](#check-the-download) first if you like.
+2. Run it. The installer isn't signed yet, so SmartScreen says "Windows protected your PC": click **More info**, then **Run anyway**.
+3. Open P9 from the Start menu. From then on it [updates itself](#update-roll-back-uninstall).
+
+It installs for your user only and registers a per-user Scheduled Task, `P9 Foundation`, for the daemon; it runs on battery too. On the first install the workspace is a new, empty `%USERPROFILE%\P9`; an update keeps the folder the task already has. To use another folder, run `resources\daemon\scripts\install-windows.ps1 -Workspace <folder>` from the install folder in PowerShell (it replaces the task). The task runs a small launcher from `%LOCALAPPDATA%\P9\launcher`, which starts the daemon copy in `%LOCALAPPDATA%\P9\daemon\<version>` (the newest two are kept). The installer also puts `p9` on your PATH, for [`p9 doctor`](#p9-doctor).
+
+### Linux AppImage
+
+1. Download `p9-event-horizon-<version>-linux-x86_64.AppImage` (x64 only).
+2. `chmod +x` it and run it. A stock Ubuntu Desktop opens it with no extra packages and no admin password.
+
+On its first start it copies its daemon to `~/.local/share/p9/daemon`, installs the Dev Focus editor server it carries into `~/.local/share/p9/codium-server` (checked against a pinned SHA-256), puts `p9` in `~/.local/bin`, and installs the `p9-foundation` user service with `~/P9` as the workspace. If it finds a `p9-foundation` service from a source install, it leaves that alone. On Ubuntu 23.10 and newer, AppArmor can stop an AppImage's sandbox from starting: allow it with an AppArmor profile for the file, never with `--no-sandbox`. Like the Windows app, it updates itself.
+
+### Linux from source
+
+Install the GitHub CLI (`gh`), for example `sudo apt install gh`, `sudo dnf install gh` or `sudo pacman -S github-cli`. Then paste:
+
+```sh
+gh auth status >/dev/null 2>&1 || gh auth login -h github.com -p https --web && gh auth setup-git && gh repo clone JudgeBreddd/p9 ~/p9 && bash ~/p9/scripts/install.sh
+```
+
+It signs you in to GitHub if needed, clones P9 to `~/p9`, checks the other tools, builds, installs the Dev Focus editor server, starts the daemon and ends with `Open P9:` and the command that opens it. The workspace is `~/work`; for another folder, run `bash ~/p9/scripts/install.sh <folder>` instead of the last part.
+
+- **Node.** Without Node 26.14.0, the script downloads P9's own copy from nodejs.org into `~/.local/share/p9` (checked against a pinned SHA-256; your system Node is left alone) and prints the PATH line to add to `~/.bashrc`.
+- **tmux.** Without it, the script downloads P9's pinned static tmux into P9's own folder (SHA-256 checked, no admin password), and asks your package manager only if that fails.
+- **Admin steps.** For what only your package manager can supply (`curl`, `libatomic1`, the AppArmor rule for P9's window), it shows the reason, then the command, then asks y/N. It never runs `sudo` unasked.
+- **If a step failed** after the clone worked, fix what it printed and run `bash ~/p9/scripts/install.sh` again.
+
+By hand, the same steps are:
+
+```sh
+node --version   # must print v26.14.0
+git clone https://github.com/JudgeBreddd/p9.git ~/p9 && cd ~/p9
+command -v pnpm || npm install -g pnpm@12.27.0
+pnpm install --frozen-lockfile
+pnpm build
+mkdir -p ~/work
+node scripts/install-service.mjs "$HOME/work"
+pnpm desktop --state "$XDG_RUNTIME_DIR/p9-foundation"
+```
+
+If `npm install -g` fails with `EACCES` (a system Node installs to `/usr`), add `--prefix ~/.local` and make sure `~/.local/bin` is on your `PATH`. The service step writes `~/.config/systemd/user/p9-foundation.service`, starts it now and at every login, and prints `P9_SERVICE_INSTALLED` only once the daemon answers. It refuses to overwrite a unit that already exists, and removes the unit again if the daemon fails to start, so you can fix the cause and rerun it. The unit records the path of the Node that ran it: after changing or removing that Node, uninstall and install again.
+
+**The clone is the installed app.** The service runs the daemon straight from it, so keep it where it is. To move it: uninstall, move, install again.
+
+**The workspace is not a sandbox.** It bounds P9's own file routes (open, save, the Mission Control folders). Terminals, agents, editor extensions and buttons run as you and can reach anything your account can.
+
+### Headless server
+
+On a server with no screen, `bash ~/p9/scripts/install.sh --headless` installs the daemon only, with no Electron download. Your desktops and phones connect to it. Where an admin step is needed (keeping the service running after you log out), it stops and prints the exact command. You can also skip this: [Remote Connect](#remote-connect-send-to-remote-and-send-files) installs P9 on a remote by itself on the first connect.
+
+### The editor server by hand
+
+Dev Focus needs VSCodium's server, release 1.121.03429 exactly; P9 refuses any other build. The install script, the AppImage and the Windows installer carry it, and when it is missing Dev offers an **Install the editor server** button. Without it the other focus modes still work. To install it by hand on Linux x64:
+
+```sh
+curl -fLO https://github.com/VSCodium/vscodium/releases/download/1.121.03429/vscodium-reh-linux-x64-1.121.03429.tar.gz
+echo "9b27e6957f7cca9b52686eb9866db131e75d37d180ea5ba0f6cdf44b799f75d9  vscodium-reh-linux-x64-1.121.03429.tar.gz" | sha256sum -c
+mkdir -p ~/.local/share/p9/codium-server
+tar -xzf vscodium-reh-linux-x64-1.121.03429.tar.gz -C ~/.local/share/p9/codium-server
+```
+
+`~/.local/share/p9/codium-server/bin/codium-server` must exist afterwards. `P9_EDITOR_HOST` points P9 at a different folder. The server starts with VSCodium's server licence accepted for you (`--accept-server-license-terms`); the licence is in the download's `LICENSE.txt`.
+
+## Check the download
+
+The installers are not code-signed yet. Every release lists checksum files beside them: `SHA256SUMS-x64` and `SHA256SUMS-arm64` for Windows, `SHA256SUMS-linux-x64` for the AppImage. Check before you run anything:
+
+```sh
+sha256sum -c SHA256SUMS-x64 --ignore-missing      # Linux or Git Bash; use the file for your download
+```
+
+```powershell
+(Get-FileHash .\p9-event-horizon-<version>-windows-x64.exe -Algorithm SHA256).Hash   # compare with SHA256SUMS-x64
+```
+
+A mismatch means don't run it.
+
+What this proves: the file you have is the file that was uploaded, not damaged or swapped in transit. What it does not prove: who built it. The checksum comes from the same place as the installer, so anyone able to replace one could replace both. If that matters to you, [build from source](#linux-from-source) at a commit you have read (`git checkout <commit>`).
+
+## p9 doctor
+
+```sh
+p9 doctor
+```
+
+It says what is wrong with P9 on this computer, one line per check in plain words, with the fix for each ✗. It reads the service (the systemd unit or the Scheduled Task), the logs and the update record directly, so it works even when P9 won't start. The fixes it can make itself (restart, repair, go back to the last version that started) it asks about one by one; `p9 doctor --yes` makes them without asking. For the rest it names the log to read and the issue to file. The app's bug reports carry the same text.
+
+It needs only Node, no window. The installers and `install.sh` put `p9` on your PATH (`~/.local/bin/p9` on Linux, P9's `bin\p9.cmd` on Windows). If `p9` isn't found, `install.sh` printed the PATH line to add, or run `node scripts/p9.mjs doctor` in the clone.
 
 ## First start
 
@@ -104,10 +209,10 @@ Settings → Security settings → Agent lock. While it's on, agents can read an
 A code editor (VSCodium's server) on your workspace folder, with its file tree, terminal, extensions from Open VSX, and debugging.
 
 - **Saving.** A file is written only when you press Ctrl+S or Save; the editor no longer writes by itself after you stop typing. A white dot on a tab marks a file you have not saved. A file you open from Chat Focus saves the same way.
-- **Guarded save.** If a file changed on disk after you opened it, P9 won't overwrite it. It shows the conflict and keeps your text as a recovery draft. The README explains how to get a draft back.
+- **Guarded save.** If a file changed on disk after you opened it, P9 won't overwrite it. It shows the conflict and keeps your text as a recovery draft. [Where P9 keeps things](#where-p9-keeps-things) says how to get a draft back.
 - **Editor server.** Dev needs VSCodium's server. The install script, the AppImage and the Windows installer carry it. If it is missing, Dev offers an **Install the editor server** button (on a remote, **Install the editor server on the remote**).
 - **New File** creates a file. It never replaces one that exists. **Save As** onto a name that already exists asks you whether to replace it.
-- New folders, renames and deletes from the file tree aren't available yet. Do those in a terminal.
+- **New Folder, Rename and Delete** work from the file tree inside the workspace. Delete asks first, and P9 keeps a copy in its recovery folder. Names File protection locks are refused. A whole folder renames or deletes only in a folder opened outside the workspace.
 - From any terminal, `p9 edit <file>[:line]` opens a file in Dev, and `p9 diff <a> <b>` compares two.
 
 ### File protection
@@ -125,6 +230,8 @@ Mission Control reads `~/.config/p9/settings.json`. Paths are relative to your w
 | `waiting` | a folder of files waiting on you, one file per item |
 | `scripts_root` (optional, absolute) | where buttons run from; defaults to the workspace |
 | `space` (optional) | a JSON file of your own sections (below) |
+
+**The registry is executable configuration.** Clicking a button runs its command as you (each `cmd` is an argv list, run without a shell). Agents can add buttons through P9's tools, and any program running as you can edit the file, so read it before you use it and treat changes to it like changes to a script. A button run is bounded: at most 4 at once, 1 MiB of output kept, 15 minutes.
 
 P9 re-reads the file every time Mission refreshes, so changes show within one refresh with no restart. If the file is broken, Mission keeps the last good settings and says so. The one case that asks you to restart is a saved workspace folder that was missing at start; the notice has a **Restart P9 to apply** button.
 
@@ -206,11 +313,11 @@ Each focus mode has its own pet settings: on or off, size, and a pet for System,
 Remote Connect points this window at a P9 on another Linux machine (a remote). Chat, Mission Control, the terminal and Dev Focus use the remote's P9 through one ssh tunnel that forwards its daemon's socket. This computer's own P9 keeps running.
 
 1. **Pick the machine.** Click the Local/Remote badge in the top bar: its menu lists this computer, each saved remote with whether P9 there is reachable, **Add a machine…**, and, for a saved remote, **Remove**. Settings → Remote Connect has the same list: every `Host` in your `~/.ssh/config`, plus any `Host` name or `user@address` you add, each with **Connect**. The setup wizard's welcome step offers the same.
-2. **Log in.** A key works as with `ssh`. Without one, P9 asks for your password in its own window (from Linux only; Windows needs a key). The password goes to ssh through a pipe and is never saved, logged or put on a command line; the login is kept for 10 idle minutes so you type it once. Afterwards P9 offers **Log in without a password next time** (ticked), which adds a key of P9's own on the remote. If this computer has no ssh program, P9 says `ssh-missing` with how to install it, and **Try again**.
+2. **Log in.** A key works as with `ssh`. Without one, P9 asks for your password in its own window. The password goes to ssh through a pipe and is never saved, logged or put on a command line. You type it once: on Linux the login is kept for 10 idle minutes, and on Windows P9 holds the password in memory instead. Afterwards P9 offers **Log in without a password next time** (ticked), which adds a key of P9's own on the remote. If this computer has no ssh program, P9 says `ssh-missing` with how to install it, and **Try again**.
 3. **The host key.** The first connect to a machine trusts whatever host key it shows (ssh's `StrictHostKeyChecking=accept-new`), without asking. That means: if someone could sit between you and that machine on that first connect, ssh would not notice. From then on a different key stops the connect, and P9 names the `known_hosts` line to check before you remove it.
 4. **P9 on the remote.** If P9 is not running there, Connect starts it, or installs a small P9 in `~/.local/share/p9/remote` (no source checkout, no `~/p9`) with one progress line. Then one question: **Temporary** (P9 there runs while you are connected and stops 5 minutes after the last window leaves) or **Always on** (installs the full P9 there and keeps it running, so your phone can reach it and long tasks finish; if your account there needs an admin setting for that, P9 shows the exact command and asks for the admin password in its own window). Tick **Do not ask again for this machine** to keep the answer; Settings → Remote Connect changes it per machine. The small Temporary P9 has no Mission Control. P9 also asks which AI agents to download there: Claude, Codex, both or none (none: just the editor and terminal); the machine menu's **AI agents on <machine>…** asks again.
 5. **Disconnect** beside the remote label, **This computer** in the machine menu, or **Use this computer** in Settings goes back to this computer's P9.
-6. **Updates.** Connecting to a remote whose P9 is 0.1.6 or later but older than this one updates it. A failed build leaves it as it was, and a new build that does not start is put back. One whose P9 is current is left alone, and P9 refuses to replace a newer one with an older one. A remote still on 0.1.5 does not update itself: update it once as a source checkout (the README's Update steps: git pull, build, restart), then run `bash scripts/install.sh` there.
+6. **Updates.** Connecting to a remote whose P9 is 0.1.6 or later but older than this one updates it. A failed build leaves it as it was, and a new build that does not start is put back. One whose P9 is current is left alone, and P9 refuses to replace a newer one with an older one. A remote still on 0.1.5 does not update itself: update it once as a [source checkout](#a-source-checkout) (git pull, build, restart), then run `bash scripts/install.sh` there.
 7. **Dev Focus** runs its editor on the remote. If the editor server is missing there, Dev offers **Install the editor server on the remote**. **Open Folder** lists the remote's folders to click through, and New chat's **Choose folder** does the same. Both stay inside the remote's workspace unless Unrestricted mode is on there; then they walk the whole machine, with `..` up to `/`.
 8. **Some things stay on this computer.** The setup **Pick** buttons, **Open in VS Code**, the Obsidian vault picker, **Change the workspace folder** and **Repair** do nothing on a remote, or say they are for this computer. The remote's workspace folder is set where P9 is installed there.
 
@@ -230,16 +337,29 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 
 ## Phone
 
-An optional phone view on your Tailscale network, signed in with a passkey that you approve from the computer. The README has the setup steps. An approved phone can do what you can do in P9, so approve only your own devices; a lost phone is cut off by revoking it from the desktop.
+An optional phone view on your Tailscale network, signed in with a passkey that you approve from the computer. [Turn on phone access](#turn-on-phone-access) has the setup steps. An approved phone can do what you can do in P9, so approve only your own devices; a lost phone is cut off by revoking it from the desktop.
 
-- **Tabs.** A 44 px top bar and a tab bar: Chats, Terminal, Mission, Usage and Files. The Chats list opens a chat at its last message.
+- **Tabs.** The phone uses the new Chat screen, with bottom tabs for Chat, Usage, Files, Terminal and Bento. The chat list opens a chat at its last message.
 - **Chat** matches the desktop: the composer, Mode, Model, photos, the plan and pinned cards, queued messages, and artifacts (tap a chip to open one full screen).
 - **Terminal** has a Paste key.
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.
-- **Mission** shows a **Sprint** row (the same rings and scripts) when the machine has a sprint status file; **Open tmux** goes to the Terminal tab, attached.
-- **Settings** (the gear on the Chats tab) has the theme, [Security settings](#security-settings), the [Mission Control files](#mission-control-files) rows, and Rebuild + reload.
+- **Settings** (at the foot of the chat list's drawer) has the theme, [Security settings](#security-settings), the [Mission Control files](#mission-control-files) rows, and Rebuild + reload.
 
 A chat's **Phone** button shows a QR code and a link that open that chat on the phone, at this computer's remote login address. If sign-in comes first, the phone still opens that chat after it. With remote logins off, the button says how to turn them on.
+
+### Turn on phone access
+
+Phone access needs Tailscale on the computer and the phone. These steps are for a Linux computer or server running P9 as the `p9-foundation` service.
+
+1. Add the two remote flags with `systemctl --user edit p9-foundation`: an empty `ExecStart=` line, then the unit's own `ExecStart=` line (see `systemctl --user cat p9-foundation`) with `--remote-port 8743 --remote-origin https://<machine>.<tailnet>.ts.net` added. Then `systemctl --user restart p9-foundation`.
+2. `tailscale serve --bg 8743` puts that loopback port on your tailnet over HTTPS.
+3. Open `https://<machine>.<tailnet>.ts.net/` on the phone and ask to join. It shows a 6-digit code.
+4. On the computer, open Settings → Remote Connect → **Devices**. The request shows there with its code. If the codes match, **Approve**; if not, **Refuse**.
+5. The phone creates its passkey and opens P9.
+
+Sign-in lasts 12 hours from your last use, and at most 7 days. Devices lists the phones signed in; **Remove** signs one out at once, and it has to ask again to come back. From a terminal, `pnpm teh devices --state "$XDG_RUNTIME_DIR/p9-foundation"` in the clone does the same, plus `lock <device id>` (a sign-out; the phone's passkey still works), `revoke <device id>` (gone for good) and `reset` (every device), and shows the last 50 sign-in events.
+
+Anyone on your tailnet can open the join page and use up its rate limit, though only you can approve. To turn phone access off: `tailscale serve --https=443 off`, then `systemctl --user revert p9-foundation` (it removes every drop-in, the Anymouse token's too, so add that back if you use it) and `systemctl --user restart p9-foundation`. Every limit is in [SECURITY.md](../SECURITY.md) under "Phase 10 remote access".
 
 ## Notifications
 
@@ -247,15 +367,42 @@ Cards show what needs you, such as an agent waiting for your answer or items wai
 
 ## Anymouse
 
-The Anymouse button sends P9's makers an idea, a bug report or a gripe. Without a GitHub token it opens a prefilled GitHub issue page in your browser. The README shows how to send notes straight from the app. If GitHub refuses that token, the box says why and how to fix it, keeps your note, and offers **Open on GitHub** to file it on GitHub's own page instead.
+The Anymouse button sends P9's makers an idea, a bug report or a gripe. Without a GitHub token it opens a prefilled GitHub issue page in your browser. [Send notes straight from the app](#anymouse-token) below says how. If GitHub refuses that token, the box says why and how to fix it, keeps your note, and offers **Open on GitHub** to file it on GitHub's own page instead.
+
+### Anymouse token
+
+To file notes straight from the app, give the daemon a fine-grained GitHub token with Issues read/write on this repository only, through a systemd drop-in only you can read (Linux, bash):
+
+```bash
+mkdir -p ~/.config/systemd/user/p9-foundation.service.d
+umask 077; read -rsp 'GitHub token (hidden): ' TOKEN; echo
+printf 'P9_GITHUB_TOKEN=%s\n' "$TOKEN" > ~/.config/systemd/user/p9-foundation.service.d/anymouse.env; unset TOKEN
+printf '[Service]\nEnvironmentFile=%%h/.config/systemd/user/p9-foundation.service.d/anymouse.env\n' \
+  > ~/.config/systemd/user/p9-foundation.service.d/anymouse.conf
+systemctl --user daemon-reload && systemctl --user restart p9-foundation
+```
+
+The token stays in that file in plain text, readable only by you. The daemon reads it once at start and removes it from its environment, so agents and terminals don't inherit it by accident. It doesn't stop a program running as you from reading the file, so give the token Issues access on this one repository and nothing else. What is sent: your note, its kind (as the issue label) and the focus mode you were in, as a public issue on `JudgeBreddd/p9`. Without a token the whole note goes into the new-issue link, so it also lands in your browser history. Never paste secrets into a note. Notes are capped at 50,000 characters and 10 per 10 minutes; without a token, GitHub's link limit cuts the prefilled text at 7,000 characters and the box says so. To remove the token, delete both `anymouse.*` files in that folder, then run `systemctl --user daemon-reload && systemctl --user restart p9-foundation`.
 
 ## Persistence and Stop All
 
-Closing the window keeps chats and terminals running. The red session button switches P9 to "dies with the app", or runs **Stop All**, which stops every chat, button run and P9 terminal. The README has a table of what stops what.
+Closing the window keeps chats and terminals running. The red session button switches P9 to "dies with the app", or runs **Stop All**, which stops every chat, button run and P9 terminal. What stops what:
+
+| Event | Agent chats | P9 terminals | Button runs | Dev Focus editor |
+|---|---|---|---|---|
+| Close the window | keep running | keep running | keep running | stops |
+| Stop on one chat | that chat stops | — | — | — |
+| Stop All | stop | stop | stop | keeps running |
+| P9 update | keep running | keep running, reattached | stop | keeps running |
+| Daemon restart or crash | the turn in progress is cut off; reopen to resume | keep running, reattached | stop (after a crash, at the next start) | keeps running |
+| Logout (no linger) or reboot | stop; resumable | stop | stop | stops |
+| Uninstall | Stop All first | Stop All first | Stop All first | stops with the window |
+
+A turn cut off keeps the reply so far in the history. Stop All doesn't stop apps and pages you opened, or buttons marked `"terminal": true` (they have their own window). "Dies with the app" is best effort: on quit, P9 asks the daemon to run Stop All and then quits, so if the daemon isn't answering, work can remain. Run Stop All again, or check with `systemctl --user list-units 'p9-*'`.
 
 ## Settings
 
-The gear opens Settings. It has five pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Mission Control** and **Remote Connect**; each focus mode's page holds its on/off switch. Each row has an **i**: hover it for what the row does, click it to open its part of this guide.
+The gear opens Settings. On the new Chat screen it has six pages, picked on the left: **General**, **Chat Focus**, **Dev Focus**, **Git**, **Bento** and **Remote Connect** (the older screen has five, with **Mission Control** in place of Git and Bento). Each focus mode's page holds its on/off switch. Each row has an **i**: hover it for what the row does, click it to open its part of this guide.
 
 - **P9 docs on GitHub**, **Anymouse** and **Setup**, at the top: this guide, [Anymouse](#anymouse) and the [first-start](#first-start) window again.
 - **Zoom** makes everything in the window bigger or smaller, in every focus mode. Ctrl = and Ctrl - do the same; Ctrl 0 resets.
@@ -297,7 +444,7 @@ A path box shows the end of the path (the file name); hover it for the full path
 
 ### Updates
 
-The Updates row sits in the Maintenance group. In the installed app, **Check now** asks GitHub for a newer P9, and **Restart to update** installs one that has downloaded. **Nightly builds** also takes P9's test builds between releases (GitHub pre-releases); they can break. Turning it off keeps the nightly you have until a newer stable release is out, so it never goes back to an older version. Where automatic updates are off (a source checkout), **Check now** opens the newest P9 release on GitHub instead; if its number is higher than yours, the README's Update section says how to install it. Your workspace and settings stay.
+The Updates row sits in the Maintenance group. In the installed app, **Check now** asks GitHub for a newer P9, and **Restart to update** installs one that has downloaded. **Nightly builds** also takes P9's test builds between releases (GitHub pre-releases); they can break. Turning it off keeps the nightly you have until a newer stable release is out, so it never goes back to an older version. Where automatic updates are off (a source checkout), **Check now** opens the newest P9 release on GitHub instead; if its number is higher than yours, [A source checkout](#a-source-checkout) says how to install it. Your workspace and settings stay.
 
 ### Maintenance
 
@@ -308,3 +455,73 @@ For when P9 misbehaves. Each button is also in the command palette (Ctrl K).
 - **Restart daemon** restarts P9's background service (the daemon that runs your chats, scripts and terminals) and waits until the new one answers. Running chats, scripts and terminals stop.
 - **Repair daemon service** sets P9's background service (the daemon that runs your chats, scripts and terminals) up again and starts it. On Windows it runs the installer's own setup step: use it when P9 says its task is missing or out of date. On Linux it enables the `p9-foundation` unit again. Running chats, scripts and terminals stop.
 - **Rebuild + reload** shows only when P9 runs from a source checkout. It runs `pnpm build`, then reloads the window with the new build.
+
+## Update, roll back, uninstall
+
+### The installed app (Windows, AppImage)
+
+It checks P9's GitHub releases shortly after it starts and every 4 hours. It takes stable releases only, unless the [**Nightly builds**](#updates) switch is on. It downloads a newer one in the background and asks: **Update now** (closes P9, installs, opens it again) or **Later** (installs nothing; P9 asks again the next time it opens, and quitting never installs). Running agents carry on through the update. What it downloads and how that is checked: [SECURITY.md](../SECURITY.md) § Auto-update.
+
+### A remote
+
+Connecting to a remote whose P9 is 0.1.6 or later but older than this one asks first, naming both versions. **Not now** leaves it as it is until P9 next starts. On update it sends the source, builds beside the running copy, waits until no chat is mid-turn, swaps and restarts. A failed build leaves the running copy as it was, and a restart that doesn't answer puts the previous copy back (kept on the remote as `source.previous`). From a source checkout, the update sends its last commit (uncommitted work is not sent); the installed app asks the remote to fetch this version's source from GitHub. A remote still on 0.1.5 has no update route: [update it once by hand](#a-source-checkout), then run `bash scripts/install.sh` there.
+
+### A source checkout
+
+A source checkout never updates itself.
+
+- **Update.** First move any private root `AGENTS.md` or `CLAUDE.md` out of the clone: since 0.1.9 the repository tracks both, and the pull replaces a local file of the same name (see [UPGRADE.md](../UPGRADE.md)). Then `git pull && pnpm install --frozen-lockfile && pnpm build`, then `systemctl --user restart p9-foundation`. Before a new build changes the state database, it copies the old one to `p9.db.v<N>.bak` beside it. A migration that dies halfway is undone on the next start.
+- **Roll back.** Stop the daemon, check out the older version, then run `node scripts/rollback.mjs` to restore the newest backup (the current file is kept beside it). Phones sign in again afterwards, and a phone you revoked stays revoked. If the checked-out build already opens the current file, it says `state-current` and changes nothing. Then `pnpm install --frozen-lockfile && pnpm build`, `systemctl --user start p9-foundation` and [`p9 doctor`](#p9-doctor). A build older than the state file refuses to open it rather than damage it.
+
+### Uninstall
+
+- **Windows:** uninstall P9 from Settings → Apps. It stops and removes the Scheduled Task, the launcher and the daemon copies. The rest of your state in `%LOCALAPPDATA%\P9` stays; delete it if you want it gone.
+- **AppImage:** `node ~/.local/share/p9/daemon/<version>/scripts/uninstall-service.mjs`, then delete the AppImage.
+- **Source checkout:** `node scripts/uninstall-service.mjs` in the clone.
+
+The uninstall script runs Stop All (agent chats, button runs and P9 tmux terminals), then removes the `p9-foundation` unit and its drop-ins, and the P9 Event Horizon menu entry. If the daemon isn't answering it says so and exits 1; check for leftovers with `systemctl --user list-units 'p9-*'`. To remove everything: uninstall, turn [phone access](#turn-on-phone-access) off, then delete the clone (`~/p9`) and each folder below that you no longer want.
+
+## Where P9 keeps things
+
+On Linux:
+
+| Where | What | Sensitive |
+|---|---|---|
+| `~/.local/state/p9-foundation/p9.db` (+ `.v<N>.bak` backups) | chats, operations, terminals, phone devices and the sign-in log | yes |
+| `~/.local/state/p9-foundation/conflicts/` | recovery drafts: the full text of saves that hit a conflict | yes |
+| `~/.config/p9/settings.json` | Mission Control paths | no |
+| `~/.local/share/p9/editor/` | Dev Focus editor data, extensions and its connection token | some |
+| `~/.local/share/p9/codium-server/` | the VSCodium server | no |
+| `~/.local/share/p9/daemon/`, `~/.local/share/p9/remote/` | the AppImage's daemon; the small Temporary P9 on a remote | no |
+| `~/.local/state/p9/` | the "Open in VS Code" click log | no |
+| `~/.config/systemd/user/p9-foundation.service.d/` | drop-ins: phone flags, the optional GitHub token | token: yes |
+| `$XDG_RUNTIME_DIR/p9-foundation/` | the socket and its cookie; gone at logout | yes |
+| the user journal (`journalctl --user -u p9-foundation`) | daemon log lines, including sign-in events | some |
+| the clone (`~/p9`) | the app itself and its `node_modules` (source installs) | no |
+
+On Windows, the same things live under `%LOCALAPPDATA%\P9` and `%APPDATA%\P9` (Mission Control's `settings.json`).
+
+**Getting a recovery draft back.** There is no screen for drafts yet. Each is a `.p9-conflict-<id>` JSON file in the `conflicts` folder above. To see the file it belongs to and get your text back:
+
+```sh
+cd ~/.local/state/p9-foundation/conflicts && ls -a
+node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));console.error(d.path);process.stdout.write(d.content)' .p9-conflict-<id> > recovered.txt
+```
+
+Delete a draft once you have what you need.
+
+**Usage ping (off unless you say yes).** An installed release asks once, in the setup wizard. Yes sends exactly three things, at startup and at most once a day: a random ID for this install, the P9 version, and the system (linux, windows, mac or other). Nothing else. The Privacy switch in Settings → General turns it off, which also forgets the ID. A build from source has no ping. Details: [SECURITY.md](../SECURITY.md) § Usage ping.
+
+## Develop and test
+
+```sh
+pnpm test                 # unit and real-process tests
+pnpm gate:all             # every phase gate; some need the editor host, tmux and systemd
+pnpm gate:13              # a single phase
+```
+
+The tests start real daemons, Electron windows and tmux servers in temporary homes, and never touch your installed P9. Run them with `TMPDIR` on a disk with space: the full-disk test uses private 1 MiB tmpfs mounts (it needs unprivileged user and mount namespaces), never a real filesystem.
+
+Besides Node and pnpm, the tests need tmux, `ss` (iproute2), GTK 3 (Electron), a display (or `xvfb-run`), a systemd user manager, unprivileged user namespaces (Electron's Chromium sandbox) and gitleaks 8.19 or newer (`gitleaks dir`; Debian trixie's package is too old). `.github/workflows/test.yaml` installs the same set on GitHub's Ubuntu runner: a pull request runs the quick checks, and one marked ready runs the full suite in shards.
+
+To publish your own copy, run `git config core.hooksPath .githooks`: the commit hook scans the staged index for secrets, and the push hook runs gitleaks and a private-path scan over the full history. More in [CONTRIBUTING.md](../CONTRIBUTING.md).

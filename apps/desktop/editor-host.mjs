@@ -16,10 +16,10 @@ import { SLICE, windowsJobCommand } from '../server/process-tree.mjs';
 const home = os.homedir(), win = process.platform === 'win32';
 // Windows: per user under %LOCALAPPDATA%\P9 (no admin), beside the daemon's own state.
 export const EDITOR_DIR = win ? path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'P9') : path.join(home, '.local', 'share', 'p9');
-// The one VSCodium REH P9 is tested with (1.121.03429, README has the download and its SHA-256).
+// The one VSCodium REH P9 is tested with (1.121.03429, docs/guide.md has the download and its SHA-256).
 export const EDITOR_COMMIT = '824c4c46a288b839f13b24022655329c2aeb9f81';
 // D5 (threat model row 52): the REH download for each Linux processor, with the SHA-256 VSCodium publishes beside it (x64's
-// is the README's). P9_EDITOR_SERVER_URL/_SHA256 are for tests only; they give no more than P9_EDITOR_HOST already does.
+// is the guide's). P9_EDITOR_SERVER_URL/_SHA256 are for tests only; they give no more than P9_EDITOR_HOST already does.
 const REH = 'https://github.com/VSCodium/vscodium/releases/download/1.121.03429/vscodium-reh-linux-';
 export const EDITOR_DOWNLOADS = {
   x64: [REH + 'x64-1.121.03429.tar.gz', '9b27e6957f7cca9b52686eb9866db131e75d37d180ea5ba0f6cdf44b799f75d9'],

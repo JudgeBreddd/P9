@@ -151,8 +151,8 @@ test('never ships a commit that is not ahead of the last nightly', () => {
 });
 
 test('waits for head\'s Tests run until it finishes or, for a Markdown-only head, at once', () => {
-  assert.equal(docsOnly(['OPEN-ITEMS.md', 'docs/a.md']), true);
-  for (const files of [['README.md'], ['docs/guide.md'], ['third-party/x.md'], ['a.md', 'scripts/x.mjs'], []]) assert.equal(docsOnly(files), false, files.join());
+  assert.equal(docsOnly(['OPEN-ITEMS.md', 'docs/a.md', 'README.md']), true);
+  for (const files of [['docs/guide.md'], ['third-party/x.md'], ['a.md', 'scripts/x.mjs'], []]) assert.equal(docsOnly(files), false, files.join());
   // A code merge: not listed yet, then running, then finished.
   assert.deepEqual([[], [{ ...green, status: 'in_progress' }], [{ ...green, status: 'completed' }]].map(list => testsPoll(list[0] ?? null, false)), ['wait', 'wait', 'done']);
   assert.equal(testsPoll(null, true), 'done');

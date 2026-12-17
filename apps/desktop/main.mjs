@@ -52,7 +52,7 @@ const doctor = () => import('../../scripts/doctor.mjs');
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
 export const DEV_URL = 'p9://dev/';
 export const WEBVIEW_URL = 'p9://webview/';
-export const DOCS_URL = 'https://github.com/' + REPO + '#readme';
+export const DOCS_URL = 'https://github.com/' + REPO + '/blob/main/docs/guide.md';
 // HI1: a Settings row's "i" opens its part of the guide (docs/guide.md headings); any other section is refused.
 export const GUIDE_URL = 'https://github.com/' + REPO + '/blob/main/docs/guide.md#';
 export const GUIDE_SECTIONS = Object.freeze(['settings', 'focus-modes', 'pets', 'agent-lock', 'file-protection', 'updates', 'maintenance', 'mission-control-files', 'buttons-apps-and-pages', 'security-settings', 'remote-connect-send-to-remote-and-send-files', 'send-files']);

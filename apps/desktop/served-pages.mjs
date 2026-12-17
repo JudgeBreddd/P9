@@ -39,7 +39,7 @@ export function devErrorPage(error, download = editorDownload()) {
       + '<p id="note" style="color:#8b97ad">' + (!remote && path.isAbsolute(download[0]) ? 'Takes the copy this AppImage carries' : 'Downloads about 83 MB from VSCodium\'s GitHub releases' + (remote ? ' onto ' + html(error.server) : ''))
       + ', checks its SHA-256 against the one P9 pins, and installs it there.'
       + (problem !== 'missing' ? ' The copy there now is kept beside it.' : '') + '</p><script>' + INSTALL_SCRIPT + '</script>'
-    : '<p style="color:#8b97ad">P9 has no download of it for ' + html(remote ? 'that remote' : 'this computer (' + process.platform + '-' + process.arch + ')') + '. The README\'s Requirements say how to install it by hand.</p>';
+    : '<p style="color:#8b97ad">P9 has no download of it for ' + html(remote ? 'that remote' : 'this computer (' + process.platform + '-' + process.arch + ')') + '. P9\'s guide, under \'The editor server by hand\', says how to install it by hand.</p>';
   const page = '<!doctype html><title>Dev Focus</title><body style="background:#05070e;color:#dce4f2;font:14px system-ui;padding:24px"><p id="cause">' + html(text) + '</p>' + fix + '</body>';
   return { files: new Map([['/index.html', Buffer.from(page)]]), csp: "default-src 'none'; style-src 'unsafe-inline'; script-src " + (inlineHashes(page).join(' ') || "'none'") };
 }

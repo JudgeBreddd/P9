@@ -23,7 +23,7 @@ export function parseTags(text) {
 }
 
 // A push that changes only Markdown starts no Tests run (test.yaml's paths: everything but **.md, except these).
-const testedMarkdown = /^(README\.md|LICENSES\.md|docs\/guide\.md|third-party\/.*)$/;
+const testedMarkdown = /^(LICENSES\.md|docs\/guide\.md|third-party\/.*)$/;
 export const docsOnly = files => files.length > 0 && files.every(f => f.endsWith('.md') && !testedMarkdown.test(f));
 
 // One look at head's Tests push runs: 'done' when there is a finished run, or none will come; else 'wait'.
