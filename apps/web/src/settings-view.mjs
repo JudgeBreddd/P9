@@ -286,13 +286,15 @@ let archive = null, archiveNote = '', archiveNone = '', archiveAsking = false;
 let idle = null, idleNote = '';
 // Asks: "Agents can ask without stopping", in the same group: GET /asks (its on) and POST /asks/setting.
 let asksOn = null, asksNote = '';
+// One Settings row: a label, its note and a select of choices, the current one selected; disabled until P9 answers.
+const selectRow = (title, note, attr, on, choices, value, text) => `<label class="set-row"><span><strong>${title}</strong><span class="muted sm">${note}</span></span><span class="spacer"></span>`
+  + `<select data-slot="input" ${attr} aria-label="${title}" style="width:9em;flex:none"${on ? '' : ' disabled'}>${choices.map(v => `<option value="${v}"${v === value ? ' selected' : ''}>${text(v)}</option>`).join('')}</select></label>`;
 function archiveGroup() {
   if (!window.p9?.chat || !outer.liveChat?.on) return '';
   return `<fieldset class="set-group" id="setArchive"><legend>Chats ${info(CHATS.info, 'settings')}</legend>`
-    + `<label class="set-row"><span><strong>Archive unused chats after</strong><span class="muted sm">${CHATS.archive}</span></span><span class="spacer"></span>`
-    + `<select data-slot="input" data-archive-after aria-label="Archive unused chats after" style="width:9em;flex:none"${archive ? '' : ' disabled'}>${(archive?.choices ?? [0]).map(h => `<option value="${h}"${h === (archive?.hours ?? 0) ? ' selected' : ''}>${hoursText(h)}</option>`).join('')}</select></label>`
-    + `<label class="set-row"><span><strong>Stop idle chats after</strong><span class="muted sm">${CHATS.idle}</span></span><span class="spacer"></span>`
-    + `<select data-slot="input" data-stop-after aria-label="Stop idle chats after" style="width:9em;flex:none"${idle ? '' : ' disabled'}>${(idle?.choices ?? [61]).map(m => `<option value="${m}"${m === (idle?.minutes ?? 61) ? ' selected' : ''}>${minutesText(m)}</option>`).join('')}</select></label>`
+    + selectRow('Archive unused chats after', CHATS.archive, 'data-archive-after', archive, archive?.choices ?? [0], archive?.hours ?? 0, hoursText)
+    + selectRow('Delete archived chats after', CHATS.deleteOld, 'data-delete-after', archive?.dayChoices, archive?.dayChoices ?? [0], archive?.days ?? 0, (d) => hoursText(d * 24))
+    + selectRow('Stop idle chats after', CHATS.idle, 'data-stop-after', idle, idle?.choices ?? [61], idle?.minutes ?? 61, minutesText)
     + box('setAsks', 'Agents can ask without stopping', asksOn === true, CHATS.asks, asksOn === null)
     + (archive ? '' : `<p class="muted sm" data-archive-wait>${archiveNone === 'none' ? CHATS.none : archiveNone ? CHATS.failed : 'Reading from P9…'}</p>`) + (archiveNote ? `<p class="muted sm" data-archive-note>${esc(archiveNote)}</p>` : '') + (idleNote ? `<p class="muted sm" data-stop-note>${esc(idleNote)}</p>` : '') + (asksNote ? `<p class="muted sm" data-asks-note>${esc(asksNote)}</p>` : '') + '</fieldset>';
 }
@@ -305,9 +307,10 @@ function bindArchive(ask = true) {
     Promise.all([archive || window.p9.chat('autoArchive', {}).then(r => { if (r?.status === 200) archive = r.body; else archiveNone = r?.status === 404 ? 'none' : 'failed'; }, () => { archiveNone = 'failed'; }),
       asksOn !== null || window.p9.chat('asks', {}).then(r => { if (r?.status === 200) { asksOn = r.body.on === true; asksNote = ''; } else asksNote = r?.status === 404 ? CHATS.asksNone : CHATS.asksFailed; }, () => { asksNote = CHATS.asksFailed; }),
       idle || window.p9.chat('idleStop', {}).then(r => { if (r?.status === 200) { idle = r.body; if (!idleNote.startsWith('Not saved')) idleNote = ''; } else idleNote = r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed; }, () => { idleNote = CHATS.idleFailed; })]).then(() => { archiveAsking = false; drawArchive(); }); }
-  el.querySelector('[data-archive-after]').onchange = async e => {
-    const r = await window.p9.chat('autoArchive', { hours: +e.target.value }).catch(none);
-    if (r?.status === 200) { archive = r.body; archiveNote = r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : ''; }
+  // Both rows save through POST /auto-archive, one field each; only the hours save says how many it archived.
+  for (const [row, key] of [['archive', 'hours'], ['delete', 'days']]) el.querySelector(`[data-${row}-after]`).onchange = async e => {
+    const r = await window.p9.chat('autoArchive', { [key]: +e.target.value }).catch(none);
+    if (r?.status === 200) { archive = { ...archive, ...r.body }; archiveNote = r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : ''; }
     else archiveNote = CHATS.notSaved;
     drawArchive();
   };

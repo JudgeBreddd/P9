@@ -2520,7 +2520,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id); // O48, A7, daemon-5, O214, O231
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id); // every pref keyed by the chat, so none outlives it
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
       goals.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3547,6 +3547,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return list.filter((c) => Number.isInteger(c?.hours) && Number.isInteger(c.at) && Array.isArray(c.ids) && c.ids.every((id) => typeof id === 'string') && (c.count === undefined || Number.isInteger(c.count)))
         .map(({ hours, at, ids, count }) => ({ hours, at, ids, ...(count !== undefined && { count }) }));
     } catch { return []; } },
+    // Settings > Chats, "Delete archived chats after" (retention.mjs): days, 0 never; unset is 30.
+    deleteAfter: () => { const n = Number(db.prepare("SELECT value FROM prefs WHERE key = 'delete-after'").get()?.value ?? 30); return Number.isInteger(n) && n > 0 && n <= 3650 ? n : 0; },
+    setDeleteAfter(days) { db.prepare("INSERT INTO prefs (key, value) VALUES ('delete-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(days)); return this.deleteAfter(); },
     setArchiveAfter(hours) { db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(hours)); return this.archiveAfter(); },
     // #646: Settings > Chats, "Stop idle chats after": the minutes a running chat sits unused before idle-stop.mjs stops
     // it quietly (its next prompt resumes it); 0 never. Unset is the default, 61 (past the 1 h prompt cache). Kept in

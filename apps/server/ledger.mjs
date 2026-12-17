@@ -3,7 +3,7 @@
 // reply, an ID whose first attempt never finished gets "outcome unknown", and nothing runs twice.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { RAISE } from '../../packages/protocol/index.mjs';
 
@@ -110,6 +110,34 @@ const parsed = (row) => {
   catch { return { ...row, type: 'invalid', data: { error: 'malformed-event' } }; }
 };
 
+// An older file has auto_vacuum off, and switching it on takes a full copy. It is made at a start once the old-chat
+// cleanup (retention.mjs) has freed a good part of the file, so it copies only what is kept: VACUUM INTO a file beside
+// it (the pending auto_vacuum carries over; no temp copy, no WAL), then a rename over the ledger. A crash before the
+// rename leaves the ledger as it was. Skipped, never failing the start, when the disk lacks room for the copy; the
+// next start tries again. True when the file was replaced (the caller opens it again).
+function compact(db, file) {
+  if (file === ':memory:' || db.prepare('PRAGMA auto_vacuum').get().auto_vacuum !== 0) return false;
+  const { page_count: pages } = db.prepare('PRAGMA page_count').get(), { freelist_count: free } = db.prepare('PRAGMA freelist_count').get();
+  if (free * 4 < pages) return false;
+  const copy = file + '.compact';
+  try {
+    rmSync(copy, { force: true });
+    const kept = (pages - free) * db.prepare('PRAGMA page_size').get().page_size, disk = statfsSync(path.dirname(file));
+    if (disk.bavail * disk.bsize < kept * 1.5) return false;
+    db.exec(`PRAGMA auto_vacuum = INCREMENTAL; VACUUM INTO '${copy.replaceAll("'", "''")}'`);
+    // Another connection on the file would keep its WAL from being merged: then the old file stays as it is.
+    if (db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy) { rmSync(copy, { force: true }); return false; }
+    db.close();
+    for (const extra of ['-wal', '-shm']) rmSync(file + extra, { force: true }); // the old file's (merged, empty), never the copy's
+    renameSync(copy, file);
+    return true;
+  } catch (error) {
+    rmSync(copy, { force: true });
+    console.error(JSON.stringify({ event: 'P9_LEDGER_COMPACT_SKIPPED', error: String(error?.message ?? error) }));
+    return !db.isOpen;
+  }
+}
+
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   const marker = file + '.migrating';
   if (file !== ':memory:' && existsSync(marker)) { replaceWith(file, readFileSync(marker, 'utf8')); rmSync(marker); }
@@ -122,7 +150,10 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // thread, so a streaming reply stalled every request and terminal once per chunk (review 2026-11-03).
   // O306: busy_timeout, so a write lock another connection holds for a moment is waited out (up to 1 s, as memory.mjs's store),
   // not a failed write: with none, a message was refused and a worker's turn never ended.
+  // A new file hands freed pages back to the disk a few at a time (retention.mjs); this must be set before its first table.
+  if (!version && !db.prepare("SELECT COUNT(*) AS n FROM sqlite_master").get().n) db.exec('PRAGMA auto_vacuum = INCREMENTAL');
   db.exec('PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+  if (version === steps.length && compact(db, file)) return openLedger(file, { steps, crashAfter });
   if (version < steps.length) {
     // A new, empty file has nothing to lose; any file that already holds the tables is copied first.
     if (file !== ':memory:' && db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get().n) {
@@ -375,6 +406,14 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       from.totals.inputTokens -= totals.inputTokens; from.totals.outputTokens -= totals.outputTokens; from.totals.cachedTokens -= totals.cachedTokens;
       from.samples -= samples; fold.discarded -= discarded; from.costs.delete(id); fold.contexts.delete(id);
       return { usage: { ...totals, costUsd, samples, discarded, latest, ...(profile && { profile }) }, unused };
+    },
+    // The old-chat cleanup (retention.mjs): up to limit of a chat's events blanked as remove() blanks them, in one short
+    // write, so a chat of a million events goes in steps that never hold the daemon. Left for remove(): the rows its
+    // spend and photo reads use, and the archive events the cleanup reads. Returns how many it blanked.
+    blank(id, limit) {
+      return Number(db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE cursor IN (SELECT cursor FROM events"
+        + " WHERE conversation = ? AND type NOT IN ('turn-end', 'usage', 'user', 'held', 'archived')"
+        + " AND NOT (type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data))) LIMIT ?)").run(id, limit).changes);
     },
     operation: (id) => statements.operation.get(id),
     recent: (login, since) => statements.recent.get(login, since).n,

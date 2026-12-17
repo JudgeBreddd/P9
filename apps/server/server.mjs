@@ -23,6 +23,7 @@ import { createAnymouse } from './anymouse.mjs';
 import { createCommunity } from './community.mjs';
 import { createChat } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
+import { deleteOld } from './retention.mjs';
 import { idleStop as stopUnused } from './idle-stop.mjs';
 import { startMemoryGuard } from './memory-guard.mjs';
 import { findCgroup } from './telemetry.mjs';
@@ -166,7 +167,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
     get STARTER_WAITING() { return STARTER_WAITING; }, get WIZARD_KEYS() { return WIZARD_KEYS; },
     get agentsFetching() { return agentsFetching; }, set agentsFetching(v) { agentsFetching = v; }, get allowed() { return allowed; }, get lastRuns() { return lastRuns; },
-    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; },
+    get api() { return api; }, get app() { return app; }, get autoArchive() { return autoArchive; }, get deleteArchived() { return deleteArchived; }, get idleStop() { return idleStop; }, get chat() { return chat; }, get drafts() { return drafts; },
     get existing() { return existing; }, get greeting() { return greeting; }, get telemetryTab() { return telemetryTab; }, get instance() { return instance; }, get json() { return json; },
     get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },
     get mcp() { return mcp; }, get mission() { return mission; }, set mission(v) { mission = v; }, get planFor() { return planFor; }, get present() { return present; },
@@ -188,6 +189,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose, configReadOnly: (file) => readOnly(file) });
   const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
+  const deleteArchived = () => deleteOld({ chat, ledger }).catch(() => []); // the next daily run tries again
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
   // Near p9.slice's cap, the oldest quiet chat stops (memory-guard.mjs). Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
@@ -1316,12 +1318,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // O302: the unused-chats check, each hour and a minute after the daemon starts; saving its setting runs it too (/auto-archive).
   const archiveTimers = [setTimeout(() => { try { autoArchive(); } catch { /* the hourly check tries again */ } }, 60_000),
     setInterval(() => { try { autoArchive(); } catch { /* the next hour tries again */ } }, 3600_000)];
+  // Archived chats past their days (retention.mjs): five minutes after the start, then daily; saving the setting runs it too.
+  archiveTimers.push(setTimeout(deleteArchived, 300_000), setInterval(deleteArchived, 24 * 3600_000));
   // #646: the idle-chats stop, every 5 minutes; saving its setting runs it too (/idle-stop).
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
   // Deleted items past their keep time: at start, then every 15 minutes.
   if (recovery) { void pruneDeleted(recovery); archiveTimers.push(setInterval(() => void pruneDeleted(recovery), 15 * 60_000)); }
   archiveTimers.forEach((timer) => timer.unref());
-  server.on('close', () => { clearTimeout(archiveTimers[0]); archiveTimers.slice(1).forEach(clearInterval); memory.close(); });
+  server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); });
   if (auth) server.remote = remoteListener();
   // O316: the MCP listener on 127.0.0.1 (main.mjs binds a free port and hands the URL to chat.mcpUrl). /mcp only, a chat's
   // token only. A request with an Origin is a web page, never an agent: refused, so a browser cannot probe it. Answers
