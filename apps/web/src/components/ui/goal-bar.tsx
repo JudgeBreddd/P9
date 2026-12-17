@@ -15,12 +15,14 @@ export function GoalBar({
   steps,
   defaultOpen = false,
   onOpenPlan,
+  actions,
   className,
 }: {
   title: string
   steps: GoalStep[]
   defaultOpen?: boolean
   onOpenPlan?: () => void
+  actions?: React.ReactNode
   className?: string
 }) {
   const [open, setOpen] = React.useState(defaultOpen)
@@ -86,11 +88,17 @@ export function GoalBar({
               </span>
             </div>
           ))}
-          {/* Inside the open bar, so the closed bar's line keeps room for the agent's goal buttons on a phone. */}
-          {onOpenPlan && (
-            <Button type="button" variant="outline" size="xs" data-slot="goal-bar-plan" className="mt-1 self-start" title="Open the plan to comment on it" onClick={onOpenPlan}>
-              Open plan
-            </Button>
+          {/* Inside the open bar, so the closed bar's line keeps room for the agent's goal buttons on a phone; `actions`
+              (those buttons, small) share this row while the bar is open. */}
+          {(onOpenPlan || actions) && (
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              {onOpenPlan && (
+                <Button type="button" variant="outline" size="xs" data-slot="goal-bar-plan" title="Open the plan to comment on it" onClick={onOpenPlan}>
+                  Open plan
+                </Button>
+              )}
+              {actions}
+            </div>
           )}
         </div>
       )}

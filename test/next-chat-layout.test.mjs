@@ -872,6 +872,12 @@ test('phone: the goal line fits one row, opens the whole width from the bar and 
   await open.waitFor();
   const w = (await bar.boundingBox()).width;
   assert.ok(w > 390 * 0.85, `the open bar takes the row's width (${w}px)`);
+  // Open, Set again and Clear move into the open bar's Open plan row, the same small size, and none sit under the bar.
+  const sizes = await page.evaluate(() => [...document.querySelectorAll('[data-slot="goal-bar-open"] button')].filter((b) => b.getClientRects().length).map((b) => [b.textContent.trim() || b.getAttribute('aria-label'), Math.round(b.getBoundingClientRect().top), Math.round(b.getBoundingClientRect().height)]));
+  assert.deepEqual(sizes.map((x) => x[0]), ['Open plan', 'Set again', 'Clear the goal'], 'the open bar\'s row has Open plan, Set again and Clear');
+  assert.equal(new Set(sizes.map((x) => x[1])).size, 1, `one row (${JSON.stringify(sizes)})`);
+  assert.equal(new Set(sizes.map((x) => x[2])).size, 1, `one height (${JSON.stringify(sizes)})`);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('[data-slot="agent-goal"]')].filter((el) => !el.closest('[data-slot="goal-bar"]') && el.getClientRects().length).length), 0, 'nothing under the open bar');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT goal-open-phone ' + (await page.screenshot()).toString('base64'));
   await open.getByTitle('Open the plan to comment on it').click();
   await page.locator('[data-slot="artifact-view"]').waitFor();
