@@ -13,7 +13,7 @@ const CHOICES = [
   ["Stop all", "Block new starts, then stop and verify every P9-owned agent, script and tmux terminal."],
 ]
 
-// stop: the store's Stop all (a live store's; none in sample data or on a phone, where the row is not shown).
+// stop: the store's Stop all (a live store's; none in sample data, where the row is not shown).
 // show: opened from Ctrl K's Stop all sessions, so the section scrolls into view.
 export default function SessionControls({ stop, show }: { stop?: () => void; show?: boolean }) {
   const [persistent, setOn] = React.useState(persistentNow)
