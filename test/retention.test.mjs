@@ -25,7 +25,9 @@ test('a save deletes archived chats past the days, in steps, and keeps pinned, o
   };
   const age = (id, days) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(days * DAY, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(days * DAY, id); };
   const archive = (id, archived = true) => call(instance, `/chat/${id}/archive`, 'POST', { archived });
-  const snapshot = (id) => db.prepare('SELECT cursor, type, data, at FROM events WHERE conversation = ? ORDER BY cursor').all(id);
+  // A kept chat may still get events of its own (its stop after archiving): the rows it had are what must stay.
+  let upto = Infinity;
+  const snapshot = (id) => db.prepare('SELECT cursor, type, data, at FROM events WHERE conversation = ? AND cursor <= ? ORDER BY cursor').all(id, upto);
 
   // The setting: 30 days until changed, and only the listed days are taken.
   const first = await call(instance, '/auto-archive');
@@ -43,6 +45,7 @@ test('a save deletes archived chats past the days, in steps, and keeps pinned, o
   db.prepare("INSERT INTO schedules (id, owner, chat, text, every, next, paused) VALUES ('s1', ?, ?, 'hi', 60, 0, 1)").run(open, scheduled);
   for (const id of [old, pinned, open, recent, scheduled]) age(id, 40);
   await archive(recent); // its messages are old, its archiving is not
+  upto = db.prepare('SELECT MAX(cursor) AS n FROM events').get().n;
   const kept = Object.fromEntries([pinned, open, recent, scheduled].map((id) => [id, snapshot(id)]));
   const before = db.prepare('PRAGMA page_count').get().page_count;
   assert.equal(db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 2, 'a new ledger hands pages back');

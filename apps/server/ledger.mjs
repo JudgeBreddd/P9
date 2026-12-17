@@ -110,18 +110,29 @@ const parsed = (row) => {
   catch { return { ...row, type: 'invalid', data: { error: 'malformed-event' } }; }
 };
 
-// An older file has auto_vacuum off, and switching it on takes one full VACUUM. It runs at a start once the old-chat
-// cleanup (retention.mjs) has freed most of the file, so it copies only what is kept: seconds, not minutes. Skipped,
-// never failing the start, when the disk lacks room for that copy; the next start tries again.
-function incremental(db, file) {
-  if (file === ':memory:' || db.prepare('PRAGMA auto_vacuum').get().auto_vacuum !== 0) return;
+// An older file has auto_vacuum off, and switching it on takes a full copy. It is made at a start once the old-chat
+// cleanup (retention.mjs) has freed a good part of the file, so it copies only what is kept: VACUUM INTO a file beside
+// it (the pending auto_vacuum carries over; no temp copy, no WAL), then a rename over the ledger. A crash before the
+// rename leaves the ledger as it was. Skipped, never failing the start, when the disk lacks room for the copy; the
+// next start tries again. True when the file was replaced (the caller opens it again).
+function compact(db, file) {
+  if (file === ':memory:' || db.prepare('PRAGMA auto_vacuum').get().auto_vacuum !== 0) return false;
   const { page_count: pages } = db.prepare('PRAGMA page_count').get(), { freelist_count: free } = db.prepare('PRAGMA freelist_count').get();
-  if (free * 2 < pages) return;
+  if (free * 4 < pages) return false;
+  const copy = file + '.compact';
   try {
+    rmSync(copy, { force: true });
     const kept = (pages - free) * db.prepare('PRAGMA page_size').get().page_size, disk = statfsSync(path.dirname(file));
-    if (disk.bavail * disk.bsize < kept * 2) return;
-    db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM');
-  } catch (error) { console.error(JSON.stringify({ event: 'P9_LEDGER_VACUUM_SKIPPED', error: String(error?.message ?? error) })); }
+    if (disk.bavail * disk.bsize < kept * 1.5) return false;
+    db.exec(`PRAGMA auto_vacuum = INCREMENTAL; VACUUM INTO '${copy.replaceAll("'", "''")}'`);
+    db.close();
+    renameSync(copy, file);
+    return true;
+  } catch (error) {
+    rmSync(copy, { force: true });
+    console.error(JSON.stringify({ event: 'P9_LEDGER_COMPACT_SKIPPED', error: String(error?.message ?? error) }));
+    return !db.isOpen;
+  }
 }
 
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
@@ -139,7 +150,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // A new file hands freed pages back to the disk a few at a time (retention.mjs); this must be set before its first table.
   if (!version && !db.prepare("SELECT COUNT(*) AS n FROM sqlite_master").get().n) db.exec('PRAGMA auto_vacuum = INCREMENTAL');
   db.exec('PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
-  incremental(db, file);
+  if (version === steps.length && compact(db, file)) return openLedger(file, { steps, crashAfter });
   if (version < steps.length) {
     // A new, empty file has nothing to lose; any file that already holds the tables is copied first.
     if (file !== ':memory:' && db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get().n) {

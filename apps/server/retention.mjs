@@ -3,18 +3,19 @@
 // by hand (projects.mjs delete: its events, row, photos, attachments, temp folder and maps). Kept, whatever their age: a
 // pinned chat and every chat under one, a chat a scheduled prompt is from or to, and an archived lead with a chat under it
 // that is not going too. Run a few minutes after each start, then daily, and when the setting is saved (server.mjs).
-// A large chat goes in steps: each blanks BATCH of its events in one short write, then yields, so the daemon keeps
-// answering. The first step marks it (prefs purging:<chat>), so it cannot be brought back half blanked, and a start
-// finishes any chat a stopped daemon left marked, even with the setting since turned off.
+// A large chat goes in steps: each blanks a batch of its events in one short write, then yields, so the daemon keeps
+// answering. The batch follows the time a step took, aiming at STEP_MS (a step's cost is mostly its rows' size). The
+// first step marks the chat (prefs purging:<chat>), so it cannot be brought back half blanked, and a start finishes any
+// chat a stopped daemon left marked, even with the setting since turned off.
 // Then the freed pages go back to the disk a few at a time (incremental_vacuum), once the ledger has auto_vacuum on
-// (ledger.mjs incremental: a new file has it, an older file gets it at the first start after a cleanup).
+// (ledger.mjs compact: a new file has it, an older file gets it at the first start after a cleanup).
 export const DELETE_DAYS = [0, 30, 90, 365]; // The choices Settings offers. 0: never.
-const BATCH = 5000, PAGES = 2000;
+const STEP_MS = 25, PAGES = 500;
 const running = new WeakSet();
 const pause = () => new Promise((resolve) => setImmediate(resolve));
 
 // The ids deleted.
-export async function deleteOld({ chat, ledger, now = Date.now(), batch = BATCH }) {
+export async function deleteOld({ chat, ledger, now = Date.now() }) {
   const { db } = ledger;
   if (running.has(db)) return [];
   running.add(db);
@@ -38,9 +39,14 @@ export async function deleteOld({ chat, ledger, now = Date.now(), batch = BATCH 
     }
     const depth = (c) => { let n = 0; for (; n < 20 && all.has(c.parent); n += 1) c = all.get(c.parent); return n; };
     const done = [];
+    let batch = 200;
     for (const id of [...due].sort((a, b) => depth(all.get(b)) - depth(all.get(a)))) {
       db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'on') ON CONFLICT(key) DO NOTHING").run('purging:' + id);
-      while (ledger.blank(id, batch) === batch) await pause();
+      for (let full = true; full; await pause()) {
+        const at = performance.now(), n = ledger.blank(id, batch), ms = performance.now() - at;
+        full = n === batch;
+        batch = Math.max(20, Math.min(5000, Math.round(batch * (ms > STEP_MS ? 0.5 : ms < STEP_MS / 3 ? 1.5 : 1))));
+      }
       try { if ((await chat.projects.chats.delete(id)).status === 200) done.push(id); } catch { /* the next run tries again */ }
       await pause();
     }
