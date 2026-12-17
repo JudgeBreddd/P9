@@ -181,8 +181,8 @@ function General({ back, follow, runners, close, stop, show, updates }: { back: 
 }
 
 // The old screen's Delegation group (settings-view.mjs delegationGroup): who may start workers, how many, and each worker's
-// provider, model and effort. The daemon keeps it (GET and POST /delegation); each change sends the whole setting back and
-// shows what P9 answers. A worker's models and efforts are the ones its agent's chats have reported.
+// provider, model and effort. The daemon keeps it (GET and POST /delegation, a phone's straight to them); each change sends
+// the whole setting back and shows what P9 answers. A worker's models and efforts are the ones its agent's chats have reported.
 export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[]; baseUrl: string; secret?: "key" | "command" | "none" }[] }
 type Worker = { agent: string; model: string; effort: string }
 type Deleg = { start: string; max: number; workers: Worker[] }
@@ -203,18 +203,20 @@ export function Pick({ label, value, choices, off, change }: { label: string; va
     </DropdownMenu>
   )
 }
+const delegation = (next?: Deleg): Promise<any> => (p9() ? p9().chat("delegation", next ?? {}) : phoneRequest(next ? "POST" : "GET", "/delegation", next))
 function Delegation({ runners }: { runners: () => Runners }) {
   const [d, setD] = React.useState<Deleg | null>(null)
   const [note, setNote] = React.useState("")
   const [busy, setBusy] = React.useState(false)
-  React.useEffect(() => { p9()?.chat?.("delegation", {}).then((r: any) => { if (r?.status === 200) setD(r.body) }, () => {}) }, [])
-  if (!p9()?.chat) return null
+  const here = !!p9()?.chat || onPhone()
+  React.useEffect(() => { if (here) delegation().then((r) => { if (r?.status === 200) setD(r.body) }, () => {}) }, [here])
+  if (!here) return null
   const { agents, profiles } = runners()
   const nameOf = (a: string) => agents.find((x) => x.id === a)?.name ?? a
   // A worker whose provider just changed starts with no model or effort (a profile: its first model): the old ones were the other agent's.
   const send = async (next: Deleg) => {
     setBusy(true)
-    const r = await p9().chat("delegation", next).catch(() => null)
+    const r = await delegation(next).catch(() => null)
     setBusy(false)
     if (r?.status === 200) { setD(r.body); setNote("") } else setNote(DELEGATION.notSaved)
   }

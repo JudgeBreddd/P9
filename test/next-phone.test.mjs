@@ -210,8 +210,8 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   assert.ok((await box.boundingBox()).width >= 250, 'the message box keeps a usable width at 390 px');
   await shot(page, 'phone-next-composer');
-  // No clock: the daemon serves scheduled prompts desktop-only, so a phone's dialog could never read or save one.
-  assert.equal(await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).count(), 0);
+  // The clock is the phone's too: it sets, changes and removes scheduled prompts as the desktop does.
+  assert.equal(await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).count(), 1);
   // Continue on phone is the desktop's: no Phone button on the phone.
   assert.equal(await page.locator('[data-slot="phone-button"]').count(), 0);
   // The card: no Git or Usage, in it or in its checklist, and no New macro.
@@ -233,10 +233,10 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   assert.equal(await page.getByRole('menuitem', { name: /^(Pin|Unpin)$/ }).count(), 0);
   assert.equal(await page.getByRole('menuitem', { name: /to questions/ }).count(), 0);
   await shot(page, 'phone-next-menu');
-  assert.ok(!asked.some((p) => /\/(askable|pin)$|\/schedules(\/|$)/.test(p)), asked.join(' '));
+  assert.ok(!asked.some((p) => /\/(askable|pin)$/.test(p)), asked.join(' '));
 });
 
-test('a phone\'s Settings shows only General, with what a phone can use, and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
+test('a phone\'s Settings shows only General, with what a phone can use (Delegation, no Pets), and asks the daemon nothing it refuses', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
@@ -272,6 +272,18 @@ test('a phone\'s Settings shows only General, with what a phone can use, and ask
   // The section has the window's width, not half of it beside a page list.
   assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
   await shot(page, 'phone-next-settings');
+  // Delegation: read from the daemon and saved to it from the phone. No Pets: a phone keeps none.
+  const deleg = win.locator('[data-slot="settings-delegation"]');
+  const perChat = deleg.getByRole('button', { name: 'Workers per chat' });
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Workers per chat"]')?.hasAttribute('disabled') === false, null, { timeout: 10000 });
+  await perChat.scrollIntoViewIfNeeded();
+  await shot(page, 'phone-next-settings-delegation');
+  await perChat.click();
+  await page.getByRole('menuitemradio', { name: '3', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-delegation"] [aria-label="Workers per chat"]')?.getAttribute('data-value') === '3', null, { timeout: 10000 });
+  assert.equal((await server.desk('/delegation')).body.max, 3, 'the phone\'s change reached the daemon');
+  assert.equal(await deleg.getByText('Worker 3', { exact: true }).count(), 1);
+  assert.equal(await win.getByText('Pets', { exact: true }).count(), 0);
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
   assert.deepEqual(errors, []);
 });
@@ -1455,27 +1467,48 @@ test('a chat whose turn ended with a background command still running offers Sto
   assert.deepEqual(errors, []);
 });
 
-test('a phone\'s /next pauses and resumes the chat\'s scheduled prompts, with no Edit, Remove or new one', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s scheduled prompts', { timeout: 120000 }, async (t) => {
   const { server, page, errors, chat } = await phoneWithChat(t, 'next-schedules');
   const at = new Date(Date.now() + 3600000).toISOString();
   const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
-  const paused = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.id, x.paused]);
-  await page.getByRole('button', { name: 'Scheduled prompts' }).click();
+  const kept = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.paused, x.everyMinutes ?? null]);
+  const open = async () => { await page.getByRole('button', { name: 'Schedule a prompt' }).click(); await dlg.waitFor(); };
   const dlg = page.locator('[data-slot="schedule-dialog"]');
-  const row = dlg.locator('[data-slot="schedule-row"]', { hasText: 'Check the nightly and say what broke' });
-  await row.waitFor({ timeout: 10000 });
-  assert.deepEqual(await row.getByRole('button').allInnerTexts(), ['Pause'], 'only Pause on the phone');
-  assert.equal(await dlg.getByRole('button', { name: /^(Schedule|Save)$/ }).count(), 0, 'no form to set or change one');
+  const row = (text) => dlg.locator('[data-slot="schedule-row"]', { hasText: text });
+  // The card names it: its Scheduled section shows with a Schedule a prompt button, on the phone even with none.
+  await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+  const card = page.locator('[data-slot="workspace-scheduled"]');
+  await card.locator('[data-slot="schedule-row"]', { hasText: 'Check the nightly' }).waitFor({ timeout: 10000 });
+  await shot(page, 'phone-next-schedules-card');
+  await card.getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.waitFor();
+  await row('Check the nightly').waitFor({ timeout: 10000 });
+  assert.deepEqual(await row('Check the nightly').getByRole('button').allInnerTexts(), ['Edit', 'Pause', 'Remove']);
   await shot(page, 'phone-next-schedules');
-  await row.getByRole('button', { name: 'Pause' }).click();
-  await row.getByRole('button', { name: 'Resume' }).waitFor({ timeout: 10000 });
-  assert.deepEqual(await paused(), [[sid, true]], 'Pause did not reach the daemon');
-  assert.match(await row.innerText(), /Paused/i);
-  await shot(page, 'phone-next-schedules-paused');
-  await row.getByRole('button', { name: 'Resume' }).click();
-  await row.getByRole('button', { name: 'Pause' }).waitFor({ timeout: 10000 });
-  assert.deepEqual(await paused(), [[sid, false]], 'Resume did not reach the daemon');
-  await dlg.getByRole('button', { name: 'Close' }).click();
+  // A new one, on repeat.
+  await dlg.locator('textarea').fill('Summarise the open PRs');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.locator('input[name="every"]').fill('120');
+  await shot(page, 'phone-next-schedules-new');
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'hidden' });
+  assert.deepEqual(await kept(), [['Check the nightly and say what broke', false, null], ['Summarise the open PRs', false, 120]], 'the new one reached the daemon');
+  await card.locator('[data-slot="schedule-row"]', { hasText: 'Summarise the open PRs' }).waitFor({ timeout: 10000 }); // the card read them again
+  await page.keyboard.press('Escape'); // the card's drawer
+  // Edit the first one's text; pause it; remove the new one, from the composer's clock.
+  await open();
+  await row('Check the nightly').getByRole('button', { name: 'Edit' }).click();
+  await dlg.locator('textarea').fill('Check the nightly and the flakes');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  await row('Check the nightly and the flakes').waitFor({ timeout: 10000 });
+  await row('Check the nightly and the flakes').getByRole('button', { name: 'Pause' }).click();
+  await row('Check the nightly and the flakes').getByRole('button', { name: 'Resume' }).waitFor({ timeout: 10000 });
+  await row('Summarise the open PRs').getByRole('button', { name: 'Remove' }).click();
+  await row('Summarise the open PRs').waitFor({ state: 'detached', timeout: 10000 });
+  assert.deepEqual(await kept(), [['Check the nightly and the flakes', true, null]], 'the edit, pause and remove reached the daemon');
+  assert.equal((await server.desk(`/chat/${chat}/schedules`)).body.schedules[0].id, sid);
+  await shot(page, 'phone-next-schedules-edited');
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
   await dlg.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
 });

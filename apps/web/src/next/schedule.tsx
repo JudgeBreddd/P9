@@ -42,7 +42,7 @@ function useScheds(chatId: string, calls: ScheduleCalls, removed?: (id: string) 
   return { list, readErr, rowErr, acting, act, refresh }
 }
 
-function SchedRows({ chatId, calls, phone, busy, edit, s }: { chatId: string; calls: ScheduleCalls; phone?: boolean; busy?: boolean; edit: (x: Sched) => void; s: ReturnType<typeof useScheds> }) {
+function SchedRows({ chatId, calls, busy, edit, s }: { chatId: string; calls: ScheduleCalls; busy?: boolean; edit: (x: Sched) => void; s: ReturnType<typeof useScheds> }) {
   const { list, readErr, rowErr, acting, act } = s
   return (<>
     {readErr && <span className="text-xs text-muted-foreground">Couldn't read the scheduled prompts; the list may be out of date.</span>}
@@ -55,9 +55,9 @@ function SchedRows({ chatId, calls, phone, busy, edit, s }: { chatId: string; ca
             {x.last && <span className="truncate text-xs text-muted-foreground" title={x.last}>Last: {x.last.replace(/^\S+ /, "")}</span>}
           </span>
           <span className="flex shrink-0 gap-0.5">
-            {x.by === "you" && !phone && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => edit(x)}>Edit</Button>}
+            {x.by === "you" && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => edit(x)}>Edit</Button>}
             <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.saveSchedule(chatId, { id: x.id, by: x.by, paused: !x.paused }), "Not changed")}>{x.paused ? "Resume" : "Pause"}</Button>
-            {!phone && <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>}
+            <Button type="button" variant="ghost" size="xs" disabled={busy || acting === x.id} onClick={() => act(x.id, () => calls.removeSchedule(chatId, x.id, x.by), "Not removed")}>Remove</Button>
           </span>
         </li>
       ))}
@@ -67,25 +67,28 @@ function SchedRows({ chatId, calls, phone, busy, edit, s }: { chatId: string; ca
 }
 
 // The card's Scheduled rows; none: nothing (the clock beside the paperclip adds the first). stamp: read again when it
-// changes (the dialog closed). edit: open the dialog on that row.
-export function ScheduledSection({ chatId, calls, phone, stamp, edit, className }: { chatId: string; calls: ScheduleCalls; phone?: boolean; stamp: number; edit: (id: string) => void; className?: string }) {
+// changes (the dialog closed). edit: open the dialog on that row. add (a phone, whose clock is small and unnamed): the
+// section always shows, with a named button that opens the dialog.
+export function ScheduledSection({ chatId, calls, stamp, edit, add, className }: { chatId: string; calls: ScheduleCalls; stamp: number; edit: (id: string) => void; add?: () => void; className?: string }) {
   const s = useScheds(chatId, calls), { refresh } = s
   const first = React.useRef(true)
   React.useEffect(() => { if (first.current) first.current = false; else void refresh() }, [stamp, refresh])
   React.useEffect(() => { const t = setInterval(() => void refresh(), STALE); return () => clearInterval(t) }, [refresh])
-  if (!s.readErr && !s.list?.length) return null
+  if (!add && !s.readErr && !s.list?.length) return null
   return (
     <section aria-label="Scheduled" data-slot="workspace-scheduled" className={`flex flex-col gap-1.5 ${className ?? ""}`}>
-      <span className="px-0.5 text-xs font-medium uppercase tracking-wider text-muted-foreground">Scheduled</span>
-      <SchedRows chatId={chatId} calls={calls} phone={phone} edit={(x) => edit(x.id)} s={s} />
+      <span className="flex items-center justify-between px-0.5 text-xs font-medium uppercase tracking-wider text-muted-foreground">Scheduled
+        {add && <Button type="button" variant="ghost" size="xs" className="normal-case tracking-normal" onClick={add}>Schedule a prompt</Button>}
+      </span>
+      <SchedRows chatId={chatId} calls={calls} edit={(x) => edit(x.id)} s={s} />
     </section>
   )
 }
 
-// chatId: the live chat; start: what was in the box (scheduled, the box is emptied by done(true)). phone: the list with
-// Pause and Resume only, as the daemon lets a phone do no more (server.mjs).
+// chatId: the live chat; start: what was in the box (scheduled, the box is emptied by done(true)). A phone gets the same
+// dialog: the daemon lets it set, change and remove them too (server.mjs).
 // editing: the row to open on (the card's Edit), once the list is in.
-export default function ScheduleDialog({ chatId, start, calls, close, phone, editing }: { chatId: string; start: string; calls: ScheduleCalls; close: (sent: boolean) => void; phone?: boolean; editing?: string }) {
+export default function ScheduleDialog({ chatId, start, calls, close, editing }: { chatId: string; start: string; calls: ScheduleCalls; close: (sent: boolean) => void; editing?: string }) {
   const [edit, setEdit] = React.useState<Sched | null>(null)
   const [text, setText] = React.useState(start)
   const [repeat, setRepeat] = React.useState(false)
@@ -125,16 +128,13 @@ export default function ScheduleDialog({ chatId, start, calls, close, phone, edi
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !busy) close(false) }}>
       <DialogContent data-slot="schedule-dialog" showCloseButton={false} className="max-h-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg">
-        {phone && <DialogTitle>Scheduled prompts</DialogTitle>}
-        {phone && <DialogDescription>Pause or resume them here. Set, change or remove them at the desk.</DialogDescription>}
-        {phone && list?.length === 0 && <p className="text-sm text-muted-foreground">None on this chat.</p>}
         {(readErr || !!list?.length) && (
           <section aria-label="Scheduled" className="flex flex-col gap-1.5">
-            {!phone && <span className="text-xs font-medium text-muted-foreground uppercase">Scheduled</span>}
-            <SchedRows chatId={chatId} calls={calls} phone={phone} busy={busy} edit={pick} s={sc} />
+            <span className="text-xs font-medium text-muted-foreground uppercase">Scheduled</span>
+            <SchedRows chatId={chatId} calls={calls} busy={busy} edit={pick} s={sc} />
           </section>
         )}
-        {phone ? <DialogFooter><Button type="button" variant="ghost" size="sm" onClick={() => close(false)}>Close</Button></DialogFooter> : <form noValidate onSubmit={(e) => { e.preventDefault(); void submit() }} className="contents">
+        <form noValidate onSubmit={(e) => { e.preventDefault(); void submit() }} className="contents">
           <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
             <DialogTitle>{edit ? "Edit scheduled prompt" : "Schedule a prompt"}</DialogTitle>
             <DialogDescription>P9 sends it to this chat as your message, after any turn that is running. It goes while P9 runs, even with this window closed.</DialogDescription>
@@ -164,7 +164,7 @@ export default function ScheduleDialog({ chatId, start, calls, close, phone, edi
             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => (edit ? pick(null) : close(false))}>Cancel</Button>
             <Button type="submit" size="sm" disabled={busy}>{edit ? "Save" : "Schedule"}</Button>
           </DialogFooter>
-        </form>}
+        </form>
       </DialogContent>
     </Dialog>
   )
