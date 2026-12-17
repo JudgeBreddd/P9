@@ -449,6 +449,86 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const lead = text.slice(from, i).replace(/^\s+/, ''), head = from > 0 ? '…' : '';
     return { text: head + lead + text.slice(i, to).replace(/\s+$/, '') + (to < text.length ? '…' : ''), at: head.length + lead.length };
   };
+  // #1250 item 6: the search index (tables in ledger.mjs). Each prompt is a row (lo = hi = its cursor); each reply is a row
+  // from its first chunk (lo) to the event that ends it (hi; null while it is still open), its chunks joined as search
+  // joins them. Built in pages of 1000 events after search_state's cursor, yielding between pages: at the first start
+  // after an update that is the whole ledger, in the background; after that only the events since the last search.
+  const STEP = 1000; // a page held the daemon up to 235 ms at 5000 on the real ledger (tool rows are large)
+  const sayingRows = db.prepare(`SELECT cursor, conversation AS id, type, CASE type WHEN 'user' THEN ${valid} END AS data,
+    CASE type WHEN 'update' THEN json_extract(${valid}, '$.content.text') END AS text FROM events WHERE cursor > ? AND cursor <= ? AND (type IN ('user', ${ENDS})
+    OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
+    AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%')) ORDER BY cursor`);
+  const replyPieces = db.prepare(`SELECT cursor, json_extract(${valid}, '$.content.text') AS text FROM events WHERE conversation = ? AND cursor >= ? AND cursor < ?
+    AND type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk' AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%' ORDER BY cursor`);
+  const promptAt = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'user'");
+  const searchOpen = db.prepare('SELECT conversation AS id, lo, hi FROM search_sayings WHERE hi IS NULL');
+  const searchHits = db.prepare('SELECT s.conversation AS id, s.lo, s.hi FROM search_text t JOIN search_sayings s ON s.id = t.rowid WHERE search_text MATCH ?');
+  const lastCursor = db.prepare('SELECT max(cursor) AS n FROM events');
+  const stateGet = db.prepare('SELECT cursor FROM search_state WHERE id = 1');
+  const stateSet = db.prepare('INSERT OR REPLACE INTO search_state (id, cursor) VALUES (1, ?)');
+  const sayingAdd = db.prepare('INSERT INTO search_sayings (conversation, lo, hi) VALUES (?, ?, ?)');
+  const sayingClose = db.prepare('UPDATE search_sayings SET hi = ? WHERE id = ?');
+  const textAdd = db.prepare('INSERT INTO search_text (rowid, text) VALUES (?, ?)');
+  let indexed = 0, indexBuilt = false, indexFailed = false, building = null;
+  let open = new Map(); // conversation -> { row, lo, parts }: its reply still open; parts null when it began before this run
+  const loadOpen = () => { open = new Map(db.prepare('SELECT id, conversation, lo FROM search_sayings WHERE hi IS NULL').all().map((r) => [r.conversation, { row: r.id, lo: r.lo, parts: null }])); };
+  try {
+    indexed = Number(stateGet.get()?.cursor ?? 0);
+    // A chat an older build deleted (it does not know the index) leaves no words behind.
+    db.exec('DELETE FROM search_text WHERE rowid IN (SELECT id FROM search_sayings WHERE conversation NOT IN (SELECT id FROM conversations))');
+    db.exec('DELETE FROM search_sayings WHERE conversation NOT IN (SELECT id FROM conversations)');
+    loadOpen();
+  } catch { indexFailed = true; }
+  const indexPage = () => {
+    const to = Math.min(indexed + STEP, Number(lastCursor.get().n ?? 0));
+    if (to <= indexed) return false;
+    db.exec('BEGIN');
+    try {
+      for (const { cursor, id, type, data, text } of sayingRows.all(indexed, to)) {
+        if (type === 'update') {
+          if (typeof text !== 'string') continue;
+          const reply = open.get(id);
+          if (reply) reply.parts?.push(text);
+          else open.set(id, { row: Number(sayingAdd.run(id, cursor, null).lastInsertRowid), lo: cursor, parts: [text] });
+          continue;
+        }
+        const reply = open.get(id);
+        if (reply) {
+          open.delete(id);
+          const joined = reply.parts ? reply.parts.join('') : replyPieces.all(id, reply.lo, cursor).map((p) => p.text ?? '').join('');
+          if (sayingClose.run(cursor, reply.row).changes) textAdd.run(reply.row, joined); // none: the chat was deleted meanwhile
+        }
+        if (type !== 'user') continue;
+        let d = null;
+        try { d = JSON.parse(data); } catch {}
+        if (typeof d?.text === 'string') textAdd.run(Number(sayingAdd.run(id, cursor, cursor).lastInsertRowid), d.text);
+      }
+      stateSet.run(to);
+      db.exec('COMMIT');
+      indexed = to;
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch {}
+      loadOpen();
+      throw error;
+    }
+    return true;
+  };
+  // One catch-up at a time; every search after the first build waits for it (normally the few events since the last one).
+  const indexing = () => {
+    if (building) return building;
+    const run = (async () => {
+      try {
+        while (!indexFailed && indexPage()) {
+          await new Promise((resolve) => setImmediate(resolve));
+          if (closing) return;
+        }
+        indexBuilt = true;
+      } catch { indexFailed = true; }
+    })();
+    building = run.finally(() => { if (building === run || building?.source === run) building = null; });
+    building.source = run;
+    return building;
+  };
   const search = async (q) => {
     const want = typeof q === 'string' ? q.trim().toLowerCase() : '';
     if (want.length < 2 || want.length > 200) return { status: 400, error: 'bad-query' };
@@ -476,36 +556,68 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       }
     };
     let before = Number.MAX_SAFE_INTEGER, partial = false;
-    for (;;) {
-      const page = sayings.all(before, SEARCH_PAGE);
-      for (const { cursor, id, type, data, text } of page) {
-        if (more && full(id)) { replies.delete(id); continue; }
-        if (type !== 'update') {
-          const reply = replies.get(id);
-          if (reply) { check(id, reply.pieces, 'agent', null, reply.kept); replies.delete(id); }
+    // #1250 item 6: with the index built, only the sayings whose trigrams hold the words (and the replies still open) are
+    // read back from the ledger and matched as below, so the index can narrow what is read but never change a result.
+    // Under 3 characters a trigram cannot say, so those still read the whole ledger; so does every search while a new
+    // index is first built (in the background, from the start).
+    if (want.length >= 3 && indexBuilt) {
+      try { await indexing(); } catch {}
+      if (run !== searches) return { status: 200, matches: [], hits: [], partial: true };
+    }
+    if (want.length >= 3 && indexBuilt && !indexFailed) {
+      const phrase = '"' + want.replaceAll('"', '""') + '"';
+      const candidates = [...searchOpen.all(), ...searchHits.all(phrase)].sort((x, y) => (y.hi ?? Infinity) - (x.hi ?? Infinity) || y.lo - x.lo);
+      let n = 0;
+      for (const { id, lo, hi } of candidates) {
+        if (full(id)) { more = true; continue; }
+        if (lo === hi) {
+          const row = promptAt.get(lo, id);
           let d = null;
-          try { d = type === 'user' && JSON.parse(data); } catch {}
-          // Not the user's own words: the sender, as the chat names it (chat-events.mjs senderName).
+          try { d = row && JSON.parse(row.data); } catch {}
           const from = d?.ask || d?.info ? (d.from ?? true) : d?.from;
-          if (typeof d?.text === 'string') check(id, [{ cursor, text: d.text }], 'you', from != null && { from, ...(d.fromTitle && { fromTitle: d.fromTitle }) });
-          continue;
+          if (typeof d?.text === 'string') check(id, [{ cursor: lo, text: d.text }], 'you', from != null && { from, ...(d.fromTitle && { fromTitle: d.fromTitle }) });
+        } else {
+          const pieces = replyPieces.all(id, lo, hi ?? Number.MAX_SAFE_INTEGER).filter((p) => typeof p.text === 'string');
+          if (pieces.length) check(id, pieces, 'agent', null);
         }
-        if (typeof text !== 'string') continue;
-        const reply = replies.get(id) ?? { pieces: [], size: 0 };
-        reply.pieces.unshift({ cursor, text }); reply.size += text.length; replies.set(id, reply);
-        // A long reply is matched in parts. The next part keeps the start of this one (a word across the cut still matches, with
-        // the lines after it), and skips the matches that start in it (each counts once).
-        if (reply.size > 65536) {
-          check(id, reply.pieces, 'agent', null, reply.kept);
-          const head = reply.pieces.map((p) => p.text).join('').slice(0, want.length - 1 + SIDE);
-          reply.pieces = [{ cursor: reply.pieces[0].cursor, text: head }]; reply.size = reply.kept = head.length;
+        if (++n % 200 === 0) {
+          if (Date.now() - start > SEARCH_MS) { partial = true; break; }
+          await new Promise((resolve) => setImmediate(resolve));
+          if (run !== searches) { partial = true; break; }
         }
       }
-      if (page.length < SEARCH_PAGE) break;
-      before = page.at(-1).cursor;
-      if (Date.now() - start > SEARCH_MS) { partial = true; break; }
-      await new Promise((resolve) => setImmediate(resolve));
-      if (run !== searches) { partial = true; break; }
+    } else {
+      for (;;) {
+        const page = sayings.all(before, SEARCH_PAGE);
+        for (const { cursor, id, type, data, text } of page) {
+          if (more && full(id)) { replies.delete(id); continue; }
+          if (type !== 'update') {
+            const reply = replies.get(id);
+            if (reply) { check(id, reply.pieces, 'agent', null, reply.kept); replies.delete(id); }
+            let d = null;
+            try { d = type === 'user' && JSON.parse(data); } catch {}
+            // Not the user's own words: the sender, as the chat names it (chat-events.mjs senderName).
+            const from = d?.ask || d?.info ? (d.from ?? true) : d?.from;
+            if (typeof d?.text === 'string') check(id, [{ cursor, text: d.text }], 'you', from != null && { from, ...(d.fromTitle && { fromTitle: d.fromTitle }) });
+            continue;
+          }
+          if (typeof text !== 'string') continue;
+          const reply = replies.get(id) ?? { pieces: [], size: 0 };
+          reply.pieces.unshift({ cursor, text }); reply.size += text.length; replies.set(id, reply);
+          // A long reply is matched in parts. The next part keeps the start of this one (a word across the cut still matches, with
+          // the lines after it), and skips the matches that start in it (each counts once).
+          if (reply.size > 65536) {
+            check(id, reply.pieces, 'agent', null, reply.kept);
+            const head = reply.pieces.map((p) => p.text).join('').slice(0, want.length - 1 + SIDE);
+            reply.pieces = [{ cursor: reply.pieces[0].cursor, text: head }]; reply.size = reply.kept = head.length;
+          }
+        }
+        if (page.length < SEARCH_PAGE) break;
+        before = page.at(-1).cursor;
+        if (Date.now() - start > SEARCH_MS) { partial = true; break; }
+        await new Promise((resolve) => setImmediate(resolve));
+        if (run !== searches) { partial = true; break; }
+      }
     }
     for (const [id, reply] of replies) check(id, reply.pieces, 'agent', null, reply.kept);
     hits.sort((a, b) => b.cursor - a.cursor || b.i - a.i);
@@ -513,6 +625,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       hits: hits.slice(0, HITS).map(({ i, ...h }) => h), ...((more || hits.length > HITS) && { more: true }), ...(partial && { partial }) };
   };
   let closing = false; // set by shutdown: no adapter may start after its cleanup snapshot
+  indexing(); // builds or catches up the search index in the background; its first page runs now
   // CP3 (threat model row 43): a sent photo is kept as <ownership>/images/<sha256>.<ext>, so the chat can show it again; the
   // ledger keeps only [{hash, type}]. Over 200 MB, the oldest go first. A deleted chat takes the ones no other chat names (O35).
   // keep() runs in the same tick as the append that names the photo, so a delete in between cannot take it.

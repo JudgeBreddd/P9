@@ -190,6 +190,18 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // The chat list's "renamed?" check reads only these rows. Without the index, its EXISTS walks every event of each chat
   // never renamed, a full-ledger scan on the daemon's one thread every time anything lists the chats.
   db.exec("CREATE INDEX IF NOT EXISTS events_renamed ON events (conversation) WHERE type = 'renamed'");
+  // #1250 item 6: chat search's index (chat.mjs), one row per prompt or reply with its text in a trigram FTS table. Outside
+  // MIGRATIONS like the indexes above: an older build leaves it alone and chat.mjs catches it up from search_state's cursor.
+  // contentless: the text is not stored twice, only its trigrams; a delete takes those (forgetSearch below).
+  db.exec(`CREATE TABLE IF NOT EXISTS search_sayings (id INTEGER PRIMARY KEY, conversation TEXT NOT NULL, lo INTEGER NOT NULL, hi INTEGER);
+    CREATE INDEX IF NOT EXISTS search_sayings_conversation ON search_sayings (conversation);
+    CREATE INDEX IF NOT EXISTS search_sayings_open ON search_sayings (conversation) WHERE hi IS NULL;
+    CREATE VIRTUAL TABLE IF NOT EXISTS search_text USING fts5(text, tokenize = 'trigram', content = '', contentless_delete = 1);
+    CREATE TABLE IF NOT EXISTS search_state (id INTEGER PRIMARY KEY CHECK (id = 1), cursor INTEGER NOT NULL)`);
+  const forgetSearch = (id) => {
+    db.prepare('DELETE FROM search_text WHERE rowid IN (SELECT id FROM search_sayings WHERE conversation = ?)').run(id);
+    db.prepare('DELETE FROM search_sayings WHERE conversation = ?').run(id);
+  };
 
   // A2: the few updates that carry a goal, for chat.mjs goalNow (its WHERE must keep these two terms, word for word, so
   // SQLite uses it). json_valid first: a row that is not JSON (a test inserts one) is left out, not an error on insert or build.
@@ -405,6 +417,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         // Keep anonymous cursor placeholders so readers can distinguish deletion from lost history.
         db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id);
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+        forgetSearch(id); // a deleted chat's words leave the search index with it
         // Only a chat that named photos asks which are still named, and only rows that name any are parsed.
         const still = new Set(hashes.length ? statements.named.all(JSON.stringify(hashes)).map((row) => row.hash) : []);
         unused = hashes.filter((hash) => !still.has(hash));
@@ -420,6 +433,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // write, so a chat of a million events goes in steps that never hold the daemon. Left for remove(): the rows its
     // spend and photo reads use, and the archive events the cleanup reads. Returns how many it blanked.
     blank(id, limit) {
+      forgetSearch(id);
       return Number(db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE cursor IN (SELECT cursor FROM events"
         + " WHERE conversation = ? AND type NOT IN ('turn-end', 'usage', 'user', 'held', 'archived')"
         + " AND NOT (type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data))) LIMIT ?)").run(id, limit).changes);
