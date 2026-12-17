@@ -281,7 +281,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
-  const show = id => { active = id; newSay = null; emit(); if (id && active === id) load(chats.get(id)); };
+  const show = id => { const was = active; active = id; newSay = null; if (was !== id) drop(was); emit(); if (id && active === id) load(chats.get(id)); };
+  // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
+  // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
+  // switching between two chats does not read each again.
+  const drop = id => {
+    const s = chats.get(id);
+    if (!s?.loaded || s.reading || s.fetching || panes.has(id) || !(s.pages || s.events.length > TAIL)) return;
+    if ([...edits.values()].some(e => e.chat === id)) return;
+    const ask = e => e.t === 'userAsk' || e.t === 'approval' || e.t === 'question';
+    s.events = s.events.filter((e, i, all) => i >= all.length - TAIL || ask(e));
+    Object.assign(s, { loaded: false, pages: 0, earlierError: null }); // held stays: the list's busy reads it; load() rebuilds it
+  };
   // A "Continue on phone" link, #chat=<uuid> (also after its sign-in), opens that chat, once it is listed: a cold link whose
   // chat the first list lacks opens from a later one (emit). Only an exact uuid, as the login page passes on.
   const linked = () => /^#chat=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(globalThis.location?.hash ?? '')?.[1] ?? null;
@@ -999,7 +1010,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         if (k === 'subscribe') return fn => {
           const w = () => fn(as(id, () => getState(false)));
           listeners.add(w); panes.set(id, (panes.get(id) ?? 0) + 1); const off = base.subscribe(() => emit());
-          return () => { listeners.delete(w); off(); const n = panes.get(id) - 1; if (n) panes.set(id, n); else panes.delete(id); };
+          return () => { listeners.delete(w); off(); const n = panes.get(id) - 1; if (n) panes.set(id, n); else { panes.delete(id); if (id !== active) drop(id); } };
         };
         if (k === 'selectChat') return c => chats.has(c) && (pick(c), true);
         if (k === 'view') return t.view;
