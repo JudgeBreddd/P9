@@ -2782,11 +2782,11 @@ export default function NextApp() {
                     ) : <span className="truncate">{folder}</span>}
                   </p>
                   {/* L167: the project under the folder: pick one the chat joins, or make one, before the first message. */}
-                  <p data-slot="chat-project" className="flex max-w-full items-center gap-1 self-center text-[12.5px] text-muted-foreground">
+                  <p data-slot="chat-project" className="flex max-w-full items-center gap-1 self-center text-xs text-muted-foreground">
                     <span className="shrink-0">Project ·</span>
                     <DropdownMenu>
                       <DropdownMenuTrigger render={
-                        <Button type="button" variant="link" size="xs" title="Click to pick this chat's project" className="h-auto min-w-0 max-w-full shrink p-0 text-[12.5px]" />
+                        <Button type="button" variant="link" size="xs" title="Click to pick this chat's project" className="h-auto min-w-0 max-w-full shrink p-0 text-xs" />
                       }>
                         <span className="truncate">{activeChat.projectId ? projectName(activeChat.projectId) : "Choose project"}</span>
                       </DropdownMenuTrigger>
