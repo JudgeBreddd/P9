@@ -14,6 +14,7 @@
 // native: the agent's binary package name before its platform (linux-x64, win32-arm64, ...), as agents.json names it.
 // resultCopy (optional): its adapter may send a streamed reply again under the result's uuid (claude-agent-acp's result
 // fallback), so chat.mjs also drops a short copy under a uuid (DUP-1); without it only the same-id and 200-character rules apply.
+// handOff (optional): its session can be handed to its own remote control (Claude Code Remote Control; chat.mjs handoff).
 // bypassAsks (optional): in its tier-4 mode an ask that gives no reason is a tool its own bypass missed, so P9 answers it Yes
 // (chat.mjs bypassed). Not Codex: its Full access asks nothing itself, so what still asks there is an MCP server's question.
 // ladder (optional): its model families, smallest first; a lead told of a worker's third fix is named only the ones above
@@ -28,7 +29,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
-    acp: 1, tellStart: false, resultCopy: true, bypassAsks: true, taskMarks: true, subagentFiles: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
+    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, subagentFiles: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
     start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'claude-json', poll: 'claude-sdk', staleMs: STALE, pool: 'claude', hideSignedOut: false, apiPrice: true },
     signedOut: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
     why: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
@@ -104,4 +105,4 @@ export const agentOfPackage = (folder) => CATALOG.find((a) => a.native && folder
 export const publicAgents = (offered = {}) => ({ agents: CATALOG.map((a) => ({ id: a.id, name: a.name,
   modes: Object.entries(a.modes).filter(([, m]) => a.modesFrom !== 'session' || (offered[a.id] ? offered[a.id].includes(m.value) : m.value === a.start)).map(([name, m]) => ({ name, tier: m.tier })), start: Object.keys(a.modes).find((k) => a.modes[k].value === a.start),
   auto: a.auto, first: a.first ?? a.auto, narrow: Object.keys(a.modes).find((k) => a.modes[k].value === a.narrow), models: a.models, usage: a.usage.reader, short: a.short, pick: a.pick, account: a.account, signIn: a.signIn.kind,
-  moves: a.adapter !== null })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)
+  moves: a.adapter !== null, handOff: !!a.handOff })) }); // review 670 #7: a chat moves to a server only as a Claude or Codex transcript (move.mjs)

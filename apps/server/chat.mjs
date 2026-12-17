@@ -3276,7 +3276,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const cwd = await startOf(conversation).catch(() => null);
       if (!cwd) return refused(409, 'folder-unavailable');
       const result = await stopConversation(id, { quiet: true }); // its work goes on in the terminal: no settle
-      if (result !== 'stopped') return { status: 500, result };
+      if (result !== 'stopped') return { status: 500, error: 'stop-failed', result };
       emit(id, 'handed-off', { session: conversation.session });
       return { status: 200, session: conversation.session, cwd,
         command: 'claude --resume ' + conversation.session + ' --remote-control' };

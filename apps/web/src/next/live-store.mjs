@@ -694,7 +694,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped || me !== agentsAsk) return;
       if (r?.status === 200 && Array.isArray(r.body?.agents)) {
         const ok = r.body.agents.filter(a => /^[a-z0-9-]+$/.test(a.id));
-        agentList = ok.map(a => ({ id: a.id, name: NAMES[a.id] = a.short || a.name })); fillAgents(ok);
+        agentList = ok.map(a => ({ id: a.id, name: NAMES[a.id] = a.short || a.name, handOff: !!a.handOff })); fillAgents(ok);
         seed(ok);
         emit(); flushNew(); return;
       }
@@ -1104,6 +1104,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       else if (chats.has(id)) on.deleted(s);
       if (!stopped) emit(); return null;
     },
+    // Hand off: the daemon stops the chat and opens a terminal in its folder with claude --resume … --remote-control typed in.
+    // Resolves to the daemon's answer: terminal when one opened, else command (run it by hand) or message, or error.
+    async handoff(chatId) {
+      const r = await call('handoff', { id: chatId });
+      return r?.status === 200 ? r.body ?? {} : { ...r?.body, error: r?.body?.error ?? String(r?.status ?? 'no-answer') };
+    },
     toggleThreadState(chatId) {
       const s = chats.get(chatId);
       if (!s?.loaded || !(s.working || s.pending)) return false;
@@ -1356,6 +1362,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // Settings > Delegation: the agents and provider profiles a worker can run on (each agent's models and efforts are
     // model-lists' tables, filled as its chats report them).
+    // The row menu's Hand off to Remote Control: an agent the catalog says can (GET /agents handOff).
+    canHandOff: id => !!agentList?.find(a => a.id === id)?.handOff,
     runners: () => ({ agents: agentList ?? [], profiles }),
     // Settings > Provider profiles: after a save or a remove, so the New chat menu has the change.
     reloadProfiles: () => loadProfiles(),

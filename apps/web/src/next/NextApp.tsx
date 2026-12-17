@@ -35,6 +35,7 @@ import {
   Trash2Icon,
   XIcon,
   SettingsIcon,
+  RadioTowerIcon,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -1724,6 +1725,15 @@ export default function NextApp() {
     else if (done) setRowNote(done)
     return !e
   }
+  // Hand off to Claude Code Remote Control: the chat stops here and its session goes on in a terminal (claude.ai or the Claude app).
+  const handOff = async (t: ChatThread) => {
+    const b = await (store as unknown as { handoff?: (id: string) => Promise<{ terminal?: string; command?: string; message?: string; error?: string }> }).handoff?.(t.id)
+    if (!b) return
+    setMobileDrawer(null)
+    if (b.terminal) setMacroOut({ name: "Hand off to Remote Control", terminal: b.terminal, say: `${t.title} stopped here. Press Enter in the terminal to go on in Claude Code Remote Control (claude.ai or the Claude app).` })
+    else setRowNote({ text: b.command ? `The terminal did not open. Run this in a terminal in the chat's folder to go on: ${b.command}`
+      : b.message ?? (b.error === "handoff-unavailable" ? "This chat cannot be handed off: it needs a Claude session that has started." : b.error === "stop-failed" ? "The chat did not stop, so it was not handed off. Try again in a moment." : `That did not work (${b.error}).`) })
+  }
   const projectName = (id: string | null) => snap.projects.find((p: { id: string }) => p.id === id)?.name ?? "the project"
   // L167: the empty chat's Project line starts the chat over in the project (its work folder); any other chat just moves.
   const joinProject = async (t: ChatThread, to: string | null) => {
@@ -1846,6 +1856,7 @@ export default function NextApp() {
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setRenaming({ id: t.id, title: t.title })}><PencilIcon />Rename…</DropdownMenuItem>
         {!isPhone && <DropdownMenuItem onClick={() => chatAct(t, "pin", !t.pinned)}><PinIcon />{t.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>}
+        {(store as { canHandOff?: (id?: string) => boolean }).canHandOff?.(t.agentId) && !t.archived && !["moving", "moved"].includes((store as { moveOf?: (id: string) => { state?: string } | undefined }).moveOf?.(t.id)?.state ?? "") && <DropdownMenuItem onClick={() => void handOff(t)}><RadioTowerIcon />Hand off to Remote Control</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => archiveChat(t, !t.archived)}><ArchiveIcon />{t.archived ? "Unarchive" : "Archive"}</DropdownMenuItem>
         {!isPhone && <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
           <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}

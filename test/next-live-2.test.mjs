@@ -11,6 +11,7 @@ import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { publicAgents } from '../apps/server/agents.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
@@ -1620,7 +1621,7 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  await page.addInitScript(({ LIST, HISTORY }) => {
+  await page.addInitScript(({ AGENTS, LIST, HISTORY }) => {
     window.__refuse = new Set();
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
@@ -1632,9 +1633,11 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
       if (action === 'renameChat') return { status: 200, body: { title: body.title } };
       if (action === 'pinChat' || action === 'askableChat') return { status: 200, body: { on: body.on } };
       if (['moveChat', 'archiveChat', 'deleteChat'].includes(action)) return { status: 200, body: {} };
+      if (action === 'handoff') return window.__handoff;
+      if (action === 'agents') return { status: 200, body: AGENTS }; // the catalog's handOff names who has the item
       return new Promise(() => {});
-    } };
-  }, { LIST, HISTORY });
+    }, terminalOpen: async () => null, terminalClose: () => {} }; // the hand-off dialog's terminal, when it loads before Escape
+  }, { AGENTS: publicAgents(), LIST: [...LIST, { id: 'chat-mv', provider: 'claude', title: 'Moved away', folder: '/w', project: null, created: T0 - 1e7, used: T0 - 1e7, state: 'moved', session: 's2' }], HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const sent = async (action, n = 1) => { await page.waitForFunction(([a, k]) => window.__calls.filter(c => c[0] === a).length >= k, [action, n]); const { op, ...b } = await page.evaluate(a => window.__calls.filter(c => c[0] === a).at(-1)[1], action); assert.ok(op, action + ' carries an operation ID'); return b; };
@@ -1678,10 +1681,48 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   assert.deepEqual(await sent('askableChat'), { id: A, on: true });
   await note().getByText('Deploy check is open to questions from other chats in its project. It answers them read-only.').waitFor();
 
+  // Hand off to Remote Control: only a Claude chat's menu has it. No terminal: the command to run by hand; else its terminal opens.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).hover();
+  await page.getByRole('button', { name: 'More for Release notes' }).click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: 'Hand off to Remote Control' }).count(), 0, 'a Codex chat cannot be handed off');
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu').waitFor({ state: 'detached' });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Moved away' }).hover();
+  await page.getByRole('button', { name: 'More for Moved away' }).click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: 'Hand off to Remote Control' }).count(), 0, 'a chat moved to another machine cannot be handed off here');
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu').waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.__handoff = { status: 503, body: { error: 'terminal-unavailable', command: 'claude --resume s --remote-control' } }; });
+  await menu('Deploy check', 'Hand off to Remote Control');
+  await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 });
+  assert.deepEqual(await sent('handoff'), { id: A });
+  await note().getByText('The terminal did not open. Run this in a terminal in the chat\'s folder to go on: claude --resume s --remote-control').waitFor();
+  await page.evaluate(() => { window.__handoff = { status: 409, body: { error: 'handoff-unavailable' } }; });
+  await menu('Deploy check', 'Hand off to Remote Control');
+  await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 });
+  await note().getByText('This chat cannot be handed off: it needs a Claude session that has started.').waitFor();
+  await page.evaluate(() => { window.__handoff = { status: 500, body: { error: 'stop-failed', result: 'x' } }; });
+  await menu('Deploy check', 'Hand off to Remote Control');
+  await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 });
+  await note().getByText('The chat did not stop, so it was not handed off. Try again in a moment.').waitFor();
+  await page.evaluate(() => { window.__handoff = { status: 200, body: { session: 's', terminal: 'p9-t1' } }; });
+  await menu('Deploy check', 'Hand off to Remote Control');
+  await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 });
+  const out = page.locator('[data-slot="macro-output-view"]');
+  await out.getByText('Deploy check stopped here. Press Enter in the terminal to go on in Claude Code Remote Control (claude.ai or the Claude app).').waitFor();
+  assert.equal(await out.getByRole('heading').innerText(), 'Hand off to Remote Control');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT handoff-dialog ' + (await page.screenshot()).toString('base64'));
+  await page.keyboard.press('Escape');
+  await out.waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('menu').count(), 0, 'no menu left open after the hand-off dialog');
+
   await page.evaluate(() => window.__refuse.add('pinChat'));
   await menu('Deploy check', 'Pin');
   await note().getByText('That did not work (chat-busy).').waitFor();
   assert.equal(await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).locator('[data-slot="thread-pinned"]').count(), 0, 'a refused pin shows no pin');
+  await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 }); // its menu is gone before the next opens (two Delete… items, once)
 
   await menu('Release notes', 'Delete…');
   const ask = page.locator('[data-slot="delete-chat"]');

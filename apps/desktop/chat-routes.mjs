@@ -22,6 +22,7 @@ export const NEXT_MISSION = [
 // One action per line: add a new one beside related actions, not at the end, so two PRs that each add one do not conflict.
 export const NEXT_ACTIONS = [
   'list',
+  'handoff',
   'asks',
   'answerAsk',
   'withdrawAsk',
