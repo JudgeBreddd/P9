@@ -469,6 +469,10 @@ function CacheClock({ from }: { from: number | null }) {
   )
 }
 
+// L167: an empty chat's greeting, one of a few, picked by the chat's id so it holds still while the chat is open.
+const GREETINGS = ["What are we working on today?", "What are we building today?", "Where should we start?", "What's on the list today?", "What should we tackle first?"]
+const greeting = (id: string) => GREETINGS[[...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % GREETINGS.length]
+
 type ChatThread = {
   id: string
   title: string
@@ -866,6 +870,8 @@ export default function NextApp() {
   // Live: chats come from the daemon. Add project opens the old screen's New project dialog (next/new-project.tsx).
   const isLive = "live" in snap
   const [newProject, setNewProject] = React.useState(false)
+  // The new chat whose Project line asked for New project: it joins the project once made.
+  const projectFor = React.useRef<ChatThread | null>(null)
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
@@ -1719,6 +1725,10 @@ export default function NextApp() {
     return !e
   }
   const projectName = (id: string | null) => snap.projects.find((p: { id: string }) => p.id === id)?.name ?? "the project"
+  // L167: the empty chat's Project line starts the chat over in the project (its work folder); any other chat just moves.
+  const joinProject = async (t: ChatThread, to: string | null) => {
+    if (!await (store as { pickProject?: (id: string, p: string | null) => Promise<boolean> }).pickProject?.(t.id, to)) moveChat(t, to)
+  }
   const moveChat = (t: ChatThread, to: string | null, undo?: boolean) =>
     chatAct(t, "move", to, undo ? undefined : { text: to ? `Moved to ${projectName(to)}` : `Removed from ${projectName(t.projectId)}`, undo: () => moveChat(t, t.projectId, true) })
   const archiveChat = (t: ChatThread, on: boolean) =>
@@ -2766,7 +2776,7 @@ export default function NextApp() {
                 const folder = (snap as { workspace?: WorkspaceInfo }).workspace?.folder || "the workspace"
                 return (
                   <div data-slot="chat-welcome" className="flex max-w-full flex-col items-center gap-1.5 self-center pt-10 text-center">
-                  <h2 className="text-lg font-medium text-foreground">What are we working on?</h2>
+                  <h2 className="text-lg font-medium text-foreground">{greeting(activeChat.id)}</h2>
                   <p data-slot="chat-folder" className="flex max-w-full items-center gap-1 self-center text-[12.5px] text-muted-foreground">
                     <span className="shrink-0">Working directory ·</span>
                     {activeChat.folderPick ? (
@@ -2774,6 +2784,27 @@ export default function NextApp() {
                         <span className="truncate">{folder}</span>
                       </Button>
                     ) : <span className="truncate">{folder}</span>}
+                  </p>
+                  {/* L167: the project under the folder: pick one the chat joins, or make one, before the first message. */}
+                  <p data-slot="chat-project" className="flex max-w-full items-center gap-1 self-center text-xs text-muted-foreground">
+                    <span className="shrink-0">Project ·</span>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger render={
+                        <Button type="button" variant="link" size="xs" title="Click to pick this chat's project" className="h-auto min-w-0 max-w-full shrink p-0 text-xs" />
+                      }>
+                        <span className="truncate">{activeChat.projectId ? projectName(activeChat.projectId) : "Choose project"}</span>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="center" className="w-60">
+                        {snap.projects.map((p: { id: string; name: string }) => (
+                          <DropdownMenuItem key={p.id} disabled={activeChat.projectId === p.id} onClick={() => void joinProject(activeChat, p.id)}>
+                            <FolderIcon /><span className="min-w-0 flex-1 truncate">{p.name}</span>{activeChat.projectId === p.id && <CheckIcon />}
+                          </DropdownMenuItem>
+                        ))}
+                        {activeChat.projectId && <DropdownMenuItem onClick={() => void joinProject(activeChat, null)}><XIcon />No project</DropdownMenuItem>}
+                        {snap.projects.length > 0 && <DropdownMenuSeparator />}
+                        <DropdownMenuItem onClick={() => { projectFor.current = activeChat; setNewProject(true) }}><PlusIcon />New project…</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </p>
                   <p data-slot="start-hint" className="text-xs text-muted-foreground">Type your first message below to start.</p>
                   </div>
@@ -3547,7 +3578,12 @@ export default function NextApp() {
         {newProject && (
           <React.Suspense fallback={null}>
             <NewProject store={store as unknown as import("./new-project").NewProjectStore} projects={snap.projects} chats={chats}
-              made={(id) => { setNewProject(false); setPage(null); setProjectPage(id) }} close={() => setNewProject(false)} />
+              made={(id) => {
+                setNewProject(false)
+                // Made from a new chat's Project line: the chat joins it and stays open; else the project's page opens.
+                const t = projectFor.current; projectFor.current = null
+                if (t) void joinProject(t, id); else { setPage(null); setProjectPage(id) }
+              }} close={() => { projectFor.current = null; setNewProject(false) }} />
           </React.Suspense>
         )}
         {inputsAsk && <React.Suspense fallback={null}><MacroInputs macro={inputsAsk.macro} done={inputsAsk.done} /></React.Suspense>}

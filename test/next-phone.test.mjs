@@ -950,7 +950,8 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '');
   // The old screen's welcome: its question, the folder and the hint; the header says the chat is idle.
   const welcome = page.locator('[data-slot="chat-welcome"]');
-  assert.equal(await welcome.locator('h2').innerText(), 'What are we working on?');
+  // L167: one of a few greetings, held while the chat is open.
+  assert.match(await welcome.locator('h2').innerText(), /^(What are we working on today\?|What are we building today\?|Where should we start\?|What's on the list today\?|What should we tackle first\?)$/);
   assert.equal(await welcome.locator('[data-slot="start-hint"]').innerText(), 'Type your first message below to start.');
   assert.equal(await page.locator('[data-slot="chat-state"]').count(), 0, 'a phone leaves Idle out of its narrow header');
   let made;
@@ -969,6 +970,37 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   await shot(page, 'phone-next-folder-long');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
+  // L167: under the folder, the project: "Choose project" with none; New project… makes one the chat joins, and the chat stays open.
+  const proj = welcome.locator('[data-slot="chat-project"] button');
+  assert.equal(await proj.innerText(), 'Choose project');
+  await proj.click();
+  await page.getByRole('menuitem', { name: 'New project…' }).click();
+  const np = page.getByRole('dialog', { name: 'New project' });
+  await np.getByLabel('Name').fill('Cards');
+  await shot(page, 'phone-next-new-chat-project-dialog');
+  await np.getByRole('button', { name: 'Create project', exact: true }).click();
+  await np.waitFor({ state: 'detached', timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-project"] button')?.textContent === 'Cards', null, { timeout: 10000 });
+  const cards = (await server.desk('/projects')).body.projects.find((p) => p.name === 'Cards');
+  // The empty chat is made again in the project, so it starts in the project's work folder, as New chat in Cards does.
+  const inCards = (await server.desk('/chat', 'POST', { provider: 'claude', project: cards.id })).body.conversation;
+  const list = async () => (await server.desk('/chat')).body.conversations;
+  let joined;
+  for (let i = 0; !joined && i < 50; i++) { joined = (await list()).find((c) => c.project === cards.id && c.id !== inCards); if (!joined) await page.waitForTimeout(200); }
+  assert.ok(joined, 'the new chat joined the project it made');
+  assert.equal(joined.folder, (await list()).find((c) => c.id === inCards).folder, 'it starts in the project\'s work folder');
+  assert.ok(!(await list()).some((c) => c.id === made.id), 'the empty chat it replaced is gone');
+  assert.equal(await page.locator('[data-slot="chat-welcome"]').count(), 1, 'the new chat stays open, not the project page');
+  await proj.click();
+  await page.getByRole('menuitem', { name: 'Cards' }).waitFor({ timeout: 5000 }); // the menu lists the projects to pick from
+  await shot(page, 'phone-next-new-chat-project');
+  // No project: made again outside any project, in the workspace.
+  await page.getByRole('menuitem', { name: 'No project' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-project"] button')?.textContent === 'Choose project', null, { timeout: 10000 });
+  let out;
+  for (let i = 0; !out && i < 50; i++) { out = (await list()).find((c) => !c.project && ![made.id, created.body.conversation].includes(c.id)); if (!out) await page.waitForTimeout(200); }
+  assert.ok(out && !(await list()).some((c) => c.id === joined.id), 'No project makes the chat again outside the project');
+  assert.equal(out.folder ?? '', '', 'outside a project it starts in the workspace');
   assert.deepEqual(errors, []);
 });
 

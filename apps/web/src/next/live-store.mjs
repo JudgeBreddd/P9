@@ -711,17 +711,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // deleted only if it is still empty (the daemon checks); else the new one goes and the old stays (the old screen's
   // replaceEmpty). The page moves the box's draft and files (onReplaced) before the new chat is shown. folder: a picked
   // folder for the new chat (pickFolder), else the old one's.
-  const replace = async (s, agent, model, profile = null, folder = s.folder) => {
+  // project: the picked project for the new chat (pickProject, with no folder, so the daemon starts it in the project's work folder).
+  const replace = async (s, agent, model, profile = null, folder = s.folder, project = s.project) => {
     const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
     // The folder goes too, so the new chat starts where the old one did ('' is the workspace itself); a ':' value is the daemon's own marker, found again from the project.
-    const r = await call('create', { provider: agent, ...(s.project && { project: s.project }), ...(typeof folder === 'string' && !folder.startsWith(':') && { folder }), ...(profile && { profile: profile.id, model }) });
+    const r = await call('create', { provider: agent, ...(project && { project }), ...(typeof folder === 'string' && !folder.startsWith(':') && { folder }), ...(profile && { profile: profile.id, model }) });
     const id = r?.status === 201 && r.body?.conversation;
     if (id) { made.add(id); hidden.add(id); }
     if (!--creating) for (const x of hidden) if (!made.has(x)) hidden.delete(x);
     const end = words => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
     if (!id) return end(chatFailed('create', r?.body, 0) ?? 'The chat could not be replaced.');
-    if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project: s.project, folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
+    if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
     const d = await call('deleteChat', { id: old, empty: true });
     // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.
     // An answer that never came (the connection dropped, or outcome-unknown at the call's deadline) may be a delete done: the box moves anyway, and the old chat, if
@@ -1308,6 +1309,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const note = picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
       if (note) { s.swapNote = note; return emit(); }
       if (typeof picked === 'string' && picked !== s.folder && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);
+    },
+    // L167: the Project line on an empty chat. The chat is made again in the picked project (or none) with no folder, so it
+    // starts where New chat in that project starts; false: not an empty chat, the page moves it instead.
+    async pickProject(id, project) {
+      const s = chats.get(id); if (!s || !fresh(s)) return false;
+      if ((s.project ?? null) !== (project ?? null)) await replace(s, s.agent, s.profile?.model, s.profile, null, project ?? null);
+      return true;
     },
     // A pick in the model menu, for the open chat: kept until the chat reports it (the old screen's pillPick). Picking what
     // the chat itself reported it is on clears the pick. Another agent's model (or another of a profile's) on an empty chat
