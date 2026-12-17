@@ -718,12 +718,19 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   const item = name => menu.getByRole('menuitemcheckbox', { name });
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 9, 'every section is listed');
-  assert.equal(await menu.locator('[aria-checked="true"]').count(), 9, 'all on by default');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 11, 'every section is listed');
+  assert.equal(await menu.locator('[aria-checked="true"]').count(), 11, 'all on by default');
   await item('Macros').click();
   await item('Context').click();
+  await item('Background tasks').click();
+  await item('Machine and folder').click();
   assert.equal(await menu.isVisible(), true, 'the menu stays open while ticking');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT card-checklist ' + (await page.screenshot()).toString('base64'));
   await page.keyboard.press('Escape');
+  // Switched off, a part in use still shows: two background tasks run. Machine and folder has no such state: gone.
+  assert.equal(await card.locator('[data-slot="workspace-tasks"]').count(), 1, 'running tasks show though switched off');
+  assert.equal(await card.locator('[data-slot="workspace-folder-btn"]').count(), 0, 'machine and folder gone');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT card-tasks-off-running ' + (await page.screenshot()).toString('base64'));
   assert.equal(await card.getByText('Run Test Suite').count(), 0, 'macros gone from the card');
   assert.equal(await card.locator('[data-slot="usage-pace"]').getByText(/^Context \d+%$/).count(), 0, 'context gone');
   assert.equal(await card.locator('[data-slot="usage-pace"]').count(), 1, 'usage stays');
@@ -765,7 +772,7 @@ test('Workspace card: its text stays selectable, and the header button opens the
   await page.keyboard.press('Enter');
   const menu = page.locator('[data-slot="card-sections-menu"]');
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 9, 'every section is listed');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 11, 'every section is listed');
   await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).focus();
   await page.keyboard.press('Space');
   assert.equal(await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).getAttribute('aria-checked'), 'false', 'Space unticks Macros');

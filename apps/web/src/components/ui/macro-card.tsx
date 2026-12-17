@@ -48,7 +48,7 @@ export function MacroCard({
   onOutput?: (id: string) => void
   artifactCount?: number
   onOpenArtifacts?: () => void
-  /** This chat's open Asks: the Asks (N) button, left out at 0. */
+  /** This chat's open Asks: the Asks (N) button, Asks (0) included; left out when undefined. */
   askCount?: number
   onOpenAsks?: () => void
   className?: string
@@ -177,8 +177,8 @@ export function MacroCard({
       </div>
       </>)}
 
-      {(artifactCount !== undefined || !!askCount) && (
-        <div className={cn("grid gap-1.5 pt-1", artifactCount !== undefined && !!askCount && "grid-cols-2")}>
+      {(artifactCount !== undefined || askCount !== undefined) && (
+        <div className={cn("grid gap-1.5 pt-1", artifactCount !== undefined && askCount !== undefined && "grid-cols-2")}>
           {artifactCount !== undefined && (
             <Button
               type="button"
@@ -190,15 +190,15 @@ export function MacroCard({
               Artifacts ({artifactCount})
             </Button>
           )}
-          {!!askCount && (
-            // Waiting on the user, so it reads a step brighter than its neighbour.
+          {askCount !== undefined && (
+            // One waiting on the user reads a step brighter than its neighbour; none reads as it.
             <Button
               type="button"
               variant="outline"
               size="sm"
               data-slot="asks-button"
               onClick={onOpenAsks}
-              className={cn("h-8 justify-center truncate rounded-lg border-ring/60 bg-card text-[12px] text-foreground hover:border-ring")}
+              className={cn("h-8 justify-center truncate rounded-lg bg-card text-[12px]", askCount ? "border-ring/60 text-foreground hover:border-ring" : "border-border text-muted-foreground hover:border-ring/60 hover:text-foreground")}
             >
               Asks ({askCount})
             </Button>

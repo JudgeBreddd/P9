@@ -538,6 +538,8 @@ const CARD_SECTIONS = [
   { id: "macros", label: "Macros" },
   { id: "workers", label: "Workers" },
   { id: "artifacts", label: "Artifacts" },
+  { id: "asks", label: "Asks" },
+  { id: "scheduled", label: "Scheduled" },
   { id: "usage", label: "Usage (5h, 7d)" },
   { id: "context", label: "Context" },
 ] as const
@@ -2211,8 +2213,14 @@ export default function NextApp() {
       : "rounded-[20px] border border-glass-rim bg-panel shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     const live = "live" in snap
     const on = (id: CardSection) => !cardHidden.includes(id) && !(isPhone && PHONE_OFF.includes(id))
+    // A part switched off still shows while it is in use (a running macro, an unanswered Ask), until that ends.
+    const shows = (id: CardSection, inUse: boolean) => on(id) || (inUse && !(isPhone && PHONE_OFF.includes(id)))
     // The chats this one started, under it in the list: the card's Workers.
-    const workers = on("workers") ? snap.chats.filter((c: ChatThread) => c.parentId && c.parentId === snap.activeChatId && !c.archived) : []
+    const allWorkers = snap.chats.filter((c: ChatThread) => c.parentId && c.parentId === snap.activeChatId && !c.archived)
+    const workers = shows("workers", allWorkers.some((c: ChatThread) => c.state === "running" || c.state === "needs-review")) ? allWorkers : []
+    const askOpen = openAsks.filter((a) => a.state === "open").length
+    const asksShown = shows("asks", askOpen > 0)
+    const macrosShown = shows("macros", snap.macros.some((m: { running?: boolean }) => m.running))
     const showUsage = on("usage") || on("context")
     // One checklist, opened by right-clicking the card or by the button in its header (keyboard users).
     const cardChecklist = (M: {
@@ -2269,7 +2277,7 @@ export default function NextApp() {
                 )}
                 workspace={workspaceInfo}
                 // Project scripts are the Macros below, so the card never shows its own scripts list.
-                hidden={["scripts", ...(["machine", "dev", "tasks", "git"] as const).filter((id) => !on(id))] as WorkspaceSection[]}
+                hidden={["scripts", ...(["machine", "dev", "tasks", "git"] as const).filter((id) => !shows(id, id === "tasks" && snap.tasks.some((t: { status: string }) => t.status === "running")))] as WorkspaceSection[]}
                 // A phone has no side panel for Files: its Files tab.
                 onOpenFolder={isPhone ? () => { closeCards(); setPage("files") } : () => setShowFiles((v) => !v)}
                 // A live chat's git actions; the preview's fake rows have none.
@@ -2326,16 +2334,16 @@ export default function NextApp() {
                   onOpen={(id) => { store.selectChat(id); setProjectPage(null) }}
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined}
                   // With Workers hidden the list is empty, not done: no Clear this chat then.
-                  closed={on("workers") && live && !!activeChat?.sprintClosed && !activeChat.archived}
+                  closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
                   onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
                   onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} />
                 {live && on("macros") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
-                {(on("macros") || on("artifacts") || openAsks.some((a) => a.state === "open")) && (
+                {(macrosShown || on("artifacts") || asksShown) && (
                   <MacroCard
                     className="border-t border-border pt-3"
-                    macros={on("macros") ? snap.macros : undefined}
+                    macros={macrosShown ? snap.macros : undefined}
                     onRun={(id) => store.toggleMacro(id, "run")}
                     onStop={(id) => store.toggleMacro(id, "stop")}
                     onEdit={live && !isPhone ? (id) => openMacro(id) : undefined}
@@ -2351,7 +2359,7 @@ export default function NextApp() {
                     }
                     artifactCount={on("artifacts") ? snap.artifacts.length : undefined}
                     onOpenArtifacts={() => setShowArtifacts((v) => !v)}
-                    askCount={openAsks.filter((a) => a.state === "open").length}
+                    askCount={asksShown ? askOpen : undefined}
                     onOpenAsks={() => setShowAsks((v) => !v)}
                   />
                 )}
@@ -2368,11 +2376,11 @@ export default function NextApp() {
                     )}
                   </div>
                 )}
-                {live && on("macros") && activeChat && !activeChat.archived && (
+                {live && activeChat && !activeChat.archived && (
                   <React.Suspense fallback={null}>
-                    <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp}
+                    <ScheduledSection key={activeChat.id} chatId={activeChat.id} calls={store as any} stamp={schedStamp} pending={!on("scheduled")}
                       edit={(id) => setSched({ id: activeChat.id, start: "", editing: id })} className="border-t border-border pt-3"
-                      add={isPhone ? () => setSched({ id: activeChat.id, start: "" }) : undefined} />
+                      add={isPhone && on("scheduled") ? () => setSched({ id: activeChat.id, start: "" }) : undefined} />
                   </React.Suspense>
                 )}
                 {showUsage && (
