@@ -2769,10 +2769,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // one session. Refused, for agents, schedules and the owner alike, until the owner sends with takeBack: true (the
       // page's Take it back), which marks the chat back here. Only the owner's own message may carry it.
       if (body.takeBack !== undefined && (body.takeBack !== true || from || solo)) { release(); return refused(400, 'request-refused'); }
-      if (handedOff(id)) {
-        if (!body.takeBack) { release(); return { status: 409, error: 'handed-off', message: 'This chat was handed off to Remote Control and runs in a terminal. Sending here would run the same session twice. Close it there, then take it back here.' }; }
-        emit(id, 'taken-back');
-      }
+      const takingBack = handedOff(id);
+      if (takingBack && !body.takeBack) { release(); return { status: 409, error: 'handed-off', message: 'This chat was handed off to Remote Control and runs in a terminal. Sending here would run the same session twice. Close it there, then take it back here.' }; }
       delete body.takeBack;
       if (body.mode !== undefined && !Object.hasOwn(MODES[conversation.provider], body.mode)) { release(); return refused(400, 'request-refused'); }
       // O255: next (the window): its mode and Codex's plan switch are a mode picked mid-turn, what it runs in if it waits. A steer
@@ -2790,6 +2788,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         try { images = body.images = [...images, ...save(id, files)]; } catch { release(); return refused(500, 'file-not-saved'); }
         delete body.files;
       }
+      // Row 171: marked back only once the message passed every check above, so a malformed take-back leaves the chat refused
+      // for agents and schedules. Before the /goal context turn below, which P9 sends and would otherwise be refused.
+      // ponytail: a refusal further on (a failed start) still leaves it taken back; the owner chose that on purpose.
+      if (takingBack) emit(id, 'taken-back');
       // #493 (Reviewer): a Sprint View worker button's message says placed: it goes only to a chat that still holds its worker
       // place. The page draws no button for a stopped chat, but it draws from its last poll: stopped (and its place refilled)
       // since, the press would start it past the place limit, which only send_chat checks. Read here, in the step that starts

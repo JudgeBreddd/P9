@@ -895,10 +895,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
       // A big file goes up first (sendBigFiles); one that fails is this send's refusal.
       const body = async () => { const m = files.length && await import('../attach.mjs'), failed = m && await m.sendBigFiles(files, p => liveCall(chat, 'upload', { id, ...p }).then(x => x.r), n => { shares.set(id, n); emit(); });
-        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(!macro && taking.has(id) && { takeBack: true }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(m && m.attachBody(files)) }; };
+        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(taking.has(id) && { takeBack: true }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(m && m.attachBody(files)) }; };
       const { r, start } = await body().then(b => b.failed ? { r: b.failed, start: Date.now() } : liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       code = r.body?.error;
-      if (code === 'handed-off') handed.add(id); else if (r.status === 200 || r.status === 202) { handed.delete(id); if (!macro) taking.delete(id); }
+      if (code === 'handed-off') handed.add(id); else if (r.status === 200 || r.status === 202) { handed.delete(id); taking.delete(id); }
       if (r.status === 202 && r.body?.held && taken.get(r.body.held) === undefined) { if (!ours.has(id)) ours.set(id, new Set()); ours.get(id).add(r.body.held); }
       if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}).${macro ? '' : ' It is back in the box.'}`;
