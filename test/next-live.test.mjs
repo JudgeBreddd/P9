@@ -751,6 +751,28 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
 // MIGRATION-PLAN Part 2 PR 3: send, Stop and approve through liveCall, each under its own operation ID.
 // The open chat's own agent's models (an empty chat also lists every other agent's, to change agent).
 
+test('live store: a chat grown past one page drops to its newest page when you leave it, and reads again when opened', async (t) => {
+  const many = Array.from({ length: 450 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+  const b = bridge({ history: many }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = () => store.getState().chats.find(c => c.id === A);
+  await until(store, () => a()?.messages.length);
+  store.showEarlier(A);
+  await until(store, () => a().messages.length === 400);
+  const reads = () => b.calls.filter(([act, body]) => act === 'events' && body.only?.[0] === A && body.after === 0 && body.until !== 250).length;
+  const before = reads();
+  assert.ok(store.selectChat(B)); assert.ok(store.selectChat(A));
+  await waitFor(() => reads() === before + 1, 'A read again on reopen');
+  await until(store, () => a().messages.length === 200);
+  assert.deepEqual([a().messages[0]?.text, a().messages.at(-1)?.text, a().more, a().pages], ['m251', 'm450', true, 0], 'reopened on its newest page, Show earlier again');
+  // One page or less stays loaded: leaving and coming back reads nothing.
+  const once = reads();
+  assert.ok(store.selectChat(B)); assert.ok(store.selectChat(A));
+  await until(store, () => a().messages.length === 200);
+  assert.equal(reads(), once, 'a chat of one page is not read again');
+  console.log('PASS web-drop: reads ' + before + ' -> ' + once);
+});
+
 test('live store: a send goes once under one operation ID, and the daemon\'s user event draws it once', async (t) => {
   let n = 0;
   const b = bridge({ act: a => a === 'prompt' && (++n === 1 ? { status: 503, body: { error: 'daemon-unavailable' } } : { status: 202, body: {} }) });
