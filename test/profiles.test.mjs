@@ -174,7 +174,7 @@ test('profile: a profile chat is not handed off to a terminal, and says why; a p
   console.log('PASS PD-1 (a): profile chat hand-off refused with its reason, in the reply and the chat; a plain Claude chat handed off');
 });
 
-// Row 171: after a hand-off the terminal runs the session; a send here would resume it in a second process. Refused, with
+// After a hand-off the terminal runs the session; a send here would resume it in a second process. Refused, with
 // its reason, until the owner takes it back on purpose (takeBack), which only the owner's message may carry.
 test('hand-off: a handed-off chat refuses a send until it is taken back, then runs again', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
@@ -194,7 +194,7 @@ test('hand-off: a handed-off chat refuses a send until it is taken back, then ru
   await until(async () => (await events(instance, id)).some((e) => e.type === 'taken-back'), 'the take-back is marked');
   await until(async () => (await events(instance, id)).filter((e) => e.type === 'turn-end').length > ends, 'the taken-back message ran');
   assert.ok((await said(instance, id, 'and again')).status < 300, 'once taken back, a plain send goes');
-  console.log('PASS row 171: handed-off send refused with its reason; bad takeBack refused; takeBack marks it back and it runs');
+  console.log('PASS hand-off: handed-off send refused with its reason; bad takeBack refused; takeBack marks it back and it runs');
 });
 
 test('profile: a key command is run with no shell at each chat start and its first line is the key; a failing one starts no agent', { timeout: 120000 }, async (t) => {

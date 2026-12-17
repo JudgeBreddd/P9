@@ -774,7 +774,7 @@ test('live store: a send goes once under one operation ID, and the daemon\'s use
   assert.equal(s.chats.find(c => c.id === A).messages.filter(m => m.text === 'Ship it').length, 1, 'drawn once, from the event');
 });
 
-// Row 171: a chat handed off to Remote Control refuses a send (the terminal runs its session). The box gets the text back
+// A chat handed off to Remote Control refuses a send (the terminal runs its session). The box gets the text back
 // with the daemon's reason and a Take it back; only after that does the next send carry takeBack, and only that one.
 test('live store: a send refused as handed off offers Take it back; the next send carries takeBack, then none do', async (t) => {
   let handed = true;
