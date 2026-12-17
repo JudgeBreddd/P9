@@ -3069,7 +3069,7 @@ export default function NextApp() {
                   {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
                 </div>
               )}
-              {/* Row 171: a send refused because the chat was handed off to Remote Control. Taking it back is a choice made on
+              {/* A send refused because the chat was handed off to Remote Control. Taking it back is a choice made on
                   purpose: the next send then resumes the session here. */}
               {activeChat?.handedOff && (
                 <div data-slot="take-back" className="flex justify-center">
