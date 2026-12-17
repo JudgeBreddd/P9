@@ -982,14 +982,25 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   await np.waitFor({ state: 'detached', timeout: 10000 });
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-project"] button')?.textContent === 'Cards', null, { timeout: 10000 });
   const cards = (await server.desk('/projects')).body.projects.find((p) => p.name === 'Cards');
+  // The empty chat is made again in the project, so it starts in the project's work folder, as New chat in Cards does.
+  const inCards = (await server.desk('/chat', 'POST', { provider: 'claude', project: cards.id })).body.conversation;
+  const list = async () => (await server.desk('/chat')).body.conversations;
   let joined;
-  for (let i = 0; joined !== cards.id && i < 50; i++) { joined = (await server.desk('/chat')).body.conversations.find((c) => c.id === made.id)?.project; if (joined !== cards.id) await page.waitForTimeout(200); }
-  assert.equal(joined, cards.id, 'the new chat joined the project it made');
+  for (let i = 0; !joined && i < 50; i++) { joined = (await list()).find((c) => c.project === cards.id && c.id !== inCards); if (!joined) await page.waitForTimeout(200); }
+  assert.ok(joined, 'the new chat joined the project it made');
+  assert.equal(joined.folder, (await list()).find((c) => c.id === inCards).folder, 'it starts in the project\'s work folder');
+  assert.ok(!(await list()).some((c) => c.id === made.id), 'the empty chat it replaced is gone');
   assert.equal(await page.locator('[data-slot="chat-welcome"]').count(), 1, 'the new chat stays open, not the project page');
   await proj.click();
   await page.getByRole('menuitem', { name: 'Cards' }).waitFor({ timeout: 5000 }); // the menu lists the projects to pick from
   await shot(page, 'phone-next-new-chat-project');
-  await page.keyboard.press('Escape');
+  // No project: made again outside any project, in the workspace.
+  await page.getByRole('menuitem', { name: 'No project' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-project"] button')?.textContent === 'Choose project', null, { timeout: 10000 });
+  let out;
+  for (let i = 0; !out && i < 50; i++) { out = (await list()).find((c) => !c.project && ![made.id, created.body.conversation].includes(c.id)); if (!out) await page.waitForTimeout(200); }
+  assert.ok(out && !(await list()).some((c) => c.id === joined.id), 'No project makes the chat again outside the project');
+  assert.equal(out.folder ?? '', '', 'outside a project it starts in the workspace');
   assert.deepEqual(errors, []);
 });
 

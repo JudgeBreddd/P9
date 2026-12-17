@@ -1725,6 +1725,10 @@ export default function NextApp() {
     return !e
   }
   const projectName = (id: string | null) => snap.projects.find((p: { id: string }) => p.id === id)?.name ?? "the project"
+  // L167: the empty chat's Project line starts the chat over in the project (its work folder); any other chat just moves.
+  const joinProject = async (t: ChatThread, to: string | null) => {
+    if (!await (store as { pickProject?: (id: string, p: string | null) => Promise<boolean> }).pickProject?.(t.id, to)) moveChat(t, to)
+  }
   const moveChat = (t: ChatThread, to: string | null, undo?: boolean) =>
     chatAct(t, "move", to, undo ? undefined : { text: to ? `Moved to ${projectName(to)}` : `Removed from ${projectName(t.projectId)}`, undo: () => moveChat(t, t.projectId, true) })
   const archiveChat = (t: ChatThread, on: boolean) =>
@@ -2792,11 +2796,11 @@ export default function NextApp() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="center" className="w-60">
                         {snap.projects.map((p: { id: string; name: string }) => (
-                          <DropdownMenuItem key={p.id} disabled={activeChat.projectId === p.id} onClick={() => moveChat(activeChat, p.id)}>
+                          <DropdownMenuItem key={p.id} disabled={activeChat.projectId === p.id} onClick={() => void joinProject(activeChat, p.id)}>
                             <FolderIcon /><span className="min-w-0 flex-1 truncate">{p.name}</span>{activeChat.projectId === p.id && <CheckIcon />}
                           </DropdownMenuItem>
                         ))}
-                        {activeChat.projectId && <DropdownMenuItem onClick={() => moveChat(activeChat, null)}><XIcon />No project</DropdownMenuItem>}
+                        {activeChat.projectId && <DropdownMenuItem onClick={() => void joinProject(activeChat, null)}><XIcon />No project</DropdownMenuItem>}
                         {snap.projects.length > 0 && <DropdownMenuSeparator />}
                         <DropdownMenuItem onClick={() => { projectFor.current = activeChat; setNewProject(true) }}><PlusIcon />New project…</DropdownMenuItem>
                       </DropdownMenuContent>
@@ -3578,7 +3582,7 @@ export default function NextApp() {
                 setNewProject(false)
                 // Made from a new chat's Project line: the chat joins it and stays open; else the project's page opens.
                 const t = projectFor.current; projectFor.current = null
-                if (t) void moveChat(t, id); else { setPage(null); setProjectPage(id) }
+                if (t) void joinProject(t, id); else { setPage(null); setProjectPage(id) }
               }} close={() => { projectFor.current = null; setNewProject(false) }} />
           </React.Suspense>
         )}
