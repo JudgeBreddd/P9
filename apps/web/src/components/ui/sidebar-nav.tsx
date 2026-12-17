@@ -69,20 +69,26 @@ function WorkingFor({ since, fixed }: { since?: number; fixed?: string }) {
   return <span>Working{time ? " " + time : ""}</span>
 }
 
+// A row dragged onto a chat pane carries its chat's id as this type (split view opens it in that pane).
+export const CHAT_DRAG = "application/x-p9-chat"
+
 function ThreadCard({
   thread,
   active,
   onSelect,
   menu,
+  drag,
 }: {
   thread: SidebarThread
   active: boolean
   onSelect: (id: string) => void
   menu?: React.ReactNode // the row's ⋯ menu, beside the card (a button cannot hold a button)
+  drag?: boolean
 }) {
   const running = thread.state === "running"
   return (
-    <div data-slot="sidebar-thread" data-depth={thread.depth || undefined} className="group/thread relative" style={thread.depth ? { marginLeft: Math.min(thread.depth, 3) * 12 } : undefined}>
+    <div data-slot="sidebar-thread" data-depth={thread.depth || undefined} className="group/thread relative" style={thread.depth ? { marginLeft: Math.min(thread.depth, 3) * 12 } : undefined}
+      draggable={drag || undefined} onDragStart={drag ? (e) => { e.dataTransfer.setData(CHAT_DRAG, thread.id); e.dataTransfer.effectAllowed = "move" } : undefined}>
     <Button
       type="button"
       variant="ghost"
@@ -148,6 +154,7 @@ export function SidebarNav({
   archivedThreads,
   onSelect,
   menu,
+  drag,
   className,
 }: {
   activeId: string
@@ -155,6 +162,7 @@ export function SidebarNav({
   archivedThreads: SidebarThread[]
   onSelect: (id: string) => void
   menu?: (thread: SidebarThread) => React.ReactNode
+  drag?: boolean // the chats' rows can be dragged onto a chat pane (CHAT_DRAG)
   className?: string
 }) {
   const [showAll, setShowAll] = React.useState(false)
@@ -197,6 +205,7 @@ export function SidebarNav({
             active={t.id === activeId}
             onSelect={onSelect}
             menu={menu?.(t)}
+            drag={drag}
           />
         ))}
         {hiddenCount > 0 && (

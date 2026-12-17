@@ -233,6 +233,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
   let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, heard = {};
+  // Split view's right pane (view): its calls and its state run as if its chat were the open one, and the open chat stays.
+  // lent: the open chat while a pane's call runs, so what it emits still draws the open chat in the main pane.
+  let lent = null;
+  const panes = new Map();
+  const under = (id, fn) => { const was = active; active = id; try { return fn(); } finally { active = was; } };
+  const as = (id, fn) => { const outer = lent; lent ??= active; try { return under(id, fn); } finally { lent = outer; } };
   // P9's own events as bottom-right notices that stay in the bell (say.ts, loaded only when one is said): its health
   // readings and their return (heard: each one's last notice), a chat P9 stopped, P9 going down, not answering and back
   // up. boot: the daemon's start its feed last named; down: what was
@@ -291,7 +297,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
   const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
   const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
-  const onScreen = id => id === active && base.getState().focus === 'chat' && (globalThis.document?.hasFocus?.() ?? true);
+  const onScreen = id => (id === active || panes.has(id)) && base.getState().focus === 'chat' && (globalThis.document?.hasFocus?.() ?? true);
   const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
   // A turn that ends with nothing held after it, off screen, leaves its mark; with the window in the background, also a
   // desktop notice that opens the chat. Only P9's words, never reply text (the old screen's finished()).
@@ -399,7 +405,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The card's Background tasks: the open chat's, as the daemon lists them (a start time, not a clock: the list is not redrawn each second).
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
-  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, archivedProjects: shelved, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, archivedProjects: shelved, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -465,7 +471,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // which can end or drop another chat's pick.
   const emit = () => {
     if (want && ready && chats.has(want)) { const id = want; dropLink(); return show(id); }
-    seen(active); for (const c of chats.values()) settle(c); const snap = getState(); for (const fn of listeners) fn(snap);
+    const main = lent ?? active;
+    seen(main); for (const id of panes.keys()) seen(id); for (const c of chats.values()) settle(c); const snap = under(main, getState); for (const fn of listeners) fn(snap);
   };
 
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
@@ -603,7 +610,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A chat moved in from another P9 comes as its whole old history, then 'moved-in' (applyEvent: stopped, no project, not
     // archived). Its transcript is then read the normal way, through that boundary (the poll's cursor is not moved yet; the
     // rest of this poll's events go to the read's buffer), not kept from the live events.
-    if (ev.type === 'moved-in' && s.loaded && !s.reading) { s.loaded = false; s.events = []; if (s.id === active) load(s, ev.cursor); }
+    if (ev.type === 'moved-in' && s.loaded && !s.reading) { s.loaded = false; s.events = []; if (s.id === active || panes.has(s.id)) load(s, ev.cursor); }
     if (!s.loaded && s.events.length > TAIL) s.events.splice(0, s.events.length - TAIL);
   };
   // A chat's newest TAIL events up to the live cursor, then what came in while they loaded, on a fresh copy that keeps
@@ -983,6 +990,23 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     subscribe(fn) { listeners.add(fn); const off = base.subscribe(() => emit()); return () => { listeners.delete(fn); off(); }; },
     getState,
     selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
+    // A chat in split view's right pane: the store as that pane sees it, its history read. A chat it opens (pick) replaces
+    // the pane's, not the open chat. Its state leaves the Workspace card out: the card is the open chat's.
+    view(id, pick) {
+      const t = this, s = chats.get(id); if (s && !s.loaded) load(s);
+      return new Proxy(t, { get(_, k) {
+        if (k === 'getState') return () => as(id, () => getState(false));
+        if (k === 'subscribe') return fn => {
+          const w = () => fn(as(id, () => getState(false)));
+          listeners.add(w); panes.set(id, (panes.get(id) ?? 0) + 1); const off = base.subscribe(() => emit());
+          return () => { listeners.delete(w); off(); const n = panes.get(id) - 1; if (n) panes.set(id, n); else panes.delete(id); };
+        };
+        if (k === 'selectChat') return c => chats.has(c) && (pick(c), true);
+        if (k === 'view') return t.view;
+        const v = t[k];
+        return typeof v === 'function' ? (...a) => as(id, () => v.apply(t, a)) : v;
+      } });
+    },
     // An Ask's answer (the block's buttons, its box, None of these). via: 'chat' from its block, 'list' from the Asks list.
     // One at a time per Ask; the daemon's reply shows at once, its event says the same to every window. False when one is
     // already on its way.
@@ -1146,8 +1170,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         if (r?.status !== 200) {
           const why = r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9'), s = chats.get(chatId);
           refused.set(chatId, `Not stopped (${why}).`);
-          // Stopped from the side bar on a chat that is not open: its message box is not on screen, so the bell says it.
-          if (!stopped && chatId !== active && s) tell({ kind: 'stop session', level: 'bad', txt: `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}” was not stopped (${why}).` });
+          // Stopped from the side bar on a chat that is neither open nor in split view's right pane: its message box is not on screen, so the bell says it.
+          if (!stopped && chatId !== active && !panes.has(chatId) && s) tell({ kind: 'stop session', level: 'bad', txt: `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}” was not stopped (${why}).` });
         }
         if (!stopped) emit();
       });

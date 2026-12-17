@@ -266,8 +266,8 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.notEqual(composerBorder, 'rgba(0, 0, 0, 0)', `composer border shows while focused (got ${composerBorder})`);
   await page.locator('textarea[aria-label="Message composer"]').blur();
 
-  // Sidebar footer: Usage (bars), Terminal and Split view each open their page and toggle closed; Settings opens its window
-  for (const label of ['Usage', 'Terminal', 'Split view']) {
+  // Sidebar footer: Usage (bars) and Terminal each open their page (Split view is a toggle, next-split-view.test.mjs) and toggle closed; Settings opens its window
+  for (const label of ['Usage', 'Terminal']) {
     const btn = page.locator(`[data-slot="sidebar-footer"] button[aria-label="${label}"]`);
     await btn.click();
     await page.waitForTimeout(100);
