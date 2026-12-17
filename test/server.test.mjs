@@ -367,6 +367,7 @@ test('a chat delete subtracts its spend; usage is not read again from the first 
   const first = ledger.append('a', 'turn-end', { usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 } });
   ledger.append('a', 'update', used(0.5));
   ledger.append('b', 'turn-end', { usage: { inputTokens: 7, outputTokens: 3, cachedReadTokens: 1 } }); ledger.append('b', 'update', used(0.25));
+  ledger.append('b', 'turn-end', { usage: { inputTokens: -1 } }); // discarded, then subtracted with the chat
   ledger.append('g', 'turn-end', { usage: { inputTokens: 100, outputTokens: 50, cachedReadTokens: 20 } }); ledger.append('g', 'update', used(4));
   ledger.usage();
   // Rows after the last usage() read are still folded in before the chat goes.
@@ -379,7 +380,8 @@ test('a chat delete subtracts its spend; usage is not read again from the first 
   assert.deepEqual(kept.contexts.map((c) => c.conversation), ['a'], 'a deleted chat\'s context meter goes');
   db.prepare('UPDATE events SET data = ? WHERE cursor = ?').run(JSON.stringify({ usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 } }), first);
   const restart = openLedger(file).usage();
-  for (const key of ['totals', 'samples', 'discarded', 'contexts', 'profiles']) assert.deepEqual(kept[key], restart[key], key + ' matches a fresh fold');
+  assert.equal(kept.discarded, 1, 'b\'s discarded row is kept once');
+  for (const key of ['totals', 'samples', 'discarded', 'contexts', 'profiles', 'updatedAt']) assert.deepEqual(kept[key], restart[key], key + ' matches a fresh fold');
   console.log('PASS usage-delete: two deletes kept ' + JSON.stringify(kept.totals) + ', the same as a fresh fold, without folding again');
 });
 
