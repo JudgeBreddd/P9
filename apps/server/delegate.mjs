@@ -801,6 +801,7 @@ export function createDelegate({ chat, allowed, usage }) {
       record.workers = record.workers.map((w) => (w.chat === caller ? w : { ...w, state: 'stopped', waiting: false }));
       const end = { at: Date.now(), by: caller ?? 'owner', record };
       chat.projects.recordClose(sprint, end);
+      chat.setSprint(sprint, { sprintClosed: true }); // its sprint-state event is how an open window learns the sprint closed
       schedules?.pause([...below(chat.family(), sprint), sprint]); // O141: nothing of a closed sprint wakes on its own
       // O141: no worker stays held. O267b: each chat whose messages a release dropped is told which, in one notice with no
       // replacement key (wake keeps nothing for it). Only a message it sent alone is quoted: a combined one (mixed) holds other chats' text too.

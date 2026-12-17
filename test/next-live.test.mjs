@@ -491,8 +491,6 @@ test('live store: a chat moved in is stopped and in no project here, before and 
   const lists = b.calls.filter(([a]) => a === 'list').length;
   b.push(...old);
   await b.polled(15);
-  // The sprint sync's list read after the batch is answered before the next poll: the row is checked after it.
-  await waitFor(() => b.calls.filter(([a]) => a === 'list').length === lists + 1, 'the sprint sync read the list');
   const row = () => store.getState().chats.find(c => c.id === M);
   assert.deepEqual([row().state, row().projectId, row().projectName, row().archived, row().title], ['stopped', null, 'No project', false, 'Moved']);
   assert.ok(store.selectChat(M));
@@ -500,8 +498,8 @@ test('live store: a chat moved in is stopped and in no project here, before and 
   assert.deepEqual([row().state, row().projectId, row().archived], ['stopped', null, false], 'its replayed history ends at the move');
   assert.ok(row().messages.some(x => /Moved here from another computer/.test(x.divider)), 'the move notice, from the history read');
   assert.ok(b.calls.some(([a, body]) => a === 'events' && body.only?.[0] === M), 'its history was read, not taken from the live events');
-  // At most the sprint sync's read after the batch, which copies only sprintClosed: the row above is the events' own.
-  assert.ok(b.calls.filter(([a]) => a === 'list').length <= lists + 1, 'no list read for the move: nothing to fail or come back late');
+  // A batch of events reads no list: the row above is the events' own.
+  assert.equal(b.calls.filter(([a]) => a === 'list').length, lists, 'no list read for the move: nothing to fail or come back late');
   // After the boundary this computer's events apply as any chat's.
   history.push(ev(16, M, 'project', { project: 'p1' })); b.push(ev(16, M, 'project', { project: 'p1' }));
   await until(store, s => s.chats.find(c => c.id === M).projectId === 'p1');

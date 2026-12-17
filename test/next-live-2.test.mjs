@@ -8415,8 +8415,8 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
       window.__calls = [];
       window.p9 = { chat: async (action, body) => {
         window.__calls.push([action, body]);
-        if (action === 'list') return { status: 200, body: { conversations: window.__closed ? LIST.map(x => (x.id === window.__closed ? { ...x, sprintClosed: true } : x)) : LIST, lists: {} } };
-        // The live poll: one event batch once a test sets __push (the sprint closed elsewhere sends nothing of its own).
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        // The live poll: one event batch once a test sets __push.
         if (action === 'events' && body.wait) return new Promise(r => { const t = setInterval(() => { if (window.__push) { clearInterval(t); const events = window.__push; window.__push = null; r({ status: 200, body: { events, cursor: 9 } }); } }, 100); });
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -8534,12 +8534,15 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   await e.page.locator('[data-slot="macro-note"]').first().waitFor({ timeout: 15000 });
   assert.equal(await e.page.locator('[data-slot="workspace-workers"]').count(), 0);
   assert.deepEqual(e.errors, []);
-  // A sprint closed while the page is open: the next batch of events reads the list again, and the lead offers Clear this chat.
+  // A sprint closed while the page is open: the lead's sprint-state event says so and it offers Clear this chat, with no
+  // list read (the list here still says open, so a read taken onto the row would hide the button).
   const f = await open(LIST);
   await f.page.locator('[data-slot="macro-note"]').first().waitFor({ timeout: 15000 });
   assert.equal(await f.page.locator('[data-slot="workspace-workers"]').count(), 0);
-  await f.page.evaluate(A => { window.__closed = A; window.__push = [{ type: 'sprint', conversation: A, data: {} }]; }, A);
+  const listsBefore = (await f.calls('list')).length;
+  await f.page.evaluate(A => { window.__push = [{ type: 'sprint-state', conversation: A, data: { sprintClosed: true } }]; }, A);
   await f.page.locator('[data-slot="workspace-workers"]').getByText('Clear this chat').waitFor({ timeout: 10000 });
+  assert.equal((await f.calls('list')).length, listsBefore, 'a batch of events reads no list');
   // Edit on a row another window removed meanwhile does nothing (the dialog reads the list and closes), as the old card's.
   await f.page.evaluate(() => { window.__noScheds = true; });
   await f.page.locator('[data-slot="workspace-scheduled"]').getByRole('button', { name: 'Edit', exact: true }).click();
