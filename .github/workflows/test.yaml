@@ -20,7 +20,7 @@ on:
     # `quick` says whether the change needs the heavy jobs; a job it skips counts as passed.
   push:
     branches: [main]
-    # A merge of only Markdown runs nothing, except the files tests read (README's editor pin, the licence notices).
+    # A merge of only Markdown runs nothing, except the files tests read (the guide's editor pin, the licence notices).
     paths:
       - '**'
       - '!**.md'

@@ -35,10 +35,10 @@ async function serve(t, bytes) {
   return { url: 'http://127.0.0.1:' + server.address().port + '/reh.tar.gz', hits };
 }
 
-test('D5: the pinned downloads are the README\'s, Linux only', { timeout: 60000 }, () => {
-  const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
-  assert.ok(readme.includes(EDITOR_DOWNLOADS.x64[0]), 'x64 URL as in the README');
-  assert.ok(readme.includes(EDITOR_DOWNLOADS.x64[1]), 'x64 SHA-256 as in the README');
+test('D5: the pinned downloads are the guide\'s, Linux only', { timeout: 60000 }, () => {
+  const readme = readFileSync(path.join(root, 'docs', 'guide.md'), 'utf8');
+  assert.ok(readme.includes(EDITOR_DOWNLOADS.x64[0]), 'x64 URL as in the guide');
+  assert.ok(readme.includes(EDITOR_DOWNLOADS.x64[1]), 'x64 SHA-256 as in the guide');
   assert.deepEqual(editorDownload('linux', 'x64'), EDITOR_DOWNLOADS.x64);
   assert.equal(editorDownload('linux', 'ia32'), null);
   assert.equal(editorDownload('win32', 'x64'), null);

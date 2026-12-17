@@ -27,7 +27,7 @@ const UPDATE_TEXT = {
 // model row 28), and the row says how to update from there.
 export const opens = u => u.state === 'off' && !!window.p9.openUpdates;
 const openText = () => " Check now opens GitHub's newest release in your browser; if its number is higher, " + (/Windows/.test(navigator.userAgent)
-  ? 'download its .exe there and run it. Your workspace and settings stay.' : "update as the README's Update section says (git pull, build, restart).");
+  ? 'download its .exe there and run it. Your workspace and settings stay.' : "update as P9's guide says under 'A source checkout' (git pull, build, restart).");
 // The Updates row's line, shared with /next's Settings.
 export const updateLine = u => 'You have P9 ' + (u.current || window.p9.version || '?') + '. ' + (UPDATE_TEXT[u.state] || UPDATE_TEXT.error)(u) + (opens(u) ? openText() : '');
 const updatesRow = u => `<div class="set-row"><span><strong>Updates</strong><span class="muted sm" id="mtUpdText">${esc(updateLine(u))}</span></span><span class="spacer"></span>`
