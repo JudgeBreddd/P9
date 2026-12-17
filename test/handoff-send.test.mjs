@@ -1,4 +1,4 @@
-// Row 171 (#1255 review): a chat handed off to Remote Control refuses every sender but its owner's take-back. An agent's
+// A chat handed off to Remote Control refuses every sender but its owner's take-back. An agent's
 // send_chat is refused and starts nothing; a malformed take-back (a bad mode) is refused before it marks the chat back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
