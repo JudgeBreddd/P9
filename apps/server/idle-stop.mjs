@@ -3,7 +3,7 @@
 // resumes it, as any stopped chat's does. 61 minutes by default: past the 1 h prompt cache, so the resume pays no
 // cache it still had. Run every 5 minutes and when the setting is saved (server.mjs). "Used" is the chat list's own
 // (auto-archive.mjs): its newest message or agent event. Each chat stops on its own clock, workers too, so a stopped
-// chat holds no process however busy its lead is (the owner's rule): it stops when it is idle per chat.idleLive (not
+// chat holds no process however busy its lead is: it stops when it is idle per chat.idleLive (not
 // working, waiting on an answer, compacting, in an unprompted run, with a background task open, or a Claude one with a
 // subagent mid-work: subagentAtWork), was not used within the minutes, is not a running sprint worker (Sprint View's
 // buttons need its place), in a paused sprint or a scheduled prompt (not paused), has no unsettled delegation, and no
