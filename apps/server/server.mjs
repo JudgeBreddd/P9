@@ -79,11 +79,15 @@ const upgradeRoute = (url) => {
 // A request that took over SLOW_MS to finish is logged with its route and start, so a stall can be pinned to what
 // was running then (a blocked thread makes every request in flight slow; the one that started first is the suspect).
 export const SLOW_MS = 500;
+// Not timed: a request that waits on purpose (the live poll's wait, an agent's tool call on /mcp, a script's /script).
+const waits = (route, url) => route === '/mcp' || route === '/script'
+  || (route === '/chat/events' && Number(new URL(url, 'http://p9.invalid').searchParams.get('wait')) > 0);
 export const timed = (listener, listen, log = (line) => console.error(line)) => (req, res) => {
-  const started = Date.now(), t = performance.now();
-  res.once('finish', () => {
+  const started = Date.now(), t = performance.now(), route = upgradeRoute(req.url) ?? '?';
+  // 'close' also comes for a request its client gave up on, which in a stall is often the one that started it.
+  if (!waits(route, req.url)) res.once('close', () => {
     const ms = Math.round(performance.now() - t);
-    if (ms > SLOW_MS) log(JSON.stringify({ event: 'P9_SLOW_REQUEST', listen, method: req.method, route: upgradeRoute(req.url) ?? '?', status: res.statusCode, ms, at: new Date(started).toISOString() }));
+    if (ms > SLOW_MS) log(JSON.stringify({ event: 'P9_SLOW_REQUEST', listen, method: req.method, route, status: res.statusCode, ms, at: new Date(started).toISOString(), ...(!res.writableFinished && { aborted: true }) }));
   });
   return listener(req, res);
 };

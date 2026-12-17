@@ -332,16 +332,26 @@ test('a provider profile chat is not in the Claude totals; it is its own row', (
 // A request slower than SLOW_MS is logged with its listener, route (no query) and start; a fast one is not.
 test('a slow request is logged with its route; a fast one is not', async (t) => {
   const lines = [];
-  const server = createHttpServer(timed((req, res) => setTimeout(() => res.end('ok'), req.url.startsWith('/slow') ? SLOW_MS + 100 : 0), 'desktop', (line) => lines.push(JSON.parse(line))));
+  const held = (url) => url.startsWith('/abort') ? SLOW_MS + 600 : /^\/(slow|chat\/events|mcp)/.test(url) ? SLOW_MS + 100 : 0;
+  const server = createHttpServer(timed((req, res) => setTimeout(() => res.end('ok'), held(req.url)), 'desktop', (line) => lines.push(JSON.parse(line))));
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close());
   const base = 'http://127.0.0.1:' + server.address().port;
   await (await fetch(base + '/fast')).text();
+  // The live poll and an agent's tool call wait on purpose: no line. The same route without a wait is timed.
+  await (await fetch(base + '/chat/events?after=1&wait=8000')).text();
+  await (await fetch(base + '/mcp', { method: 'POST' })).text();
   await (await fetch(base + '/slow/route?token=secret')).text();
   assert.equal(lines.length, 1, 'only the slow request');
   const [line] = lines;
   assert.deepEqual([line.event, line.listen, line.method, line.route, line.status], ['P9_SLOW_REQUEST', 'desktop', 'GET', '/slow/route', 200]);
   assert.ok(line.ms > SLOW_MS && !JSON.stringify(line).includes('secret'), 'its time, and no query string');
-  console.log('PASS slow-request: ' + JSON.stringify(line));
+  await (await fetch(base + '/chat/events?after=1')).text();
+  assert.equal(lines.at(-1)?.route, '/chat/events', 'a poll without wait is timed');
+  // A client that gives up after SLOW_MS, before the answer: still a line, marked aborted.
+  await fetch(base + '/abort', { signal: AbortSignal.timeout(SLOW_MS + 200) }).catch(() => {});
+  await new Promise((done) => setTimeout(done, 200));
+  assert.deepEqual([lines.at(-1)?.route, lines.at(-1)?.aborted], ['/abort', true], 'a dropped slow request is logged');
+  console.log('PASS slow-request: ' + JSON.stringify(line) + '; dropped: ' + JSON.stringify(lines.at(-1)));
 });
 
 // E2: the desktop replays only the chats that are not stopped at launch, and loads a stopped one's history on its own.
