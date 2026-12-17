@@ -144,7 +144,7 @@ function Composer({
         }}
         className={cn(
           // The placeholder keeps to one line: wrapped, it makes an empty box two lines tall.
-          "scrollbar-thin block max-h-[min(12.5rem,calc(var(--vvh,100dvh)*0.25))] w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-6 text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
+          "scrollbar-thin block max-h-50 max-md:max-h-[min(12.5rem,calc(var(--vvh,100dvh)*0.25))] w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-6 text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-muted-foreground"
         )}
       />
       {/* Under the text: what goes before it on the left (`leading`, `tags`); the model pick and the send mark on the

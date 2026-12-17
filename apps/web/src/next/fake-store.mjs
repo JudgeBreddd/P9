@@ -133,6 +133,11 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
+    // The agent's goal: Set again keeps it, Clear drops it (the live store's goalAct asks the agent).
+    async goalAct(chatId, action) {
+      const chat = state.chats.find((c) => c.id === chatId);
+      if (action === 'clear' && chat?.goal) { delete chat.goal.agent; emit(); }
+    },
     // The fake sends nothing anywhere, so nothing comes back to the box (the live store's onPutBack).
     onPutBack(_fn) { return () => {}; },
     onReplaced(_fn) { return () => {}; },
