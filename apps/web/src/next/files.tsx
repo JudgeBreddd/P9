@@ -253,7 +253,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread }
         <DialogContent data-slot="file-delete-ask" showCloseButton={false} className="max-sm:z-[60] sm:max-w-md">
           <DialogTitle>Delete “{removing?.split("/").pop()}”?</DialogTitle>
           <DialogDescription role="status">
-            {note || (asking?.kind === "remove" && asking.dir ? <>Deletes {removing} and everything in it. P9 keeps the folder in its recovery folder.</> : <>Deletes {removing}. P9 keeps a copy in its recovery folder.{draft && draft.text !== draft.saved ? " Its unsaved changes go too." : ""}</>)}
+            {note || (asking?.kind === "remove" && asking.dir ? <>Deletes {removing} and everything in it. P9 keeps the folder in its recovery folder.{[...docs].some(([k, d]) => k.startsWith(keyOf(removing!) + "/") && d.text !== d.saved) ? " Unsaved changes inside go too." : ""}</> : <>Deletes {removing}. P9 keeps a copy in its recovery folder.{draft && draft.text !== draft.saved ? " Its unsaved changes go too." : ""}</>)}
           </DialogDescription>
           <DialogFooter>
             <Button variant="outline" autoFocus disabled={busy} onClick={() => setAsking(null)}>Cancel</Button>

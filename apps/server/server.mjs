@@ -11,7 +11,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
-import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, setProtection, protection, pathAllowed, guardFolders, isGuarded, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, setProtection, protection, pathAllowed, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
@@ -463,13 +463,15 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const { folder, ...input } = given && typeof given === 'object' ? given : { folder: null };
     if (![undefined, true].includes(folder) || Object.keys(input).sort().join() !== (folder ? keys.replace('hash,', '') : keys) || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
-    if (folder && !target.opened) return { status: 403, error: 'folder-in-workspace' };
+    // A whole folder is renamed or deleted only in a folder opened outside the workspace, and never one holding the workspace.
+    if (folder && (!target.opened || holdsWorkspace(path.resolve(target.root, ...input.path.split('/')), workspace, savedWorkspace))) return { status: 403, error: 'folder-in-workspace' };
     if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
     return { root: target.root, input, folder, options: { privateRoot: target.privateRoot, opened: target.opened, folder } };
   };
-  // A folder moved into itself (EINVAL), a recovery folder on another drive (EXDEV): refused in words, nothing moved.
+  // A folder moved into itself (EINVAL), a recovery folder on another drive (EXDEV), a folder with a file open inside it
+  // (EBUSY; Windows says EACCES or EPERM): refused in words, nothing moved.
   const moveRefused = (c, error) => {
-    const code = { EEXIST: 'file-exists', EINVAL: 'into-itself', EXDEV: 'recovery-elsewhere', ENOTEMPTY: 'file-exists' }[error.code];
+    const code = { EEXIST: 'file-exists', EINVAL: 'into-itself', EXDEV: 'recovery-elsewhere', ENOTEMPTY: 'file-exists', EBUSY: 'file-open', ...(process.platform === 'win32' && { EACCES: 'file-open', EPERM: 'file-open' }) }[error.code];
     if (code) return c.json({ error: code }, 409);
     throw error;
   };
@@ -485,7 +487,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const tag = 'dev-delete-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
     if (asked.folder) {
       // The whole folder moves into the recovery folder under the tag and its own name: the delete and its copy in one move.
-      const kept = (tag + '-' + path.basename(asked.input.path)).slice(0, 255);
+      // Trimmed to the 255 bytes a name may have, a whole character at a time.
+      let kept = tag + '-' + path.basename(asked.input.path);
+      while (Buffer.byteLength(kept) > 255) kept = [...kept].slice(0, -1).join('');
       try { await moveFile(asked.root, asked.input.path, kept, { ...asked.options, recovery }); return c.json({ kind: 'removed', recovery: path.join(recovery, kept) }); }
       catch (error) { if (error.code === 'ENOENT') return c.json({ kind: 'gone' }, 404); return moveRefused(c, error); }
     }

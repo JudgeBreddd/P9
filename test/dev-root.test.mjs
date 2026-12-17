@@ -112,6 +112,14 @@ test('dev root: saves stay inside it, through the guarded save, and the workspac
   assert.equal(await readFile(path.join(removed.body.recovery, 'inner', 'f.txt'), 'utf8'), 'f\n');
   assert.equal((await readdir(outside)).includes('box2'), false);
   assert.deepEqual(await call(instance, '/files/remove', 'POST', { path: 'box2', folder: true, root: real }), { status: 404, body: { kind: 'gone' } });
+  // A long name of many-byte characters is kept under a name cut to 255 bytes, whole characters only.
+  const wide = '語'.repeat(80);
+  await mkdir(path.join(outside, wide));
+  const keptWide = await call(instance, '/files/remove', 'POST', { path: wide, folder: true, root: real });
+  assert.equal(keptWide.status, 200, JSON.stringify(keptWide.body));
+  assert.ok(Buffer.byteLength(path.basename(keptWide.body.recovery)) <= 255 && path.basename(keptWide.body.recovery).endsWith('語'));
+  // P9's own temporary names stay locked there.
+  assert.equal((await dev('POST', { path: '.p9-save-x', content: 'x' })).status, 400);
   // In the workspace a folder may hold names File protection locks: a whole folder stays refused there.
   await mkdir(path.join(instance.workspace, 'wbox'));
   assert.deepEqual(await call(instance, '/files', 'PATCH', { path: 'wbox', to: 'wbox2', folder: true }), { status: 403, body: { error: 'folder-in-workspace' } });
@@ -267,6 +275,14 @@ test('U1: in Unrestricted mode home is a root and saves work in it; U5: never in
   assert.deepEqual(await call(instance, '/files/remove', 'POST', { path: holder, folder: true, root: real }), { status: 403, body: { error: 'private-folder' } }, holder + ' delete');
   assert.deepEqual(await dev('PATCH', { path: holder, to: holder + '-moved', folder: true }), { status: 403, body: { error: 'private-folder' } }, holder + ' rename');
   assert.equal(await readFile(path.join(instance.state, 'keep.txt'), 'utf8'), 'keep');
+  // Nor the workspace or a folder inside it (a folder holding it is the same check: holdsWorkspace looks both ways).
+  const ws = path.relative(real, await realpath(instance.workspace)).split(path.sep);
+  await mkdir(path.join(instance.workspace, 'inner'), { recursive: true });
+  for (const each of [ws.join('/'), [...ws, 'inner'].join('/')]) {
+    assert.deepEqual(await call(instance, '/files/remove', 'POST', { path: each, folder: true, root: real }), { status: 403, body: { error: 'folder-in-workspace' } }, each + ' delete');
+    assert.deepEqual(await dev('PATCH', { path: each, to: each + '-moved', folder: true }), { status: 403, body: { error: 'folder-in-workspace' } }, each + ' rename');
+  }
+  assert.ok((await readdir(instance.workspace)).includes('inner'));
   assert.deepEqual(await set(instance.state), { status: 403, body: { error: 'root-refused' } }, 'a root inside state is still refused');
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.deepEqual(await set(dir), { status: 403, body: { error: 'root-refused' } }, 'agent lock on: home refused again');

@@ -57,6 +57,8 @@ export const desktopFolders = ({ platform = process.platform, home = os.homedir(
 };
 const within = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
 // Review 3 L8: for the U4 folder picker, which lists folders by absolute path outside packages/files' reads.
+// A whole folder that holds the workspace or is inside it (a folder move from a root above it, Unrestricted mode).
+export const holdsWorkspace = (full, ...workspaces) => workspaces.some((w) => w && [path.resolve(w), realOf(path.resolve(w))].some((each) => within(full, each) || within(each, full)));
 export const isGuarded = (full) => { for (const folder of guarded) if (within(folder, full)) return true; return false; };
 function notPrivate(root, parts, privateRoot = false) {
   const full = path.join(path.resolve(root), ...parts);
@@ -74,8 +76,9 @@ export const pathAllowed = (relative) => { try { partsFor(relative); return true
 // person's space names ({ space: true }) see _private too. Keys (.env, secrets, .git) stay hidden, and writes keep the lock.
 const spaceLocked = (name) => locked(name) && !/^_private$/i.test(name);
 // A folder the person opened outside the workspace (Dev Focus's or the phone's, { opened: true }): their own files, so File
-// protection locks no name there (the owner, issue 1227). P9's own folders stay refused (notPrivate), links are still not followed.
-const unlocked = () => false;
+// protection locks no name there but P9's own temporary .p9- names (the owner, issue 1227). P9's own folders stay refused
+// (notPrivate), links are still not followed.
+const unlocked = (name) => protect && /^\.p9-/i.test(name);
 const lockOf = ({ opened = false, space = false } = {}) => (opened ? unlocked : space ? spaceLocked : locked);
 
 // Folders P9 never crawls (walking them must never run P9 out of memory): the file tree, Dev
