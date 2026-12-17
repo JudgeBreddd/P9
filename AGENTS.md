@@ -177,4 +177,5 @@ The one place for these rules. Workflow and script comments say only what their 
   The details are `.github/renovate.json`.
 - **Nightly.** Twice a day, at 04:00 and 15:00 US Central. A maintainers' timer dispatches it on time (the workflow has no
   `schedule`: GitHub's ran late and cut extra builds), and it can be run by hand from main. It cuts main's head only when that commit's Tests push run
-  is green and it is ahead of the last published nightly. Deploying stays by hand.
+  is green, main's last scheduled full Tests run is green, and it is ahead of the last published nightly. Only a scheduled
+  run counts (it is the one with the editor host), so a red one pauses nightlies until the next scheduled run is green. Deploying stays by hand.

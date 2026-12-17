@@ -59,8 +59,10 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
 // head: main's head. tests: its Tests push run ({ headSha, status, conclusion }) after the wait, or null. docs: head
 // changed only Markdown. tags: Map from parseTags. released: the tag names of published releases; drafts: of draft
 // ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
-// ('ahead', 'behind', 'identical', 'diverged'). Returns { version, tag, last } to cut, or { stop } with the reason.
-export function nextNightly({ version = pkg.version, head, tests, docs = false, tags, released, drafts = [], compare = null }) {
+// ('ahead', 'behind', 'identical', 'diverged'). full: main's last finished scheduled Tests run ({ headSha, conclusion }),
+// the only one with the editor host, so the only one that runs the Dev Focus tests (a push run skips them). Returns { version, tag, last }
+// to cut, or { stop } with the reason.
+export function nextNightly({ version = pkg.version, head, tests, docs = false, tags, released, drafts = [], compare = null, full }) {
   const core = version.replace(/-.*$/, '');
   if (!/^\d+\.\d+\.\d+$/.test(core) || !/^[0-9a-f]{40}$/.test(head ?? '')) throw new Error('bad-input: version or head');
   if (!tests) {
@@ -70,6 +72,8 @@ export function nextNightly({ version = pkg.version, head, tests, docs = false, 
   if (tests.headSha !== head) throw new Error('bad-input: the Tests run is not for main\'s head');
   if (tests.status && tests.status !== 'completed') return { stop: `Tests on main's head ${head} is still ${tests.status} after an hour` };
   if (tests.conclusion !== 'success') return { stop: `main is not green: Tests ${tests.conclusion} on ${head}` };
+  if (!full) return { stop: 'main has no finished full Tests run (the scheduled one)' };
+  if (full.conclusion !== 'success') return { stop: `main's last full Tests run is not green: ${full.conclusion} on ${full.headSha}` };
   if (released.includes(`v${core}`)) return { stop: `v${core} is out, and its betas come before it: raise package.json's version` };
   const last = lastNightly(version, released);
   // identical: the last nightly's tag is a version commit on top of head (compared from its main commit, nightly.yaml).
@@ -169,11 +173,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // poll <tests json> <docs-only>: done or wait.
     console.log(testsPoll(JSON.parse(args[0])[0] ?? null, args[1] === 'true'));
   } else if (command === 'next') {
-    // next <head> <tests json> <docs-only> <ls-remote text> <releases json> <compare status or ''>: GITHUB_OUTPUT lines.
-    const [head, tests, docs, lsRemote, releases, compare] = args;
+    // next <head> <tests json> <docs-only> <ls-remote text> <releases json> <compare status or ''> <full run json>: GITHUB_OUTPUT lines.
+    const [head, tests, docs, lsRemote, releases, compare, full] = args;
     const list = JSON.parse(releases), names = draft => list.filter(r => r.isDraft === draft).map(r => r.tagName);
     const answer = nextNightly({ head, tests: JSON.parse(tests)[0] ?? null, docs: docs === 'true', tags: parseTags(lsRemote),
-      released: names(false), drafts: names(true), compare: compare || null });
+      released: names(false), drafts: names(true), compare: compare || null, full: JSON.parse(full || '[]')[0] ?? null });
     console.log(answer.stop ? `go=false\nstop=${answer.stop}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
   } else if (command === 'newest') {
     // newest <releases json>: the newest published release's tag (stable or nightly, any x.y.z), or nothing.
