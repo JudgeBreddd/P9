@@ -13,7 +13,6 @@ import {
   FileTextIcon,
   FolderIcon,
   LayoutGridIcon,
-  OctagonXIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -162,7 +161,6 @@ const DeskBento = React.lazy(() => import("./phone-board").then((m) => ({ defaul
 const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
 const Anymouse = React.lazy(() => import("./anymouse"))
 const CommandListDialog = React.lazy(() => import("./command-list"))
-const SessionControls = React.lazy(() => import("./session-controls"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -509,7 +507,7 @@ type ChatThread = {
   canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
   stopping?: boolean
   running?: boolean // live: its turn, an ask it waits on, or background tasks past the turn: the status line's count
-  canHalt?: boolean // live: anything still running (the turn, background tasks, a worker it started): the header's Stop all
+  canHalt?: boolean // live: anything still running (the turn, background tasks, a worker it started): the side bar's Stop session
   halting?: boolean
   commands?: { name: string; desc: string }[]
   pickNote?: string | null
@@ -733,8 +731,7 @@ export default function NextApp() {
   const [amOpen, setAmOpen] = React.useState(false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
-  const [sessionOpen, setSessionOpen] = React.useState(false)
-  // The desktop's quit keeps or stops the sessions as last chosen (Session controls' Persistent), told once at the start.
+  // The desktop's quit keeps or stops the sessions as last chosen (Settings → General's Persistent), told once at the start.
   React.useEffect(tellMode, [])
   // New Claude or Codex chat from Ctrl K: in the picked project, as the New chat button (none for All projects).
   const newAgentChat = (agent: string) => {
@@ -764,7 +761,8 @@ export default function NextApp() {
       ...([["Zoom in", "Equal", 0.1, "="], ["Zoom out", "Minus", -0.1, "-"], ["Reset zoom", "Digit0", 0, "0"]] as const).map(([label, code, step, k]) => [label, () => zoomTo(step ? zoomNow() + step : 1),
         { hint: `Ctrl ${k}`, key: (e: KeyboardEvent) => e.code === code && e.ctrlKey && !e.altKey, when: () => !!(window as any).p9?.setSettings && !!settings.get() }] as const),
       ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
-      ["Stop all sessions", () => setSessionOpen(true)],
+      // Only where Settings has a Stop all to show: none in sample data.
+      ...((store as any).stopAll ? [["Stop all sessions", () => { setSettingsAt({ page: "General", id: "session-controls" }); setSettingsOpen(true) }] as const] : []),
       // The Files card on a desktop; a phone's Files page.
       // Files counts as open only while the cards show it: else the row opens both.
       ["Toggle files pane", () => {
@@ -1814,9 +1812,13 @@ export default function NextApp() {
         <MoreHorizontalIcon className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent data-slot="thread-menu" align="end" className="w-60">
-        {t.canStop && (
+        {/* Stop session (the old side bar's Stop): the chat's agent and everything it started, as the daemon's Stop. The
+            composer's Stop ends only the turn. */}
+        {isLive && (t.canStop || t.canHalt || t.halting) && (
           <>
-            <DropdownMenuItem onClick={() => store.toggleThreadState(t.id)}><SquareIcon />Stop</DropdownMenuItem>
+            <DropdownMenuItem data-slot="chat-halt" disabled={t.halting} onClick={() => (store as unknown as { haltChat: (id: string) => boolean }).haltChat(t.id)}>
+              <SquareIcon />{t.halting ? "Stopping…" : "Stop session"}
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
         )}
@@ -1906,7 +1908,7 @@ export default function NextApp() {
   // The turn the hint was about is over.
   const stoppable = !!activeChat && (isLive ? !!activeChat.canStop : activeChat.state === "running")
   React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)) }, [stoppable])
-  // The composer's Stop and the header's Stop all: a tap just after this window sent was meant for Send (STOP_GUARD).
+  // The composer's Stop: a tap just after this window sent was meant for Send (STOP_GUARD).
   const guarded = (stop: () => void) => () => {
     if (Date.now() - sentAt.current < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
     setAttachSay((s) => (s === STOP_AGAIN || s === ESC_AGAIN ? null : s)); stop()
@@ -2249,7 +2251,7 @@ export default function NextApp() {
                   </React.Suspense>
                 )}
                 tasks={snap.tasks}
-                // No agent takes a stop for one background task; the header's Stop all ends them on a live chat.
+                // No agent takes a stop for one background task; the side bar's Stop session ends them on a live chat.
                 onStopTask={live ? undefined : (id) => store.stopTask(id)}
                 onOpenDev={() => void openChatInDev()}
                 onToggleScript={(id) => store.toggleWorkspaceScript(workspaceProjectId, id)}
@@ -2575,13 +2577,6 @@ export default function NextApp() {
                   className="h-7 shrink-0 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
                 >
                   Resume
-                </Button>
-              )}
-              {isLive && activeChat && (activeChat.canHalt || activeChat.halting) && (
-                <Button type="button" variant="destructive" size="xs" data-slot="chat-halt" disabled={activeChat.halting}
-                  title="Stop everything this chat is running: the turn, its background commands and the chats it started. Send a message to carry on."
-                  onClick={guarded(() => (store as unknown as { haltChat: (id: string) => boolean }).haltChat(activeChat.id))} className="h-7 shrink-0 gap-1 px-2 text-xs">
-                  <SquareIcon className="size-3" />{activeChat.halting ? "Stopping…" : "Stop all"}
                 </Button>
               )}
               {isLive && activeChat?.worker && (
@@ -3304,11 +3299,6 @@ export default function NextApp() {
         )}
         <SetupHost />
         {amOpen && <React.Suspense fallback={null}><Anymouse open={amOpen} close={() => setAmOpen(false)} page={snap.focus} /></React.Suspense>}
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop all" title="Session controls: Stop all, and whether sessions keep running when P9 closes"
-          onClick={() => setSessionOpen(true)} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
-          <OctagonXIcon className="size-4" />
-        </Button>
-        {sessionOpen && <React.Suspense fallback={null}><SessionControls open={sessionOpen} close={() => setSessionOpen(false)} stop={(store as { stopAll?: () => void }).stopAll} /></React.Suspense>}
         {(() => { // Who is working: the old top bar's line while an agent works or waits on you.
           const waiting = chats.filter((c) => !c.archived && c.state === "needs-review").length, working = chats.filter((c) => !c.archived && c.state === "running").length
           if (!waiting && !working) return null
@@ -3326,7 +3316,8 @@ export default function NextApp() {
         <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
-          reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()} />
+          reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
+          stop={(store as { stopAll?: () => void }).stopAll} />
         <Button
           type="button"
           variant="ghost"

@@ -299,7 +299,7 @@ the launcher and those copies; the rest of your state in `%LOCALAPPDATA%\P9` sta
 ## Everyday use
 
 - **Persistent by default.** Closing the window, or quitting the UI, keeps agent sessions and P9 tmux
-  terminals running. Session controls (the red button) switch to "dies with the app" or run **Stop All**,
+  terminals running. Session controls (the old screen's red button; Settings → General → Sessions on /next) switch to "dies with the app" or run **Stop All**,
   which blocks new starts, then stops and verifies every agent chat, every registry script and every P9
   tmux terminal. It does not stop: the Dev Focus editor (it ends when the window closes), apps and pages
   you launched, and registry buttons marked `"terminal": true` (they open their own Konsole window).

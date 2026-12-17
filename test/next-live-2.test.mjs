@@ -2479,7 +2479,7 @@ test('/next status bar: chats live, the running count, the daemon or remote line
 
 // A chat whose turn ended with background work still going runs: Stop all shows in its header and the status line counts
 // it, for Claude and Codex alike; a chat with nothing left running is not counted.
-test('/next desktop: a chat idle after its turn with a background task counts as running and shows Stop all, Claude and Codex', { timeout: 60000 }, async (t) => {
+test('/next desktop: a chat idle after its turn with a background task counts as running and offers Stop session in its side bar menu, Claude and Codex; no Stop all in the header', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -2507,15 +2507,20 @@ test('/next desktop: a chat idle after its turn with a background task counts as
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const count = page.locator('[data-slot="run-count"]'), halt = page.locator('[data-slot="chat-halt"]');
   assert.equal(await count.innerText(), '2 running', 'the Claude and the Codex chat with a background task; not the quiet or the stopped one');
-  await halt.waitFor({ timeout: 5000 });
-  assert.equal(await halt.innerText(), 'Stop all');
+  assert.equal(await page.getByRole('button', { name: 'Stop all', exact: true }).count(), 0, 'no Stop all in the header or the top bar');
   const shot = async name => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
-  await shot('stop-all-desktop-claude-1440');
-  await page.getByText('Codex watcher', { exact: true }).first().click();
-  await halt.waitFor({ timeout: 5000 });
-  await shot('stop-all-desktop-codex-1440');
-  await page.getByText('Codex quiet', { exact: true }).first().click();
-  await halt.waitFor({ state: 'hidden', timeout: 5000 });
+  const offers = async (title) => {
+    await page.locator('[data-slot="sidebar-thread"]', { hasText: title }).hover();
+    await page.getByRole('button', { name: 'More for ' + title }).click();
+    await page.locator('[data-slot="thread-menu"]').waitFor();
+    const n = await halt.count(); if (n) assert.equal(await halt.innerText(), 'Stop session');
+    if (title === LIST[0].title) await shot('stop-session-menu-1440');
+    await page.keyboard.press('Escape'); await page.locator('[data-slot="thread-menu"]').waitFor({ state: 'detached' });
+    return n;
+  };
+  assert.equal(await offers(LIST[0].title), 1, 'the running Claude chat');
+  assert.equal(await offers('Codex watcher'), 1, 'the idle Codex chat with a background task');
+  assert.equal(await offers('Codex quiet'), 0, 'nothing runs in the quiet one');
   assert.equal(await count.innerText(), '2 running');
   assert.deepEqual(errors, []);
 });
@@ -5029,7 +5034,7 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   assert.deepEqual(errors, []);
 });
 
-test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and the Maintenance fixes; Stop all opens Session controls, which stops every session and keeps Persistent', { timeout: 60000 }, async (t) => {
+test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and the Maintenance fixes; Stop all sessions opens Settings at Sessions, whose Stop all asks once, stops every session and keeps Persistent', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -5095,31 +5100,40 @@ test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and th
   await page.locator('[data-slot="toast"]').filter({ hasText: 'P9 restarted.' }).waitFor({ timeout: 5000 });
   await asked.getByRole('button', { name: 'Restart P9' }).click();
   await page.waitForFunction(() => window.restarts === 2);
-  // Session controls from the top bar.
-  const dlg = page.locator('[data-slot="session-controls"]');
-  await page.getByRole('button', { name: 'Stop all' }).click();
+  // Sessions in Settings → General, from Ctrl K; no Stop all button in the top bar.
+  assert.equal(await page.getByRole('button', { name: 'Stop all', exact: true }).count(), 0, 'no Stop all in the top bar');
+  const dlg = page.locator('[data-slot="settings-window"] [data-slot="session-controls"]');
+  await (await run('stop all', 'Stop all sessions')).first().click();
   await dlg.waitFor();
-  for (const c of ['Close Window', 'Quit UI', 'Stop Session', 'Stop All']) await dlg.getByText(c, { exact: true }).waitFor();
+  await page.waitForTimeout(200);
+  assert.ok(await dlg.evaluate(el => { const a = el.getBoundingClientRect(), b = el.closest('section').getBoundingClientRect(); return a.top >= b.top - 1 && a.top < b.bottom; }), 'Sessions is scrolled into view');
+  for (const c of ['Close Window', 'Quit UI', 'Stop session']) await dlg.getByText(c, { exact: true }).waitFor();
   await dlg.getByText('Persistent is the default.').waitFor();
   await dlg.getByRole('checkbox', { name: 'Persistent' }).click();
   await dlg.getByText('Dies with app is on.').waitFor();
   assert.deepEqual(await page.evaluate(() => [window.modes.at(-1), localStorage.getItem('p9-session-mode')]), [['mode', { persistent: false }], 'dies-with-app'],
     'Persistent off is kept under the old screen\'s key and told to the desktop');
+  await dlg.getByRole('button', { name: 'Stop all', exact: true }).click();
+  await dlg.getByText('Stop every agent, script and terminal P9 started?').waitFor();
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT session-controls ' + (await page.screenshot()).toString('base64')); }
+  await dlg.getByRole('button', { name: 'Keep running' }).click();
+  assert.equal(await page.evaluate(() => window.calls.some(([a]) => a === 'stopAll')), false, 'Keep running stops nothing');
+  await dlg.getByRole('button', { name: 'Stop all', exact: true }).click();
   await dlg.getByRole('button', { name: 'Stop sessions' }).click();
-  await dlg.waitFor({ state: 'detached' });
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'stopAll'));
   await page.locator('[data-slot="toast"]').filter({ hasText: 'Stop all did not finish (stop-all-running).' }).waitFor({ timeout: 5000 });
-  // From Ctrl K too; an answered Stop all says nothing more.
+  await page.keyboard.press('Escape'); await dlg.waitFor({ state: 'detached' });
+  // Again from Ctrl K; an answered Stop all says nothing more, and the choice stays.
   await page.evaluate(() => { window.stopAnswer = { status: 200, body: { ok: true } }; });
   await (await run('stop all', 'Stop all sessions')).first().click();
-  await dlg.waitFor();
-  await dlg.getByText('Dies with app is on.').waitFor(); // the choice stays
+  await dlg.getByText('Dies with app is on.').waitFor();
+  await dlg.getByRole('button', { name: 'Stop all', exact: true }).click();
   await dlg.getByRole('button', { name: 'Stop sessions' }).click();
   await page.waitForFunction(() => window.calls.filter(([a]) => a === 'stopAll').length === 2);
+  await page.keyboard.press('Escape'); await dlg.waitFor({ state: 'detached' });
   // No desktop lifecycle (a phone or browser): no Persistent switch.
   await page.evaluate(() => { delete window.p9.lifecycle; });
-  await page.getByRole('button', { name: 'Stop all' }).click();
+  await (await run('stop all', 'Stop all sessions')).first().click();
   await dlg.waitFor();
   assert.equal(await dlg.getByRole('checkbox', { name: 'Persistent' }).count(), 0, 'no Persistent box where nothing can hold the mode');
   assert.deepEqual(errors, []);
