@@ -226,8 +226,8 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
     const family = chat.family(), lead = family.find((c) => c.id === sprint), prep = chat.projects.prepOf(sprint), start = chat.projects.started(sprint);
     const projectId = lead?.project ?? prep?.project ?? null, project = projectId ? await chat.projects.record(projectId) : null;
     const source = projectId ? (await chat.projects.sprintSet?.(projectId))?.source || null : null;
-    const listed = new Map(chat.list().map((c) => [c.id, c]));
     const chats = [...(lead ? [lead] : []), ...family.filter((c) => c.parent === sprint)];
+    const listed = new Map(chat.list(undefined, chats.map((c) => c.id)).map((c) => [c.id, c]));
     const workers = [], verdicts = [];
     for (const c of chats) {
       const info = chat.info(c.id), row = listed.get(c.id), mine = chat.sprint(c.id), gauge = chat.gauge(c.id);

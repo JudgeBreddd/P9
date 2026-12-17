@@ -1047,7 +1047,7 @@ export function createDelegate({ chat, allowed, usage }) {
   }
 
   // An archived chat is out of the sidebar, so no agent starts a turn in it (SECURITY.md § Delegate, "Archiving").
-  const shelved = (id) => chat.list().some((c) => c.id === id && c.archived);
+  const shelved = (id) => chat.list(undefined, [id]).some((c) => c.id === id && c.archived);
   const SHELVED = { error: 'chat-archived', detail: 'It is archived. Bring it back first: archive_chat with archived: false.' };
 
   // O140: a chat's scheduled prompts. To itself one goes as a queued prompt from P9, marked as scheduled (its own wake-up,
