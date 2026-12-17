@@ -702,6 +702,19 @@ test('Bento Tidy section: a gap stays until Tidy section packs the section, and 
   assert.equal(await page.locator('[data-sec="s1"] [data-k9="sec-tidy"]').isDisabled(), false);
 });
 
+test('Bento Tidy section: a section shown Minimal is already packed, so Tidy says so and saves nothing', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const board = twoSecs(); board.layouts[0].items['section:ops'] = { x: 6, y: 0, w: 6, h: 6 };
+  await mount(page, url, { overviews: [overview(board)], store: { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: {}, secs: { main: 'min' } } }) }, answers: [{ status: 200, body: { action: 'board' } }] });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('[data-sec="main"] [data-k9="sec-tidy"]').click();
+  assert.match(await page.locator('#o [aria-live]').first().textContent(), /already shown packed/);
+  await page.waitForTimeout(1500);
+  assert.equal((await page.evaluate(() => window.sent)).length, 0, 'nothing saved');
+});
+
 // A community widget that comes with P9 says so in the Add panel; Install from Community takes GitHub's copy into the space
 // file (pinned), and the panel then says which commit it came from.
 test('Bento community widget that comes with P9: the panel says where it came from, and Install from Community pins it', { timeout: 60000 }, async (t) => {

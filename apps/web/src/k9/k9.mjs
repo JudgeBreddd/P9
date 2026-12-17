@@ -1254,6 +1254,9 @@ export async function mountK9(outer, opts = {}) {
       case 'sec-tidy': {
         const g = bands.find((x) => x.id === sec?.id)?.grid;
         if (!g) return;
+        // keep() saves only the full-width board, and a section with a Minimal or Expanded tile is already drawn packed.
+        if (!wide()) return say('Tidy section works on the full-width board. Widen the window to tidy it.');
+        if (g.getGridItems().some((el) => el.dataset.view && el.dataset.view !== 'norm')) return say(`${sec.name} is already shown packed. Switch its tiles to Normal to tidy their spots.`);
         if (mode) { mode = null; modeSec = null; drawBar(); }
         g.compact('list');
         return say(`${sec.name} tidied: its tiles moved up and left into the gaps.`);
