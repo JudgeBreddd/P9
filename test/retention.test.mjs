@@ -84,6 +84,12 @@ test('an older ledger switches to incremental auto_vacuum at a start only once a
     assert.equal(l.db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 0, 'full: left as it is');
     l.db.exec('DELETE FROM filler WHERE rowid > 100'); l.db.close();
     const big = fs.statSync(oldFile).size;
+    // A writer holding a read open on the file: its WAL cannot be merged, so the file is left as it is.
+    const other = new DatabaseSync(oldFile); other.exec("INSERT INTO prefs (key, value) VALUES ('other', 'x')");
+    other.exec('BEGIN'); other.prepare('SELECT COUNT(*) FROM filler').get();
+    l = openLedger(oldFile);
+    assert.equal(l.db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 0, 'another connection reading: left as it is');
+    assert.equal(fs.existsSync(oldFile + '.compact'), false); l.db.close(); other.exec('COMMIT'); other.close();
     l = openLedger(oldFile);
     assert.equal(l.db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 2, 'a good part free: switched');
     l.db.close();

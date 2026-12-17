@@ -125,8 +125,10 @@ function compact(db, file) {
     const kept = (pages - free) * db.prepare('PRAGMA page_size').get().page_size, disk = statfsSync(path.dirname(file));
     if (disk.bavail * disk.bsize < kept * 1.5) return false;
     db.exec(`PRAGMA auto_vacuum = INCREMENTAL; VACUUM INTO '${copy.replaceAll("'", "''")}'`);
+    // Another connection on the file would keep its WAL from being merged: then the old file stays as it is.
+    if (db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy) { rmSync(copy, { force: true }); return false; }
     db.close();
-    for (const extra of ['-wal', '-shm']) rmSync(file + extra, { force: true }); // the old file's, never the copy's
+    for (const extra of ['-wal', '-shm']) rmSync(file + extra, { force: true }); // the old file's (merged, empty), never the copy's
     renameSync(copy, file);
     return true;
   } catch (error) {
