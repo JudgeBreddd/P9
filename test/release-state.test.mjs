@@ -53,6 +53,8 @@ test('Phase 13: backup before migration, interrupted migration recovered, newer 
   assert.equal(events(file), 1, 'the chat event survived');
   assert.equal(read(file, 'SELECT pinned FROM conversations LIMIT 1'), undefined);
   assert.ok(!existsSync(file + '.migrating'));
+  // Each backup is a full copy, and rollback takes only the newest: the first migration's goes, the one just made stays.
+  assert.deepEqual(readdirSync(path.dirname(file)).filter((name) => name.endsWith('.bak')), ['p9.db.v' + SCHEMA + '.bak'], 'only the newest backup stays');
   console.log(`PASS interrupted migration (exit 70 mid-step, file then torn) restored from p9.db.v${SCHEMA}.bak and re-run: schema ${SCHEMA + 1}, chat event kept`);
 
   // This build (schema SCHEMA) meets the SCHEMA + 1 file: refused, and the file is not changed.

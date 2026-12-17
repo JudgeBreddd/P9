@@ -139,6 +139,12 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     }
     db.exec(`PRAGMA user_version = ${steps.length}; COMMIT`);
     rmSync(marker, { force: true });
+    // A backup older than the one just made holds a schema rollback never picks again (it takes the newest it can open), and
+    // each is a full copy of the ledger: only the newest stays.
+    if (file !== ':memory:') for (const name of readdirSync(path.dirname(file))) {
+      const m = name.match(/^(.+)\.v(\d+)\.bak$/);
+      if (m && m[1] === path.basename(file) && Number(m[2]) < version) rmSync(path.join(path.dirname(file), name), { force: true });
+    }
   }
   // Operation IDs are never forgotten: after a week only the stored reply is dropped, so a later retry is refused
   // (operation-expired) instead of running again. A row is an ID and a hash, about 150 bytes.
