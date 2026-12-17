@@ -266,7 +266,7 @@ test('a phone\'s Settings shows only General, with what a phone can use, and ask
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
   // The docs are a plain link (no window bridge to open them), and the old screen is the phone page.
   const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });
-  assert.equal(await docs.getAttribute('href'), 'https://github.com/JudgeBreddd/P9#readme');
+  assert.equal(await docs.getAttribute('href'), 'https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md');
   assert.equal(await docs.getAttribute('target'), '_blank');
   await win.getByRole('button', { name: 'Back to the old screen' }).waitFor();
   // The section has the window's width, not half of it beside a page list.

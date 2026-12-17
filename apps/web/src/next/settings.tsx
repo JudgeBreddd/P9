@@ -135,7 +135,7 @@ function General({ back, follow, runners, close, stop, show }: { back: React.Rea
       <Row title="P9 docs" note="The P9 guide, on GitHub.">
         {/* A phone has no window bridge to open them: a plain link does. */}
         {p9()?.openDocs ? <Button variant="outline" size="sm" onClick={docs}>P9 docs on GitHub</Button>
-          : <a className={buttonVariants({ variant: "outline", size: "sm" })} href="https://github.com/JudgeBreddd/P9#readme" target="_blank" rel="noreferrer">P9 docs on GitHub</a>}
+          : <a className={buttonVariants({ variant: "outline", size: "sm" })} href="https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md" target="_blank" rel="noreferrer">P9 docs on GitHub</a>}
       </Row>
       {p9()?.chat && (
         <Row title="Setup" note="The setup wizard: the workspace folder, your name and what is still to do.">

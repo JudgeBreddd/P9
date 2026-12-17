@@ -112,7 +112,7 @@ export async function packageManager(exists = (file) => access(file, constants.X
 
 // Ubuntu 23.10 and newer stop unprivileged user namespaces for any program without an AppArmor profile, and Chromium's
 // sandbox needs one, so the Electron in a clone aborts at start (bare-machine.sh, v0.1.6). The fix is a profile that
-// allows userns for that one file, never --no-sandbox (README). Only for a clone: the AppImage mounts at a random
+// allows userns for that one file, never --no-sandbox (docs/guide.md). Only for a clone: the AppImage mounts at a random
 // /tmp/.mount_* path that no profile can name, and a daemon copied by the AppImage has no Electron.
 // ponytail: one profile name, so a second clone on the same machine replaces the first one's profile.
 export const PROFILE = '/etc/apparmor.d/p9-electron';

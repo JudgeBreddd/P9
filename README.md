@@ -34,7 +34,7 @@ Download the installer for your machine from the [latest release](https://github
 
 | Your machine | File |
 |---|---|
-| [Windows (x86)](https://github.com/JudgeBreddd/P9/releases/latest) | `p9-event-horizon-<version>-windows-x64.exe` |
+| [Windows (x64)](https://github.com/JudgeBreddd/P9/releases/latest) | `p9-event-horizon-<version>-windows-x64.exe` |
 | [Windows (Arm)](https://github.com/JudgeBreddd/P9/releases/latest) | `p9-event-horizon-<version>-windows-arm64.exe` |
 | [Linux](https://github.com/JudgeBreddd/P9/releases/latest) | `p9-event-horizon-<version>-linux-x86_64.AppImage` |
 
@@ -44,7 +44,7 @@ Download the installer for your machine from the [latest release](https://github
 2. The setup wizard signs you in to Claude and/or Codex in your browser. Both CLIs ship with P9.
 3. You land in Chat focus. Start a chat.
 
-Want to check the download first? Every release has a `SHA256SUMS` file ([how to check it](docs/guide.md#check-the-download)).
+Want to check the download first? Every release has a `SHA256SUMS-*` file for each download ([how to check it](docs/guide.md#check-the-download)).
 Prefer building from source, or running a headless server? See [Install](docs/guide.md#install).
 Something off? Run [`p9 doctor`](docs/guide.md#p9-doctor).
 
@@ -106,7 +106,7 @@ I put a lot of work into making P9 safe to leave running. Here's exactly what it
 | **Your phone** | Tailscale only, never the open internet. A phone joins after you approve a 6-digit code on the computer, then signs in with a passkey. Sessions slide for 12 hours, with a 7-day maximum. Revoke any device in Settings > Remote Connect > Devices. |
 | **Keys** | Each provider profile's key goes only to its own chats. P9's feedback token is removed from the environment agents see. |
 | **Artifacts and widgets** | They run in a sealed frame with no network access. |
-| **The installer** | Unsigned for now. Every release has `SHA256SUMS` to check against. |
+| **The installer** | Unsigned for now. Every release has a `SHA256SUMS-*` file to check against. |
 
 The full threat model, and what I haven't covered, is in [SECURITY.md](SECURITY.md).
 
