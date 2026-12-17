@@ -529,7 +529,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
           let place = recovery;
           try { await into(place, kept); }
           catch (error) { if (error.code !== 'EXDEV') throw error; place = (await openTrash(abs)).files; await into(place, kept); }
-          await rm(path.join(place, kept), { recursive: true, force: true });
+          // The folder has left its place now: an rm that stops part way (a read-only folder inside) is not a refusal.
+          // What is left stays where it was moved, and the reply says where.
+          try { await rm(path.join(place, kept), { recursive: true, force: true }); }
+          catch { return c.json(place === recovery ? { kind: 'removed', where: 'recovery', recovery: path.join(recovery, kept) } : { kind: 'removed', where: 'trash', trash: path.join(place, kept) }); }
           return c.json({ kind: 'removed', where: 'gone' });
         }
         const trashed = await toTrash();

@@ -27,13 +27,13 @@ const dataHomeOf = () => (path.isAbsolute(process.env.XDG_DATA_HOME ?? '') ? pro
 // .Trash-<uid> must be a real folder of this user, never a link (the spec's check). Throws when there is none to use
 // (a read-only drive, a folder that cannot be made); the caller then keeps the item in P9's recovery folder.
 export async function openTrash(abs, options = {}) {
-  const dataHome = options.dataHome ?? dataHomeOf();
+  const dataHome = options.dataHome ?? dataHomeOf(), uid = options.uid ?? process.getuid();
   await mkdir(dataHome, { recursive: true, mode: 0o700 });
-  const { dir, home } = await trashFor(abs, { ...options, dataHome });
+  const { dir, home } = await trashFor(abs, { ...options, dataHome, uid });
   await mkdir(dir, { recursive: home, mode: 0o700 }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
   if (!home) {
     const own = await lstat(dir);
-    if (!own.isDirectory() || own.uid !== process.getuid()) throw Object.assign(new Error('trash-not-ours'), { code: 'EACCES' });
+    if (!own.isDirectory() || own.uid !== uid) throw Object.assign(new Error('trash-not-ours'), { code: 'EACCES' });
   }
   const [files, info] = await Promise.all(['files', 'info'].map(async (part) => {
     await mkdir(path.join(dir, part), { mode: 0o700 }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
