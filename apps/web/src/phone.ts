@@ -2369,14 +2369,15 @@ const forgetMission = () => { try { localStorage.removeItem('p9-mission'); local
 // phone (off by default). Off, nothing of the board loads or runs. It sits beside #mission, so Mission's own handlers never see it.
 const bentoOn = () => { try { return localStorage.getItem('p9-bento') === '1'; } catch { return false; } };
 // With Bento on, Mission is shown as Bento (missionName): its tab, its top bar and its Settings heading, renamed in place.
-const bentoHelp = () => missionName(bentoOn(), false, true) + ' shows the widget board, read-only. Kept on this phone.';
+const bentoHelp = () => missionName(bentoOn(), false, true) + ' shows the widget board. Kept on this phone.';
 const nameMission = () => {
   const help = document.querySelector('#setBento + span .muted'); if (help) help.textContent = bentoHelp();
   one('[data-nav="mission"]').lastChild!.textContent = one('[data-bar="mission"] h1').textContent = missionName(bentoOn(), false, true);
   const files = document.getElementById('missionFilesHead'); if (files) files.textContent = missionName(bentoOn()) + ' files';
 };
 nameMission();
-const boardRead = (path: string) => request(path, deadline(20000)).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
+// The board's reads wait up to 20 s (its writes: phoneBoard).
+const boardRead = (_method: string, path: string) => request(path, deadline(20000)).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
 let board: { stop(): void } | null = null;
 async function showBoard() {
   let box = document.getElementById('missionBoard');
@@ -2385,7 +2386,7 @@ async function showBoard() {
   const mine = board = { stop() {} };
   try {
     const m = await import('./k9-board.mjs');
-    if (board === mine) Object.assign(mine, m.phoneBoard(box, boardRead, () => awake('mission')));
+    if (board === mine) Object.assign(mine, m.phoneBoard(box, boardRead, () => awake('mission'), toLogin));
   } catch (e) { console.error('the board did not load', e); if (board === mine) box.textContent = 'The widget board did not load. Open Mission again to try again, or turn Bento off in Settings for the Mission list.'; }
 }
 function boardOff() {

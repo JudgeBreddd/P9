@@ -707,8 +707,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Checklists (threat model row M4-a): mission.mjs lists the files, and writes one mark or one review line over the hash read.
   api.get('/mission/checklist', async (c) => reply(c, await mission.checklist(c.req.query('id'))));
   api.post('/mission/checklist', async (c) => reply(c, await mission.checklistSet(await json(c))));
-  // Desktop only, like held-text: the phone has no Archive control, and a move is a write the phone has no need to make.
-  api.post('/mission/folder/archive', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.folderArchive(await json(c)))));
+  // Both listeners: the phone's Bento has the same Archive control as the desktop's.
+  api.post('/mission/folder/archive', async (c) => reply(c, await mission.folderArchive(await json(c))));
   api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
   api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
   api.get('/mission/notes/file', async (c) => reply(c, await mission.notesRead(c.req.query('root'), c.req.query('path'))));
@@ -1176,7 +1176,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The change and its base: a board at every limit (mission-fields BOARD, 200-character keys) is about 4.5 MB of JSON.
   // ponytail: sized for ASCII tile keys; a board of long non-ASCII keys at every limit can still be over it.
   const boardLimit = bodyLimit({ maxSize: 12 * 1024 * 1024, onError: (c) => c.json({ error: 'too-large' }, 413) });
-  app.post('/mission/board', boardLimit, editing, async (c) => {
+  // Both listeners: a phone's Bento saves its layout too (only the full-width layout is saved, k9.mjs).
+  api.post('/mission/board', boardLimit, editing, async (c) => {
     const body = (await json(c)) ?? {};
     const keys = body && typeof body === 'object' ? Object.keys(body) : [];
     if (!keys.includes('board') || !keys.includes('space') || !keys.every((k) => ['board', 'space', 'base', 'confirm', 'file'].includes(k))

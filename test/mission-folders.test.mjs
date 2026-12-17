@@ -270,12 +270,10 @@ test('folder lists and references on the phone at 390x844', { timeout: 90000, sk
   const vault = await page.evaluate(async (csrf) => { const r = await fetch('/mission/vault', { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify({ folder: '/tmp' }) });
     return { status: r.status, body: await r.json().catch(() => ({})) }; }, session.csrf);
   assert.deepEqual(vault, { status: 403, body: { error: 'desktop-only' } }, 'a phone cannot set the vault');
-  // Attach (any bytes) and folder archive are desktop only too: the phone has no control for either.
-  for (const [route, body] of [['/mission/notes/attach', { root: 'vault', path: 'plans/phone.png', data: 'iVBORw0KGgo=' }], ['/mission/folder/archive', { id: 'open-plans', path: 'projects/a.md' }]]) {
-    const result = await page.evaluate(async ([csrf, route, body]) => { const r = await fetch(route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify(body) });
-      return { status: r.status, body: await r.json().catch(() => ({})) }; }, [session.csrf, route, body]);
-    assert.deepEqual(result, { status: 403, body: { error: 'desktop-only' } }, route);
-  }
+  // Attach (any bytes) is desktop only too: the phone has no control for it.
+  const attach = await page.evaluate(async (csrf) => { const r = await fetch('/mission/notes/attach', { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify({ root: 'vault', path: 'plans/phone.png', data: 'iVBORw0KGgo=' }) });
+    return { status: r.status, body: await r.json().catch(() => ({})) }; }, session.csrf);
+  assert.deepEqual(attach, { status: 403, body: { error: 'desktop-only' } }, 'a phone cannot attach');
   await assert.rejects(access(path.join(vaultDir, 'plans', 'phone.png')), 'nothing was written');
   console.log('PASS phone: counts 3/3/2/refused, 3 refs + not found, files newest first, one opens read-only');
 });

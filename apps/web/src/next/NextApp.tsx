@@ -2721,7 +2721,7 @@ export default function NextApp() {
                 <p className="mt-2 text-[12.5px] text-muted-foreground">{PAGE_COPY[page].body}</p>
               </div>
             ) : snap.focus === "bento" || snap.focus === "mission" ? (
-              // A phone shows its read-only board here, as its Bento tab does; the desktop's sits beside the chat.
+              // A phone shows its board here, as its Bento tab does; the desktop's sits beside the chat.
               isPhone ? <React.Suspense fallback={null}><PhoneBento /></React.Suspense> : null
             ) : snap.focus !== "chat" && !dev ? (
               <div className="mt-12 rounded-2xl border border-border bg-panel p-6 text-center">
