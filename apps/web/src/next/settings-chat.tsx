@@ -63,7 +63,7 @@ function Notices() {
   )
 }
 
-type Archive = { hours: number; choices: number[]; archived?: number }
+type Archive = { hours: number; choices: number[]; days?: number; dayChoices?: number[]; archived?: number }
 type Idle = { minutes: number; choices: number[]; stopped?: number }
 function Chats() {
   const [archive, setArchive] = React.useState<Archive | null>(null)
@@ -83,6 +83,10 @@ function Chats() {
     const r = await p9().chat("autoArchive", { hours: h }).catch(() => null)
     if (r?.status === 200) { setArchive(r.body); setArchiveNote(r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : "") } else setArchiveNote(CHATS.notSaved)
   }
+  const days = async (d: number) => {
+    const r = await p9().chat("autoArchive", { days: d }).catch(() => null)
+    if (r?.status === 200) { setArchive((a) => ({ ...a, ...r.body })); setArchiveNote("") } else setArchiveNote(CHATS.notSaved)
+  }
   const minutes = async (m: number) => {
     const r = await p9().chat("idleStop", { minutes: m }).catch(() => null)
     if (r?.status === 200) { setIdle(r.body); setIdleNote(r.body.stopped ? CHATS.stopped(r.body.stopped) : "") } else setIdleNote(CHATS.notSaved)
@@ -97,6 +101,10 @@ function Chats() {
       <Row title="Archive unused chats after" note={CHATS.archive}>
         <Pick label="Archive unused chats after" value={String(archive?.hours ?? 0)} off={!archive}
           choices={(archive?.choices ?? [0]).map((h) => [String(h), hoursText(h)] as [string, string])} change={(v) => hours(Number(v))} />
+      </Row>
+      <Row title="Delete archived chats after" note={CHATS.deleteOld}>
+        <Pick label="Delete archived chats after" value={String(archive?.days ?? 0)} off={!archive?.dayChoices}
+          choices={(archive?.dayChoices ?? [0]).map((d) => [String(d), hoursText(d * 24)] as [string, string])} change={(v) => days(Number(v))} />
       </Row>
       <Row title="Stop idle chats after" note={CHATS.idle}>
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}

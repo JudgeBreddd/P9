@@ -10,6 +10,7 @@ import { found as onPath, wizardDependencies, placeAgents, AGENTS, adminCommand 
 import { createDirectory, createFile } from '../../packages/files/index.mjs';
 import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
+import { DELETE_DAYS } from './retention.mjs';
 import { STOP_MINUTES } from './idle-stop.mjs';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
@@ -274,14 +275,19 @@ export function setupRoutes(outer) {
   // ([{ hours, at, ids, count? }], oldest first; count: an older P9's record, which names no chats), which a window that was not open then says once each; last: the newest as
   // { hours, at, count } (or null), for a window from before checks.
   outer.app.get('/auto-archive', (c) => { const checks = outer.chat.archiveChecks(), n = checks.at(-1);
-    return c.json({ hours: outer.chat.archiveAfter(), choices: ARCHIVE_HOURS, checks, last: n ? { hours: n.hours, at: n.at, count: Math.max(n.ids.length, n.count ?? 0) } : null }); });
+    return c.json({ hours: outer.chat.archiveAfter(), choices: ARCHIVE_HOURS, days: outer.chat.deleteAfter(), dayChoices: DELETE_DAYS, checks, last: n ? { hours: n.hours, at: n.at, count: Math.max(n.ids.length, n.count ?? 0) } : null }); });
+  // The same group's "Delete archived chats after" (retention.mjs): { days }, one of DELETE_DAYS. Its save answers at once;
+  // the deletes run after, in steps.
   outer.app.post('/auto-archive', async (c) => {
     const body = await outer.json(c);
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'hours') || !ARCHIVE_HOURS.includes(body.hours)) return c.json({ error: 'bad-request' }, 400);
+    const ok = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 1
+      && (ARCHIVE_HOURS.includes(body.hours) || DELETE_DAYS.includes(body.days));
+    if (!ok) return c.json({ error: 'bad-request' }, 400);
+    if ('days' in body) { const days = outer.chat.setDeleteAfter(body.days); void outer.deleteArchived(); return c.json({ hours: outer.chat.archiveAfter(), choices: ARCHIVE_HOURS, days, dayChoices: DELETE_DAYS }); }
     const hours = outer.chat.setArchiveAfter(body.hours);
     let archived = 0;
     try { archived = outer.autoArchive().length; } catch { /* saved all the same: the hourly check tries again */ }
-    return c.json({ hours, choices: ARCHIVE_HOURS, archived });
+    return c.json({ hours, choices: ARCHIVE_HOURS, days: outer.chat.deleteAfter(), dayChoices: DELETE_DAYS, archived });
   });
   // Desktop only, Settings > Chats (#646): the minutes a running chat sits unused before it is stopped quietly, one of
   // STOP_MINUTES (0 never). A save runs the check at once and says how many it stopped.

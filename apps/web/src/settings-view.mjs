@@ -291,6 +291,8 @@ function archiveGroup() {
   return `<fieldset class="set-group" id="setArchive"><legend>Chats ${info(CHATS.info, 'settings')}</legend>`
     + `<label class="set-row"><span><strong>Archive unused chats after</strong><span class="muted sm">${CHATS.archive}</span></span><span class="spacer"></span>`
     + `<select data-slot="input" data-archive-after aria-label="Archive unused chats after" style="width:9em;flex:none"${archive ? '' : ' disabled'}>${(archive?.choices ?? [0]).map(h => `<option value="${h}"${h === (archive?.hours ?? 0) ? ' selected' : ''}>${hoursText(h)}</option>`).join('')}</select></label>`
+    + `<label class="set-row"><span><strong>Delete archived chats after</strong><span class="muted sm">${CHATS.deleteOld}</span></span><span class="spacer"></span>`
+    + `<select data-slot="input" data-delete-after aria-label="Delete archived chats after" style="width:9em;flex:none"${archive?.dayChoices ? '' : ' disabled'}>${(archive?.dayChoices ?? [0]).map(d => `<option value="${d}"${d === (archive?.days ?? 0) ? ' selected' : ''}>${hoursText(d * 24)}</option>`).join('')}</select></label>`
     + `<label class="set-row"><span><strong>Stop idle chats after</strong><span class="muted sm">${CHATS.idle}</span></span><span class="spacer"></span>`
     + `<select data-slot="input" data-stop-after aria-label="Stop idle chats after" style="width:9em;flex:none"${idle ? '' : ' disabled'}>${(idle?.choices ?? [61]).map(m => `<option value="${m}"${m === (idle?.minutes ?? 61) ? ' selected' : ''}>${minutesText(m)}</option>`).join('')}</select></label>`
     + box('setAsks', 'Agents can ask without stopping', asksOn === true, CHATS.asks, asksOn === null)
@@ -309,6 +311,11 @@ function bindArchive(ask = true) {
     const r = await window.p9.chat('autoArchive', { hours: +e.target.value }).catch(none);
     if (r?.status === 200) { archive = r.body; archiveNote = r.body.archived ? CHATS.archived(r.body.archived, r.body.hours) : ''; }
     else archiveNote = CHATS.notSaved;
+    drawArchive();
+  };
+  el.querySelector('[data-delete-after]').onchange = async e => {
+    const r = await window.p9.chat('autoArchive', { days: +e.target.value }).catch(none);
+    if (r?.status === 200) { archive = { ...archive, ...r.body }; archiveNote = ''; } else archiveNote = CHATS.notSaved;
     drawArchive();
   };
   el.querySelector('#setAsks').onchange = async e => {

@@ -400,6 +400,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     archive(id, body, auto) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['archived']) || typeof body.archived !== 'boolean') return refused(400, 'request-refused');
+      // The old-chat cleanup has started blanking this chat's events (retention.mjs): it can only finish going.
+      if (!body.archived && db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('purging:' + id)) return refused(409, 'being-deleted');
       // The flag and its event in one write, so a crash leaves both or neither (never an archive with no history).
       // A failed write leaves neither, and Archive fails (strict), so no window shows an archive the database does not have.
       if (!emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); crashAt?.('archive-flag'); }, true)) return refused(500, 'archive-failed');

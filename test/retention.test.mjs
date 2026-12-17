@@ -1,0 +1,89 @@
+// Settings > Chats, "Delete archived chats after" (apps/server/retention.mjs). A save runs the cleanup; here chats are
+// made old by moving their events back in the store, and one is given enough events to go in several steps.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { start, call, pause, events, rows } from './delegate-helpers.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
+
+const DAY = 86400_000;
+
+test('a save deletes archived chats past the days, in steps, and keeps pinned, open, recently archived and scheduled-to ones byte for byte', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const file = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db');
+  const db = new DatabaseSync(file, { timeout: 5000 }); t.after(() => db.close());
+  const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
+  const make = async () => {
+    const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
+    for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100);
+    assert.ok(await has(id, 'turn-end'), 'no turn-end');
+    return id;
+  };
+  const age = (id, days) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(days * DAY, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(days * DAY, id); };
+  const archive = (id, archived = true) => call(instance, `/chat/${id}/archive`, 'POST', { archived });
+  const snapshot = (id) => db.prepare('SELECT cursor, type, data, at FROM events WHERE conversation = ? ORDER BY cursor').all(id);
+
+  // The setting: 30 days until changed, and only the listed days are taken.
+  const first = await call(instance, '/auto-archive');
+  assert.deepEqual([first.body.days, first.body.dayChoices], [30, [0, 30, 90, 365]], JSON.stringify(first.body));
+  for (const body of [{ days: 5 }, { days: '30' }, { days: 30, hours: 0 }]) assert.equal((await call(instance, '/auto-archive', 'POST', body)).status, 400, JSON.stringify(body));
+  assert.equal((await call(instance, '/auto-archive', 'POST', { days: 0 })).body.days, 0);
+
+  const old = await make(), pinned = await make(), open = await make(), recent = await make(), scheduled = await make();
+  // 12,000 agent chunks: three steps of 5,000.
+  const insert = db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'update', ?, ?)");
+  const chunk = JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x'.repeat(400) } });
+  db.exec('BEGIN'); for (let i = 0; i < 12000; i += 1) insert.run(old, chunk, Date.now()); db.exec('COMMIT');
+  for (const id of [old, pinned, scheduled]) await archive(id);
+  await call(instance, `/chat/${pinned}/pin`, 'POST', { on: true });
+  db.prepare("INSERT INTO schedules (id, owner, chat, text, every, next, paused) VALUES ('s1', ?, ?, 'hi', 60, 0, 1)").run(open, scheduled);
+  for (const id of [old, pinned, open, recent, scheduled]) age(id, 40);
+  await archive(recent); // its messages are old, its archiving is not
+  const kept = Object.fromEntries([pinned, open, recent, scheduled].map((id) => [id, snapshot(id)]));
+  const before = db.prepare('PRAGMA page_count').get().page_count;
+  assert.equal(db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 2, 'a new ledger hands pages back');
+
+  // Bringing back a chat the cleanup has started on is refused.
+  db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'on')").run('purging:' + scheduled);
+  assert.equal((await archive(scheduled, false)).status, 409);
+  db.prepare('DELETE FROM prefs WHERE key = ?').run('purging:' + scheduled);
+
+  const saved = await call(instance, '/auto-archive', 'POST', { days: 30 });
+  assert.deepEqual([saved.status, saved.body.days], [200, 30]);
+  for (let i = 0; i < 300 && (await rows(instance)).some((c) => c.id === old); i += 1) await pause(100);
+  const left = new Set((await rows(instance)).map((c) => c.id));
+  assert.deepEqual([old, pinned, open, recent, scheduled].map((id) => left.has(id)), [false, true, true, true, true], 'old, pinned, open, recent, scheduled');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM events WHERE conversation = ?').get(old).n, 0, 'every event of the old chat');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM prefs WHERE key LIKE ?').get('%' + old).n, 0, 'its prefs');
+  for (const [id, rowsBefore] of Object.entries(kept)) assert.deepEqual(snapshot(id), rowsBefore, id);
+  // The freed pages went back to the disk.
+  for (let i = 0; i < 100 && db.prepare('PRAGMA freelist_count').get().freelist_count > 0; i += 1) await pause(100);
+  assert.ok(db.prepare('PRAGMA page_count').get().page_count < before, 'page_count fell');
+  assert.ok(db.prepare('PRAGMA freelist_count').get().freelist_count < 10, 'freelist near 0');
+});
+
+test('an older ledger switches to incremental auto_vacuum at a start only once most of it is free', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-retention-'));
+  try {
+    const file = path.join(dir, 'p9.db');
+    openLedger(file).db.close(); // a new file: on from the start
+    const fresh = new DatabaseSync(file); assert.equal(fresh.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 2); fresh.close();
+    // An older file: off, and full.
+    const oldFile = path.join(dir, 'old.db'), raw = new DatabaseSync(oldFile);
+    raw.exec('CREATE TABLE filler (x TEXT)'); raw.exec('BEGIN');
+    for (let i = 0; i < 3000; i += 1) raw.prepare('INSERT INTO filler VALUES (?)').run('y'.repeat(1000));
+    raw.exec('COMMIT'); raw.close();
+    let l = openLedger(oldFile);
+    assert.equal(l.db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 0, 'full: left as it is');
+    l.db.exec('DELETE FROM filler WHERE rowid > 100'); l.db.close();
+    const big = fs.statSync(oldFile).size;
+    l = openLedger(oldFile);
+    assert.equal(l.db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 2, 'mostly free: switched');
+    l.db.close();
+    assert.ok(fs.statSync(oldFile).size < big / 4, `shrank: ${big} -> ${fs.statSync(oldFile).size}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

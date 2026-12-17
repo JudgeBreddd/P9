@@ -38,7 +38,8 @@ export const NOTICES = {
 export const minutesText = m => !m ? 'Never' : m < 120 ? m + ' minutes' : m < 1440 ? m / 60 + ' hours' : m / 1440 + ' day' + (m === 1440 ? '' : 's');
 export const hoursText = h => !h ? 'Never' : h < 168 ? h + ' hours' : h / 24 + ' days';
 export const CHATS = {
-  info: 'Archive unused chats after: a chat nobody has used for that long moves to Archived. Nothing is deleted; the Archived page in the sidebar brings it back.',
+  info: 'Archive unused chats after: a chat nobody has used for that long moves to Archived. The Archived page in the sidebar brings it back. Delete archived chats after: an archived chat left that long is deleted for good.',
+  deleteOld: 'An archived chat goes for good once it has not been used or archived for this long. Pinned chats, and chats with a scheduled prompt, are kept.',
   archive: 'Checked every hour, on the chats of the P9 this window is connected to. Used means a message or the agent\'s work, not opening the chat. A chat and its workers count as one. Never archived: a chat that is working or waiting on you, or one with a scheduled prompt.',
   idle: 'Frees the memory a running chat\'s agent holds. Its next message starts it again where it left off. Checked every 5 minutes. Claude chats only for now. A chat and its workers stop together, once none of them is working, waiting on you, running a background task or set for a scheduled prompt. An archived chat stops once it is idle, whatever this is set to.',
   none: 'The P9 this window is on does not have this setting yet. Update it, then open Settings again.',
