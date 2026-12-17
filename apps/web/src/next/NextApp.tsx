@@ -509,7 +509,7 @@ type ChatThread = {
   sending?: boolean
   sendShare?: number | null // live: the share of a big file's bytes sent so far (Sending… n%)
   sendError?: string | null
-  handedOff?: boolean // live, row 171: a send was refused because the chat runs in a terminal (Remote Control)
+  handedOff?: boolean // live: a send was refused because the chat runs in a terminal (Remote Control)
   takingBack?: boolean // live: taken back, so the next send resumes the session here
   canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
   stopping?: boolean

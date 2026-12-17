@@ -110,7 +110,7 @@ export function chatFailed(action, body, ms, macro) {
   // A send over the size limits (chat.mjs file-too-large, server.mjs body-too-large) or a big file not saved (file-not-saved,
   // file-name-taken; next sends a failed upload's reply as its prompt's): the daemon's message says which.
   if ((action === 'prompt' || action === 'upload') && /-(too-large|unreadable|taken|not-saved)$/.test(body?.error)) return body.message ?? null;
-  // Row 171: a chat handed off to Remote Control refuses a send until it is taken back; the daemon's message says why.
+  // A chat handed off to Remote Control refuses a send until it is taken back; the daemon's message says why.
   if (action === 'prompt' && body?.error === 'handed-off') return body.message ?? null;
   // O255: mid-turn sends wait in the daemon, so this refusal is a run nobody prompted (its end sends nothing waiting) or a Stop.
   if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? '. Check the chat before running the macro again.' : '. It is back in the box; check the chat before sending it again.');

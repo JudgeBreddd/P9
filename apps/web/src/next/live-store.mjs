@@ -174,7 +174,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
   const goals = new Map(), GOAL_FAIL = 'The goal line was not saved', EDIT = 'Your edit of a queued message';
-  // Row 171: chats whose send was refused as handed off to Remote Control (handed), and those the user took back since,
+  // Chats whose send was refused as handed off to Remote Control (handed), and those the user took back since,
   // whose next send carries takeBack (taking).
   const handed = new Set(), taking = new Set();
   const sending = new Map(), shares = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map(), failedMacro = new Map();
@@ -1218,7 +1218,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The agent's goal line's buttons (the old screen's data-goal, server chat.mjs setGoal): set sends the stored goal to the
     // agent again, clear clears it here and in the agent. The line follows the agent's report; a refusal goes in the chat's
     // note line, worded as the old screen's notice.
-    // Row 171: Take it back (under the box, after a send refused as handed off): the next send resumes the session here.
+    // Take it back (under the box, after a send refused as handed off): the next send resumes the session here.
     takeBack(id) { if (handed.has(id)) { taking.add(id); refused.delete(id); emit(); } },
     async goalAct(id, action) {
       const r = await call('goal', { id, action });
