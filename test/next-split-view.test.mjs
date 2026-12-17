@@ -28,7 +28,9 @@ test.before(async () => {
 test.after(async () => { await browser?.close(); server?.close(); });
 
 // Three chats: A (newest, opened first), B (the newest other), D (oldest). Each has one reply of its own.
-async function open(t) {
+// swap: an empty fourth chat E, and a second agent with its own model, so E can change agent (replaced by a new chat).
+const E = '55555555-5555-4555-8555-555555555555', N = '66666666-6666-4666-8666-666666666666';
+async function open(t, swap = false) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   t.after(() => page.close());
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -42,18 +44,24 @@ async function open(t) {
     { id: B, provider: 'codex', title: 'Release notes', folder: '/w', project: 'p1', created: now - 9e6, used: now - 120000, state: 'idle' },
     { id: D, provider: 'claude', title: 'Docs pass', folder: '/w', project: 'p1', created: now - 9e7, used: now - 9e6, state: 'idle' },
   ];
-  await page.addInitScript(({ LIST, HISTORY }) => {
+  if (swap) LIST.push({ id: E, provider: 'claude', title: 'Empty one', folder: '/w', project: 'p1', created: now - 9e8, used: now - 9e7, state: 'idle' });
+  const lists = swap ? { claude: { state: 'ok', at: 9.6e12, model: { current: 'm', options: [{ value: 'm', name: 'M' }] }, pickers: [] },
+    codex: { state: 'ok', at: 9.6e12, model: { current: 'x', options: [{ value: 'x', name: 'X' }, { value: 'y', name: 'Model Y' }] }, pickers: [] } } : {};
+  await page.addInitScript(({ LIST, HISTORY, lists, swap, N }) => {
     window.__calls = [];
     window.p9 = { chat: async (action, body) => {
       window.__calls.push([action, body]);
-      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists } };
+      if (swap && action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }, { id: 'codex', name: 'Codex', modes: [] }] } };
+      if (swap && action === 'create') return { status: 201, body: { conversation: N } };
+      if (swap && action === 'deleteChat') return { status: 200, body: {} };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 6 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 6 } };
       if (action === 'prompt') return window.__prompt ?? { status: 202, body: {} };
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY });
+  }, { LIST, HISTORY, lists, swap, N });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Alpha reply.', { exact: true }).waitFor({ timeout: 15000 });
   const left = page.locator('main[data-slot="chat-main"]').first(), right = page.locator('[data-slot="split-pane"] [data-slot="chat-main"]');
@@ -212,5 +220,24 @@ test('/next split view: words typed in the right pane stay with their chat when 
   await shows(right, 'Bravo reply.');
   assert.equal(await box.inputValue(), 'Half typed on the right', 'back in the pane, its words are there');
   assert.equal(await left.locator('textarea[aria-label="Message composer"]').inputValue(), '');
+  assert.deepEqual(errors, []);
+});
+
+test('/next split view: the right pane\'s empty chat changing agent stays in the right pane, as its replacement, with its words', { timeout: 60000 }, async (t) => {
+  const { page, errors, left, menu, shows } = await open(t, true);
+  await (await menu('Empty one')).getByRole('menuitem', { name: 'Split view' }).click();
+  const pane = page.locator('[data-slot="split-pane"]'), box = pane.locator('textarea[aria-label="Message composer"]');
+  await box.waitFor();
+  await box.fill('Words for the new agent');
+  await pane.getByRole('button', { name: 'Model and reasoning menu' }).click();
+  await page.getByRole('button', { name: 'Codex', exact: true }).click();
+  await page.getByRole('option', { name: /Model Y/ }).click();
+  await page.waitForFunction(() => window.__calls.some(([a]) => a === 'deleteChat'));
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Empty one' }).waitFor({ state: 'detached' });
+  await page.waitForTimeout(500);
+  await shot(page, 'split-swapped');
+  assert.equal(await pane.count(), 1, 'the split stays on');
+  assert.equal(await box.inputValue(), 'Words for the new agent', 'the words moved with the chat');
+  await shows(left, 'Alpha reply.');
   assert.deepEqual(errors, []);
 });

@@ -743,6 +743,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [update, setUpdate] = React.useState<boolean | undefined>(undefined)
   React.useEffect(() => {
     const w = (window as any).p9
+    if (pane) return // the main pane reads it
     if (!w?.updates) { if (w?.openUpdates) setUpdate(false); return }
     const read = () => w.updates().then((u: { state?: string; available?: string }) => setUpdate(u?.state === "ready" || (!!u?.available && u?.state !== "error")), () => {})
     if (!settingsOpen) read()
@@ -1164,6 +1165,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
+    if (!pane) setSplit((s) => (s.id === old ? { ...s, id } : s)) // a replaced right-pane chat stays in the right pane
     chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
     for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
@@ -2045,7 +2047,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const openInRef = React.useRef(openIn)
   openInRef.current = openIn
   const toggleSplit = () => {
-    if (split.on) return setSplit({ ...split, on: false })
+    if (splitShown) return setSplit({ ...split, on: false })
     const id = split.id && split.id !== activeId && chats.some((c) => c.id === split.id && !c.archived) ? split.id : newestBut(activeId)
     if (id) openIn("right", id)
   }
