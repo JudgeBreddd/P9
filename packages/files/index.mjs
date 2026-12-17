@@ -76,7 +76,7 @@ export const pathAllowed = (relative) => { try { partsFor(relative); return true
 // person's space names ({ space: true }) see _private too. Keys (.env, secrets, .git) stay hidden, and writes keep the lock.
 const spaceLocked = (name) => locked(name) && !/^_private$/i.test(name);
 // A folder the person opened outside the workspace (Dev Focus's or the phone's, { opened: true }): their own files, so File
-// protection locks no name there but P9's own temporary .p9- names (the owner, issue 1227). P9's own folders stay refused
+// protection locks no name there but P9's own temporary .p9- names. P9's own folders stay refused
 // (notPrivate), links are still not followed.
 const unlocked = (name) => protect && /^\.p9-/i.test(name);
 const lockOf = ({ opened = false, space = false } = {}) => (opened ? unlocked : space ? spaceLocked : locked);
