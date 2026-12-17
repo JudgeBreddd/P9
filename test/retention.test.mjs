@@ -95,3 +95,26 @@ test('an older ledger switches to incremental auto_vacuum at a start only once a
     l.db.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a chat changed after a run read the list is read again before it is marked: unarchived, pinned, used, or with a chat left under it, it stays', async () => {
+  const { deleteOld } = await import('../apps/server/retention.mjs');
+  const ledger = openLedger(':memory:'), { db } = ledger, old = Date.now() - 60 * DAY;
+  const ids = ['gone', 'unarchived', 'pinned', 'used', 'lead', 'child'];
+  for (const id of ids) {
+    db.prepare("INSERT INTO conversations (id, provider, title, state, created, archived, parent) VALUES (?, 'claude', ?, 'idle', ?, 1, ?)").run(id, id, old, id === 'child' ? 'lead' : null);
+    db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'user', '{}', ?)").run(id, old);
+  }
+  // What the run read at its start: every one archived and old.
+  const list = ids.map((id) => ({ id, archived: true, created: old, used: old, parent: id === 'child' ? 'lead' : undefined }));
+  const pinned = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('pinned:' + id)?.value === 'on';
+  // Then, before their turn: one unarchived, one pinned, one used, the lead's child unarchived.
+  db.prepare("UPDATE conversations SET archived = 0 WHERE id IN ('unarchived', 'child')").run();
+  db.prepare("INSERT INTO prefs (key, value) VALUES ('pinned:pinned', 'on')").run();
+  db.prepare("INSERT INTO events (conversation, type, data, at) VALUES ('used', 'user', '{}', ?)").run(Date.now());
+  const chat = { deleteAfter: () => 30, list: () => list, pinned,
+    projects: { chats: { delete: async (id) => { ledger.remove(id); db.prepare('DELETE FROM prefs WHERE key = ?').run('purging:' + id); return { status: 200 }; } } } };
+  assert.deepEqual(await deleteOld({ chat, ledger }), ['gone']);
+  assert.deepEqual(db.prepare('SELECT id FROM conversations ORDER BY id').all().map((r) => r.id), ['child', 'lead', 'pinned', 'unarchived', 'used']);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM prefs WHERE key LIKE 'purging:%'").get().n, 0, 'nothing left marked');
+  db.close();
+});

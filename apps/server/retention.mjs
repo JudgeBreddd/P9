@@ -40,7 +40,19 @@ export async function deleteOld({ chat, ledger, now = Date.now() }) {
     const depth = (c) => { let n = 0; for (; n < 20 && all.has(c.parent); n += 1) c = all.get(c.parent); return n; };
     const done = [];
     let batch = 200;
+    // Read again just before a chat is marked, in the same tick as the mark (a run takes a while, and unarchiving is
+    // refused only once it is marked): still archived, not pinned, not used or scheduled since, nothing left under it.
+    const last = db.prepare('SELECT MAX(at) AS at FROM events WHERE conversation = ?');
+    const stillDue = (id) => {
+      if (marked.has(id)) return true;
+      if (db.prepare('SELECT archived FROM conversations WHERE id = ?').get(id)?.archived !== 1) return false;
+      if (db.prepare('SELECT 1 FROM conversations WHERE parent = ? LIMIT 1').get(id)) return false;
+      for (let c = all.get(id), i = 0; c && i < 20; i += 1, c = all.get(c.parent)) if (chat.pinned(c.id)) return false;
+      try { if (db.prepare('SELECT 1 FROM schedules WHERE owner = ? OR chat = ? LIMIT 1').get(id, id)) return false; } catch { /* none */ }
+      return (last.get(id)?.at ?? 0) < before;
+    };
     for (const id of [...due].sort((a, b) => depth(all.get(b)) - depth(all.get(a)))) {
+      if (!stillDue(id)) continue;
       db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'on') ON CONFLICT(key) DO NOTHING").run('purging:' + id);
       for (let full = true; full; await pause()) {
         const at = performance.now(), n = ledger.blank(id, batch), ms = performance.now() - at;
