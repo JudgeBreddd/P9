@@ -1283,6 +1283,8 @@ async function loadChat() {
   // O259: the remote answering for the first time (shell-start.ts p9:remote-up) asks again at once, not at the next 2 s.
   const list = async () => { let l; while ((l = await window.p9.chat('list', {}).catch(() => ({}))).status !== 200 && !outer.lifetime.signal.aborted) await waitRetry(2000); await loadAgents(); lists(l.body); await outer.loadProfiles(); await outer.loadStarts(); return l.body?.conversations || []; };
   let sprintStale = false, sprintAt = 0, memoryAt;
+  // Only a sprint's chats carry the fields sprintSync copies, so a batch from any other chat reads no list.
+  const inSprint = (e) => !!e.data?.parent || outer.S.sessions.some(s => s.id === e.conversation ? s.parent || s.task : s.parent === e.conversation);
   // The sessions from the list, once caught up: a chat not held here comes as a stub, and each one's archive, project and
   // sprint fields come from the list. After the launch's replay, and after a jump (O251), whose skipped events made chats too.
   // A chat from the daemon's list, not loaded yet (its events read when opened). O251: the launch and jump() both make them.
@@ -1452,7 +1454,7 @@ async function loadChat() {
         if (stub) { if (!held.has(stub)) held.set(stub, []); held.get(stub).push(ev); } else take(ev, ended, answered_);
       }
       for (const [s, evs] of held) behind(s, evs);
-      outer.liveChat.cursor = r.body.cursor; if (!replaying && r.body.events.length) sprintStale = true;
+      outer.liveChat.cursor = r.body.cursor; if (!replaying && r.body.events.some(inSprint)) sprintStale = true;
       if (replaying && (r.body.more || r.body.events.length < 500)) {
         replaying = false;
         caughtUp(await list());

@@ -675,6 +675,8 @@ test('O235: on a closed sprint, Clear archives the stopped workers and then the 
   // Close by the route (as another window or an agent would): it stops w3, w4 and the lead. The open window learns the
   // sprint is closed, so the card's Clear says the lead goes too.
   const closed = await call(instance, `/sprints/${sprint}/close`, 'POST', {}); assert.equal(closed.status, 200, JSON.stringify(closed));
+  // The close is in the lead's own events, so a window learns it from the poll, not from reading the list.
+  assert.ok((await events(instance, sprint)).some((e) => e.type === 'sprint-state' && e.data?.sprintClosed), 'the close is a sprint-state event on the lead');
   await clear.filter({ hasText: 'Clear 2 stopped and this chat' }).waitFor({ timeout: 20000 });
   // One worker's own x on a closed sprint clears that worker only: the lead stays, and Clear now names the one left.
   await card.locator(`[data-sprint-clear="${kids[2]}"]`).click({ timeout: 5000 });
