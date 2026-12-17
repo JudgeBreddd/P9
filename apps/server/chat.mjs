@@ -1977,6 +1977,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // chat's: nothing is set, saved or sent, so a resume puts back what the chat was on. ponytail: an agent that really
         // drops models mid-session is read again at its next start.
         if (update?.sessionUpdate === 'config_option_update' && !update._meta?.claudeCode?.parentToolUseId && !(listed(update.configOptions) < session.listed)) models(session, conversation.id, update.configOptions);
+        // The agent changed its own mode (Claude's ExitPlanMode, approved): the header, the phone and the next prompt's mode
+        // check follow it, as they do a mode P9 set. A helper agent's, tagged with its tool call, is not the chat's.
+        if (update?.sessionUpdate === 'current_mode_update' && !update._meta?.claudeCode?.parentToolUseId && typeof update.currentModeId === 'string'
+          && Object.values(MODES[conversation.provider] ?? {}).includes(update.currentModeId) && update.currentModeId !== session.mode && !session.setWaits) {
+          session.mode = update.currentModeId;
+          tellMode(session, conversation.provider);
+        }
         // Both adapters name the chat after its first turn (session_info_update.title); kept so the tab and list show it.
         if (update?.sessionUpdate === 'session_info_update' && typeof update.title === 'string') {
           const title = update.title.replace(/\s+/g, ' ').trim().slice(0, 120);
