@@ -410,13 +410,13 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
 });
 
 // Review round 1 on #683: one test per blocking finding (each failed before its fix).
-async function openNext(t, viewport, init) {
+async function openNext(t, viewport, init, arg) {
   const port = await startStaticDist(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
-  if (init) await page.addInitScript(init);
+  if (init) await page.addInitScript(init, arg);
   await page.goto(`http://127.0.0.1:${port}/next/`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(300);
   return { page, context };
@@ -950,4 +950,31 @@ test('phone: scrolling past the end of a chat moves only the thread, never the w
   assert.deepEqual(after.overscroll, { thread: 'contain', html: 'none', body: 'none' }, 'a bounce past the end stays in the thread, and the page never bounces');
   assert.equal(after.pageScrolls, false, 'the page has nothing of its own to scroll');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT overscroll-end-390 ' + (await page.screenshot()).toString('base64'));
+});
+
+// L168: the sidebar's Updates arrow. Colored while an update waits (what Settings' Updates row reads), it opens Settings
+// with the Updates row in view; the row stays in Settings. No updater: no arrow.
+test('L168: the sidebar Updates arrow is colored while an update waits and opens Settings at the Updates row', { timeout: 30000 }, async (t) => {
+  const none = await openNext(t, { width: 1440, height: 900 });
+  assert.equal(await none.page.locator('[data-slot="sidebar-footer-updates"]').count(), 0, 'no updater, no arrow');
+  const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  for (const [state, waits] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false]]) {
+    const { page } = await openNext(t, { width: 1440, height: 900 }, (u) => { window.p9 = { updates: async () => u }; }, state);
+    const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
+    await arrow.waitFor();
+    assert.equal(await arrow.getAttribute('aria-label'), waits ? 'Update available' : 'Updates');
+    const [c, muted] = await arrow.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.nextElementSibling || el.previousElementSibling).color]);
+    assert.equal(c !== muted, waits, `the arrow is ${waits ? '' : 'not '}colored (${c} vs ${muted})`);
+    await shot(page, `update-arrow-${waits ? 'waiting' : 'none'}`);
+    if (!waits) continue;
+    await arrow.click();
+    const dlg = page.getByRole('dialog', { name: 'Settings' });
+    await dlg.waitFor();
+    const row = dlg.locator('[data-slot="settings-maintenance"]');
+    await row.getByText('P9 0.2.0 is out.').waitFor();
+    await page.waitForTimeout(200);
+    const [r, s] = await Promise.all([row.boundingBox(), dlg.locator('section').boundingBox()]);
+    assert.ok(r.y >= s.y - 1 && r.y < s.y + s.height, `the Updates row is in view (${r.y} in ${s.y}..${s.y + s.height})`);
+    await shot(page, 'update-arrow-settings');
+  }
 });

@@ -719,6 +719,17 @@ export default function NextApp() {
   const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })
   const flipSidebar = () => setSidebarOn((on) => { try { localStorage.setItem("p9-next-sidebar", on ? "off" : "on") } catch {} return !on })
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
+  // L168: the sidebar's Updates arrow, colored while an update waits. It reads what Settings' Updates row reads (main's
+  // updater, a window with one); undefined hides the arrow. Read on open, then every 30 minutes and when Settings closes.
+  const [update, setUpdate] = React.useState<boolean | undefined>(undefined)
+  React.useEffect(() => {
+    const w = (window as any).p9
+    if (!w?.updates) { if (w?.openUpdates) setUpdate(false); return }
+    const read = () => w.updates().then((u: { state?: string; available?: string }) => setUpdate(!!u?.available || u?.state === "ready"), () => {})
+    if (!settingsOpen) read()
+    const t = setInterval(read, 30 * 60_000)
+    return () => clearInterval(t)
+  }, [settingsOpen])
   // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
   // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)
@@ -2103,9 +2114,11 @@ export default function NextApp() {
           </Button>
         </div>
       ) : <SidebarFooter
+        update={update}
         active={settingsOpen ? "settings" : page && page !== "files" && page !== "bento" ? page : termHere && term[termFocus(snap.focus)] ? "terminal" : null}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
+          else if (action === "updates") { setSettingsAt({ page: "General", id: "updates" }); setSettingsOpen(true) }
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
