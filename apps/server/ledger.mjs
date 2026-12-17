@@ -184,7 +184,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     photos: db.prepare("SELECT DISTINCT i.value ->> '$.hash' AS hash FROM events e, json_each(CASE WHEN json_valid(e.data) THEN e.data ELSE '{}' END, '$.images') i"
       + " WHERE e.conversation = ? AND e.type IN ('user', 'held')"),
     named: db.prepare("SELECT DISTINCT i.value ->> '$.hash' AS hash FROM events e, json_each(CASE WHEN json_valid(e.data) THEN e.data ELSE '{}' END, '$.images') i"
-      + " WHERE e.type IN ('user', 'held') AND i.value ->> '$.hash' IN (SELECT value FROM json_each(?))"),
+      + " WHERE e.type IN ('user', 'held') AND instr(e.data, '\"images\"') AND i.value ->> '$.hash' IN (SELECT value FROM json_each(?))"),
     // P20, the tail read: a chat's events newest first, with only what a block count needs (malformed data reads as none).
     back: db.prepare("SELECT cursor, type, CASE WHEN json_valid(data) THEN json_extract(data, '$.sessionUpdate') END AS u,"
       + " CASE WHEN json_valid(data) THEN json_extract(data, '$.stopReason') END AS r FROM events WHERE conversation = ? AND cursor <= ? ORDER BY cursor DESC LIMIT ?"),
@@ -365,7 +365,8 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         // Keep anonymous cursor placeholders so readers can distinguish deletion from lost history.
         db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id);
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
-        const still = new Set(statements.named.all(JSON.stringify(hashes)).map((row) => row.hash));
+        // Only a chat that named photos asks which are still named, and only rows that name any are parsed.
+        const still = new Set(hashes.length ? statements.named.all(JSON.stringify(hashes)).map((row) => row.hash) : []);
         unused = hashes.filter((hash) => !still.has(hash));
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
