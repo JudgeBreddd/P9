@@ -774,6 +774,29 @@ test('live store: a send goes once under one operation ID, and the daemon\'s use
   assert.equal(s.chats.find(c => c.id === A).messages.filter(m => m.text === 'Ship it').length, 1, 'drawn once, from the event');
 });
 
+// Row 171: a chat handed off to Remote Control refuses a send (the terminal runs its session). The box gets the text back
+// with the daemon's reason and a Take it back; only after that does the next send carry takeBack, and only that one.
+test('live store: a send refused as handed off offers Take it back; the next send carries takeBack, then none do', async (t) => {
+  let handed = true;
+  const b = bridge({ act: (a, body) => a === 'prompt' && (handed && !body.takeBack ? { status: 409, body: { error: 'handed-off', message: 'This chat was handed off to Remote Control and runs in a terminal.' } } : (handed = false, { status: 202, body: {} })) });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const chat = () => store.getState().chats.find(c => c.id === A);
+  assert.match(await store.sendMessage(A, 'still here?', 'user'), /handed off to Remote Control/);
+  assert.deepEqual([chat().handedOff, chat().takingBack, sends(b)[0].takeBack], [true, false, undefined], 'refused, Take it back offered, nothing taken back yet');
+  assert.match(chat().sendError, /Remote Control/, 'the reason is said under the box');
+  assert.match(await store.sendMessage(A, 'again', 'user'), /Remote Control/, 'a plain send again is refused again');
+  store.takeBack(A);
+  assert.deepEqual([chat().handedOff, chat().takingBack, chat().sendError], [false, true, null], 'taken back: the reason goes, the line says the next send resumes it');
+  assert.equal(await store.sendMessage(A, 'back here', 'user'), null);
+  assert.equal(sends(b).at(-1).takeBack, true, 'the send after Take it back carries it');
+  assert.deepEqual([chat().handedOff, chat().takingBack], [false, false]);
+  assert.equal(await store.sendMessage(A, 'and on', 'user'), null);
+  assert.equal(sends(b).at(-1).takeBack, undefined, 'only that one send carries it');
+  store.takeBack(A);
+  assert.equal(chat().takingBack, false, 'Take it back does nothing on a chat that was not refused');
+});
+
 test('live store: during a run sends queue one at a time', async (t) => {
   let release; const first = new Promise(r => { release = r; });
   // A's run is still going: listed as a turn, its history before the turn ended.

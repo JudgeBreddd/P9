@@ -154,6 +154,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   db.exec('DROP INDEX IF EXISTS events_raise');
   db.exec(`CREATE INDEX IF NOT EXISTS events_raise2 ON events (conversation, cursor) WHERE type IN (${RAISE.map((t) => `'${t}'`).join(', ')})`);
   db.exec("CREATE INDEX IF NOT EXISTS events_held ON events (conversation, cursor) WHERE type = 'held'"); // O304: said counts a held message from its send
+  db.exec("CREATE INDEX IF NOT EXISTS events_handoff ON events (conversation, cursor) WHERE type IN ('handed-off', 'taken-back')"); // row 171: chat.mjs handedOff on every prompt
 
   // A2: the few updates that carry a goal, for chat.mjs goalNow (its WHERE must keep these two terms, word for word, so
   // SQLite uses it). json_valid first: a row that is not JSON (a test inserts one) is left out, not an error on insert or build.

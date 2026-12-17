@@ -174,6 +174,29 @@ test('profile: a profile chat is not handed off to a terminal, and says why; a p
   console.log('PASS PD-1 (a): profile chat hand-off refused with its reason, in the reply and the chat; a plain Claude chat handed off');
 });
 
+// Row 171: after a hand-off the terminal runs the session; a send here would resume it in a second process. Refused, with
+// its reason, until the owner takes it back on purpose (takeBack), which only the owner's message may carry.
+test('hand-off: a handed-off chat refuses a send until it is taken back, then runs again', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  fs.writeFileSync(path.join(instance.workspace, 'uuid-sessions'), '');
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  await said(instance, id, 'hello');
+  assert.equal((await call(instance, '/chat/' + id + '/handoff', 'POST')).status, 200);
+  const turns = (await events(instance, id)).filter((e) => e.type === 'user').length;
+  const refusedSend = await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'still here?' });
+  assert.deepEqual([refusedSend.status, refusedSend.error], [409, 'handed-off'], refusedSend.text);
+  assert.match(refusedSend.message, /Remote Control/);
+  assert.equal((await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'x', takeBack: 'yes' })).status, 400, 'takeBack is true or absent');
+  assert.equal((await events(instance, id)).filter((e) => e.type === 'user').length, turns, 'a refused send started nothing');
+  const ends = (await events(instance, id)).filter((e) => e.type === 'turn-end').length;
+  const taken = await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'back here', takeBack: true });
+  assert.ok(taken.status === 200 || taken.status === 202, taken.text);
+  await until(async () => (await events(instance, id)).some((e) => e.type === 'taken-back'), 'the take-back is marked');
+  await until(async () => (await events(instance, id)).filter((e) => e.type === 'turn-end').length > ends, 'the taken-back message ran');
+  assert.ok((await said(instance, id, 'and again')).status < 300, 'once taken back, a plain send goes');
+  console.log('PASS row 171: handed-off send refused with its reason; bad takeBack refused; takeBack marks it back and it runs');
+});
+
 test('profile: a key command is run with no shell at each chat start and its first line is the key; a failing one starts no agent', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   const script = path.join(instance.directory, 'print-key.mjs'), marker = path.join(instance.directory, 'shell-ran');

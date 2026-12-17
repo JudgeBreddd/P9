@@ -509,6 +509,8 @@ type ChatThread = {
   sending?: boolean
   sendShare?: number | null // live: the share of a big file's bytes sent so far (Sending… n%)
   sendError?: string | null
+  handedOff?: boolean // live, row 171: a send was refused because the chat runs in a terminal (Remote Control)
+  takingBack?: boolean // live: taken back, so the next send resumes the session here
   canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
   stopping?: boolean
   running?: boolean // live: its turn, an ask it waits on, or background tasks past the turn: the status line's count
@@ -3065,6 +3067,20 @@ export default function NextApp() {
               {(liveError || !liveReady || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
                   {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
+                </div>
+              )}
+              {/* Row 171: a send refused because the chat was handed off to Remote Control. Taking it back is a choice made on
+                  purpose: the next send then resumes the session here. */}
+              {activeChat?.handedOff && (
+                <div data-slot="take-back" className="flex justify-center">
+                  <Button type="button" variant="outline" size="xs" className="text-xs" onClick={() => (store as unknown as { takeBack: (id: string) => void }).takeBack(activeChat.id)}>
+                    Take it back
+                  </Button>
+                </div>
+              )}
+              {activeChat?.takingBack && (
+                <div data-slot="taking-back" role="status" className="text-center text-xs text-muted-foreground">
+                  Taken back: your next message resumes this session here. Close it in the terminal first.
                 </div>
               )}
               {/* Its own line, so a refusal's reason above never hides that more wait. */}
