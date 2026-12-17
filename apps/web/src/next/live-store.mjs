@@ -1170,8 +1170,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         if (r?.status !== 200) {
           const why = r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9'), s = chats.get(chatId);
           refused.set(chatId, `Not stopped (${why}).`);
-          // Stopped from the side bar on a chat that is not open: its message box is not on screen, so the bell says it.
-          if (!stopped && chatId !== active && s) tell({ kind: 'stop session', level: 'bad', txt: `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}” was not stopped (${why}).` });
+          // Stopped from the side bar on a chat that is not open (nor in split view's right pane): its message box is not on screen, so the bell says it.
+          if (!stopped && chatId !== active && !panes.has(chatId) && s) tell({ kind: 'stop session', level: 'bad', txt: `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}” was not stopped (${why}).` });
         }
         if (!stopped) emit();
       });

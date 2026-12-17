@@ -646,7 +646,10 @@ type Store = ReturnType<typeof createSeededFakeStore>
 // pane: split view's right pane, a whole chat (its steps, artifacts, queue, Stop and box) drawn by this same component on
 // the store as that chat sees it (store.view). It draws only the chat stage; the window's sidebar, top bar, cards, keys and
 // page-wide listeners stay the main pane's. clear: the main pane's cards float over it, so its column keeps clear of them.
-export default function NextApp({ pane }: { pane?: { store: Store; clear: boolean } } = {}) {
+// pane: split view's right pane, a chat on its own store view. drafts: the window's boxes, one per chat, kept by the main
+// pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
+type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
+export default function NextApp({ pane }: { pane?: { store: Store; clear: boolean; drafts: Drafts } } = {}) {
   const storeRef = React.useRef<Store | null>(null)
   if (!storeRef.current) storeRef.current = pane?.store ?? makeStore()
   const [isPhone] = React.useState(onPhone)
@@ -868,9 +871,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // Composer state
   // Composer state, kept per chat so an unsent draft never follows the user into another chat
   // The preview's sample chips; a live chat never holds text chips, so no made-up name reaches a real agent.
-  const [drafts, setDrafts] = React.useState<Record<string, Draft>>(() => "live" in store.getState() ? {} : ({
+  const ownDrafts = React.useState<Record<string, Draft>>(() => pane ? {} : "live" in store.getState() ? {} : ({
     [store.getState().activeChatId]: { text: "", chips: ["plan.md · L14-19", "#655 · beta.21"] },
   }))
+  const [drafts, setDrafts] = pane?.drafts ?? ownDrafts
 
   const sidebarElRef = React.useRef<HTMLDivElement>(null)
   const chatMainRef = React.useRef<HTMLElement>(null)
@@ -1045,10 +1049,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
-  // shows the same chat. The cards then float over the right pane, so only its column keeps clear of them.
+  // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
+  // them (pane.clear), so neither column runs under them.
   const [split, setSplit] = React.useState<{ on: boolean; id: string | null }>({ on: false, id: null })
   const splitShown = !pane && isDesktop && !isPhone && snap.focus === "chat" && split.on && chats.some((c) => c.id === split.id)
-  const clearCards = pane ? pane.clear : floatStack && hasRightPanel && !splitShown
+  const clearCards = !pane && floatStack && hasRightPanel && !splitShown
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
   const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage") && !isPhone
   React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
@@ -1168,7 +1173,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   }), [store])
   const quoteNo = React.useRef(0)
   // One that would put the box over a limit waits whole behind it (waiting), as does every one after it.
-  React.useEffect(() => store.onPutBack?.((id: string, sentText: string, files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) =>
+  React.useEffect(() => pane ? undefined : store.onPutBack?.((id: string, sentText: string, files: Att[] = [], kept?: { typed: string; quotes: Quote[] }) =>
     setDrafts((all) => {
       const was0 = all[id] ?? { text: "", chips: [] }, was = empty(was0) && was0.waiting?.length ? promote(was0) : was0
       const b = { sentText, files, kept }, d = mergeBack(was, b)
@@ -1176,7 +1181,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     })), [store])
   // A box emptied by hand (or by a send) takes the next waiting one.
   React.useEffect(() => {
-    if (Object.values(drafts).some((d) => empty(d) && d.waiting?.length))
+    if (!pane && Object.values(drafts).some((d) => empty(d) && d.waiting?.length))
       setDrafts((all) => Object.fromEntries(Object.entries(all).map(([k, d]) => [k, empty(d) && d.waiting?.length ? promote(d) : d])))
   }, [drafts])
   const setChips = (fn: (prev: string[]) => string[]) => patchDraft((d) => ({ ...d, chips: fn(d.chips) }))
@@ -3380,7 +3385,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           </div>
         )}
       </main>
-      {splitShown && splitStore && <NextApp key={split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel }} />}
+      {splitShown && splitStore && <NextApp key={split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
 
       {/* Desktop right-side floating glass overlay: sits above everything in main area */}
       {floatStack && hasRightPanel && (
@@ -3409,6 +3414,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       data-slot={pane ? "split-pane" : "next-app-shell"}
       className={pane ? "relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-border bg-background text-foreground"
         : "fixed inset-x-0 top-[var(--vvtop,0px)] flex h-[var(--vvh,100dvh)] w-screen flex-col overflow-hidden bg-background text-foreground"}
+      style={pane?.clear ? { marginRight: 300 } : undefined}
     >
       {/* Calm 48px borderless top bar */}
       {!pane && <header className="next-topbar relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">

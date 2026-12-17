@@ -50,7 +50,7 @@ async function open(t) {
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 6 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 6 } };
-      if (action === 'prompt') return { status: 202, body: {} };
+      if (action === 'prompt') return window.__prompt ?? { status: 202, body: {} };
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
@@ -61,11 +61,22 @@ async function open(t) {
   // A row's menu by right-click; returns the menu (closed again with Escape by the caller when nothing is picked).
   const menu = async title => { await row(title).click({ button: 'right' }); const m = page.locator('[data-slot="thread-menu"]'); await m.waitFor(); return m; };
   const shows = async (pane, text) => { await pane.getByText(text, { exact: true }).waitFor({ timeout: 5000 }); };
-  return { page, errors, left, right, row, menu, shows };
+  // Each pane's reading column and message box inside its own pane (none runs under the other), held past the column's
+  // width animation.
+  const settled = async () => {
+    const inside = () => [...document.querySelectorAll('[data-slot="chat-main"]')].every(m => {
+      const r = m.getBoundingClientRect();
+      return [...m.querySelectorAll('.next-col')].every(c => { const b = c.getBoundingClientRect(); return b.left >= r.left - 1 && b.right <= r.right + 1 && !c.getAnimations().length; });
+    });
+    await page.waitForFunction(inside, null, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate(inside), 'each pane\'s column fits its pane');
+  };
+  return { page, errors, left, right, row, menu, shows, settled };
 }
 
 test('/next split view: a row\'s right-click Split view opens that chat in a right pane beside the open one', { timeout: 60000 }, async (t) => {
-  const { page, errors, left, right, menu, shows } = await open(t);
+  const { page, errors, left, right, menu, shows, settled } = await open(t);
   const m = await menu('Docs pass');
   const item = m.getByRole('menuitem', { name: 'Split view' });
   await item.waitFor();
@@ -79,22 +90,24 @@ test('/next split view: a row\'s right-click Split view opens that chat in a rig
   assert.equal(await left.getByText('Delta reply.', { exact: true }).count(), 0, 'the left pane keeps the open chat');
   assert.equal(await page.locator('[data-slot="split-pane"] textarea[aria-label="Message composer"]').count(), 1, 'the right pane has its own message box');
   assert.equal(await page.locator('[data-slot="sidebar-nav"]').count(), 1, 'one sidebar for both panes');
-  // Each pane's reading column and message box stay inside its own pane: none runs under the other pane.
-  const inside = () => page.evaluate(() => [...document.querySelectorAll('[data-slot="chat-main"]')].every(m => {
-    const r = m.getBoundingClientRect();
-    return [...m.querySelectorAll('.next-col')].every(c => { const b = c.getBoundingClientRect(); return b.left >= r.left - 1 && b.right <= r.right + 1; });
-  }));
-  await page.waitForTimeout(400);
-  assert.ok(await inside(), 'each pane\'s column fits its pane');
+  await settled();
+  // The stage left of the floating Workspace card is shared evenly; the right pane's own header keeps its chat's name.
+  // Measured as what each pane can use: its reading column and its message box, which keep clear of the card.
+  const [lw, rw] = await page.evaluate(() => [...document.querySelectorAll('[data-slot="chat-main"]')].map(m => [...m.querySelectorAll('.next-col')].map(c => Math.round(c.getBoundingClientRect().width))));
+  assert.equal(lw.length, 2); assert.equal(rw.length, 2);
+  for (const i of [0, 1]) assert.ok(Math.abs(lw[i] - rw[i]) <= 4, `the two panes' columns are the same width (left ${lw}, right ${rw})`);
+  assert.ok(await page.getByText('Workspace', { exact: true }).first().isVisible(), 'the Workspace card is open');
+  assert.ok(await page.locator('[data-slot="split-pane"] [data-slot="breadcrumb-column"]').getByText('Docs pass', { exact: true }).isVisible(), 'the right pane names its chat');
   await page.mouse.move(800, 450);
   await shot(page, 'split-two-chats');
   assert.deepEqual(errors, []);
 });
 
 test('/next split view: once split, the row menu offers Left and Right, and each replaces the chat in that pane', { timeout: 60000 }, async (t) => {
-  const { page, errors, left, right, menu, shows } = await open(t);
+  const { page, errors, left, right, menu, shows, settled } = await open(t);
   await (await menu('Release notes')).getByRole('menuitem', { name: 'Split view' }).click();
   await shows(right, 'Bravo reply.');
+  await settled();
   let m = await menu('Docs pass');
   await m.getByRole('menuitem', { name: 'Right' }).waitFor();
   assert.equal(await m.getByRole('menuitem', { name: 'Split view' }).count(), 0, 'Split view gives way to Left and Right');
@@ -161,5 +174,43 @@ test('/next split view: a message sent from the right pane goes to the right pan
   assert.deepEqual(sent, [[B, 'Sent from the right']]);
   assert.equal(await box.inputValue(), '', 'the right pane\'s box cleared');
   assert.equal(await page.locator('main[data-slot="chat-main"]').first().locator('textarea[aria-label="Message composer"]').inputValue(), '', 'the left box never had it');
+  assert.deepEqual(errors, []);
+});
+
+test('/next split view: a send from the right pane the daemon refuses goes back in the right pane\'s box with its reason; the left box stays empty', { timeout: 60000 }, async (t) => {
+  const { page, errors, left, right, menu, shows } = await open(t);
+  await (await menu('Release notes')).getByRole('menuitem', { name: 'Split view' }).click();
+  await shows(right, 'Bravo reply.');
+  await page.evaluate(() => { window.__prompt = { status: 409, body: { error: 'handed-off' } }; });
+  const box = page.locator('[data-slot="split-pane"] textarea[aria-label="Message composer"]');
+  const leftBox = left.locator('textarea[aria-label="Message composer"]');
+  await box.fill('Refused on the right');
+  await box.press('Enter');
+  await page.waitForFunction(() => window.__calls.some(([a]) => a === 'prompt'));
+  await right.getByText(/back in the box/).first().waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="split-pane"] textarea[aria-label="Message composer"]')?.value === 'Refused on the right', null, { timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => window.__calls.filter(([a]) => a === 'prompt').map(([, b]) => b.id)), [B]);
+  assert.equal(await leftBox.inputValue(), '', 'the left box stays empty');
+  assert.equal(await left.getByText(/back in the box/).count(), 0, 'the reason shows only in the right pane');
+  // The refused text belongs to its chat: shown on the left later, it is there once, not twice.
+  await (await menu('Release notes')).getByRole('menuitem', { name: 'Left' }).click();
+  await shows(left, 'Bravo reply.');
+  assert.equal(await leftBox.inputValue(), 'Refused on the right');
+  assert.deepEqual(errors, []);
+});
+
+test('/next split view: words typed in the right pane stay with their chat when another chat takes the pane, as the left pane keeps them', { timeout: 60000 }, async (t) => {
+  const { page, errors, left, right, menu, shows } = await open(t);
+  await (await menu('Release notes')).getByRole('menuitem', { name: 'Split view' }).click();
+  await shows(right, 'Bravo reply.');
+  const box = page.locator('[data-slot="split-pane"] textarea[aria-label="Message composer"]');
+  await box.fill('Half typed on the right');
+  await (await menu('Docs pass')).getByRole('menuitem', { name: 'Right' }).click();
+  await shows(right, 'Delta reply.');
+  assert.equal(await box.inputValue(), '', 'the next chat starts with its own empty box');
+  await (await menu('Release notes')).getByRole('menuitem', { name: 'Right' }).click();
+  await shows(right, 'Bravo reply.');
+  assert.equal(await box.inputValue(), 'Half typed on the right', 'back in the pane, its words are there');
+  assert.equal(await left.locator('textarea[aria-label="Message composer"]').inputValue(), '');
   assert.deepEqual(errors, []);
 });
