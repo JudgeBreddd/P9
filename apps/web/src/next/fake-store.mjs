@@ -76,6 +76,16 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
+    // Split view's right pane: the store as it sees its chat (id); a chat it opens (pick) replaces the pane's.
+    view(id, pick) {
+      const t = this;
+      return new Proxy(t, { get(_, k) {
+        if (k === 'getState') return () => ({ ...snapshot(), activeChatId: id });
+        if (k === 'subscribe') return (fn) => t.subscribe((snap) => fn({ ...snap, activeChatId: id }));
+        if (k === 'selectChat') return (c) => state.chats.some((x) => x.id === c) && (pick(c), true);
+        return t[k];
+      } });
+    },
     listChats() {
       return structuredClone(state.chats);
     },

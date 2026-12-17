@@ -18,6 +18,7 @@ import {
   MoreHorizontalIcon,
   PanelLeftIcon,
   PanelRightIcon,
+  Columns2Icon,
   PaperclipIcon,
   PencilIcon,
   SquarePenIcon,
@@ -66,7 +67,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
+import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { UsagePage } from "./usage-page"
 import { Tag } from "@/components/ui/tag"
@@ -411,15 +412,17 @@ function QueuedLine({ held }: { held: { at?: number }[] }) {
   const now = useNow(true), at = Math.min(...held.map((h) => h.at || Infinity))
   return <div data-slot="queued-status" role="status" className="text-center text-xs text-muted-foreground">{held.length} queued{at < Infinity ? `, oldest waiting ${ageOf(at, now)}` : ""}</div>
 }
-const composerBox = () => document.querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
+// The message box in root: a window in split view has two, one in each pane's chat-main.
+const composerIn = (root: ParentNode | null = document) => (root ?? document).querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
 
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
 // chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
 // what was typed (a new quote with no comment typed is not added). onAdd returns false to keep it open.
 // Add, Save, Cancel and Esc hand the cursor back to the message box, as the old screen does; clicking away leaves it where
 // the click put it.
-function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
+function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
   trigger: React.ReactElement; start?: string; onAdd: (comment: string) => boolean; onOpenChange?: (open: boolean) => void
+  box?: () => HTMLTextAreaElement | null
 }) {
   const [open, setOpen] = React.useState(false)
   const [text, setText] = React.useState(start ?? "")
@@ -434,7 +437,7 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange }: {
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" data-slot="quote-box" finalFocus={() => (back.current ? composerBox() ?? true : true)} className="w-72 gap-2 p-2">
+      <PopoverContent align="start" data-slot="quote-box" finalFocus={() => (back.current ? box() ?? true : true)} className="w-72 gap-2 p-2">
         <Textarea
           autoFocus
           rows={3}
@@ -623,12 +626,12 @@ function OldScreen() {
 }
 
 // Settings is its own window (settings.tsx); Files and Bento are the phone's tabs, and a phone's Terminal is its real one.
-type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates"> | "files" | "bento"
+// Split view is not a page: it opens a second chat beside the first.
+type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split"> | "files" | "bento"
 // A Mission focus left from before shows Bento, and keeps Bento's terminal.
 const termFocus = (f: string) => (f === "mission" ? "bento" : f)
 const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
   terminal: { title: "Terminal", body: "The terminal opens in the P9 desktop app." },
-  split: { title: "Split view", body: "Two chats side by side is not on this screen yet." },
 }
 
 // In the app (the window's bridge is there) the chats are live, and on a phone (the daemon marks the page it serves one) they
@@ -639,9 +642,13 @@ function makeStore(): ReturnType<typeof createSeededFakeStore> {
   return document.querySelector('meta[name="p9-remote"]') ? createLiveStore(fake, phoneChat()).start() : fake
 }
 
-export default function NextApp() {
-  const storeRef = React.useRef<ReturnType<typeof createSeededFakeStore> | null>(null)
-  if (!storeRef.current) storeRef.current = makeStore()
+type Store = ReturnType<typeof createSeededFakeStore>
+// pane: split view's right pane, a whole chat (its steps, artifacts, queue, Stop and box) drawn by this same component on
+// the store as that chat sees it (store.view). It draws only the chat stage; the window's sidebar, top bar, cards, keys and
+// page-wide listeners stay the main pane's. clear: the main pane's cards float over it, so its column keeps clear of them.
+export default function NextApp({ pane }: { pane?: { store: Store; clear: boolean } } = {}) {
+  const storeRef = React.useRef<Store | null>(null)
+  if (!storeRef.current) storeRef.current = pane?.store ?? makeStore()
   const [isPhone] = React.useState(onPhone)
   const store = storeRef.current
 
@@ -653,7 +660,7 @@ export default function NextApp() {
     return () => { unsub() }
   }, [store])
   // Once per start: /setup for the bell's Set up row, and the wizard on the first start while a check fails (setup-open.tsx).
-  React.useEffect(() => { void firstStart() }, [])
+  React.useEffect(() => { if (!pane) void firstStart() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const isDesktop = useMediaQuery("(min-width: 48rem)")
   const isWide = useMediaQuery("(min-width: 64rem)")
@@ -677,7 +684,7 @@ export default function NextApp() {
     setPrevFloat(floatStack)
     if (!floatStack && cardsPref) setCardsPref(null)
   }
-  const cardsOpen = cardsPref ?? (floatStack && roomy)
+  const cardsOpen = !pane && (cardsPref ?? (floatStack && roomy))
   // Ctrl K's Toggle files pane reads it (its rows are made once).
   const filesShown = React.useRef(false)
   const navOpen = mobileDrawer === "nav" && !isDesktop
@@ -697,7 +704,7 @@ export default function NextApp() {
   const [page, setPage] = React.useState<FooterPage | null>(() => (isPhone && localStorage.getItem("p9-next-file-drafts") ? "files" : null))
   // The desktop terminal, as the old screen's: each focus remembers whether it shows it, and Chat and Bento float it
   // until it is docked (Dev docks it only). A browser has no terminal, so its footer Terminal stays the page that says so.
-  const termHere = !isPhone && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
+  const termHere = !isPhone && !pane && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
   const [term, setTerm] = React.useState<Record<string, boolean>>({}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
   const toggleTerm = () => { const f = termFocus(store.getState().focus); setTerm((t) => ({ ...t, [f]: !t[f] })) }
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
@@ -752,7 +759,7 @@ export default function NextApp() {
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
   // The desktop's quit keeps or stops the sessions as last chosen (Settings → General's Persistent), told once at the start.
-  React.useEffect(tellMode, [])
+  React.useEffect(() => { if (!pane) tellMode() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // New Claude or Codex chat from Ctrl K: in the picked project, as the New chat button (none for All projects).
   const newAgentChat = (agent: string) => {
     const sel = store.getState().selectedProjectId
@@ -795,6 +802,7 @@ export default function NextApp() {
     return c
   }, [])
   React.useEffect(() => {
+    if (pane) return
     const onKey = (e: KeyboardEvent) => { cmds.key(e) }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -813,7 +821,7 @@ export default function NextApp() {
         // chat or with a page (Usage, a project's) over the chat.
         const st = store.getState(), c = st.chats.find((x: ChatThread) => x.id === st.activeChatId) as (ChatThread & { archived?: boolean }) | undefined
         const at = e?.target as Element | null
-        return st.focus === "chat" && !!c && !c.archived && !coverRef.current && !document.querySelector(MODAL) && (!at || at === document.body || !!at.closest?.('[data-slot="chat-main"]'))
+        return st.focus === "chat" && !!c && !c.archived && !coverRef.current && !document.querySelector(MODAL) && (!at || at === document.body || !!at.closest?.('[data-slot="chat-main"]') && !at.closest('[data-slot="split-pane"]'))
       } }]))
   }, [macroKeys, cmds]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -866,6 +874,7 @@ export default function NextApp() {
 
   const sidebarElRef = React.useRef<HTMLDivElement>(null)
   const chatMainRef = React.useRef<HTMLElement>(null)
+  const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
   // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
   const threadColRef = React.useRef<HTMLDivElement>(null)
@@ -898,7 +907,7 @@ export default function NextApp() {
   React.useEffect(() => { if (!showFiles && page !== "files") setFilesAt(null) }, [showFiles, page])
   React.useEffect(() => {
     const paths = (store as { paths?: (id: string, list: string[]) => Promise<unknown[] | null> }).paths
-    if (!paths) return
+    if (!paths || pane) return // the main pane's listener opens a pane's path links too
     const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
     Object.assign(pathAsk, { ask: paths, redraw: () => { pathsSeen++; redrawReplies() },
       usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
@@ -972,7 +981,7 @@ export default function NextApp() {
   const askNow = React.useRef(() => {})
   React.useEffect(() => {
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
-    if (!bridge?.getStatus) return
+    if (!bridge?.getStatus || pane) return
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
     const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then((r) => {
       if (gone) return
@@ -1035,6 +1044,11 @@ export default function NextApp() {
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
+  // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
+  // shows the same chat. The cards then float over the right pane, so only its column keeps clear of them.
+  const [split, setSplit] = React.useState<{ on: boolean; id: string | null }>({ on: false, id: null })
+  const splitShown = !pane && isDesktop && !isPhone && snap.focus === "chat" && split.on && chats.some((c) => c.id === split.id)
+  const clearCards = pane ? pane.clear : floatStack && hasRightPanel && !splitShown
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
   const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage") && !isPhone
   React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
@@ -1086,9 +1100,11 @@ export default function NextApp() {
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
   const [news, setNews] = React.useState<{ version: string; from: string | null; link: string; ping?: boolean } | null>(null)
   const [newsPing, setNewsPing] = React.useState(false) // the usage ping, asked once in What's new; closing is No
-  React.useEffect(() => { (window as any).p9?.whatsNew?.().then((w: any) => { if (w) setNews(w) }, () => {}) }, [])
-  React.useEffect(() => wireRemoteNotices(), []) // a remote's update steps, its dropped connection and missing setup, in the bell
+  React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then((w: any) => { if (w) setNews(w) }, () => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
+  // Split view's pane leaves these to the main pane's: one listener per window, or a click would copy or ask twice.
   React.useEffect(() => {
+    if (pane) return
     const click = (e: MouseEvent) => {
       const t = e.target as Element | null
       const btn = t?.closest?.("[data-md] [data-copycode]") as HTMLElement | null
@@ -1131,11 +1147,12 @@ export default function NextApp() {
   // An empty chat's folder button with the agent on the server: the server folder picker (the old screen's pickRemoteFolder).
   // A macro with inputs: the store asks here before it runs it (the old screen's askInputs).
   const [inputsAsk, setInputsAsk] = React.useState<{ macro: { name: string; args: import("./macro-form").MacroArg[] }; done: (v: string[] | null) => void } | null>(null)
-  React.useEffect(() => (store as { onAskInputs?: (fn: (m: any) => Promise<string[] | null>) => () => void }).onAskInputs?.((macro) => new Promise((done) =>
+  // The store keeps one of each of these handlers: the main pane's, which a split view's pane uses too.
+  React.useEffect(() => pane ? undefined : (store as { onAskInputs?: (fn: (m: any) => Promise<string[] | null>) => () => void }).onAskInputs?.((macro) => new Promise((done) =>
     setInputsAsk({ macro, done: (v) => { setInputsAsk(null); done(v) } }))), [store])
-  React.useEffect(() => (store as { onOpenPreview?: (fn: (m: { url: string; name: string }) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => pane ? undefined : (store as { onOpenPreview?: (fn: (m: { url: string; name: string }) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
-  React.useEffect(() => (store as { onPickRemote?: (fn: (title?: string, verb?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb) => new Promise((done) => setServerFolders({
+  React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb) => new Promise((done) => setServerFolders({
     // A phone asks its own listener's routes, the ones the window's bridge asks for it.
     ask: (kind, path) => isPhone ? phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })) : (window as any).p9.mission(kind, { path }),
     title: title ?? (isPhone ? "Start chat in" : undefined), verb,
@@ -1272,7 +1289,7 @@ export default function NextApp() {
   }
   // Bound to the chat it was opened from: nothing is taken once another chat shows.
   const openDrafts = () => {
-    const id = activeId, at = document.querySelector('[data-slot="drafts-button"]') ?? document.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
+    const root = chatMainRef.current ?? document, id = activeId, at = root.querySelector('[data-slot="drafts-button"]') ?? root.querySelector('[data-slot="chat-dock"] [aria-label="Attach file"]')
     if (!at || !activeChat || activeChat.loading) return // as the button: nothing is taken into a chat still loading
     draftsMenu({
       // drafts.mjs lines the menu's right edge up with rect.right (the old button sat by Send); here the button is at the
@@ -1540,7 +1557,7 @@ export default function NextApp() {
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
   const hasRightPanelRef = React.useRef(hasRightPanel)
-  hasRightPanelRef.current = hasRightPanel && floatStack
+  hasRightPanelRef.current = clearCards
   // Dev Focus with the chat beside the editor: the cards stay the drawer, so they never run over the chat.
   const besideRef = React.useRef(false)
   besideRef.current = snap.focus === "dev" && devChat
@@ -1624,7 +1641,7 @@ export default function NextApp() {
     colAnimTimer.current = window.setTimeout(() => {
       for (const c of cols) delete c.dataset.colAnim
     }, 240)
-  }, [hasRightPanel, computeSteadyColumn])
+  }, [clearCards, computeSteadyColumn])
 
   const matchesProject = (c: ChatThread) =>
     snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
@@ -1847,6 +1864,21 @@ export default function NextApp() {
         <MoreHorizontalIcon className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent data-slot="thread-menu" align="end" className="w-60">
+        {/* Split view: the chat in a right pane; once split, in the left or right pane, replacing the chat there. */}
+        {!isPhone && isDesktop && (
+          <>
+            {splitShown ? (
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Open in</DropdownMenuLabel>
+                <DropdownMenuItem data-slot="chat-split-left" disabled={t.id === activeId} onClick={() => openIn("left", t.id)}><PanelLeftIcon />Left</DropdownMenuItem>
+                <DropdownMenuItem data-slot="chat-split-right" disabled={t.id === split.id} onClick={() => openIn("right", t.id)}><PanelRightIcon />Right</DropdownMenuItem>
+              </DropdownMenuGroup>
+            ) : (
+              <DropdownMenuItem data-slot="chat-split" onClick={() => openIn("right", t.id)}><Columns2Icon />Split view</DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+          </>
+        )}
         {/* Stop session (the old side bar's Stop): the chat's agent and everything it started, as the daemon's Stop. The
             composer's Stop ends only the turn. */}
         {isLive && (t.canStop || t.canHalt || t.halting) && (
@@ -1987,7 +2019,46 @@ export default function NextApp() {
     )
   }
 
+  // The newest chat other than not, as the old toggleSplit's: archived ones left out, the pinned ones (listed first) last.
+  const newestBut = (not: string) => { const o = chats.filter((c) => !c.archived && c.id !== not); return (o.find((c) => !c.pinned) ?? o[0])?.id ?? null }
+  // A chat put in the left (the open chat) or right pane. One already in the other pane swaps the two, so a chat is never
+  // in both; split view with nothing to put on the left stays off.
+  const openIn = (side: "left" | "right", id: string) => {
+    const right = splitShown ? split.id : null
+    if (side === "left") {
+      if (id === right) setSplit({ on: true, id: activeId })
+      return handleSelectThread(id)
+    }
+    if (id === activeId) {
+      const left = right ?? (split.id && split.id !== id && chats.some((c) => c.id === split.id) ? split.id : newestBut(id))
+      if (!left) return
+      handleSelectThread(left)
+    }
+    setSplit({ on: true, id })
+    setPage(null); setProjectPage(null); store.setFocus("chat")
+  }
+  const openInRef = React.useRef(openIn)
+  openInRef.current = openIn
+  const toggleSplit = () => {
+    if (split.on) return setSplit({ ...split, on: false })
+    const id = split.id && split.id !== activeId && chats.some((c) => c.id === split.id && !c.archived) ? split.id : newestBut(activeId)
+    if (id) openIn("right", id)
+  }
+  // The right pane's store; a chat it opens (a worker's link, a drop on it) replaces its chat, through openIn.
+  const splitStore = React.useMemo(() => (!pane && split.on && split.id ? (store as Store & { view: (id: string, pick: (c: string) => void) => Store }).view(split.id, (c) => openInRef.current("right", c)) : null), [store, pane, split.on, split.id])
+  // A chat dragged from the sidebar (sidebar-nav's CHAT_DRAG) and dropped on a pane opens there.
+  const chatDrop = {
+    onDragOver: (e: React.DragEvent) => { if (!isPhone && e.dataTransfer?.types?.includes(CHAT_DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = "move" } },
+    onDrop: (e: React.DragEvent) => {
+      const id = e.dataTransfer?.getData(CHAT_DRAG)
+      if (!id) return false
+      e.preventDefault()
+      if (pane) store.selectChat(id); else openIn("left", id)
+      return true
+    },
+  }
   const handleSelectThread = (id: string) => {
+    if (!pane && splitShown && id === split.id && id !== activeId) setSplit({ on: true, id: activeId }) // the right pane's chat, clicked: the two swap
     store.selectChat(id)
     setPage(null)
     setProjectPage(null)
@@ -2108,6 +2179,7 @@ export default function NextApp() {
         archivedThreads={archivedThreads}
         onSelect={handleSelectThread}
         menu={isLive ? (t) => rowExtras(t as ChatThread) : undefined}
+        drag={!isPhone && isDesktop}
       />
       </div>
       )}
@@ -2140,10 +2212,11 @@ export default function NextApp() {
         </div>
       ) : <SidebarFooter
         update={update}
-        active={settingsOpen ? "settings" : page && page !== "files" && page !== "bento" ? page : termHere && term[termFocus(snap.focus)] ? "terminal" : null}
+        active={settingsOpen ? "settings" : page && page !== "files" && page !== "bento" ? page : termHere && term[termFocus(snap.focus)] ? "terminal" : splitShown ? "split" : null}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
           else if (action === "updates") { setSettingsAt({ page: "General", id: "updates" }); setSettingsOpen(true) }
+          else if (action === "split") toggleSplit()
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
@@ -2530,9 +2603,9 @@ export default function NextApp() {
   }
 
   // A phone has no editor view: its Dev stays the placeholder with the way back to the old screen (Terminal is there).
-  const dev = snap.focus === "dev" && !isPhone
+  const dev = snap.focus === "dev" && !isPhone && !pane
   // Bento replaces Mission (MIGRATION-PLAN Phase 6): a Mission focus left from before shows Bento too.
-  const deskBento = (snap.focus === "bento" || snap.focus === "mission") && !isPhone
+  const deskBento = (snap.focus === "bento" || snap.focus === "mission") && !isPhone && !pane
   // Whether Chat or Dev on a desktop-width window has its chats sidebar closed; null where it cannot close (Mission, the phone).
   const sidebarShut = isDesktop && (dev || snap.focus === "chat") ? !sidebarOn : null
   // Pets: off until turned on in Settings; a window without pets (a phone) never loads the chunk.
@@ -2543,7 +2616,7 @@ export default function NextApp() {
   const shownFocus = (snap.focus === "mission" ? "bento" : snap.focus) as Focus
   // Only when the on/off set changes (or loads): a chat opened later from the Bell, search or Ctrl 1 still shows.
   const fociKey = foci.map((f) => f.id).join()
-  React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (!pane && !focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // No Dev on a phone: a phone left on it (a focus saved on a desktop) shows the chat, which its Chat tab marks.
   React.useEffect(() => { if (isPhone && snap.focus === "dev") store.setFocus("chat") }, [isPhone, snap.focus]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
@@ -2558,7 +2631,7 @@ export default function NextApp() {
       {deskBento && (
         // Beside the chat, as Dev is: the board takes the whole stage, and the hidden chat keeps its place.
         // The cards float over the stage's right side: the board keeps clear of them, as the chat column does.
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto" style={floatStack && hasRightPanel ? { paddingRight: 300 } : undefined}>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto" style={clearCards ? { paddingRight: 300 } : undefined}>
           <React.Suspense fallback={null}><DeskBento openChat={handleSelectThread} startChat={startBoardChat}
             openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
         </div>
@@ -2566,8 +2639,8 @@ export default function NextApp() {
       <main
         ref={chatMainRef}
         data-slot="chat-main"
-        onDragOver={(e) => { if (isLive && e.dataTransfer?.types?.includes("Files")) e.preventDefault() }}
-        onDrop={onDropFiles}
+        onDragOver={(e) => { if (isLive && e.dataTransfer?.types?.includes("Files")) e.preventDefault(); else chatDrop.onDragOver(e) }}
+        onDrop={(e) => { if (!chatDrop.onDrop(e)) onDropFiles(e) }}
         hidden={(dev && !devChat) || deskBento}
         className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
       >
@@ -2579,7 +2652,7 @@ export default function NextApp() {
           <div
             data-slot="breadcrumb-column"
             className="flex w-full min-w-0 items-center justify-between gap-3"
-            style={floatStack && hasRightPanel ? { paddingRight: 300 } : undefined}
+            style={clearCards ? { paddingRight: 300 } : undefined}
           >
             <div className="flex min-w-0 items-center gap-2.5">
               {!isDesktop && (
@@ -2944,7 +3017,7 @@ export default function NextApp() {
                       </span>
                       {msg.time && <span className="text-muted-foreground">· {msg.time}</span>}
                       {msg.text && !msg.ask && (
-                        <QuoteBox
+                        <QuoteBox box={composerBox}
                           onAdd={(c) => addQuote(msg.id, msg.text ?? "", c)}
                           trigger={
                             <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
@@ -3033,7 +3106,7 @@ export default function NextApp() {
               el.style.top = Math.min(b.top, b.bottom - r.height) + "px"
             }}
           >
-            <QuoteBox
+            <QuoteBox box={composerBox}
               key={`${sel.msg}:${sel.top}:${sel.left}`}
               onAdd={(c) => addQuote(sel.msg, sel.text, c, { at: sel.at, before: sel.before, after: sel.after })}
               onOpenChange={(o) => { boxOpenRef.current = o; if (!o) setSel(null) }}
@@ -3250,7 +3323,7 @@ export default function NextApp() {
                           <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 shrink truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
                             {`“${q.text.replace(/\s+/g, " ").trim().slice(0, 60)}”${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}
                           </Button>
-                          <QuoteBox
+                          <QuoteBox box={composerBox}
                             start={q.comment}
                             onAdd={(c) => editQuote(q.key, c)}
                             trigger={
@@ -3307,6 +3380,7 @@ export default function NextApp() {
           </div>
         )}
       </main>
+      {splitShown && splitStore && <NextApp key={split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel }} />}
 
       {/* Desktop right-side floating glass overlay: sits above everything in main area */}
       {floatStack && hasRightPanel && (
@@ -3329,15 +3403,15 @@ export default function NextApp() {
     </div>
   )
 
-  return (
-    <TooltipProvider>
-    <Toaster>
+  // Split view's pane is this shell without the top bar, banners and status bar: the chat stage and the dialogs its chat opens.
+  const shell = (
     <div
-      data-slot="next-app-shell"
-      className="fixed inset-x-0 top-[var(--vvtop,0px)] flex h-[var(--vvh,100dvh)] w-screen flex-col overflow-hidden bg-background text-foreground"
+      data-slot={pane ? "split-pane" : "next-app-shell"}
+      className={pane ? "relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-border bg-background text-foreground"
+        : "fixed inset-x-0 top-[var(--vvtop,0px)] flex h-[var(--vvh,100dvh)] w-screen flex-col overflow-hidden bg-background text-foreground"}
     >
       {/* Calm 48px borderless top bar */}
-      <header className="next-topbar relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
+      {!pane && <header className="next-topbar relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-primary-foreground">
@@ -3408,13 +3482,13 @@ export default function NextApp() {
           <PanelRightIcon className="size-4" />
         </Button>
         </div>
-      </header>
-      {liveAway && <div data-slot="offline-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">Offline: showing stale data</div>}
-      {liveMemory && <div data-slot="memory-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">{liveMemory}</div>}
+      </header>}
+      {!pane && liveAway && <div data-slot="offline-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">Offline: showing stale data</div>}
+      {!pane && liveMemory && <div data-slot="memory-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">{liveMemory}</div>}
 
       {/* Main body: Desktop uses shadcn ResizablePanelGroup; <48rem uses phone drawers */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {isDesktop ? (
+        {pane ? renderChatStage() : isDesktop ? (
           <ResizablePanelGroup
             orientation="horizontal"
             onLayoutChanged={(_layout, meta) => {
@@ -3618,7 +3692,7 @@ export default function NextApp() {
       </div>
       {/* The status bar: what feeds the chats, how many run, and the daemon or remote's state. A phone shows it at the
           foot of its Chats drawer instead, so the chat screen keeps the room; the footer still holds the dialogs below. */}
-      <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
+      {!pane && <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
         {!isPhone && statusLine}
         {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
@@ -3660,7 +3734,7 @@ export default function NextApp() {
         )}
         {MoveFx && <MoveFx store={moves as MoveStore} press={movePress} files={filesPress} last={lastRemote} active={activeChat?.id} ids={chats.map((c) => c.id)} bus={moveBus}
           openSetting={(k) => { setSettingsAt({ page: "Remote Connect", id: "xfer-" + k }); setSettingsOpen(true) }} />}
-      </footer>
+      </footer>}
       {/* A phone's bottom nav: Chat is the chat (no page), the others are pages drawn in the reading column. Hidden while a
           keyboard is up (next.astro's fit). */}
       {isPhone && (
@@ -3674,7 +3748,6 @@ export default function NextApp() {
         </nav>
       )}
     </div>
-    </Toaster>
-    </TooltipProvider>
   )
+  return pane ? shell : <TooltipProvider><Toaster>{shell}</Toaster></TooltipProvider>
 }
