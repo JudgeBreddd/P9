@@ -2718,7 +2718,8 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   assert.equal(await keep.getByRole('checkbox', { name: 'Codex' }).isChecked(), false);
   // Every downloadable agent main names gets a box, a third catalog agent included.
   assert.equal(await keep.getByRole('checkbox', { name: 'Later' }).isChecked(), false);
-  assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), true);
+  assert.equal(await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).isChecked(), false, 'unticked by default');
+  await keep.getByRole('checkbox', { name: 'Log in without a password next time' }).click();
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-keep ' + (await page.screenshot()).toString('base64')); }
   await keep.getByRole('button', { name: 'Always on' }).click();
   await keep.waitFor({ state: 'detached' });
@@ -2738,7 +2739,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   assert.equal(await keyOnly.getByText('AI agents to download there:').count(), 0);
   await keyOnly.getByRole('button', { name: 'Done' }).click();
   await keyOnly.waitFor({ state: 'detached' });
-  assert.deepEqual((await calls(page)).filter(c => c[0] === 'sshKey'), [['sshKey', true, false]]);
+  assert.deepEqual((await calls(page)).filter(c => c[0] === 'sshKey'), [['sshKey', false, true]], 'left unticked, Done writes no key');
   await page.close();
   ({ page } = await open({ status: 'ok', ...box, background: true, ask: true }));
   const keepOnly = page.locator('[data-slot="keep-ask"]');

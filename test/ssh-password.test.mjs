@@ -185,14 +185,14 @@ const asks = async (s) => (await s.calls()).filter((c) => 'askpass' in c).length
 // The window reloads onto the remote it is sent to, which ends the call's page; main has it by then.
 const reconnect = (page) => page.evaluate(() => window.p9.server('password-host')).catch(() => {});
 
-// U6 (threat model row 50 U6): the key offer is a checkbox, ticked, on the window after connecting. This remote is not in
+// U6 (threat model row 50 U6): the key offer is a checkbox, unticked, on the window after connecting. This remote is not in
 // background mode, so the Temporary or Always on question is not due: the window is titled Connected, with Done.
 const keyWindow = async (page) => {
   await page.locator('dialog#keepDlg[open]').waitFor({ timeout: 30000 });
   assert.equal(await page.locator('#keepT').textContent(), 'Connected to password-host');
   assert.equal(await page.locator('#keepKeyRow').isVisible(), true);
   assert.equal(await page.locator('#keepKeyRow').textContent(), ' Log in without a password next time');
-  assert.equal(await page.locator('#keepKey').isChecked(), true, 'ticked by default');
+  assert.equal(await page.locator('#keepKey').isChecked(), false, 'unticked by default');
   assert.deepEqual(await page.locator('#keepDlg .dlg-foot button:visible').allTextContents(), ['Done']);
 };
 const keyLines = async (s, want) => {
@@ -210,6 +210,7 @@ test('Key checkbox ticked: Done makes P9\'s key, adds one line to the remote, an
   const page = await launch(t, s, local);
   await typePassword(page);
   await keyWindow(page);
+  await page.check('#keepKey');
   await both(page, 'u6-key-checkbox', page);
   await page.click('#keepDone');
   await page.locator('dialog#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
@@ -232,6 +233,7 @@ test('Key checkbox ticked: Done makes P9\'s key, adds one line to the remote, an
   await reconnect(page);
   await typePassword(page);
   await keyWindow(page);
+  await page.check('#keepKey');
   await page.click('#keepDone');
   assert.equal((await keyLines(s, 1)).length, 1);
 });
@@ -242,7 +244,7 @@ test('Key checkbox unticked: nothing is made or added, the next password login o
   const page = await launch(t, s, local);
   await typePassword(page);
   await keyWindow(page);
-  await page.uncheck('#keepKey');
+  // Left as it opens (unticked), Done adds no key.
   await page.click('#keepDone');
   await page.locator('dialog#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
   for (const end = Date.now() + 10000; Date.now() < end && !(await page.evaluate(() => window.p9.server())).noKey?.length;) await page.waitForTimeout(250);
@@ -296,6 +298,7 @@ test('Key checkbox ticked but the key cannot be made: the status bar says so, no
   const page = await launch(t, s, local);
   await typePassword(page);
   await keyWindow(page);
+  await page.check('#keepKey');
   await page.click('#keepDone');
   await page.locator('dialog#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
   const said = 'This computer could not make the key, so P9 asks for your password on password-host next time';

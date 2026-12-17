@@ -193,7 +193,7 @@ export function startShell() {
           for (const id of ['keepP', 'keepWays', 'keepRememberRow', 'keepNo', 'keepYes']) document.getElementById(id)!.style.display = askKeep ? '' : 'none';
           document.getElementById('keepDone')!.style.display = askKeep ? 'none' : '';
           document.getElementById('keepKeyRow')!.style.display = offer ? '' : 'none';
-          box.checked = true; remember.checked = false;
+          box.checked = false; remember.checked = false; // a key goes to another machine only when the user ticks it
           dialog.onclose = () => {
             const v = dialog.returnValue;
             // Esc stores nothing: the next connect asks again. Any button stores the boxes, none ticked included.

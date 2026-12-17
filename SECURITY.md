@@ -492,7 +492,8 @@ socket's name and the app's path, and are removed when that ssh ends.
   quits; the next connect asks again. A login that finds no P9 there keeps it, so P9 can start or install one.
   This needs OpenSSH 8.4 or later (`SSH_ASKPASS_REQUIRE=force`), checked once with `ssh -V`; with an older ssh
   (Windows 10's own is 7.7) P9 connects with keys only and shows how to add one. After a password login P9 offers
-  its own key (row 79), on Windows too: a yes makes an ed25519 key with `ssh-keygen` in P9's profile folder and adds
+  its own key (row 79), on Windows too, in a box that starts unticked (#1078: a key is written to another machine only when
+  the user ticks it); a yes makes an ed25519 key with `ssh-keygen` in P9's profile folder and adds
   its public line to the remote's `authorized_keys`.
 - **What this does not stop.** A process running as the same user can read P9's memory, or connect to the socket while
   a call is waiting on it (the name is random and lives only for that call), and so get the password: the same user

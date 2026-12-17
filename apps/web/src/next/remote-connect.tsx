@@ -44,7 +44,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   const [ssh, setSsh] = React.useState<SshAsk | null>(null)
   const [admin, setAdmin] = React.useState<AdminAsk | null>(null)
   const [keep, setKeep] = React.useState<KeepAsk | null>(null)
-  const [boxes, setBoxes] = React.useState({ remember: false, key: true, agents: [] as Agent[] })
+  const [boxes, setBoxes] = React.useState({ remember: false, key: false, agents: [] as Agent[] })
   const [keySaid, setKeySaid] = React.useState("")
   const [noteBusy, setNoteBusy] = React.useState(false)
   // The password fields are not React state: what was typed is read once on submit, and the field goes with its window.
@@ -82,7 +82,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
       if (keepDue) seen.current.keep = true
       if (offer) seen.current.key = r.keyOffer!.id
       if (agents) seen.current.agents = true
-      setBoxes({ remember: false, key: true, agents: (r.agentsCan ?? []).map((a) => a.id).filter((n) => !!r.agentsAsk?.includes(n)) })
+      setBoxes({ remember: false, key: false, agents: (r.agentsCan ?? []).map((a) => a.id).filter((n) => !!r.agentsAsk?.includes(n)) })
       setKeep({ host, keep: keepDue, offer, agents })
     }
   }, [r]) // eslint-disable-line react-hooks/exhaustive-deps
