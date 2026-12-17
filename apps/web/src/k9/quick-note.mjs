@@ -59,6 +59,7 @@ export const attachWords = (r, file, qn) => {
       : r?.body?.error === 'too-large' ? name + ' is over 8 MB. Put it in the folder by hand.'
         : r?.body?.error === 'no-such-folder' ? 'There is no ' + qn.path + ' folder. Make it, then add the file again.'
           : r?.body?.error === 'unknown-root' || r?.body?.error === 'root-not-set' ? 'Pick the vault folder in the P9 desktop app first.'
+            : r?.body?.error === 'desktop-only' ? 'Files are added from the P9 desktop app; put ' + name + ' in ' + qn.path + ' there.'
             : r?.body?.error === 'request-refused' ? 'P9 did not take the name ' + name + '. Rename it, then add it again.'
               : r ? 'Not saved (' + (r.body?.error || r.status) + ').'
                 : 'Not saved: P9 did not answer. This P9 may not keep files from here yet; put it in the folder by hand.';

@@ -9,9 +9,9 @@ import { phone } from './phone-c16-helpers.mjs';
 // what the desktop's does (a button runs, Allow allows, a Waiting card is answered); off, Mission is the phone's own list and none of the board loads.
 const node = process.execPath;
 const print = (value) => [node, '-e', `process.stdout.write(${JSON.stringify(JSON.stringify(value))})`];
-let wsDir = null;
+let wsDir = null, vaultDir = null;
 async function setup(paths) {
-  const ws = wsDir = paths.workspace;
+  const ws = wsDir = paths.workspace; vaultDir = path.join(paths.directory, 'vault');
   for (const dir of ['hub', 'projects', '_waiting']) await mkdir(path.join(ws, dir), { recursive: true });
   await writeFile(path.join(ws, 'hub/registry.json'), JSON.stringify({ scripts: [
     { id: 'count', title: 'Count', cmd: print({ type: 'stat', value: 12, label: 'Inbox', unit: 'notes' }) },
@@ -22,11 +22,12 @@ async function setup(paths) {
   await writeFile(path.join(ws, '_waiting/pick-a-color.md'), '# Pick a color\n\nUse the blue one unless it clashes.\n\nQ. Which one?\n\nA.\n');
   // a second project, so the Waiting tile draws its sort buttons
   await writeFile(path.join(ws, '_waiting/plan-the-trip.md'), '# Plan the trip\n\nQ. Train or car?\n\nA.\n');
-  await writeFile(path.join(ws, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'home', title: 'Home', text: 'Tiles and buttons.', links: [{ id: 'docs', title: 'Docs', url: 'https://example.test/docs' }],
+  await mkdir(path.join(paths.directory, 'vault/inbox'), { recursive: true });
+  await writeFile(path.join(ws, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'home', title: 'Home', text: 'Tiles and buttons.', quick_note: { root: 'vault', path: 'inbox' }, links: [{ id: 'docs', title: 'Docs', url: 'https://example.test/docs' }],
     data: [{ id: 'tile-count', title: 'Count', script: 'count' }, { id: 'tile-new', title: 'New', script: 'fresh' }] },
     { id: 'waits', title: 'Waiting', widget: 'waiting' }] }));
   await writeFile(path.join(paths.directory, 'settings.json'),
-    JSON.stringify({ registry: 'hub/registry.json', primary: 'projects/AGENTS.md', waiting: '_waiting', space: 'hub/space.json' }));
+    JSON.stringify({ registry: 'hub/registry.json', primary: 'projects/AGENTS.md', waiting: '_waiting', space: 'hub/space.json', notes_roots: { vault: path.join(paths.directory, 'vault') } }));
   return { args: ['--settings', path.join(paths.directory, 'settings.json')] };
 }
 const setBento = async (page, on) => {
@@ -104,7 +105,13 @@ test('Bento on the phone: Mission shows the widget board when Bento is on and it
   await page.click('[data-nav="chat"]'); await page.click('[data-nav="mission"]');
   await page.locator('#missionBoard .grid-stack-item').first().waitFor({ timeout: 10000 });
   assert.match(await page.locator('#missionBoard').innerText(), /Say hello/, 'the board is drawn again after coming back');
-  for (const w of ['POST /mission/data/allow', 'POST /scripts/hello/run', 'POST /mission/answer']) assert.ok(writes.includes(w), w + ' went to P9');
+  // A section's Quick note saves a new note in its folder.
+  await page.locator('#k9-qn-home-t').fill('From the phone');
+  await page.locator('#k9-qn-home-b').fill('Written on Bento.');
+  await page.locator('#missionBoard').getByRole('button', { name: 'Save to inbox' }).click();
+  await page.locator('#missionBoard').getByText('Saved inbox/From the phone.md.').waitFor({ timeout: 15000 });
+  assert.match(await readFile(path.join(vaultDir, 'inbox/From the phone.md'), 'utf8'), /Written on Bento\./, 'the note is in the folder');
+  for (const w of ['POST /mission/data/allow', 'POST /scripts/hello/run', 'POST /mission/answer', 'POST /mission/notes/create']) assert.ok(writes.includes(w), w + ' went to P9');
 
   // A layout picked on the phone stays picked when the overview changes (a new waiting item redraws the board). The desktop gives the board a second layout first.
   const twoLayouts = { active: 'Main', layouts: ['Main', 'Wide'].map((name) => ({ name, items: {}, hidden: [], sections: [] })) };

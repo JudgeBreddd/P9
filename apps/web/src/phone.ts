@@ -8,7 +8,6 @@ import { artifactView, chipArtifact, mountCard, noteKind } from './artifact.mjs'
 import { svg as desktopIcons } from './helpers.mjs'; import { shotWatcher } from './shots.mjs';
 import { codeColoursVersion, onCodeColours } from './code-colours.mjs';
 import { pathLinks, askAgain, pathsVersion } from './chat-paths.mjs';
-import { phoneRequest } from './next/phone-chat.mjs';
 import { MAINTENANCE } from './maintenance.mjs';
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, fillAgents, freeLocked, modesKnown, modesNote, changeFree, sentMode } from './security.mjs';
 import { missionKeys, missionShown, missionValue } from './mission-files.mjs';
@@ -2377,10 +2376,8 @@ const nameMission = () => {
   const files = document.getElementById('missionFilesHead'); if (files) files.textContent = missionName(bentoOn()) + ' files';
 };
 nameMission();
-// The board's reads wait up to 20 s; its writes go as the phone's /next sends them (CSRF token, operation ID).
-const boardCall = (method: string, path: string, body?: Json) => method === 'GET'
-  ? request(path, deadline(20000)).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }))
-  : phoneRequest(method, path, body, { toLogin });
+// The board's reads wait up to 20 s (its writes: phoneBoard).
+const boardRead = (_method: string, path: string) => request(path, deadline(20000)).then((body) => ({ status: 200, body }), (e) => ({ status: e.status ?? 503, body: e.body ?? { error: e.message } }));
 let board: { stop(): void } | null = null;
 async function showBoard() {
   let box = document.getElementById('missionBoard');
@@ -2389,7 +2386,7 @@ async function showBoard() {
   const mine = board = { stop() {} };
   try {
     const m = await import('./k9-board.mjs');
-    if (board === mine) Object.assign(mine, m.phoneBoard(box, boardCall, () => awake('mission')));
+    if (board === mine) Object.assign(mine, m.phoneBoard(box, boardRead, () => awake('mission'), toLogin));
   } catch (e) { console.error('the board did not load', e); if (board === mine) box.textContent = 'The widget board did not load. Open Mission again to try again, or turn Bento off in Settings for the Mission list.'; }
 }
 function boardOff() {

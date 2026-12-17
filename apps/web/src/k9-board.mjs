@@ -5,7 +5,7 @@ import { GridStack } from 'gridstack';
 import 'gridstack/dist/gridstack.min.css';
 import { mountK9 } from './k9/k9.mjs';
 import { openFilesAt } from './chat-paths.mjs';
-import { phoneChat } from './next/phone-chat.mjs';
+import { phoneChat, phoneRequest } from './next/phone-chat.mjs';
 import './k9/k9.css';
 import BUILT_IN from '../../../community/widgets/built-in.json';
 
@@ -33,11 +33,14 @@ const PHONE_ROUTES = {
   launch: ({ kind, id, ...body }) => ['apps', 'pages'].includes(kind) && ['POST', `/${kind}/${encodeURIComponent(id)}/launch`, body],
   answer: (p) => ['POST', '/mission/answer', p], dataAllow: ({ id }) => ['POST', '/mission/data/allow', { id }],
   checklistSet: (p) => ['POST', '/mission/checklist', p], folderArchive: (p) => ['POST', '/mission/folder/archive', p],
+  noteCreate: (p) => ['POST', '/mission/notes/create', p], noteAttach: (p) => ['POST', '/mission/notes/attach', p], // attach: the daemon's desktop-only
   board: (p) => ['POST', '/mission/board', p],
 };
-// A phone's board, for the phone page and the phone's /next. request(method, path, body): the daemon's { status, body }.
+// A phone's board, for the phone page and the phone's /next. read(method, path): a GET's { status, body } (the phone page
+// keeps its own deadline); writes go through phoneRequest (CSRF token, operation ID), toLogin as the host signs in again.
 // shown(): whether the board is on screen, so it reads only then.
-export function phoneBoard(pane, request, shown) {
+export function phoneBoard(pane, read, shown, toLogin) {
+  const request = (method, path, body) => (method === 'GET' ? read(method, path) : phoneRequest(method, path, body, { toLogin }));
   const bridge = {
     mission: (action, p = {}) => { const r = PHONE_ROUTES[action]?.(p); return r ? request(...r) : Promise.resolve({ status: 400, body: { error: 'request-refused' } }); },
     usage: () => request('GET', '/usage'),
