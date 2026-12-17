@@ -7,7 +7,8 @@
 // working, waiting on an answer, compacting, in an unprompted run, with a background task open, or a Claude one with a
 // subagent mid-work: subagentAtWork), was not used within the minutes, is not a running sprint worker (Sprint View's
 // buttons need its place), in a paused sprint or a scheduled prompt (not paused), has no unsettled delegation, and no
-// worker under it is mid-turn (its end note and wake must find it running). A message to a stopped worker resumes it as
+// worker under it is still at work (mid-turn, or running and not quiet by these same rules: its end note and wake
+// must find it running). A message to a stopped worker resumes it as
 // any stopped chat's does. An archived chat is done with: it counts as unused whatever the setting (Never too), so it
 // stops as soon as it is idle, when archived or at its turn's end (chat.archived), else at the next check; a busy one is
 // never stopped mid-work.
@@ -77,14 +78,15 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
   const old = (c) => c.archived || chat.kept?.(c.id) || c.used <= before;
   const byId = new Map(all.map((c) => [c.id, c]));
   const root = (c) => { for (let n = 0; c.parent && !c.archived && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
-  // A worker mid-turn holds every lead above it (archived or not), so its end note and wake find the lead running.
-  const held = new Set();
-  for (const c of all) if (['turn', 'stopping', 'moving'].includes(c.state)) for (let p = byId.get(c.parent), n = 0; p && n < 8; p = byId.get(p.parent), n += 1) held.add(p.id);
   let scheduled = new Set();
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
   const sessionOf = (id) => { try { return db.prepare('SELECT session FROM conversations WHERE id = ?').get(id)?.session; } catch { return null; } };
   const quiet = (c) => idle.has(c.id) && TASK_MARKS[c.provider] && old(c) && !c.waiting && !c.unprompted && !c.paused && !c.task && !scheduled.has(c.id)
     && ((info) => !!info && !unsettled(info))(chat.info(c.id)) && !(SUBAGENT_FILES[c.provider] && subagentAtWork(sessionOf(c.id), now));
+  // A worker still at work holds every lead above it (archived or not): mid-turn, or running and not quiet (a background
+  // task, an unprompted run, a subagent, used within the minutes). Every note and wake it sends skips a stopped lead.
+  const held = new Set();
+  for (const c of all) if (['turn', 'stopping', 'moving'].includes(c.state) || (c.parent && chat.isLive(c.id) && !quiet(c))) for (let p = byId.get(c.parent), n = 0; p && n < 8; p = byId.get(p.parent), n += 1) held.add(p.id);
   const picked = only == null ? null : new Set([only].flat().filter((id) => byId.has(id)).map((id) => root(byId.get(id))));
   const done = [];
   let left = oldest ?? Infinity;
