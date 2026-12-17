@@ -338,7 +338,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!own.length && !k.loaded) load(k);
     return own.map(m => ({ ...m, ask: { ...m.ask, from: k.title || 'New chat' } }));
   });
-  const thread = s => ({
+  // The chats with a worker still running (busy or holding background tasks): their side bar menu offers Stop session.
+  const workersRunning = () => new Set([...chats.values()].filter(c => c.parent && (busy(c) || c.tasks) && c.state !== 'stopped').map(c => c.parent));
+  const rows = () => { const held = workersRunning(); return order().map(s => thread(s, held)); };
+  const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.at(-1)?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
     updated: ago(s.used ?? s.created), asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable, worker: !!s.parent, parentId: s.parent ?? null,
@@ -354,8 +357,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
     sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null,
     canStop: !!(s.loaded && (s.working || s.pending)), stopping: stops.has(s.id), // Stop: on a turn the daemon confirmed
-    // The header's Stop all: anything still running (the turn, background tasks past it, a worker it started) ends.
-    running: state(s) === 'running' || runs(s), canHalt: runs(s) || s.state !== 'stopped' && s.id === active && [...chats.values()].some(c => c.parent === s.id && (busy(c) || c.tasks) && c.state !== 'stopped'), halting: halts.has(s.id),
+    // The side bar's Stop session: anything still running (the turn, background tasks past it, a worker it started) ends.
+    running: state(s) === 'running' || runs(s), canHalt: runs(s) || s.state !== 'stopped' && held.has(s.id), halting: halts.has(s.id),
     // The agent's slash commands (name and what it does), or the last list this agent kind sent before this chat sends its
     // own, as the old screen's lastCommands: the list above the box, and a command goes without the box's quotes.
     commands: s.commands ?? lastCommands[s.agent],
@@ -393,7 +396,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The card's Background tasks: the open chat's, as the daemon lists them (a start time, not a clock: the list is not redrawn each second).
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
-  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), tasks: taskRows(chats.get(active)), chats: order().map(thread), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, archivedProjects: shelved, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = () => ({ ...base.getState(), ...(card.view(chats.get(active)) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, openAsks: openAsks(active).map(askOf), projects, archivedProjects: shelved, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -1015,7 +1018,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
       return false;
     },
-    listChats: () => order().map(thread),
+    listChats: rows,
     listProjects: () => projects.map(p => ({ ...p })),
     readProject: id => call('project', { id }),
     // Desktop only (the daemon serves these to the desktop alone): a new sprint to prepare, and every sprint's settings.
@@ -1129,7 +1132,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       halts.add(chatId); refused.delete(chatId); emit();
       call('stop', { id: chatId }).then(r => {
         halts.delete(chatId);
-        if (r?.status !== 200) refused.set(chatId, 'Not stopped (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + ').');
+        if (r?.status !== 200) {
+          const why = r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9'), s = chats.get(chatId);
+          refused.set(chatId, `Not stopped (${why}).`);
+          // Stopped from the side bar on a chat that is not open: its message box is not on screen, so the bell says it.
+          if (chatId !== active && s) tell({ kind: 'chat stopped', level: 'bad', txt: `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}” was not stopped (${why}).` });
+        }
         if (!stopped) emit();
       });
       return true;

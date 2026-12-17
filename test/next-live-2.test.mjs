@@ -2479,7 +2479,7 @@ test('/next status bar: chats live, the running count, the daemon or remote line
 
 // A chat whose turn ended with background work still going runs: Stop all shows in its header and the status line counts
 // it, for Claude and Codex alike; a chat with nothing left running is not counted.
-test('/next desktop: a chat idle after its turn with a background task counts as running and offers Stop session in its side bar menu, Claude and Codex; no Stop all in the header', { timeout: 60000 }, async (t) => {
+test('/next desktop: a chat idle after its turn with a background task counts as running and offers Stop session in its side bar menu, Claude and Codex, as does a lead chat whose worker runs; a refused stop of a chat not open says so in the bell; no Stop all in the header', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -2488,10 +2488,13 @@ test('/next desktop: a chat idle after its turn with a background task counts as
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
+  const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555', F = '66666666-6666-4666-8666-666666666666', G = '77777777-7777-4777-8777-777777777777';
   const list = [{ ...LIST[0], tasks: 1 }, LIST[1],
     { id: D, provider: 'codex', title: 'Codex watcher', folder: '/w', project: 'p1', created: T0, used: T0 + 7000, state: 'idle', tasks: 1 },
-    { id: E, provider: 'codex', title: 'Codex quiet', folder: '/w', project: 'p1', created: T0, used: T0 + 6000, state: 'idle' }];
+    { id: E, provider: 'codex', title: 'Codex quiet', folder: '/w', project: 'p1', created: T0, used: T0 + 6000, state: 'idle' },
+    // An idle lead chat, not open, whose worker still runs a turn.
+    { id: F, provider: 'codex', title: 'Codex lead', folder: '/w', project: 'p1', created: T0, used: T0 + 5000, state: 'idle' },
+    { id: G, provider: 'codex', title: 'Lead worker', folder: '/w', project: 'p1', created: T0, used: T0 + 5000, state: 'turn', parent: F }];
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   await page.addInitScript(({ list, HISTORY }) => {
@@ -2500,13 +2503,14 @@ test('/next desktop: a chat idle after its turn with a background task counts as
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'stop') return { status: 500, body: { error: 'stop-failed' } };
       return new Promise(() => {});
     } };
   }, { list, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const count = page.locator('[data-slot="run-count"]'), halt = page.locator('[data-slot="chat-halt"]');
-  assert.equal(await count.innerText(), '2 running', 'the Claude and the Codex chat with a background task; not the quiet or the stopped one');
+  assert.equal(await count.innerText(), '3 running', 'the Claude chat, the Codex chat with a background task and the worker; not the quiet, the lead or the stopped one');
   assert.equal(await page.getByRole('button', { name: 'Stop all', exact: true }).count(), 0, 'no Stop all in the header or the top bar');
   const shot = async name => { await page.waitForTimeout(300); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
   const offers = async (title) => {
@@ -2521,7 +2525,13 @@ test('/next desktop: a chat idle after its turn with a background task counts as
   assert.equal(await offers(LIST[0].title), 1, 'the running Claude chat');
   assert.equal(await offers('Codex watcher'), 1, 'the idle Codex chat with a background task');
   assert.equal(await offers('Codex quiet'), 0, 'nothing runs in the quiet one');
-  assert.equal(await count.innerText(), '2 running');
+  assert.equal(await offers('Codex lead'), 1, 'the lead chat, not open, whose worker runs');
+  // The daemon refuses the stop of a chat that is not open: its message box is not on screen, so the bell says it.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Codex watcher' }).hover();
+  await page.getByRole('button', { name: 'More for Codex watcher' }).click();
+  await halt.click();
+  await page.locator('[data-slot="toast"]', { hasText: 'Codex chat “Codex watcher” was not stopped (stop-failed).' }).first().waitFor();
+  assert.equal(await count.innerText(), '3 running');
   assert.deepEqual(errors, []);
 });
 
