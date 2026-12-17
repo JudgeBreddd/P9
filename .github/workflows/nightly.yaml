@@ -83,7 +83,7 @@ jobs:
             base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
             compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" -q .status)
           fi
-          # The last finished scheduled run on main: the only Tests run with every shard.
+          # The last finished scheduled run on main: the only Tests run with the editor host, so the only one that runs the Dev Focus tests.
           full=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e schedule -s completed -L 1 --json headSha,conclusion)
           node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$docs" "$tags" "$releases" "$compare" "$full" > out.txt
           cat out.txt

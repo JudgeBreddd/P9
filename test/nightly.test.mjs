@@ -46,7 +46,7 @@ test('refuses when main is red, its head is untested or still testing, or main i
   assert.match(at({ headSha: head, status: 'in_progress', conclusion: '' }).stop, /still in_progress after an hour/);
   assert.match(at(null).stop, /no Tests push run for main's head .* appeared within the hour/);
   assert.match(at(null, true).stop, /changed only Markdown, which runs no Tests/);
-  // A push run tests only the shards its change touches: main's last scheduled full run must be green too.
+  // A push run has no editor host, so it skips the Dev Focus tests: main's last scheduled full run must be green too.
   assert.match(at(green, false, { headSha: old, conclusion: 'failure' }).stop, new RegExp(`last full Tests run is not green: failure on ${old}`));
   assert.match(at(green, false, null).stop, /no finished full Tests run/);
   assert.throws(() => at({ headSha: old, conclusion: 'success' }), /not for main's head/);
@@ -76,6 +76,8 @@ test('the notes are the lines added since the last nightly; the build carries th
     const fresh = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"success"}]'], { cwd: root });
     const red = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"failure"}]'], { cwd: root });
     assert.match(red.stdout, /^go=false\nstop=main's last full Tests run is not green/);
+    const none = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, JSON.stringify([green]), 'false', lsRemote, releases, 'ahead', '[]'], { cwd: root });
+    assert.match(none.stdout, /^go=false\nstop=main has no finished full Tests run/);
     assert.equal(fresh.stdout, 'go=true\nversion=0.1.9-beta.41\ntag=v0.1.9-beta.41\nlast=v0.1.9-beta.21\n');
     assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'last', releases], { cwd: root })).stdout, 'v0.1.9-beta.21\n');
     assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'poll', '[]', 'false'], { cwd: root })).stdout, 'wait\n');

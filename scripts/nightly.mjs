@@ -60,7 +60,7 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
 // changed only Markdown. tags: Map from parseTags. released: the tag names of published releases; drafts: of draft
 // ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
 // ('ahead', 'behind', 'identical', 'diverged'). full: main's last finished scheduled Tests run ({ headSha, conclusion }),
-// the only one that runs every shard; a push run runs only the shards its change touches. Returns { version, tag, last }
+// the only one with the editor host, so the only one that runs the Dev Focus tests (a push run skips them). Returns { version, tag, last }
 // to cut, or { stop } with the reason.
 export function nextNightly({ version = pkg.version, head, tests, docs = false, tags, released, drafts = [], compare = null, full }) {
   const core = version.replace(/-.*$/, '');
@@ -177,7 +177,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const [head, tests, docs, lsRemote, releases, compare, full] = args;
     const list = JSON.parse(releases), names = draft => list.filter(r => r.isDraft === draft).map(r => r.tagName);
     const answer = nextNightly({ head, tests: JSON.parse(tests)[0] ?? null, docs: docs === 'true', tags: parseTags(lsRemote),
-      released: names(false), drafts: names(true), compare: compare || null, full: JSON.parse(full ?? '[]')[0] ?? null });
+      released: names(false), drafts: names(true), compare: compare || null, full: JSON.parse(full || '[]')[0] ?? null });
     console.log(answer.stop ? `go=false\nstop=${answer.stop}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
   } else if (command === 'newest') {
     // newest <releases json>: the newest published release's tag (stable or nightly, any x.y.z), or nothing.
