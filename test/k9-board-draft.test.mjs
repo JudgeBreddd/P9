@@ -680,6 +680,28 @@ test('Bento Move to section: a tile moved into a Minimal section is drawn Minima
   assert.deepEqual(await tile(), { view: 'min', h: 1, min: true });
 });
 
+// A gap in a section stays (the board never moves tiles on its own) until Tidy section packs it.
+test('Bento Tidy section: a gap stays until Tidy section packs the section, and the packed spot is saved', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const board = twoSecs(); board.layouts[0].items['section:ops'] = { x: 6, y: 0, w: 6, h: 6 };
+  await mount(page, url, { overviews: [overview(board)], answers: [{ status: 200, body: { action: 'board' } }] });
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  const x = () => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.x);
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  assert.equal(await x(), 6, 'the gap stays: nothing packs on its own');
+  const tidy = page.locator('[data-sec="main"] [data-k9="sec-tidy"]');
+  assert.equal(await tidy.getAttribute('aria-label'), 'Tidy section: Everything else');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT tidy-before ' + (await page.locator('#o').screenshot({ type: 'png' })).toString('base64'));
+  await tidy.click();
+  assert.equal(await x(), 0, 'packed into the gap');
+  await until(page, () => window.sent.length > 0);
+  assert.equal((await page.evaluate(() => window.sent.at(-1))).board.layouts[0].items['section:ops'].x, 0, 'the packed spot is saved');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT tidy-after ' + (await page.locator('#o').screenshot({ type: 'png' })).toString('base64'));
+  assert.equal(await page.locator('[data-sec="s1"] [data-k9="sec-tidy"]').isDisabled(), false);
+});
+
 // A community widget that comes with P9 says so in the Add panel; Install from Community takes GitHub's copy into the space
 // file (pinned), and the panel then says which commit it came from.
 test('Bento community widget that comes with P9: the panel says where it came from, and Install from Community pins it', { timeout: 60000 }, async (t) => {

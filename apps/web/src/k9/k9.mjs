@@ -592,7 +592,7 @@ export async function mountK9(outer, opts = {}) {
       const viewSw = `<span class="k9-viewsw" role="group" aria-label="View for every tile in ${name}">${VIEWS.map((v) => `<button type="button" class="k9-viewsw-btn" data-k9="sec-view" data-v="${v}" aria-pressed="${v === sv}">${VIEW_NAMES[v]}</button>`).join('')}</span>`;
       head.innerHTML = `<h2 class="k9-band-title"><button type="button" class="k9-band-fold" data-k9="fold" aria-expanded="${!s.folded}"${s.folded ? '' : ` aria-controls="k9-sec-${s.id}"`}>${icon('chevron')}<span>${name}</span></button></h2>`
         + `<span class="k9-band-tools">${tool('sec-rename', 'pencil', 'Rename section')}${tool('sec-up', 'up', 'Move section up', n === 0)}`
-        + `${tool('sec-down', 'down', 'Move section down', n === bands.length - 1)}${s.id === MAIN ? '' : tool('sec-remove', 'trash', 'Remove section')}</span>${viewSw}`;
+        + `${tool('sec-down', 'down', 'Move section down', n === bands.length - 1)}${tool('sec-tidy', 'tidy', 'Tidy section', !!s.folded)}${s.id === MAIN ? '' : tool('sec-remove', 'trash', 'Remove section')}</span>${viewSw}`;
     });
   };
   // Draws the current layout from scratch: its sections, then every shown tile in its section.
@@ -1248,6 +1248,15 @@ export async function mountK9(outer, opts = {}) {
         persist(); build(); drawBar();
         (bandsEl.querySelector(`[data-sec="${sec.id}"] [data-k9="${b.dataset.k9}"]:not(:disabled)`) ?? bandsEl.querySelector(`[data-sec="${sec.id}"] [data-k9="fold"]`))?.focus();
         return say(`${sec.name} moved ${b.dataset.k9 === 'sec-up' ? 'up' : 'down'}.`);
+      }
+      // The board never packs a section on its own (a gap the user left stays); this packs it once, on request, keeping the
+      // tiles' reading order (gridstack 'list'), and keep() saves it from the change event.
+      case 'sec-tidy': {
+        const g = bands.find((x) => x.id === sec?.id)?.grid;
+        if (!g) return;
+        if (mode) { mode = null; modeSec = null; drawBar(); }
+        g.compact('list');
+        return say(`${sec.name} tidied: its tiles moved up and left into the gaps.`);
       }
       case 'sec-remove-yes': {
         const gone = secsNow().find((x) => x.id === modeSec);
