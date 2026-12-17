@@ -2052,7 +2052,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (id) openIn("right", id)
   }
   // The right pane's store; a chat it opens (a worker's link, a drop on it) replaces its chat, through openIn.
-  const splitStore = React.useMemo(() => (!pane && split.on && split.id ? (store as Store & { view: (id: string, pick: (c: string) => void) => Store }).view(split.id, (c) => openInRef.current("right", c)) : null), [store, pane, split.on, split.id])
+  const splitStore = React.useMemo(() => (!pane && split.on && split.id ? (store as Store & { view: (id: string, pick: (c: string) => void) => Store }).view(split.id, (c: string) => openInRef.current("right", c)) : null), [store, pane, split.on, split.id])
   // A chat dragged from the sidebar (sidebar-nav's CHAT_DRAG) and dropped on a pane opens there.
   const chatDrop = {
     onDragOver: (e: React.DragEvent) => { if (!isPhone && e.dataTransfer?.types?.includes(CHAT_DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = "move" } },
