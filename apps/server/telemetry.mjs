@@ -19,6 +19,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { AGENT_IDS } from './agents.mjs';
 import { reportFailure, short } from './failures.mjs';
+import { checkpoint } from './checkpoint.mjs';
 
 export const SCHEMA = 4; // PRAGMA user_version of telemetry.db; another value is set aside and rebuilt
 // A new turns file keeps user_version 0 until its first replay has finished, so a reader can tell a rebuild part-way from
@@ -605,16 +606,45 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
     since = { start: at, cpu, main: 0 };
   };
 
+  // #1250 item 11: the replay's state saved in the turns file (checkpoint.mjs), so a start replays only the events after
+  // it instead of the whole ledger (13-15 s and ~1.4 GB of file cache on 4.2M events). Used only on a turns file already
+  // marked whole. Never saved once any row was dropped this run: the saved state then predates the drop, so the next
+  // start replays from before it and writes the dropped rows (INSERT OR IGNORE keeps the rest single). Kept per turns
+  // db: a file set aside starts with none.
+  let saver = null, savedAt = 0;
+  const saverOf = () => {
+    if (!turns.opened()) return null;
+    if (saver?.db !== turns.db) {
+      try { ledger ??= new DatabaseSync(ledgerFile, { readOnly: true }); saver = { db: turns.db, ...checkpoint({ db: turns.db, ledger, key: 'telemetry', moduleUrl: import.meta.url }) }; }
+      catch { saver = null; }
+    }
+    return saver;
+  };
+  const keep = (force = false) => {
+    const now = Date.now();
+    if (!force && now - savedAt < 60_000) return;
+    const cp = saverOf();
+    if (!cp) return;
+    if (stats.droppedRows) return;
+    if (isWhole() && state.cursor > 0 && cp.save(state, state.cursor)) savedAt = now;
+  };
+  try {
+    const cp = saverOf(), stamped = cp && turns.db.prepare('PRAGMA user_version').get().user_version === SCHEMA;
+    const loaded = stamped ? cp.load() : null;
+    if (loaded) { state = loaded; whole = stats.droppedRows; stats.resumedAt = state.cursor; }
+  } catch {}
+
   tick(clockMs ?? Date.now()); // before the replay: a restart's gap is found from the last sample, and the replay's cost lands in the next self row
   catchUp();
+  keep(true);
   // Each sample also retries what a lock held back (a deleted chat's rows, the mark), so an idle app still catches up.
-  if (sampleMs > 0) setInterval(() => { tick(Date.now()); if (owed.size) forget([]); if (isWhole()) turns.stamp(); }, sampleMs).unref();
+  if (sampleMs > 0) setInterval(() => { tick(Date.now()); if (owed.size) forget([]); if (isWhole()) turns.stamp(); keep(); }, sampleMs).unref();
   parentPort.postMessage(stats);
   parentPort.on('message', ({ events, gap, resources, ticks, mainUs }) => {
     since.main += mainUs ?? 0;
     writeResources(resources); // first, so a deleted chat's last resource row in this batch goes with its turns below
     if (gap) catchUp(); // events were dropped from the queue: the ledger has them all
-    else { const rows = []; for (const event of events) rows.push(...derive(state, event)); write(rows); forget(events); if (isWhole()) turns.stamp(); }
+    else { const rows = []; for (const event of events) rows.push(...derive(state, event)); write(rows); forget(events); if (isWhole()) turns.stamp(); keep(); }
     for (const at of ticks ?? []) tick(at);
     parentPort.postMessage(stats);
   });

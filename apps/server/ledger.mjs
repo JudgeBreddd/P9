@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { RAISE } from '../../packages/protocol/index.mjs';
+import { checkpoint } from './checkpoint.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -251,6 +252,12 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     return into.profiles.get(p.id);
   };
   let fold = fresh();
+  // #1250 item 11: a start picks the usage fold up where the last run saved it (checkpoint.mjs: same code, same ledger),
+  // so the first usage() reads only the rows after it instead of every event (6.6 s on the main thread, 4.2M events).
+  // Saved at most once a minute from usage() and after each remove(). A read-only ledger (scripts) keeps no checkpoint.
+  let saved = null, savedAt = 0;
+  try { saved = checkpoint({ db, key: 'usage', moduleUrl: import.meta.url }); fold = saved.load() ?? fresh(); } catch { saved = null; }
+  const keep = (now = Date.now()) => { if (saved && fold.cursor && now - savedAt >= 60_000 && saved.save(fold, fold.cursor)) savedAt = now; };
   // O190: token counts come from a prompted turn's reply (turn-end, its counted() figure when it has one) and from a Claude
   // chat's 'usage' events: the result of a run Claude Code started itself (a background task's notification, another
   // agent's message), which claude-agent-acp 0.106.0 leaves out of the turn's usage and sends as a raw SDK result only when
@@ -359,6 +366,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // starts it again (remove).
     usage() {
       for (const row of statements.usage.all(fold.cursor)) add(fold, row);
+      keep();
       const { totals, contexts, costs, latest, samples, discarded, claudeLive } = fold;
       const sum = (map) => { let n = 0; for (const amount of map.values()) n += amount; return n; };
       const costUsd = sum(costs), any = samples || contexts.size;
@@ -405,6 +413,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       const from = profile ? fold.profiles.get(profile.id) ?? fold : fold;
       from.totals.inputTokens -= totals.inputTokens; from.totals.outputTokens -= totals.outputTokens; from.totals.cachedTokens -= totals.cachedTokens;
       from.samples -= samples; fold.discarded -= discarded; from.costs.delete(id); fold.contexts.delete(id);
+      savedAt = 0; keep();
       return { usage: { ...totals, costUsd, samples, discarded, latest, ...(profile && { profile }) }, unused };
     },
     // The old-chat cleanup (retention.mjs): up to limit of a chat's events blanked as remove() blanks them, in one short

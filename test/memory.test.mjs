@@ -342,3 +342,19 @@ test('off the chat path: locked, read-only or corrupt memory.db never delays a t
   console.log('PASS off the chat path: median turn ms off ' + baseline + ', locked ' + median(locked.times) + ', read-only ' + median(readOnly.times) + ', corrupt ' + median(corrupt.times)
     + '; drops locked ' + locked.stats.droppedOutputs + ', read-only ' + readOnly.stats.droppedOutputs + ', both refilled to 10 records; corrupt set aside and rebuilt to ' + corrupt.during);
 });
+test('#1250 item 11: a start resumes from the saved capture state, mid-turn included, and gives the same records as one full replay', async (t) => {
+  const { ws, ledgerFile, file } = await scratch(t, 'resume');
+  const ledger = openLedger(ledgerFile), events = metric(ws), cut = 13; // inside B's first turn (memory.db exists once A's first turn is written)
+  write(ledger, events.slice(0, cut));
+  const first = await replay(ledgerFile, file, ws);
+  assert.equal(first.resumedAt, undefined, 'a new file replays from 0');
+  write(ledger, events.slice(cut));
+  const second = await replay(ledgerFile, file, ws);
+  assert.equal(second.resumedAt, cut, JSON.stringify(second));
+  assert.equal(second.replayedEvents, events.length - cut, 'only the events after the saved cursor are read');
+  assert.deepEqual(records(file), EXPECTED);
+  // Another workspace is other state: no resume.
+  const moved = await replay(ledgerFile, file, ws + '/');
+  assert.equal(moved.resumedAt, undefined);
+  console.log('PASS resume: restart mid-turn reads ' + second.replayedEvents + ' events, records equal the full replay; another workspace replays all');
+});

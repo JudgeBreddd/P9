@@ -17,6 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import SECRETS from './secret-rules.mjs';
 import { AGENT_IDS } from './agents.mjs';
 import { reportFailure, short } from './failures.mjs';
+import { checkpoint } from './checkpoint.mjs';
 
 export const SCHEMA = 2; // PRAGMA user_version of memory.db; another value is set aside and rebuilt
 export const CAPTURE = 3; // bump when capture() changes what it writes: the next start rebuilds from the ledger
@@ -486,6 +487,7 @@ function runWorker({ ledgerFile, file, workspace, always }) {
     const meta = Object.fromEntries(db.prepare('SELECT key, value FROM meta').all().map((row) => [row.key, row.value]));
     if (meta.capture !== String(CAPTURE) || meta.rules !== RULES) {
       // New capture code or scanner rules: every record is rebuilt with them, so live and replay never mix versions.
+      db.exec('DROP TABLE IF EXISTS checkpoints');
       db.exec('BEGIN IMMEDIATE; DELETE FROM records; DELETE FROM shared; DELETE FROM tombstones; DELETE FROM items; DELETE FROM dropped; DELETE FROM stale; DELETE FROM meta;');
       db.prepare('INSERT INTO meta (key, value) VALUES (?, ?), (?, ?), (?, ?)').run('capture', String(CAPTURE), 'rules', RULES, 'done', '0');
       db.exec('COMMIT');
@@ -615,8 +617,11 @@ function runWorker({ ledgerFile, file, workspace, always }) {
       return false;
     }
   };
+  let clean = false; // the last pass read to the ledger's end with every output applied: its state may be saved
   const pass = () => {
     const began = Date.now();
+    clean = false;
+    let failed = false;
     try {
       ledger ??= new DatabaseSync(ledgerFile, { readOnly: true });
       page ??= ledger.prepare(SELECT);
@@ -627,17 +632,37 @@ function runWorker({ ledgerFile, file, workspace, always }) {
         // A delete with no memory.db has nothing to remove, and must not create one while capture is off.
         for (const row of rows) for (const output of capture(state, row, ctx)) if (output.cursor > done && !(output.deleteChat && !store.db && !existsSync(file))) outputs.push(output);
         stats.replayedEvents += rows.length;
-        if (outputs.length && !write(outputs, state.cursor)) { state = freshState(); break; } // dropped: the next pass starts over
+        if (outputs.length && !write(outputs, state.cursor)) { state = freshState(); failed = true; break; } // dropped: the next pass starts over
       }
+      clean = !failed;
     } catch (error) { stats.lastError = error.errstr ?? error.message; state = freshState(); }
     compileStale();
     if (forgotten && store.db) { try { store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); forgotten = false; } catch {} } // forgotten text leaves the -wal file too
     stats.passMs = Date.now() - began;
     return true;
   };
+  // #1250 item 11: capture()'s state saved in memory.db (checkpoint.mjs) at the end of a pass that read to the ledger's end,
+  // so a start reads only the events after it instead of the whole ledger (16 s on 4.2M events). The key holds what
+  // capture() depends on besides its code (scanner rules, workspace, always). No memory.db yet: nothing saved, none made.
+  let saver = null, savedAt = 0;
+  const saverOf = () => {
+    if (!existsSync(file) || !store.opened()) return null;
+    if (saver?.db !== store.db) {
+      try { ledger ??= new DatabaseSync(ledgerFile, { readOnly: true }); saver = { db: store.db, ...checkpoint({ db: store.db, ledger, key: 'memory', moduleUrl: import.meta.url, extra: [CAPTURE, RULES, workspace, always].join('|') }) }; }
+      catch { saver = null; }
+    }
+    return saver;
+  };
+  const keep = (force = false) => {
+    const now = Date.now();
+    if (!clean || state.cursor <= 0 || (!force && now - savedAt < 60_000)) return;
+    if (saverOf()?.save(state, state.cursor)) savedAt = now;
+  };
+  try { const loaded = saverOf()?.load(); if (loaded) { state = loaded; stats.resumedAt = state.cursor; } } catch {}
   pass();
+  keep(true);
   parentPort.postMessage(stats);
-  parentPort.on('message', () => { pass(); parentPort.postMessage(stats); });
+  parentPort.on('message', () => { pass(); keep(); parentPort.postMessage(stats); });
 }
 
 if (!isMainThread && workerData?.p9Memory) runWorker(workerData);
