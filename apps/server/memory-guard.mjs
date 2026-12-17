@@ -3,7 +3,7 @@
 // daemon stops answering. Every check reads the slice's files and judges by the working set, anon: the file cache counted
 // in memory.current is dropped by the kernel on demand, so a big chat database's cache alone never acts, and swap is not
 // counted by memory.high or memory.max, so chats already swapped out never act either (the log still carries swap).
-// Past NEAR of the cap it stops the least recently used quiet chat family (idle-stop.mjs, oldest: 1; a stopped chat resumes
+// Past NEAR of the cap it stops the least recently used quiet chat (idle-stop.mjs, oldest: 1; a stopped chat resumes
 // on its next message), says so to every screen through the chat event feed (state(), server.mjs puts it on /chat/events:
 // the app, /next and the phone all read it) and writes a P9_MEMORY line to the service log with the pressure, what ran and
 // the event loop's delay. It keeps a once-a-minute history of the same figures, the last 24 h (history(),
@@ -53,7 +53,7 @@ export async function writeReclaim(dir, bytes, keyed) {
   try { await file.write(keyed ? `${bytes} swappiness=0` : String(bytes)); } finally { await file.close(); }
 }
 
-// act(): stops the oldest quiet chat family, returns { stopped: [{ id, title }], live: [{ id, state }] }.
+// act(): stops the oldest quiet chat, returns { stopped: [{ id, title }], live: [{ id, state }] }.
 // lag(): the event loop's longest delay since the last check, in ms (null: not measured); a test passes its own.
 // reclaim(bytes, keyed): writeReclaim on the slice; a test passes its own.
 export function startMemoryGuard({ dir, act, everyMs = 15_000, now = Date.now, log = (line) => console.error(JSON.stringify(line)), lag,

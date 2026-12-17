@@ -174,7 +174,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only }); // #646
-  // Near p9.slice's cap, the oldest quiet chat family stops (memory-guard.mjs). Tests name a fake slice folder.
+  // Near p9.slice's cap, the oldest quiet chat stops (memory-guard.mjs). Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
   const memory = startMemoryGuard({ dir: testing ? process.env.P9_TEST_SLICE : findCgroup().slice,
     // Under the test home it checks only when a test asks, so a slow test machine says nothing to other tests' screens.

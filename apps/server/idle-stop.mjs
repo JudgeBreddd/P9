@@ -2,15 +2,16 @@
 // minutes is stopped the quiet way (no settle macro), which frees its agent, relay and MCP servers. Its next prompt
 // resumes it, as any stopped chat's does. 61 minutes by default: past the 1 h prompt cache, so the resume pays no
 // cache it still had. Run every 5 minutes and when the setting is saved (server.mjs). "Used" is the chat list's own
-// (auto-archive.mjs): its newest message or agent event. A chat and its workers count as one, as in auto-archive.mjs:
-// the whole family stops together, and only when every running member is idle per chat.idleLive (not working, waiting
-// on an answer, compacting, in an unprompted run, with a background task open, or a Claude one with a subagent mid-work: subagentAtWork), none was used within the minutes, none
-// is starting a turn, is a running sprint worker (Sprint View's buttons need its place), in a paused sprint or a scheduled
-// prompt (not paused), and none has an unsettled delegation. So a worker never loses its place while its lead is in use.
-// An archived chat is done with: it counts as unused whatever the setting (Never too), so it stops as soon as it is idle,
-// when archived or at its turn's end (chat.archived), else at the next check; a busy one is never stopped mid-work.
-// An archived worker is done with too, so it heads its own family here: it stops once it is quiet, with its lead still in
-// use. Its lead counts on without it, except while it is mid-turn, and a message to it resumes it as any stopped chat's does.
+// (auto-archive.mjs): its newest message or agent event. Each chat stops on its own clock, workers too, so a stopped
+// chat holds no process however busy its lead is: it stops when it is idle per chat.idleLive (not
+// working, waiting on an answer, compacting, in an unprompted run, with a background task open, or a Claude one with a
+// subagent mid-work: subagentAtWork), was not used within the minutes, is not a running sprint worker (Sprint View's
+// buttons need its place), in a paused sprint or a scheduled prompt (not paused), has no unsettled delegation, and no
+// worker under it is still at work (mid-turn, or running and not quiet by these same rules: its end note and wake
+// must find it running). A message to a stopped worker resumes it as
+// any stopped chat's does. An archived chat is done with: it counts as unused whatever the setting (Never too), so it
+// stops as soon as it is idle, when archived or at its turn's end (chat.archived), else at the next check; a busy one is
+// never stopped mid-work.
 // Only agents with taskMarks in agents.mjs: Claude marks each background task, Codex lists its background terminals with
 // each state (acp-v2.mjs). An agent that says neither would look idle with a command still running.
 import { unsettled } from './delegate.mjs';
@@ -59,8 +60,8 @@ export function subagentAtWork(session, now = Date.now(), home = process.env.P9_
 export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Settings offers.
 
 // The ids it began stopping.
-// only: just the families of that chat or those chats (archives or an archived chat's turn end), not a whole pass.
-// oldest (memory-guard.mjs): P9 is near its memory cap, so every quiet family counts as unused whatever the setting
+// only: just that chat or those chats and the workers under them (archives or an archived chat's turn end), not a whole pass.
+// oldest (memory-guard.mjs): P9 is near its memory cap, so every quiet chat counts as unused whatever the setting
 // (Never too) once nobody has used it for RECENT, and at most that many stop, least recently used first. Every other
 // rule above still holds. list: the chat list the caller already read.
 export const RECENT = 10 * 60_000; // a chat used this recently is one the user is reading: memory pressure never stops it
@@ -77,28 +78,26 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list }) {
   const old = (c) => c.archived || chat.kept?.(c.id) || c.used <= before;
   const byId = new Map(all.map((c) => [c.id, c]));
   const root = (c) => { for (let n = 0; c.parent && !c.archived && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };
-  const families = new Map();
-  for (const c of all) { const r = root(c); if (!families.has(r)) families.set(r, []); families.get(r).push(c); }
-  // An archived worker mid-turn still counts as use of its lead's family, so its end note and wake find the lead running.
-  const held = new Set(all.filter((c) => c.archived && c.state === 'turn' && byId.has(c.parent)).map((c) => root(byId.get(c.parent))));
   let scheduled = new Set();
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
   const sessionOf = (id) => { try { return db.prepare('SELECT session FROM conversations WHERE id = ?').get(id)?.session; } catch { return null; } };
   const quiet = (c) => idle.has(c.id) && TASK_MARKS[c.provider] && old(c) && !c.waiting && !c.unprompted && !c.paused && !c.task && !scheduled.has(c.id)
     && ((info) => !!info && !unsettled(info))(chat.info(c.id)) && !(SUBAGENT_FILES[c.provider] && subagentAtWork(sessionOf(c.id), now));
+  // A worker still at work holds every lead above it (archived or not): mid-turn, or running and not quiet (a background
+  // task, an unprompted run, a subagent, used within the minutes). Every note and wake it sends skips a stopped lead.
+  const held = new Set();
+  for (const c of all) if (['turn', 'stopping', 'moving'].includes(c.state) || (c.parent && chat.isLive(c.id) && !quiet(c))) for (let p = byId.get(c.parent), n = 0; p && n < 8; p = byId.get(p.parent), n += 1) held.add(p.id);
   const picked = only == null ? null : new Set([only].flat().filter((id) => byId.has(id)).map((id) => root(byId.get(id))));
-  const done = [], newest = (id) => Math.max(...families.get(root(byId.get(id))).map((m) => m.used));
+  const done = [];
   let left = oldest ?? Infinity;
-  for (const id of oldest ? ids.filter((x) => byId.has(x)).sort((a, b) => newest(a) - newest(b)) : ids) {
+  for (const id of oldest ? ids.filter((x) => byId.has(x)).sort((a, b) => byId.get(a).used - byId.get(b).used) : ids) {
     if (left <= 0) break;
     const c = byId.get(id);
-    if (!c || done.includes(id) || (picked && !picked.has(root(c)))) continue;
-    const family = families.get(root(c)), running = family.filter((m) => chat.isLive(m.id));
-    if (held.has(root(c)) || family.some((m) => !old(m) || ['turn', 'stopping', 'moving'].includes(m.state)) || !running.every(quiet)) continue;
-    // Only a family that stopped something uses up one of oldest's places, so one that cannot stop never blocks the rest.
+    if (!c || (picked && !picked.has(root(c))) || held.has(c.id) || !quiet(c)) continue;
+    // Each stop uses up one of oldest's places; a chat that cannot stop never blocks the rest.
     // Why, for the screens' notice: memory, or the idle minutes; an archived or kept chat is done with, so it says nothing.
-    const by = (m) => (oldest ? { by: 'memory' } : m.archived || chat.kept?.(m.id) ? undefined : { by: 'idle', minutes });
-    try { const was = done.length; for (const m of running) if (chat.stopIdle(m.id, by(m))) done.push(m.id); if (done.length > was) left -= 1; } catch { /* this family waits for the next check; the others still stop */ }
+    const by = oldest ? { by: 'memory' } : c.archived || chat.kept?.(c.id) ? undefined : { by: 'idle', minutes };
+    try { if (chat.stopIdle(c.id, by)) { done.push(c.id); left -= 1; } } catch { /* this chat waits for the next check; the others still stop */ }
   }
   return done;
 }
