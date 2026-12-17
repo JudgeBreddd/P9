@@ -810,9 +810,7 @@ export async function createDesktop({ state, open } = {}) {
   };
   ipcMain.handle('p9:mission', async (event, ...args) => {
     const [action, payload = {}] = args;
-    // /next asks only these: the server folder picker's walks (next/remote-folders.tsx: folders, or list with a switch on),
-    // the waiting folder's queue and answers (next/waiting.tsx), and the Files panel's browse, read, image, save, new, rename and delete
-    // (next/files.tsx, the daemon's own checks unchanged), a closed sprint's folder-copy yes (next/sprint-page.tsx), and the Folder sprints list and each copy's review and yes (next/folder-sprints.tsx); the rest stays the old screen's.
+    // /next asks only NEXT_MISSION's actions (chat-routes.mjs); the rest stays the old screen's.
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== (NEXT_MISSION.includes(action) ? PAGE_URL : APP_URL)
         || args.length > 2 || !Object.hasOwn(missionRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = missionRoutes[action](payload);

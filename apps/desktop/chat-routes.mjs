@@ -1,12 +1,13 @@
 // The window's chat actions (main.mjs p9:chat): each names a daemon route and passes the body on; the daemon checks every
 // field again. Its own module so a phone's /next can name the same routes over HTTP. agentIds: the agent catalog's ids.
+// NEXT_MISSION is the other channel's list (p9:mission), kept here so a test can import it without Electron.
 import { TAIL_MAX } from '../../packages/protocol/index.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 // The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel, a
 // closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs): with /next the window's page,
-// the old screen is never loaded, so an action not here is refused for good (test/next-mission-actions.test.mjs).
+// the old screen is never loaded, so an action not here is refused for good (test/next-live-2.test.mjs checks the list).
 export const NEXT_MISSION = [
   'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove',
   'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply',
