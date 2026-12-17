@@ -1347,7 +1347,7 @@ test('a phone\'s /next at 360 px wraps a long unbroken path inside its bubble, i
 const running = async (pid) => {
   try { if (process.platform !== 'linux') return process.kill(pid, 0); return !/\) Z /.test(await readFile('/proc/' + pid + '/stat', 'utf8')); } catch { return false; }
 };
-test('a chat whose turn ended with a background command still running shows Stop all in its header, which ends the command and says so, and a message resumes it', { timeout: 120000 }, async (t) => {
+test('a chat whose turn ended with a background command still running offers Stop session in its side bar menu, which ends the command and says so, and a message resumes it', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'bg-sleep' })).status, 202);
@@ -1356,21 +1356,27 @@ test('a chat whose turn ended with a background command still running shows Stop
   await reply.waitFor({ timeout: 30000 });
   const pid = Number((await reply.innerText()).split(' ').at(-1));
   assert.ok(await running(pid), 'the background command runs');
-  // The turn is over (the composer's Stop is gone), and the header still offers to stop what it left running.
+  // The turn is over (the composer's Stop is gone), and the chat's side bar menu still offers to stop what it left running.
   await page.locator('[data-slot="chat-dock"] textarea').first().waitFor();
   const halt = page.locator('[data-slot="chat-halt"]');
-  await halt.waitFor({ timeout: 15000 });
-  assert.equal(await halt.innerText(), 'Stop all');
-  await shot(page, 'stop-all-header-390');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await halt.waitFor();
-  assert.equal(await page.locator('[data-slot="chat-state"]').innerText(), 'Idle', 'the turn is over: the wide header says Idle beside Stop all');
-  await shot(page, 'stop-all-header-1440');
+  assert.equal(await page.getByRole('button', { name: 'Stop all', exact: true }).count(), 0, 'no Stop all in the header');
+  const row = page.locator('[data-slot="sidebar-thread"]').first(), menu = async () => {
+    await row.hover(); await row.locator('[data-slot="thread-more"]').click(); await page.locator('[data-slot="thread-menu"]').waitFor();
+  };
+  const shut = async () => { await page.keyboard.press('Escape'); await page.locator('[data-slot="thread-menu"]').waitFor({ state: 'detached' }); };
+  await menu();
+  for (let i = 0; i < 30 && !await halt.count(); i += 1) { await shut(); await page.waitForTimeout(500); await menu(); }
+  assert.equal(await halt.innerText(), 'Stop session');
+  assert.equal(await page.locator('[data-slot="chat-state"]').innerText(), 'Idle', 'the turn is over: the wide header says Idle');
+  await shot(page, 'stop-session-menu-1440');
   await halt.click();
   await page.getByText('Stopped 1 background task. Everything this session started has ended.', { exact: true }).waitFor({ timeout: 15000 });
   for (let i = 0; i < 50 && await running(pid); i += 1) await page.waitForTimeout(100);
   assert.equal(await running(pid), false, 'the background command ended');
-  await halt.waitFor({ state: 'hidden', timeout: 5000 });
+  await menu();
+  assert.equal(await halt.count(), 0, 'nothing left to stop');
+  await shut();
   await shot(page, 'stop-all-stopped-1440');
   await page.setViewportSize({ width: 390, height: 844 });
   await shot(page, 'stop-all-stopped-390');

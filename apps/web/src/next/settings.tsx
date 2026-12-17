@@ -25,6 +25,7 @@ const RemotePage = React.lazy(() => import("./settings-remote"))
 const Profiles = React.lazy(() => import("./settings-profiles"))
 const Pets = React.lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
 const BentoPage = React.lazy(() => import("./settings-bento"))
+const Sessions = React.lazy(() => import("./session-controls"))
 // Mission Control's page is Bento's on /next (Bento replaces Mission): its switch and its files (settings-view.mjs missionGroup).
 export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
 // Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
@@ -106,7 +107,7 @@ export function Box({ title, note, on, busy, change }: { title: string; note: st
   )
 }
 
-function General({ back, follow, runners, close }: { back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; close: () => void }) {
+function General({ back, follow, runners, close, stop, show }: { back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
@@ -172,6 +173,7 @@ function General({ back, follow, runners, close }: { back: React.ReactNode; foll
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
       <Security follow={follow} />
       <Privacy />
+      <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
       <Maintenance />
       {back}
     </div>
@@ -415,7 +417,7 @@ function Maintenance() {
   )
 }
 
-export function SettingsWindow({ open, close, back, follow, runners, at, reloadProfiles }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown }) {
+export function SettingsWindow({ open, close, back, follow, runners, at, reloadProfiles, stop }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   return (
@@ -433,7 +435,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
               ))}
             </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
-              {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} />
+              {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
