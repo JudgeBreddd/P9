@@ -725,7 +725,7 @@ export default function NextApp() {
   React.useEffect(() => {
     const w = (window as any).p9
     if (!w?.updates) { if (w?.openUpdates) setUpdate(false); return }
-    const read = () => w.updates().then((u: { state?: string; available?: string }) => setUpdate(!!u?.available || u?.state === "ready"), () => {})
+    const read = () => w.updates().then((u: { state?: string; available?: string }) => setUpdate(u?.state === "ready" || (!!u?.available && u?.state !== "error")), () => {})
     if (!settingsOpen) read()
     const t = setInterval(read, 30 * 60_000)
     return () => clearInterval(t)

@@ -958,14 +958,15 @@ test('L168: the sidebar Updates arrow is colored while an update waits and opens
   const none = await openNext(t, { width: 1440, height: 900 });
   assert.equal(await none.page.locator('[data-slot="sidebar-footer-updates"]').count(), 0, 'no updater, no arrow');
   const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
-  for (const [state, waits] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false]]) {
-    const { page } = await openNext(t, { width: 1440, height: 900 }, (u) => { window.p9 = { updates: async () => u }; }, state);
+  // A failed download keeps its version but is not waiting; a window that can only open the updates page shows the arrow muted.
+  for (const [state, waits] of [[{ state: 'idle', available: '0.2.0' }, true], [{ state: 'idle' }, false], [{ state: 'error', available: '0.2.0' }, false], [{ only: true }, false]]) {
+    const { page } = await openNext(t, { width: 1440, height: 900 }, (u) => { window.p9 = u.only ? { openUpdates() {} } : { updates: async () => u }; }, state);
     const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
     await arrow.waitFor();
     assert.equal(await arrow.getAttribute('aria-label'), waits ? 'Update available' : 'Updates');
     const [c, muted] = await arrow.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.nextElementSibling || el.previousElementSibling).color]);
     assert.equal(c !== muted, waits, `the arrow is ${waits ? '' : 'not '}colored (${c} vs ${muted})`);
-    await shot(page, `update-arrow-${waits ? 'waiting' : 'none'}`);
+    if (state.state === 'idle') await shot(page, `update-arrow-${waits ? 'waiting' : 'none'}`);
     if (!waits) continue;
     await arrow.click();
     const dlg = page.getByRole('dialog', { name: 'Settings' });
