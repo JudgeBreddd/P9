@@ -3181,15 +3181,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.goal && (
-                <div className="flex flex-wrap items-start justify-end gap-1">
-                  <div className="min-w-0 flex-1 basis-60"><GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} /></div>
-                  {activeChat.goal.agent && <AgentGoal key={activeChat.id} chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />}
-                  {/* The plan's entries open in the Plan view, to read in full or comment on (the old pinned plan's Open). */}
-                  {activeChat.goal.plan && (
-                    <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" title="Open the plan to comment on it" aria-label="Open plan" onClick={() => openArtifact(planView(activeChat.goal!.plan!))}>
-                      Open
-                    </Button>
-                  )}
+                <div className="group/goal flex flex-wrap items-start justify-end gap-1">
+                  {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
+                  <div className="min-w-0 flex-1 basis-60 max-md:has-[[data-slot=goal-bar-open]]:basis-full">
+                    <GoalBar title={activeChat.goal.title} steps={activeChat.goal.steps} onOpenPlan={activeChat.goal.plan ? () => openArtifact(planView(activeChat.goal!.plan!)) : undefined}
+                      actions={activeChat.goal.agent && <AgentGoal key={activeChat.id} small className="md:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />} />
+                  </div>
+                  {activeChat.goal.agent && <AgentGoal key={activeChat.id} className="max-md:group-has-[[data-slot=goal-bar-open]]/goal:hidden" chatId={activeChat.id} goal={activeChat.goal.agent} running={activeChat.state === "running"} act={(id, a) => (store as unknown as { goalAct: (id: string, a: string) => Promise<void> }).goalAct(id, a)} />}
                 </div>
               )}
               {/* What the agent pinned stays in view above the box (the old screen's pinned strip); a long one scrolls in its place. */}

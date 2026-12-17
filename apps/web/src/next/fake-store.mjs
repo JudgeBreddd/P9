@@ -133,6 +133,11 @@ export function createFakeStore(initial = {}) {
       emit();
       return true;
     },
+    // The agent's goal: Set again keeps it, Clear drops it (the live store's goalAct asks the agent).
+    async goalAct(chatId, action) {
+      const chat = state.chats.find((c) => c.id === chatId);
+      if (action === 'clear' && chat?.goal) { delete chat.goal.agent; emit(); }
+    },
     // The fake sends nothing anywhere, so nothing comes back to the box (the live store's onPutBack).
     onPutBack(_fn) { return () => {}; },
     onReplaced(_fn) { return () => {}; },
@@ -384,6 +389,8 @@ export function createSeededFakeStore() {
             { id: 'p2', label: 'Keep Macros fixed when Files opens', done: true },
             { id: 'p3', label: 'Verify drag-resizable sidebar', done: false },
           ],
+          agent: { status: 'active', checks: 0, lastCheck: null, fixed: false },
+          plan: '# Phase 3 chat layout\n\n1. Map every v4 element to library parts\n2. Keep Macros fixed when Files opens\n3. Verify drag-resizable sidebar',
         },
         messages: [
           {

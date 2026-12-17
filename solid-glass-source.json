@@ -21,7 +21,7 @@
     {
       "path": "apps/web/src/components/ui/composer.tsx",
       "source": "p9/composed/composer",
-      "sha256": "fb5e3d6d4761306d844cf119482980fc17876c0324d61158135774288e7186fa"
+      "sha256": "f360cb68c3936e7253630e01c49432171c6a79e970e4910e9444f18090c57ebe"
     },
     {
       "path": "apps/web/src/components/ui/context-ring.tsx",
@@ -101,7 +101,7 @@
     {
       "path": "apps/web/src/components/ui/goal-bar.tsx",
       "source": "p9/composed/goal-bar",
-      "sha256": "b958ba4bd13d860edb4f4a4016177b20127d0548bbe58825fdc7a2e4a6aba092"
+      "sha256": "d7ba5841355b1fe68a0261bc8101646c819f4a694acf41c3d34d153ea706f2e3"
     },
     {
       "path": "apps/web/src/components/ui/macro-card.tsx",
