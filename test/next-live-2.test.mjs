@@ -1714,7 +1714,8 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await out.getByText('Deploy check stopped here. Press Enter in the terminal to go on in Claude Code Remote Control (claude.ai or the Claude app).').waitFor();
   assert.equal(await out.getByRole('heading').innerText(), 'Hand off to Remote Control');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT handoff-dialog ' + (await page.screenshot()).toString('base64'));
-  await page.keyboard.press('Escape');
+  // Closed by a press outside it: the dialog's live terminal can take the focus first, and a terminal keeps Escape for itself.
+  await page.mouse.click(5, 5);
   await out.waitFor({ state: 'detached' });
   assert.equal(await page.getByRole('menu').count(), 0, 'no menu left open after the hand-off dialog');
 
