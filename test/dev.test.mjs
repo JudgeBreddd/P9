@@ -281,10 +281,11 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   const refused = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
     const sender = BrowserWindow.getAllWindows()[0].webContents, frame = { sender, senderFrame: sender.mainFrame };
     const results = [];
-    for (const channel of ['p9dev:config', 'p9dev:save', 'p9dev:open-in-code', 'p9dev:host-path', 'p9dev:open-folder', 'p9dev:mkdir', 'p9dev:rename', 'p9dev:delete', 'p9dev:renameFolder', 'p9dev:deleteFolder']) {
+    for (const channel of ['p9dev:config', 'p9dev:save', 'p9dev:open-in-code', 'p9dev:host-path', 'p9dev:open-folder', 'p9dev:mkdir', 'p9dev:rename', 'p9dev:delete', 'p9dev:renameFolder', 'p9dev:deleteFolder', 'p9dev:deletePermanently', 'p9dev:deleteFolderPermanently']) {
       // The explorer's channels get a body their own key check takes, so only the sender check can refuse them.
       const body = { 'p9dev:mkdir': { path: 'race' }, 'p9dev:rename': { path: 'race.txt', to: 'race2.txt' }, 'p9dev:delete': { path: 'race.txt', hash: '0'.repeat(64) },
-        'p9dev:renameFolder': { path: 'race', to: 'race2' }, 'p9dev:deleteFolder': { path: 'race' } }[channel];
+        'p9dev:renameFolder': { path: 'race', to: 'race2' }, 'p9dev:deleteFolder': { path: 'race' }, 'p9dev:deletePermanently': { path: 'race.txt', hash: '0'.repeat(64) },
+        'p9dev:deleteFolderPermanently': { path: 'race' } }[channel];
       try { await ipcMain._invokeHandlers.get(channel)(frame, body ?? { path: 'race.txt', hash: '0'.repeat(64), content: 'x' }); results.push(false); }
       catch (error) { results.push(error.message === 'ipc-sender-refused'); }
     }
@@ -642,19 +643,27 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   assert.equal(await save('a.txt', 'outside after\n'), true);
   assert.equal(await readFile(path.join(outside, 'a.txt'), 'utf8'), 'outside after\n');
   assert.equal(existsSync(path.join(instance.workspace, 'a.txt')), false);
-  // A whole folder renames and deletes there from the editor; the deleted folder is kept in the recovery folder.
+  // A whole folder renames and deletes there from the editor: Delete moves it to the system trash; Delete permanently
+  // (useTrash false, VS Code's Shift+Delete) keeps nothing, in the trash or the recovery folder.
   await mkdir(path.join(outside, 'box')); await writeFile(path.join(outside, 'box', 'f.txt'), 'f\n');
+  await mkdir(path.join(outside, 'gone')); await writeFile(path.join(outside, 'gone', 'g.txt'), 'g\n'); await writeFile(path.join(outside, 'gone.txt'), 'g\n');
+  const recoveryBefore = await readdir(instance.recovery);
   assert.equal(await dev.evaluate(async () => {
     const { v } = window.devFocus, root = v.Uri.parse(window.devFocus.root.toString());
     try {
       await v.workspace.fs.rename(v.Uri.joinPath(root, 'box'), v.Uri.joinPath(root, 'box2'));
-      await v.workspace.fs.delete(v.Uri.joinPath(root, 'box2'), { recursive: true, useTrash: false });
+      await v.workspace.fs.delete(v.Uri.joinPath(root, 'box2'), { recursive: true, useTrash: true });
+      await v.workspace.fs.delete(v.Uri.joinPath(root, 'gone'), { recursive: true, useTrash: false });
+      await v.workspace.fs.delete(v.Uri.joinPath(root, 'gone.txt'), { recursive: false, useTrash: false });
       return 'done';
     } catch (error) { return error.message; }
   }), 'done');
-  assert.deepEqual((await readdir(outside)).filter((name) => name.startsWith('box')), []);
-  const kept = (await readdir(instance.recovery)).find((name) => name.endsWith('-box2'));
-  assert.equal(await readFile(path.join(instance.recovery, kept, 'f.txt'), 'utf8'), 'f\n');
+  assert.deepEqual((await readdir(outside)).filter((name) => name.startsWith('box') || name.startsWith('gone')), []);
+  const trash = path.join(instance.directory, '.local', 'share', 'Trash');
+  assert.equal(await readFile(path.join(trash, 'files', 'box2', 'f.txt'), 'utf8'), 'f\n');
+  assert.ok(existsSync(path.join(trash, 'info', 'box2.trashinfo')));
+  assert.deepEqual((await readdir(path.join(trash, 'files'))).filter((name) => name.includes('gone')), [], 'Delete permanently: not in the trash');
+  assert.deepEqual(await readdir(instance.recovery), recoveryBefore, 'nor in the recovery folder');
   if (evidence) { await mkdir(evidence, { recursive: true }); await dev.screenshot({ path: path.join(evidence, 'dev-open-folder-outside.png') }); }
   // A change on disk is still a conflict there; the disk keeps the other change.
   await writeFile(path.join(outside, 'a.txt'), 'changed on disk\n');

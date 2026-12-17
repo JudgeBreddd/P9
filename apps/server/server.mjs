@@ -11,7 +11,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl } from '../../packages/protocol/index.mjs';
-import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, setProtection, protection, pathAllowed, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, pathAllowed, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
@@ -474,16 +474,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // a delete needs the bytes the page read (hash) and keeps a copy in the recovery folder first.
   // folder: true renames or deletes a whole folder (a delete moves it into the recovery folder, so it needs no hash), only
   // in a folder the person opened outside the workspace: in the workspace a folder may hold names File protection locks.
-  const explorer = async (c, keys) => {
+  // permanent: true (a delete only): Delete permanently.
+  const explorer = async (c, keys, deleting = false) => {
     const body = await json(c), target = await fileTarget(c, body), given = withoutRoot(body);
     stillAuthorized(); // a phone signed out during the folder check writes nothing
-    const { folder, ...input } = given && typeof given === 'object' ? given : { folder: null };
-    if (![undefined, true].includes(folder) || Object.keys(input).sort().join() !== (folder ? keys.replace('hash,', '') : keys) || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
+    const { folder, permanent, ...input } = given && typeof given === 'object' ? given : { folder: null };
+    if (![undefined, true].includes(folder) || ![undefined, ...(deleting ? [true] : [])].includes(permanent) || Object.keys(input).sort().join() !== (folder ? keys.replace('hash,', '') : keys) || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
     // A whole folder is renamed or deleted only in a folder opened outside the workspace, and never one holding the workspace.
     if (folder && (!target.opened || holdsWorkspace(path.resolve(target.root, ...input.path.split('/')), workspace, savedWorkspace))) return { status: 403, error: 'folder-in-workspace' };
     if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
-    return { root: target.root, input, folder, options: { privateRoot: target.privateRoot, opened: target.opened, folder } };
+    return { root: target.root, input, folder, permanent: permanent === true, options: { privateRoot: target.privateRoot, opened: target.opened, folder } };
   };
   // A folder moved into itself (EINVAL), a recovery folder on another drive (EXDEV), a folder with a file open inside it
   // (EBUSY; Windows says EACCES or EPERM): refused in words, nothing moved.
@@ -498,20 +499,55 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     try { await moveFile(asked.root, asked.input.path, asked.input.to, asked.options); return c.json({ kind: 'moved' }); }
     catch (error) { return moveRefused(c, error); }
   });
+  // A delete goes to the system trash (where: 'trash'), as a file manager's does; where there is none to use, the
+  // recovery folder keeps it for DELETED_KEEP_MS (where: 'recovery'). permanent frees the space at once (where: 'gone').
+  // ponytail: the system trash on Linux only. Node has no Recycle Bin call, so Windows (and macOS) keep the recovery folder.
+  const trashFallback = (error) => ['EXDEV', 'EROFS', 'EACCES', 'EPERM', 'ENOSPC', 'EDQUOT'].includes(error.code);
+  // A trash that cannot be opened (a read-only drive, a file where its folder goes) is no trash: the recovery folder keeps it.
+  const trashOf = (abs) => (process.platform === 'linux' ? openTrash(abs).catch(() => null) : null);
   api.post('/files/remove', async (c) => {
-    const asked = await explorer(c, 'hash,path');
+    const asked = await explorer(c, 'hash,path', true);
     if (asked.error) return reply(c, asked);
+    const { root, input, folder, permanent } = asked, abs = path.resolve(root, ...input.path.split('/'));
     const tag = 'dev-delete-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
-    if (asked.folder) {
-      // The whole folder moves into the recovery folder under the tag and its own name: the delete and its copy in one move.
-      // Trimmed to the 255 bytes a name may have, a whole character at a time.
-      let kept = tag + '-' + path.basename(asked.input.path);
+    const into = (place, name) => moveFile(root, input.path, name, { ...asked.options, recovery: place });
+    // The checked move into the trash; null when that trash cannot take it, so the delete falls back.
+    const toTrash = async () => {
+      const trash = await trashOf(abs);
+      if (!trash) return null;
+      try { const name = await intoTrash(abs, trash, into); return { where: 'trash', trash: path.join(trash.files, name) }; }
+      catch (error) { if (trashFallback(error)) return null; throw error; }
+    };
+    if (folder) {
+      // The recovery folder's name: the tag and the folder's own, trimmed to the 255 bytes a name may have.
+      let kept = tag + '-' + path.basename(input.path);
       while (Buffer.byteLength(kept) > 255) kept = [...kept].slice(0, -1).join('');
-      try { await moveFile(asked.root, asked.input.path, kept, { ...asked.options, recovery }); return c.json({ kind: 'removed', recovery: path.join(recovery, kept) }); }
-      catch (error) { if (error.code === 'ENOENT') return c.json({ kind: 'gone' }, 404); return moveRefused(c, error); }
+      try {
+        if (permanent) {
+          // Moved whole by the checked rename into a folder P9 made (the recovery folder, or on another drive that
+          // drive's trash), then removed there: rm only ever runs on that new path, never on the person's folder.
+          let place = recovery;
+          try { await into(place, kept); }
+          catch (error) { if (error.code !== 'EXDEV') throw error; place = (await openTrash(abs)).files; await into(place, kept); }
+          // The folder has left its place now: an rm that stops part way (a read-only folder inside) is not a refusal.
+          // What is left stays where it was moved, and the reply says where.
+          try { await rm(path.join(place, kept), { recursive: true, force: true }); }
+          catch { return c.json(place === recovery ? { kind: 'removed', where: 'recovery', recovery: path.join(recovery, kept) } : { kind: 'removed', where: 'trash', trash: path.join(place, kept) }); }
+          return c.json({ kind: 'removed', where: 'gone' });
+        }
+        const trashed = await toTrash();
+        if (trashed) return c.json({ kind: 'removed', ...trashed });
+        await into(recovery, kept);
+        return c.json({ kind: 'removed', where: 'recovery', recovery: path.join(recovery, kept) });
+      } catch (error) { if (error.code === 'ENOENT') return c.json({ kind: 'gone' }, 404); return moveRefused(c, error); }
     }
     // MAX_BYTES, the editor's own file limit: a bigger file is refused unread, so each recovery copy (kept DELETED_KEEP_MS) stays small.
-    const result = await removeFile(asked.root, asked.input.path, asked.input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES });
+    let result;
+    try {
+      result = await removeFile(root, input.path, input.hash, recovery, tag, { ...asked.options, maxBytes: MAX_BYTES,
+        ...(permanent ? { keep: false } : { move: toTrash }) });
+    } catch (error) { if (error.code === 'ENOENT') return c.json({ kind: 'gone' }, 404); return moveRefused(c, error); }
+    if (result.kind === 'removed' && !result.where) result.where = permanent ? 'gone' : 'recovery';
     return c.json(result, { removed: 200, gone: 404, 'too-big': 413 }[result.kind] ?? 409);
   });
   // M2: the settings file is read again on every Mission request and swapped in when its text changed, so an edit shows

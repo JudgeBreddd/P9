@@ -39,7 +39,10 @@ export function devIpc(outer) {
   // The file explorer's New Folder, rename and delete: the daemon's guarded /files routes, as save and create. Keys sorted.
   const explorer = { mkdir: ['POST', ['path'], (input) => ({ path: input.path, folder: true })], rename: ['PATCH', ['path', 'to']], delete: ['POST', ['hash', 'path'], undefined, '/files/remove'],
     // A whole folder, only in a folder opened outside the workspace (the daemon refuses it in the workspace).
-    renameFolder: ['PATCH', ['path', 'to'], (input) => ({ ...input, folder: true })], deleteFolder: ['POST', ['path'], (input) => ({ path: input.path, folder: true }), '/files/remove'] };
+    renameFolder: ['PATCH', ['path', 'to'], (input) => ({ ...input, folder: true })], deleteFolder: ['POST', ['path'], (input) => ({ path: input.path, folder: true }), '/files/remove'],
+    // Delete permanently (VS Code's Shift+Delete): the same routes with permanent, no trash or recovery copy.
+    deletePermanently: ['POST', ['hash', 'path'], (input) => ({ ...input, permanent: true }), '/files/remove'],
+    deleteFolderPermanently: ['POST', ['path'], (input) => ({ path: input.path, folder: true, permanent: true }), '/files/remove'] };
   for (const [op, [method, keys, shape = (input) => input, route]] of Object.entries(explorer)) ipcMain.handle('p9dev:' + op, async (event, ...args) => {
     const [input] = args;
     if (!outer.fromDev(event) || args.length !== 1 || !input || Object.keys(input).sort().join() !== keys.join() || keys.some((key) => typeof input[key] !== 'string')) throw new Error('ipc-sender-refused');

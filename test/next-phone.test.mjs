@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
 import { phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
@@ -638,12 +638,18 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await view.locator('[data-file="box/renamed.txt"]').waitFor();
   assert.equal(await on('box/renamed.txt'), '');
   assert.equal(await on('box/made.txt'), null);
-  // Delete asks first, then the file goes (test/dev-explorer.test.mjs checks the recovery copy).
+  // Delete asks first (it offers Delete permanently too), then the file goes to the system trash and a toast says so.
   await menu('readme.md', 'Delete…');
   await del.getByText(/readme\.md/).first().waitFor();
-  await del.getByRole('button', { name: 'Delete' }).click();
+  await del.getByRole('button', { name: 'Delete permanently' }).waitFor();
+  await shot(page, 'phone-next-files-delete-ask');
+  await del.getByRole('button', { name: 'Delete', exact: true }).click();
   await view.locator('[data-file="readme.md"]').waitFor({ state: 'detached' });
   assert.equal(await on('readme.md'), null);
+  await page.getByText('Moved to the trash').waitFor();
+  await shot(page, 'phone-next-files-deleted-toast');
+  const trash = path.join(server.directory, '.local', 'share', 'Trash');
+  assert.equal(await readFile(path.join(trash, 'files', 'readme.md'), 'utf8'), '# Hello\n');
   // The phone's outside folder: New file lands there, not in the workspace.
   await view.getByRole('button', { name: 'Change folder' }).click();
   await page.locator('#files-folder-path').fill(outside);
@@ -669,9 +675,11 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await menu('stuff2', 'Delete…');
   await del.getByText(/and everything in it/).waitFor();
   await shot(page, 'phone-next-files-folder-delete');
-  await del.getByRole('button', { name: 'Delete' }).click();
+  await del.getByRole('button', { name: 'Delete permanently' }).click();
   await view.locator('[data-dir="stuff2"]').waitFor({ state: 'detached' });
   assert.equal(await readFile(path.join(outside, 'stuff2', 'in.txt'), 'utf8').catch(() => null), null);
+  await page.getByText('Deleted permanently').waitFor();
+  assert.deepEqual((await readdir(path.join(trash, 'files'))).filter((name) => name.startsWith('stuff')), [], 'Delete permanently: not in the trash');
   // A refusal in front of the route (a CSRF token that no longer matches) says to sign in again, not that the name is locked.
   await page.evaluate(() => sessionStorage.setItem('p9-csrf', 'stale'));
   await view.getByRole('button', { name: 'New file' }).click();

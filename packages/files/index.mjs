@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { MAX_BYTES } from '../protocol/index.mjs';
+export { openTrash, intoTrash, trashFor, topdirOf } from './trash.mjs';
 
 // Windows has no /proc/self/fd or O_NOFOLLOW; win32.mjs gives the same walk on NT handles. Linux never loads it.
 // Loading node:ffi warns "FFI is an experimental feature" on every daemon start (W4); only that warning is dropped.
@@ -369,12 +370,13 @@ export function movedBackName(name) {
 // leaves one name. Windows renames into that folder's handle. A move undone under a fresh name throws path-changed with
 // movedBack (that name).
 // folder: a whole folder moves, only in a folder the person opened (opened: File protection locks no name inside it), and
-// never one holding P9's own folders. recovery (with folder): a delete; the folder moves into the recovery folder under
-// the name to, so it can be brought back. A recovery folder on another drive fails with EXDEV and nothing moves.
+// never one holding P9's own folders. recovery: a delete; the file or folder moves into that folder (P9's recovery folder,
+// or the system trash's files) under the name to, so it can be brought back. One on another drive fails with EXDEV and
+// nothing moves.
 export async function moveFile(root, relative, to, { privateRoot = false, opened = false, folder = false, recovery = null } = {}) {
   if (folder && !opened) throw new Error('folder-in-workspace');
   const lock = lockOf({ opened }), parts = partsFor(relative, root, lock, privateRoot), canonicalRoot = path.resolve(root);
-  if (recovery && (!folder || !/^[^\\/\0]{1,255}$/.test(to) || to === '.' || to === '..')) throw new Error('bad-input: recovery name');
+  if (recovery && (!/^[^\\/\0]{1,255}$/.test(to) || to === '.' || to === '..')) throw new Error('bad-input: recovery name');
   const toParts = recovery ? [to] : partsFor(to, root, lock, privateRoot);
   if (folder) for (const own of guarded) if (within(path.join(canonicalRoot, ...parts), own)) throw new Error('private-folder');
   // A folder moved into itself is refused here, the same on every system: Windows says EPERM for it, like a file held open.
@@ -652,7 +654,9 @@ export async function replaceFile(root, relative, staged, expect, recovery, tag)
 }
 
 // maxBytes: a bigger file is refused (too-big) before it is read, so the recovery copy stays small (Dev Focus's delete).
-export async function removeFile(root, relative, expect, recovery, tag, { privateRoot = false, maxBytes = Infinity, opened = false } = {}) {
+// After the hash check: move (the system trash) moves the file instead and returns its reply's fields, or null when no
+// trash takes it (then the recovery copy as before); keep: false removes it with no copy (Delete permanently).
+export async function removeFile(root, relative, expect, recovery, tag, { privateRoot = false, maxBytes = Infinity, opened = false, move = null, keep = true } = {}) {
   const safe = await anchored(root, relative, false, privateRoot, lockOf({ opened })).catch((error) => {
     if (error.code === 'ENOENT') return null; // a parent folder is gone, so the file is too
     throw error;
@@ -661,10 +665,14 @@ export async function removeFile(root, relative, expect, recovery, tag, { privat
   try {
     if (safe.stat.size > maxBytes) return { kind: 'too-big' };
     if (await handleHash(safe.file) !== expect) return { kind: 'changed' };
-    const kept = await keepCopy(recovery, tag, relative, safe.file);
-    if (!await unchanged(safe)) return { kind: 'changed', recovery: kept };
+    // ponytail: moveFile walks to the file again and checks it is one file at the name, not that it is the one hashed
+    // here; a same-user process swapping it in between sends its own file to the trash, where it can be restored.
+    const moved = await move?.();
+    if (moved) return { kind: 'removed', ...moved };
+    const kept = keep ? await keepCopy(recovery, tag, relative, safe.file) : undefined;
+    if (!await unchanged(safe)) return { kind: 'changed', ...(kept && { recovery: kept }) };
     if (win) win.deleteHeld(safe.file); else await unlink(safe.name);
     await safe.parent.sync();
-    return { kind: 'removed', recovery: kept };
+    return { kind: 'removed', ...(kept && { recovery: kept }) };
   } finally { await safe.close(); }
 }

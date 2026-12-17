@@ -774,8 +774,8 @@ export async function createDesktop({ state, open } = {}) {
     fileMake: ({ path: file, folder, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof folder === 'boolean'
       && ['POST', '/files', folder ? { path: file, folder } : { path: file, content: '' }],
     fileRename: ({ path: file, to, ...rest }) => !Object.keys(rest).length && [file, to].every(v => typeof v === 'string' && v.length <= 1000) && ['PATCH', '/files', { path: file, to }],
-    fileRemove: ({ path: file, hash, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
-      && ['POST', '/files/remove', { path: file, hash }],
+    fileRemove: ({ path: file, hash, permanent, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
+      && [undefined, true].includes(permanent) && ['POST', '/files/remove', { path: file, hash, ...(permanent && { permanent }) }],
     // Notes (threat model row 34): the daemon checks the root name against settings, the path, .md and File protection.
     notes: ({ root }) => id(root) && ['GET', '/mission/notes?' + new URLSearchParams({ root })],
     noteRead: ({ root, path: file }) => id(root) && typeof file === 'string' && ['GET', '/mission/notes/file?' + new URLSearchParams({ root, path: file })],

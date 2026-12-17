@@ -7182,17 +7182,17 @@ test('/next Files panel: New file, New folder, rename and delete go through the 
   // A file changed on disk since it was read: refused, said in the ask; then deleted with the hash read just then.
   await menu('proj/NOTES.md', 'Delete…');
   await page.evaluate(() => window.__answers.push({ status: 409, body: { kind: 'changed' } }));
-  await del.getByRole('button', { name: 'Delete' }).click();
+  await del.getByRole('button', { name: 'Delete', exact: true }).click();
   await del.getByText('Not deleted: it changed on disk since it was read.').waitFor();
-  await del.getByRole('button', { name: 'Delete' }).click();
+  await del.getByRole('button', { name: 'Delete', exact: true }).click();
   await panel.locator('[data-file="proj/NOTES.md"]').waitFor({ state: 'detached' });
   assert.deepEqual((await calls()).filter(([a]) => a === 'fileRemove').at(-1), ['fileRemove', { path: 'proj/NOTES.md', hash: 'a'.repeat(64) }]);
-  // A picture is deleted with the hash of its bytes.
+  // A picture is deleted with the hash of its bytes; Delete permanently sends permanent.
   await menu('proj/logo.png', 'Delete…');
-  await del.getByRole('button', { name: 'Delete' }).click();
+  await del.getByRole('button', { name: 'Delete permanently' }).click();
   await panel.locator('[data-file="proj/logo.png"]').waitFor({ state: 'detached' });
   const { createHash } = await import('node:crypto');
-  assert.deepEqual((await calls()).at(-1), ['fileRemove', { path: 'proj/logo.png', hash: createHash('sha256').update(Buffer.from(PNG, 'base64')).digest('hex') }]);
+  assert.deepEqual((await calls()).at(-1), ['fileRemove', { path: 'proj/logo.png', hash: createHash('sha256').update(Buffer.from(PNG, 'base64')).digest('hex'), permanent: true }]);
   // A folder's menu has no rename or delete (the routes act on one file).
   await panel.locator('[data-dir="proj/src"]').hover();
   await panel.getByRole('button', { name: 'More for src' }).click();

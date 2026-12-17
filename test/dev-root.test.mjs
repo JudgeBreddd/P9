@@ -108,9 +108,11 @@ test('dev root: saves stay inside it, through the guarded save, and the workspac
   assert.equal((await call(instance, '/files/remove', 'POST', { path: 'box2', folder: 'yes', root: real })).status, 400);
   const removed = await call(instance, '/files/remove', 'POST', { path: 'box2', folder: true, root: real });
   assert.deepEqual([removed.status, removed.body.kind], [200, 'removed']);
-  // Real paths both: Windows may give one side in its short form (RUNNER~1).
-  assert.equal(await realpath(path.dirname(removed.body.recovery)), await realpath(instance.recovery));
-  assert.equal(await readFile(path.join(removed.body.recovery, 'inner', 'f.txt'), 'utf8'), 'f\n');
+  // In the system trash (Windows: the recovery folder). Real paths both: Windows may give one side in its short form (RUNNER~1).
+  const win = process.platform === 'win32', kept = (body) => body.trash ?? body.recovery;
+  const trashFiles = win ? instance.recovery : path.join(instance.directory, '.local', 'share', 'Trash', 'files');
+  assert.equal(await realpath(path.dirname(kept(removed.body))), await realpath(trashFiles));
+  assert.equal(await readFile(path.join(kept(removed.body), 'inner', 'f.txt'), 'utf8'), 'f\n');
   assert.equal((await readdir(outside)).includes('box2'), false);
   assert.deepEqual(await call(instance, '/files/remove', 'POST', { path: 'box2', folder: true, root: real }), { status: 404, body: { kind: 'gone' } });
   // A long name of many-byte characters is kept under a name cut to 255 bytes, whole characters only.
@@ -118,7 +120,7 @@ test('dev root: saves stay inside it, through the guarded save, and the workspac
   await mkdir(path.join(outside, wide));
   const keptWide = await call(instance, '/files/remove', 'POST', { path: wide, folder: true, root: real });
   assert.equal(keptWide.status, 200, JSON.stringify(keptWide.body));
-  assert.ok(Buffer.byteLength(path.basename(keptWide.body.recovery)) <= 255 && path.basename(keptWide.body.recovery).endsWith('語'));
+  assert.ok(Buffer.byteLength(path.basename(kept(keptWide.body))) <= 255 && path.basename(kept(keptWide.body)).endsWith('語'));
   // P9's own temporary names stay locked there.
   assert.equal((await dev('POST', { path: '.p9-save-x', content: 'x' })).status, 400);
   // In the workspace a folder may hold names File protection locks: a whole folder stays refused there.

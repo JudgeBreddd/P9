@@ -54,13 +54,19 @@ test('dev explorer: new folder, rename and delete work in the workspace, refused
   assert.equal(await readFile(path.join(ws, 'made', 'renamed.txt'), 'utf8'), 'original');
   assert.equal(await readFile(path.join(ws, '.env'), 'utf8'), 'SECRET=1\n');
 
-  // Delete: the hash of the bytes read, a copy kept in the recovery folder first.
+  // Delete: the hash of the bytes read; the file goes to the system trash (its own on Windows: the recovery folder).
+  const trash = path.join(instance.directory, '.local', 'share', 'Trash');
   assert.deepEqual(await call(instance, 'REMOVE', { path: 'made/renamed.txt', hash: hash('other') }), { status: 409, body: { kind: 'changed' } }, 'changed since read');
   assert.equal(await exists(path.join(ws, 'made', 'renamed.txt')), true);
   const removed = await call(instance, 'REMOVE', { path: 'made/renamed.txt', hash: hash('original') });
   assert.deepEqual([removed.status, removed.body.kind], [200, 'removed']);
   assert.equal(await exists(path.join(ws, 'made', 'renamed.txt')), false);
-  assert.equal(await readFile(path.join(instance.recovery, removed.body.recovery), 'utf8'), 'original', 'the copy is in recovery');
+  if (win) assert.equal(await readFile(path.join(instance.recovery, removed.body.recovery), 'utf8'), 'original', 'the copy is in recovery');
+  else {
+    assert.equal(removed.body.where, 'trash');
+    assert.equal(await readFile(path.join(trash, 'files', 'renamed.txt'), 'utf8'), 'original', 'in the trash');
+    assert.match(await readFile(path.join(trash, 'info', 'renamed.txt.trashinfo'), 'utf8'), /^\[Trash Info\]\nPath=\/.*\/made\/renamed\.txt\nDeletionDate=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\n$/);
+  }
   assert.deepEqual(await call(instance, 'REMOVE', { path: '.env', hash: hash('SECRET=1\n') }), lockedBy('.env'), 'locked name');
   assert.equal((await call(instance, 'REMOVE', { path: 'away/b.txt', hash: hash('outside\n') })).status, 400, 'real folder outside');
   assert.equal(await readFile(path.join(ws, '.env'), 'utf8'), 'SECRET=1\n');
@@ -115,8 +121,11 @@ test('dev explorer refusals: project and outside folders work, registry and spac
   assert.equal(await exists(path.join(ws, 'big.txt')), true);
   assert.deepEqual(await replaced(), []);
 
-  // A recovery copy that fails (the recovery folder is not 0700) deletes nothing.
+  // With no system trash to use (a file where its folder goes) a delete falls back to the recovery copy; one that fails
+  // (the recovery folder is not 0700) deletes nothing.
   if (!win) {
+    const trash = path.join(instance.directory, '.local', 'share', 'Trash');
+    await mkdir(path.dirname(trash), { recursive: true }); await writeFile(trash, 'not a folder');
     await chmod(instance.recovery, 0o755);
     assert.equal((await call(instance, 'REMOVE', { path: 'note.txt', hash: hash('original') })).status, 500);
     await chmod(instance.recovery, 0o700);
