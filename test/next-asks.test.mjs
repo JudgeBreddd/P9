@@ -156,3 +156,64 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   assert.equal(await list.getByRole('alert').count(), 0);
   assert.deepEqual(errors, []);
 });
+
+// The Workspace card's Asks switch: on, Asks (0) with none open; off, gone at 0 and back while one waits, until answered
+// or withdrawn. Asks and Scheduled are in the card's checklist.
+test('/next card: Asks on shows Asks (0); switched off it shows only while an Ask waits', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const shot = async name => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  const now = Date.now();
+  const LIST = [{ id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: now - 9e5, used: now - 60000, state: 'idle' }];
+  const HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: now - 60000, data: { text: 'Plan the migration' } }];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.__queue = []; window.__wake = null;
+    window.__push = (...e) => { window.__queue.push(...e); window.__wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
+      if (action === 'asks') return { status: 200, body: { on: true, asks: [] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 1 } };
+      if (action === 'events') {
+        if (!window.__queue.length) await new Promise(r => { window.__wake = r; });
+        const events = window.__queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Plan the migration', { exact: true }).waitFor({ timeout: 15000 });
+  const card = page.locator('[data-slot="workspace-panel"]');
+  const asks = card.locator('[data-slot="asks-button"]');
+  await asks.waitFor({ timeout: 5000 });
+  assert.equal(await asks.innerText(), 'Asks (0)', 'on: shown with none open');
+
+  await card.click({ button: 'right', position: { x: 40, y: 20 } });
+  const menu = page.locator('[data-slot="card-sections-menu"]');
+  await menu.waitFor();
+  for (const name of ['Asks', 'Scheduled']) assert.equal(await menu.getByRole('menuitemcheckbox', { name, exact: true }).getAttribute('aria-checked'), 'true', `${name} is listed, on`);
+  await shot('card-checklist-asks');
+  await menu.getByRole('menuitemcheckbox', { name: 'Asks', exact: true }).click();
+  await page.keyboard.press('Escape');
+  if (await menu.isVisible()) await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden', timeout: 5000 });
+  await asks.waitFor({ state: 'detached', timeout: 5000 });
+
+  const q = { id: Q1, chat: A, folder: '/w', question: 'Ship tonight?', options: ['Yes', 'No'], at: new Date().toISOString(), state: 'open' };
+  await page.evaluate(e => window.__push(e), { cursor: 2, conversation: A, type: 'ask', at: Date.now(), data: q });
+  await card.getByRole('button', { name: 'Asks (1)' }).waitFor({ timeout: 5000 });
+  await shot('card-asks-off-waiting');
+  await page.evaluate(e => window.__push(e), { cursor: 3, conversation: A, type: 'ask', at: Date.now(), data: { ...q, state: 'withdrawn', withdrawnBy: 'agent' } });
+  await asks.waitFor({ state: 'detached', timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('p9-next-workspace-card'))), ['asks'], 'the switch is kept');
+  assert.deepEqual(errors, []);
+});
