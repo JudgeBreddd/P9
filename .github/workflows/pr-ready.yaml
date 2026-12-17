@@ -60,7 +60,7 @@ jobs:
           MARK='<!-- pr-ready -->'
           if [ ${#MISS[@]} = 0 ]; then
             state=success; desc="ready for review"
-            printf '%s\n**PR ready:** everything is in place for `%s`. Next is review: see CONTRIBUTING.md section 3.\n' "$MARK" "${SHA:0:7}" > comment.md
+            printf '%s\n**PR ready:** everything is in place for `%s`. Next is review: see the Review section of CONTRIBUTING.md.\n' "$MARK" "${SHA:0:7}" > comment.md
           else
             state=failure; desc="${#MISS[@]} thing(s) missing: see the PR ready comment"
             { printf '%s\n**PR ready:** %s thing(s) to fix before review (checked `%s`; this comment updates on each push or edit):\n\n' "$MARK" "${#MISS[@]}" "${SHA:0:7}"
