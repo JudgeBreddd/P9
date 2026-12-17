@@ -42,12 +42,11 @@ import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, sendPing } from './ping.mjs';
-import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS } from './chat-routes.mjs';
+import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
 
 export const APP_URL = 'p9://app/';
 // The new UI's page: Settings' "New Chat screen" (or P9_NEXT=1 in a source checkout) opens it in place of the shell.
 export const NEXT_URL = 'p9://app/next/index.html';
-const NEXT_MISSION = ['folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove', 'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply'];
 // Loaded only for a bug note: doctor reaches ledger.mjs and node:sqlite, which stay out of the startup graph (test/release-install.test.mjs).
 const doctor = () => import('../../scripts/doctor.mjs');
 const FRAME_URL = 'p9://frame/'; // item 19: the artifact frame's page (row 65)
@@ -811,9 +810,7 @@ export async function createDesktop({ state, open } = {}) {
   };
   ipcMain.handle('p9:mission', async (event, ...args) => {
     const [action, payload = {}] = args;
-    // /next asks only these: the server folder picker's walks (next/remote-folders.tsx: folders, or list with a switch on),
-    // the waiting folder's queue and answers (next/waiting.tsx), and the Files panel's browse, read, image, save, new, rename and delete
-    // (next/files.tsx, the daemon's own checks unchanged), a closed sprint's folder-copy yes (next/sprint-page.tsx), and the Folder sprints list and each copy's review and yes (next/folder-sprints.tsx); the rest stays the old screen's.
+    // /next asks only NEXT_MISSION's actions (chat-routes.mjs); the rest stays the old screen's.
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== (NEXT_MISSION.includes(action) ? PAGE_URL : APP_URL)
         || args.length > 2 || !Object.hasOwn(missionRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = missionRoutes[action](payload);

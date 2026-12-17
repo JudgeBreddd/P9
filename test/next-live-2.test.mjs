@@ -251,12 +251,16 @@ test('every desktop call a /next page makes reaches a handler that takes /next, 
   assert.match(pick, /senderFrame\.url !== PAGE_URL && !\(args\.length && event\.senderFrame\.url === APP_URL\)/, 'a pick with a kind is taken from /next');
 });
 
-test('every Mission action /next asks the bridge for is one the desktop lets /next ask', async () => {
-  const dir = new URL('../apps/web/src/next/', import.meta.url), main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
-  let src = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) src += await readFile(new URL(f, dir), 'utf8');
-  const asked = [...new Set([...src.matchAll(/\bmission\??\.?\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
-  const allowed = JSON.parse(/const NEXT_MISSION = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
-  assert.ok(['overview', 'answer', 'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply'].every(a => asked.includes(a)), 'the waiting folder\'s and Folder sprints\' actions were found: ' + asked);
+test('every Mission action /next and its Bento board ask the bridge for is one the desktop lets /next ask', async () => {
+  // With /next the window's page the old screen never loads, so an action missing here is refused and reads as "no answer from P9".
+  const web = new URL('../apps/web/src/', import.meta.url);
+  let src = await readFile(new URL('k9-board.mjs', web), 'utf8');
+  for (const dir of ['next/', 'k9/']) for (const f of await readdir(new URL(dir, web), { recursive: true })) if (/\.(tsx?|mjs)$/.test(f)) src += await readFile(new URL(dir + f, web), 'utf8');
+  const asked = [...new Set([...src.matchAll(/(?:\bmission\??\.?\(|\bmission\(\)\(|\bask\()\s*["']([a-z][a-zA-Z]*)["']\s*[,)]/g)].map(m => m[1]))];
+  const { NEXT_MISSION: allowed } = await import('../apps/desktop/chat-routes.mjs');
+  assert.ok(['overview', 'answer', 'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply', 'card', 'checklist', 'data', 'board', 'run'].every(a => asked.includes(a)), 'the waiting folder\'s, Folder sprints\' and the board\'s actions were found: ' + asked);
+  // Files builds its project actions by joining ("project" + List/Read/Image), so the scan cannot see them.
+  asked.push('projectList', 'projectRead', 'projectImage');
   assert.deepEqual(asked.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next');
 });
 
@@ -1817,7 +1821,9 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   // Its New file, New folder, rename and delete reach main too (each body here is one main refuses by shape, so nothing is made).
   for (const act of ['fileMake', 'fileRename', 'fileRemove'])
     assert.equal(await said(a => window.p9.mission(a, { path: 'x.md', extra: 1 }).then(r => r.status), act), 400, `the Files panel's ${act} reaches main`);
-  assert.equal(await said(() => window.p9.mission('run', { id: 'doctor' })), 'refused');
+  // The Bento board's run reaches main too (an unknown id, so the daemon runs nothing); the old screen's own actions stay refused.
+  assert.equal(typeof (await said(() => window.p9.mission('run', { id: 'no-such-button' }).then(r => r.status))), 'number', 'the board\'s run reaches main');
+  for (const act of ['deleteSpace', 'space', 'editState']) assert.equal(await said(a => window.p9.mission(a, {}), act), 'refused', `${act} stays the old screen's`);
   // Settings → Bento's Pick reaches main's dialog from /next (stubbed: a real one would wait for a click), and a cancel is undefined.
   await apps[0].evaluate(({ dialog }) => { dialog.showOpenDialog = async (w, o) => { globalThis.pickAsked = o.title; return { canceled: true, filePaths: [] }; }; });
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), undefined);
