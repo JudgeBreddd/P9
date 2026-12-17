@@ -21,7 +21,7 @@ const say = async (instance, id, text) => {
 };
 const lastMode = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'mode').at(-1)?.data?.mode;
 
-test('the agent leaving plan mode on its own: the chat\'s mode follows it; an unknown mode is ignored', { timeout: 60000 }, async (t) => {
+test('the agent leaving plan mode on its own: the chat\'s mode follows it; a helper agent\'s and an unknown mode are ignored', { timeout: 60000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   await say(instance, id, 'hello');
@@ -29,6 +29,8 @@ test('the agent leaving plan mode on its own: the chat\'s mode follows it; an un
   assert.equal(await lastMode(instance, id), 'plan', 'the agent entering plan mode shows Plan');
   await say(instance, id, 'own-mode default');
   assert.equal(await lastMode(instance, id), 'default', 'leaving it shows Default, not Plan');
+  await say(instance, id, 'own-mode-helper plan');
+  assert.equal(await lastMode(instance, id), 'default', 'a helper agent\'s mode is not the chat\'s');
   await say(instance, id, 'own-mode nonsense');
   assert.equal(await lastMode(instance, id), 'default', 'a mode the agent does not list changes nothing');
 });
