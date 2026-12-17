@@ -126,6 +126,7 @@ function compact(db, file) {
     if (disk.bavail * disk.bsize < kept * 1.5) return false;
     db.exec(`PRAGMA auto_vacuum = INCREMENTAL; VACUUM INTO '${copy.replaceAll("'", "''")}'`);
     db.close();
+    for (const extra of ['-wal', '-shm']) rmSync(file + extra, { force: true }); // the old file's, never the copy's
     renameSync(copy, file);
     return true;
   } catch (error) {

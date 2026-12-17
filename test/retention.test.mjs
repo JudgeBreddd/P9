@@ -69,7 +69,7 @@ test('a save deletes archived chats past the days, in steps, and keeps pinned, o
   assert.ok(db.prepare('PRAGMA freelist_count').get().freelist_count < 10, 'freelist near 0');
 });
 
-test('an older ledger switches to incremental auto_vacuum at a start only once most of it is free', () => {
+test('an older ledger switches to incremental auto_vacuum at a start only once a good part of it is free', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-retention-'));
   try {
     const file = path.join(dir, 'p9.db');
@@ -85,8 +85,13 @@ test('an older ledger switches to incremental auto_vacuum at a start only once m
     l.db.exec('DELETE FROM filler WHERE rowid > 100'); l.db.close();
     const big = fs.statSync(oldFile).size;
     l = openLedger(oldFile);
-    assert.equal(l.db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 2, 'mostly free: switched');
+    assert.equal(l.db.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 2, 'a good part free: switched');
     l.db.close();
     assert.ok(fs.statSync(oldFile).size < big / 4, `shrank: ${big} -> ${fs.statSync(oldFile).size}`);
+    assert.equal(fs.existsSync(oldFile + '.compact'), false, 'no copy left beside it');
+    l = openLedger(oldFile);
+    assert.equal(l.db.prepare('SELECT COUNT(*) AS n FROM filler').get().n, 100, 'the kept rows read back');
+    assert.equal(l.db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    l.db.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
