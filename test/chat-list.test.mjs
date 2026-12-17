@@ -77,17 +77,25 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   add(id(5), 'answered', { request: 'r5', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } }); // answered
   add(id(6), 'question', { request: 'r6', form: {} }); add(id(6), 'interrupted', {}); // its turn ended: not waiting
   add(id(7), 'user', { text: 'go' }); say(id(7), 'x'.repeat(300)); add(id(7), 'turn-end', {}); // a reply's first line is cut near 100 characters
+  add(id(2), 'renamed', { title: 'Mine' }); // #1250: named
   conversation.run(id(37), 'codex', 'Never used', 'idle', Date.now()); // no events at all
   db.exec('COMMIT');
   const bytes = db.prepare('SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()').get().n;
   assert.ok(bytes > 200e6, 'the ledger is over 200 MB: ' + bytes);
 
+  // #1250: named reads events_renamed. Without it, EXISTS walked every event of each chat never renamed (624 ms of 700 on a
+  // 4.2M-event ledger); these chats have too few events for the timing below to show it, so the plan is checked.
+  let listSql = '';
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => { if (/AS turnAt/.test(sql)) listSql = sql; return prepare(sql); };
   const times = [];
-  for (let i = 0; i < 7; i++) { const start = performance.now(); chat.list(); times.push(performance.now() - start); }
+  try { for (let i = 0; i < 7; i++) { const start = performance.now(); chat.list(); times.push(performance.now() - start); } } finally { db.prepare = prepare; }
   times.sort((a, b) => a - b);
   console.log('P9_TIME chat-list ' + JSON.stringify({ chats: 37, mb: Math.round(bytes / 1e6), events: db.prepare('SELECT count(*) AS n FROM events').get().n,
     medianMs: Math.round(times[3]), maxMs: Math.round(times[6]) }));
   assert.ok(times[3] < 250, 'list() median ' + times[3] + ' ms on 36 chats over 200 MB');
+  const plan = db.prepare('EXPLAIN QUERY PLAN ' + listSql).all().map((row) => row.detail).join('; ');
+  assert.match(plan, /USING (COVERING )?INDEX events_renamed/, plan);
 
   const rows = new Map(chat.list().map((row) => [row.id, row]));
   const line = 'The build passed on the second try after the cache was cleared and the test ran again on the server';
@@ -97,6 +105,7 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
   assert.equal(rows.get(id(8)).preview, line);
   assert.equal(rows.get(id(7)).preview, 'x'.repeat(99) + '…');
   assert.equal(rows.get(id(37)).preview, '');
+  assert.deepEqual([1, 2].map((n) => rows.get(id(n)).named), [false, true]);
   assert.deepEqual([4, 5, 6, 8].map((n) => rows.get(id(n)).waiting), [true, false, false, false]);
   // #978: a running chat carries its open turn's start (its prompt, past any page a window reads); an idle one none.
   assert.equal(rows.get(id(3)).turnAt, db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id(3)).at);

@@ -155,6 +155,9 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   db.exec(`CREATE INDEX IF NOT EXISTS events_raise2 ON events (conversation, cursor) WHERE type IN (${RAISE.map((t) => `'${t}'`).join(', ')})`);
   db.exec("CREATE INDEX IF NOT EXISTS events_held ON events (conversation, cursor) WHERE type = 'held'"); // O304: said counts a held message from its send
   db.exec("CREATE INDEX IF NOT EXISTS events_handoff ON events (conversation, cursor) WHERE type IN ('handed-off', 'taken-back')"); // chat.mjs handedOff on every prompt
+  // The chat list's "renamed?" check reads only these rows. Without the index, its EXISTS walks every event of each chat
+  // never renamed, a full-ledger scan on the daemon's one thread every time anything lists the chats.
+  db.exec("CREATE INDEX IF NOT EXISTS events_renamed ON events (conversation) WHERE type = 'renamed'");
 
   // A2: the few updates that carry a goal, for chat.mjs goalNow (its WHERE must keep these two terms, word for word, so
   // SQLite uses it). json_valid first: a row that is not JSON (a test inserts one) is left out, not an error on insert or build.
