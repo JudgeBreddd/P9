@@ -354,6 +354,35 @@ test('a slow request is logged with its route; a fast one is not', async (t) => 
   console.log('PASS slow-request: ' + JSON.stringify(line) + '; dropped: ' + JSON.stringify(lines.at(-1)));
 });
 
+// A delete takes the chat's own fold out of the running totals: it never folds the ledger again from the first event, and
+// what it keeps is what a fresh fold (a restart) reads.
+test('a chat delete subtracts its spend; usage is not read again from the first event', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-usage-delete-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'ledger.db'), ledger = openLedger(file), db = ledger.db;
+  db.exec('CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  for (const id of ['a', 'b', 'g']) db.prepare("INSERT INTO conversations (id, provider, title, state, created) VALUES (?, 'claude', ?, 'stopped', 0)").run(id, id);
+  db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('profile:g', JSON.stringify({ id: 'p1', name: 'Far Cloud' }));
+  const used = (amount) => ({ sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount, currency: 'USD' } });
+  const first = ledger.append('a', 'turn-end', { usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 } });
+  ledger.append('a', 'update', used(0.5));
+  ledger.append('b', 'turn-end', { usage: { inputTokens: 7, outputTokens: 3, cachedReadTokens: 1 } }); ledger.append('b', 'update', used(0.25));
+  ledger.append('g', 'turn-end', { usage: { inputTokens: 100, outputTokens: 50, cachedReadTokens: 20 } }); ledger.append('g', 'update', used(4));
+  ledger.usage();
+  // Rows after the last usage() read are still folded in before the chat goes.
+  ledger.append('b', 'turn-end', { usage: { inputTokens: 1, outputTokens: 1, cachedReadTokens: 1 } });
+  // An already-folded row changed under the fold: only a fold from the first event would see it.
+  db.prepare('UPDATE events SET data = ? WHERE cursor = ?').run(JSON.stringify({ usage: { inputTokens: 999, outputTokens: 0, cachedReadTokens: 0 } }), first);
+  for (const id of ['b', 'g']) { ledger.append(id, 'deleted', { usage: ledger.remove(id).usage }); db.prepare('DELETE FROM prefs WHERE key = ?').run('profile:' + id); }
+  const kept = ledger.usage();
+  assert.equal(kept.totals.inputTokens, 18, 'a 10 + b 7 + b 1: the changed row was not read again');
+  assert.deepEqual(kept.contexts.map((c) => c.conversation), ['a'], 'a deleted chat\'s context meter goes');
+  db.prepare('UPDATE events SET data = ? WHERE cursor = ?').run(JSON.stringify({ usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 } }), first);
+  const restart = openLedger(file).usage();
+  for (const key of ['totals', 'samples', 'discarded', 'contexts', 'profiles']) assert.deepEqual(kept[key], restart[key], key + ' matches a fresh fold');
+  console.log('PASS usage-delete: two deletes kept ' + JSON.stringify(kept.totals) + ', the same as a fresh fold, without folding again');
+});
+
 // E2: the desktop replays only the chats that are not stopped at launch, and loads a stopped one's history on its own.
 test('ledger.of reads only the chats asked for, up to until, and says how far it got', () => {
   const ledger = openLedger(':memory:');

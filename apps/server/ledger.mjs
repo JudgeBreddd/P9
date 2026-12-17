@@ -346,9 +346,8 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       return { into, usage: into.samples || into.costs.size ? { inputTokens, outputTokens, cachedTokens, costUsd, turns: into.samples, tokens: TOKENS } : null };
     },
     // O35: a chat's events and row go in one transaction. Returned: what it had spent (its own fold, for the 'deleted'
-    // event the caller appends next) and the photo hashes it named that no other event names now. The fold starts
-    // again, so the totals are made from the same rows a restart reads.
-    // ponytail: the refold reads every usage row once per delete; an incremental subtraction if deletes ever get frequent.
+    // event the caller appends next) and the photo hashes it named that no other event names now. The running fold takes
+    // the chat's own fold back out, and the 'deleted' event puts the same spend back in: the totals a restart reads.
     remove(id) {
       const own = fresh();
       for (const row of statements.spent.all(id, 0)) add(own, row);
@@ -359,6 +358,8 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       // O191: the 'deleted' event carries the chat's profile, so its spend stays on the profile's row (chat.mjs drops its prefs next).
       let profile = null;
       try { const p = JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value ?? 'null'); if (typeof p?.id === 'string') profile = { id: p.id, name: String(p.name) }; } catch {}
+      // The running fold reads up to now first, so every row of this chat is in it when it gives them back below.
+      for (const row of statements.usage.all(fold.cursor)) add(fold, row);
       let unused;
       db.exec('BEGIN');
       try {
@@ -370,7 +371,9 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         unused = hashes.filter((hash) => !still.has(hash));
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
-      fold = fresh();
+      const from = profile ? fold.profiles.get(profile.id) ?? fold : fold;
+      from.totals.inputTokens -= totals.inputTokens; from.totals.outputTokens -= totals.outputTokens; from.totals.cachedTokens -= totals.cachedTokens;
+      from.samples -= samples; fold.discarded -= discarded; from.costs.delete(id); fold.contexts.delete(id);
       return { usage: { ...totals, costUsd, samples, discarded, latest, ...(profile && { profile }) }, unused };
     },
     operation: (id) => statements.operation.get(id),
