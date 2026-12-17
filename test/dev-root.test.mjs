@@ -108,7 +108,8 @@ test('dev root: saves stay inside it, through the guarded save, and the workspac
   assert.equal((await call(instance, '/files/remove', 'POST', { path: 'box2', folder: 'yes', root: real })).status, 400);
   const removed = await call(instance, '/files/remove', 'POST', { path: 'box2', folder: true, root: real });
   assert.deepEqual([removed.status, removed.body.kind], [200, 'removed']);
-  assert.equal(path.dirname(removed.body.recovery), instance.recovery);
+  // Real paths both: Windows may give one side in its short form (RUNNER~1).
+  assert.equal(await realpath(path.dirname(removed.body.recovery)), await realpath(instance.recovery));
   assert.equal(await readFile(path.join(removed.body.recovery, 'inner', 'f.txt'), 'utf8'), 'f\n');
   assert.equal((await readdir(outside)).includes('box2'), false);
   assert.deepEqual(await call(instance, '/files/remove', 'POST', { path: 'box2', folder: true, root: real }), { status: 404, body: { kind: 'gone' } });
