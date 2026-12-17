@@ -11,6 +11,7 @@ import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { publicAgents } from '../apps/server/agents.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
@@ -1620,7 +1621,7 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  await page.addInitScript(({ LIST, HISTORY }) => {
+  await page.addInitScript(({ AGENTS, LIST, HISTORY }) => {
     window.__refuse = new Set();
     window.p9 = { chat: async (action, body) => {
       (window.__calls ||= []).push([action, body]);
@@ -1633,9 +1634,10 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
       if (action === 'pinChat' || action === 'askableChat') return { status: 200, body: { on: body.on } };
       if (['moveChat', 'archiveChat', 'deleteChat'].includes(action)) return { status: 200, body: {} };
       if (action === 'handoff') return window.__handoff;
+      if (action === 'agents') return { status: 200, body: AGENTS }; // the catalog's handOff names who has the item
       return new Promise(() => {});
-    } };
-  }, { LIST: [...LIST, { id: 'chat-mv', provider: 'claude', title: 'Moved away', folder: '/w', project: null, created: T0 - 1e7, used: T0 - 1e7, state: 'moved', session: 's2' }], HISTORY });
+    }, terminalOpen: async () => null, terminalClose: () => {} }; // the hand-off dialog's terminal, when it loads before Escape
+  }, { AGENTS: publicAgents(), LIST: [...LIST, { id: 'chat-mv', provider: 'claude', title: 'Moved away', folder: '/w', project: null, created: T0 - 1e7, used: T0 - 1e7, state: 'moved', session: 's2' }], HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
   const sent = async (action, n = 1) => { await page.waitForFunction(([a, k]) => window.__calls.filter(c => c[0] === a).length >= k, [action, n]); const { op, ...b } = await page.evaluate(a => window.__calls.filter(c => c[0] === a).at(-1)[1], action); assert.ok(op, action + ' carries an operation ID'); return b; };
@@ -1720,6 +1722,7 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await menu('Deploy check', 'Pin');
   await note().getByText('That did not work (chat-busy).').waitFor();
   assert.equal(await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).locator('[data-slot="thread-pinned"]').count(), 0, 'a refused pin shows no pin');
+  await page.getByRole('menu').waitFor({ state: 'detached', timeout: 3000 }); // its menu is gone before the next opens (two Delete… items, once)
 
   await menu('Release notes', 'Delete…');
   const ask = page.locator('[data-slot="delete-chat"]');
