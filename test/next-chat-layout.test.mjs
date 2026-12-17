@@ -858,6 +858,38 @@ test('the goal bar opens to the whole goal and "No plan yet" when the plan is em
   assert.doesNotMatch(text, /No plan yet/, 'a plan with steps never says No plan yet');
 });
 
+test('phone: the goal line fits one row, opens the whole width from the bar and closes from its header; with the keyboard up the composer stays in view', { timeout: 60000 }, async (t) => {
+  const { page } = await openNext(t, { width: 390, height: 844 });
+  await page.click('button[aria-label="Open threads sidebar"]');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Event Horizon 0.1.9 goal' }).click();
+  const bar = page.locator('[data-slot="goal-bar"]'), head = bar.getByRole('button').first();
+  await bar.waitFor();
+  const row = await page.evaluate(() => [...document.querySelector('[data-slot="goal-bar"]').parentElement.parentElement.children].flatMap((el) => [...(el.matches('[data-slot="agent-goal"]') ? el.querySelectorAll('button') : [el])]).map((el) => Math.round(el.getBoundingClientRect().top)));
+  assert.equal(new Set(row).size, 1, `the bar, Set again and Clear sit on one row (tops ${row})`);
+  assert.equal(await page.getByTitle('Open the plan to comment on it').count(), 0, 'no Open button beside the closed bar');
+  await head.click();
+  const open = bar.locator('[data-slot="goal-bar-open"]');
+  await open.waitFor();
+  const w = (await bar.boundingBox()).width;
+  assert.ok(w > 390 * 0.85, `the open bar takes the row's width (${w}px)`);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT goal-open-phone ' + (await page.screenshot()).toString('base64'));
+  await open.getByTitle('Open the plan to comment on it').click();
+  await page.locator('[data-slot="artifact-view"]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="artifact-view"]').waitFor({ state: 'detached' });
+  await head.click();
+  await open.waitFor({ state: 'detached' });
+  // The keyboard up: the visible height drops to about half (an iPhone's 844 less its keyboard, suggestion and accessory bars,
+  // ~420-470), and next.astro sets --vvh. A 200px box used to push Send under the keyboard there.
+  await page.setViewportSize({ width: 390, height: 420 });
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  await box.fill(Array.from({ length: 20 }, (_, i) => 'line ' + (i + 1)).join('\n'));
+  await page.waitForTimeout(300);
+  const dock = await page.locator('[data-slot="chat-dock"]').boundingBox();
+  assert.ok(dock.y + dock.height <= 420 + 1, `the composer's bottom (${Math.round(dock.y + dock.height)}) stays above the keyboard (420)`);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT composer-kbd-phone ' + (await page.screenshot()).toString('base64'));
+});
+
 // A phone browser zooms the page in when a text field under 16px gets focus. The browser here never zooms, so the
 // check is the computed size of every text field on screen, and the layout before and after focus.
 test('phone: no text field is under 16px, so focusing the composer never zooms the page; desktop keeps its sizes', { timeout: 40000 }, async (t) => {

@@ -384,6 +384,8 @@ export function createSeededFakeStore() {
             { id: 'p2', label: 'Keep Macros fixed when Files opens', done: true },
             { id: 'p3', label: 'Verify drag-resizable sidebar', done: false },
           ],
+          agent: { status: 'active', checks: 0, lastCheck: null, fixed: false },
+          plan: '# Phase 3 chat layout\n\n1. Map every v4 element to library parts\n2. Keep Macros fixed when Files opens\n3. Verify drag-resizable sidebar',
         },
         messages: [
           {

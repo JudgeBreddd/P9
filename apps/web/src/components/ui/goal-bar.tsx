@@ -14,11 +14,13 @@ export function GoalBar({
   title,
   steps,
   defaultOpen = false,
+  onOpenPlan,
   className,
 }: {
   title: string
   steps: GoalStep[]
   defaultOpen?: boolean
+  onOpenPlan?: () => void
   className?: string
 }) {
   const [open, setOpen] = React.useState(defaultOpen)
@@ -63,7 +65,7 @@ export function GoalBar({
         </span>
       </Button>
       {open && (
-        <div data-slot="goal-bar-open" className="flex flex-col gap-1 border-t border-border px-3 py-2">
+        <div data-slot="goal-bar-open" className="flex max-h-[calc(var(--vvh,100dvh)*0.4)] flex-col gap-1 overflow-y-auto border-t border-border px-3 py-2">
           {/* "Plan" is the live store's stand-in title for a plan with no stated goal: nothing to repeat */}
           {title !== "Plan" && <p className="mb-1 break-words text-foreground">{title}</p>}
           {steps.length === 0 && <p className="text-[12px] text-muted-foreground">No plan yet</p>}
@@ -84,6 +86,12 @@ export function GoalBar({
               </span>
             </div>
           ))}
+          {/* Inside the open bar, so the closed bar's line keeps room for the agent's goal buttons on a phone. */}
+          {onOpenPlan && (
+            <Button type="button" variant="outline" size="xs" data-slot="goal-bar-plan" className="mt-1 self-start" title="Open the plan to comment on it" onClick={onOpenPlan}>
+              Open plan
+            </Button>
+          )}
         </div>
       )}
     </div>

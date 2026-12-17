@@ -1083,7 +1083,7 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
   await page.getByText('Ready to code?', { exact: true }).first().waitFor({ timeout: 15000 });
   const view = page.locator('[data-slot="artifact-view"]'), frame = page.frameLocator('[data-slot="artifact-view"] iframe');
   const openPlan = page.getByRole('button', { name: 'Open plan', exact: true });
-  assert.equal(await openPlan.count(), 3, 'the tool step, the approval card and the plan bar each open the plan');
+  assert.equal(await openPlan.count(), 2, 'the tool step and the approval card each open the plan; the plan bar has it inside');
   await page.locator('[data-slot="step-open-plan"]').click();
   await view.waitFor();
   assert.equal(await view.getByRole('heading', { name: 'Plan' }).count(), 1);
@@ -1092,6 +1092,7 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT plan-bar ' + (await page.screenshot()).toString('base64'));
+  await page.locator('[data-slot="goal-bar"]').getByRole('button').first().click();
   await page.getByTitle('Open the plan to comment on it').click();
   await view.waitFor();
   await frame.locator('s', { hasText: 'Find the bug' }).waitFor({ timeout: 15000 });
