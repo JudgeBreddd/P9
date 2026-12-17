@@ -76,6 +76,17 @@ const upgradeRoute = (url) => {
   if (!/^\/(?![/\\])/.test(url ?? '')) return null;
   try { return new URL(url, 'http://p9.invalid').pathname; } catch { return null; }
 };
+// A request that took over SLOW_MS to finish is logged with its route and start, so a stall can be pinned to what
+// was running then (a blocked thread makes every request in flight slow; the one that started first is the suspect).
+export const SLOW_MS = 500;
+export const timed = (listener, listen, log = (line) => console.error(line)) => (req, res) => {
+  const started = Date.now(), t = performance.now();
+  res.once('finish', () => {
+    const ms = Math.round(performance.now() - t);
+    if (ms > SLOW_MS) log(JSON.stringify({ event: 'P9_SLOW_REQUEST', listen, method: req.method, route: upgradeRoute(req.url) ?? '?', status: res.statusCode, ms, at: new Date(started).toISOString() }));
+  });
+  return listener(req, res);
+};
 const refuse = (socket, status) => socket.end('HTTP/1.1 ' + status + ' Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 // The setup wizard's starter files (threat model row 17): settings.json's three required paths and the two notes.
 const STARTER_SETTINGS = Object.freeze({ primary: 'AGENTS.md', registry: 'mission/registry.json', waiting: 'needs-you' });
@@ -1280,7 +1291,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     });
   };
   const options = { maxHeaderSize: 8192, requestTimeout: 10000, headersTimeout: 5000 };
-  const server = createServer(options, getRequestListener(app.fetch));
+  const server = createServer(options, timed(getRequestListener(app.fetch), 'desktop'));
   server.on('upgrade', (request, socket, head) => {
     const status = authorize(request.headers, request.method, transport, credentials);
     if (status) return refuse(socket, status);
@@ -1475,7 +1486,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.post('/phone/sign-in/code', async (c) => reply(c, chat.login.code(await json(c))));
     remoteApp.post('/phone/sign-in/stop', async (c) => reply(c, await chat.login.stop(await json(c))));
     remoteApp.route('/', api);
-    const remoteServer = createServer(options, getRequestListener(remoteApp.fetch));
+    const remoteServer = createServer(options, timed(getRequestListener(remoteApp.fetch), 'phone'));
     remoteServer.on('upgrade', (request, socket, head) => {
       const route = upgradeRoute(request.url);
       if (!route) return refuse(socket, 400);
