@@ -1466,9 +1466,9 @@ test('Dev Focus: the editor terminal\'s cursor sits right after the prompt when 
   const prompt = 'p9@host:the-arcane-stack-long-enough-to-wrap$ ';
   await shell.getByRole('button', { name: 'Chat beside the editor' }).click();
   await run('workbench.action.terminal.new');
-  // A runner's bash may carry VS Code's shell-integration prompt hook, whose hidden marker bash 5.3 counts as 8 columns when
-  // a wrapped prompt unwraps; unset, the test checks P9's terminal and not that machine's shell setup.
-  await run('workbench.action.terminal.sendSequence', { text: `unset PROMPT_COMMAND; PS1='${prompt}'\r` });
+  // The editor's shell integration wraps the prompt in a hidden marker that bash 5.3 counts as 8 columns when a wrapped
+  // prompt unwraps (a bash bug). There the hook is unset, so the test checks P9's terminal; an older bash keeps the marker.
+  await run('workbench.action.terminal.sendSequence', { text: `[ "\${BASH_VERSINFO[0]}\${BASH_VERSINFO[1]}" -ge 53 ] && unset PROMPT_COMMAND; PS1='${prompt}'\r` });
   // The rows as drawn, the cursor's row and how far along it the cursor sits.
   const screen = () => dev.evaluate(() => {
     const all = [...document.querySelectorAll('.terminal-wrapper .xterm-rows > div')], y = all.findIndex(r => r.querySelector('.xterm-cursor'));
