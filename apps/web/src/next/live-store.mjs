@@ -174,6 +174,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // send's promise (a chat's sends go one at a time, in order, as the old screen sends them), the last refusal, the asks
   // answered, and the words of an answer that failed (cleared when its retry goes through).
   const goals = new Map(), GOAL_FAIL = 'The goal line was not saved', EDIT = 'Your edit of a queued message';
+  // Chats whose send was refused as handed off to Remote Control (handed), and those the user took back since,
+  // whose next send carries takeBack (taking).
+  const handed = new Set(), taking = new Set();
   const sending = new Map(), shares = new Map(), lines = new Map(), refused = new Map(), answered = new Set(), backs = new Set(), failedAnswer = new Map(), failedMacro = new Map();
   // Asks (asks.mjs) by ID, as the daemon last showed each (its list, its 'ask' events, an answer's reply): the Asks button,
   // the list's badges and every block read them, so a change seen anywhere shows everywhere. askSending: an answer on its
@@ -355,7 +358,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     prompts: s.id === active ? ownPrompts(s.events) : [],
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
     earlierError: s.id === active ? s.earlierError ?? null : null, pages: s.pages ?? 0, // pages: Show earlier pages put in front
-    sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null,
+    sending: !!sending.get(s.id), sendShare: shares.get(s.id) ?? null, sendError: refused.get(s.id) ?? null, handedOff: handed.has(s.id) && !taking.has(s.id), takingBack: taking.has(s.id),
     canStop: !!(s.loaded && (s.working || s.pending)), stopping: stops.has(s.id), // Stop: on a turn the daemon confirmed
     // The side bar's Stop session: anything still running (the turn, background tasks past it, a worker it started) ends.
     running: state(s) === 'running' || runs(s), canHalt: runs(s) || s.state !== 'stopped' && held.has(s.id), halting: halts.has(s.id),
@@ -892,9 +895,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
       // A big file goes up first (sendBigFiles); one that fails is this send's refusal.
       const body = async () => { const m = files.length && await import('../attach.mjs'), failed = m && await m.sendBigFiles(files, p => liveCall(chat, 'upload', { id, ...p }).then(x => x.r), n => { shares.set(id, n); emit(); });
-        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(m && m.attachBody(files)) }; };
+        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(taking.has(id) && { takeBack: true }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(m && m.attachBody(files)) }; };
       const { r, start } = await body().then(b => b.failed ? { r: b.failed, start: Date.now() } : liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       code = r.body?.error;
+      if (code === 'handed-off') handed.add(id); else if (r.status === 200 || r.status === 202) { handed.delete(id); taking.delete(id); }
       if (r.status === 202 && r.body?.held && taken.get(r.body.held) === undefined) { if (!ours.has(id)) ours.set(id, new Set()); ours.get(id).add(r.body.held); }
       if (r.status === 202 && cargo && r.body?.held) { const h = r.body.held, was = taken.get(h), p = parked.get(h); taken.delete(h); if (p) { p.files = files; p.keep = keep; flush(id, false); } else if (was && !stopped) back(id, '', files); else if (was === undefined) carry.set(h, { files, keep }); }
       return r.status === 200 || r.status === 202 ? null : chatFailed('prompt', r.body, Date.now() - start, macro) ?? `Not sent (${r.body?.error || (r.status ? 'HTTP ' + r.status : 'no answer')}).${macro ? '' : ' It is back in the box.'}`;
@@ -1214,6 +1218,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The agent's goal line's buttons (the old screen's data-goal, server chat.mjs setGoal): set sends the stored goal to the
     // agent again, clear clears it here and in the agent. The line follows the agent's report; a refusal goes in the chat's
     // note line, worded as the old screen's notice.
+    // Take it back (under the box, after a send refused as handed off): the next send resumes the session here.
+    takeBack(id) { if (handed.has(id)) { taking.add(id); refused.delete(id); emit(); } },
     async goalAct(id, action) {
       const r = await call('goal', { id, action });
       if (r?.status !== 200) { refused.set(id, 'Goal not ' + (action === 'set' ? 'sent' : 'cleared') + ' (' + (r?.body?.error || r?.status || 'no answer from P9') + ')'); emit(); }

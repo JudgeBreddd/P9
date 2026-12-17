@@ -899,6 +899,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return value;
   };
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
+  // A chat handed to Remote Control (handoff) runs in a terminal from then on. Its newest hand-off mark says which:
+  // handed-off, until the user takes it back here on purpose (prompt's takeBack writes taken-back).
+  const handedOff = (id) => db.prepare("SELECT type FROM events WHERE conversation = ? AND type IN ('handed-off', 'taken-back') ORDER BY cursor DESC LIMIT 1").get(id)?.type === 'handed-off';
   const setState = (id, state) => db.prepare('UPDATE conversations SET state = ? WHERE id = ?').run(state, id);
   // O134: a config event written before O130 from a helper agent's settings lists only the helper's one model and no pickers
   // (ledger 596370, 66468657: Haiku; all 18 such events in 4 chats); it is skipped, never rewritten. Every chat's own config
@@ -2762,6 +2765,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const files = body?.files ?? [];
       if (typeof body?.text !== 'string' || !imagesOk(images) || !filesOk(files) || images.length - photos(images).length + files.length > MAX_FILES || (files.length && !attachDir) || (!body.text.trim() && !images.length && !files.length) || body.text.length > MAX_TEXT) { release(); return refused(400, 'request-refused'); }
       if (files.some((file) => file.data.length > MAX_FILE)) { release(); return { status: 413, error: 'file-too-large', message: 'A file is over 6 MiB (8 MiB as sent); nothing was sent.' }; }
+      // A prompt to a handed-off chat would resume the same Claude session the terminal runs, two processes writing
+      // one session. Refused, for agents, schedules and the user alike, until the user sends with takeBack: true (the
+      // page's Take it back), which marks the chat back here. Only the user's own message may carry it.
+      if (body.takeBack !== undefined && (body.takeBack !== true || from || solo)) { release(); return refused(400, 'request-refused'); }
+      const takingBack = handedOff(id);
+      if (takingBack && !body.takeBack) { release(); return { status: 409, error: 'handed-off', message: 'This chat was handed off to Remote Control and runs in a terminal. Sending here would run the same session twice. Close it there, then take it back here.' }; }
+      delete body.takeBack;
       if (body.mode !== undefined && !Object.hasOwn(MODES[conversation.provider], body.mode)) { release(); return refused(400, 'request-refused'); }
       // O255: next (the window): its mode and Codex's plan switch are a mode picked mid-turn, what it runs in if it waits. A steer
       // of it still goes into the running turn (repicks), which keeps its mode; the phone's and agents' mode picks wait for the turn's end.
@@ -2778,6 +2788,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         try { images = body.images = [...images, ...save(id, files)]; } catch { release(); return refused(500, 'file-not-saved'); }
         delete body.files;
       }
+      // Marked back only once the message passed every check above, so a malformed take-back leaves the chat refused
+      // for agents and schedules. Before the /goal context turn below, which P9 sends and would otherwise be refused.
+      // ponytail: a refusal further on (a failed start) still leaves it taken back; the user chose that on purpose.
+      if (takingBack) emit(id, 'taken-back');
       // #493 (Reviewer): a Sprint View worker button's message says placed: it goes only to a chat that still holds its worker
       // place. The page draws no button for a stopped chat, but it draws from its last poll: stopped (and its place refilled)
       // since, the press would start it past the place limit, which only send_chat checks. Read here, in the step that starts
