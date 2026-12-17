@@ -185,7 +185,7 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent data-slot="macro-output-view" showCloseButton={!(out.terminal && !phone)} className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-2xl">
         <DialogTitle>{out.name}</DialogTitle>
-        <DialogDescription>{r ? `${line}. The last lines of its output:` : out.terminal ? "Running. Its own terminal, live:" : out.say}</DialogDescription>
+        <DialogDescription>{r ? `${line}. The last lines of its output:` : out.terminal ? (out.say ?? "Running. Its own terminal, live:") : out.say}</DialogDescription>
         {r && (r.tail
           ? <pre data-slot="macro-output-tail" tabIndex={0} ref={(el) => { if (el) el.scrollTop = el.scrollHeight }}
               className="min-h-0 flex-1 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-xs whitespace-pre select-text">{r.tail}</pre>

@@ -1103,6 +1103,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       else if (chats.has(id)) on.deleted(s);
       if (!stopped) emit(); return null;
     },
+    // Hand off: the daemon stops the chat and opens a terminal in its folder with claude --resume … --remote-control typed in.
+    // Resolves to the daemon's answer: terminal when one opened, else command (run it by hand) or message, or error.
+    async handoff(chatId) {
+      const r = await call('handoff', { id: chatId });
+      return r?.status === 200 ? r.body ?? {} : { ...r?.body, error: r?.body?.error ?? String(r?.status ?? 'no-answer') };
+    },
     toggleThreadState(chatId) {
       const s = chats.get(chatId);
       if (!s?.loaded || !(s.working || s.pending)) return false;
