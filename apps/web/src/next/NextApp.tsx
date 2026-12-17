@@ -614,7 +614,7 @@ function OldScreen() {
 }
 
 // Settings is its own window (settings.tsx); Files and Bento are the phone's tabs, and a phone's Terminal is its real one.
-type FooterPage = Exclude<SidebarFooterAction, "settings"> | "files" | "bento"
+type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates"> | "files" | "bento"
 // A Mission focus left from before shows Bento, and keeps Bento's terminal.
 const termFocus = (f: string) => (f === "mission" ? "bento" : f)
 const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, files: files.tsx
