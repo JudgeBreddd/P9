@@ -1198,7 +1198,7 @@ test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its vie
   await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
   await page.waitForFunction(() => document.querySelector('[data-slot="phone-bento"] .k9-root')?.childElementCount > 0, null, { timeout: 20000 });
   assert.equal(await term.count(), 0, 'the terminal left with its tab');
-  assert.equal(await page.locator('[data-slot="phone-bento"] [data-k9="edit"], [data-slot="phone-bento"] [data-k9="omakase"]').count(), 0, 'read-only: no Edit layout or Build with an agent');
+  assert.equal(await page.locator('[data-slot="phone-bento"] [data-k9="edit"], [data-slot="phone-bento"] [data-k9="omakase"]').count(), 2, 'the desktop\'s board: Edit layout and Build with an agent');
   await page.waitForTimeout(1000);
   await shot(page, 'phone-next-bento');
   // Back from Bento by a search pick (not the Chat tab): the chat shows with its message box, which takes a tap.

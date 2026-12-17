@@ -5,6 +5,7 @@ import { GridStack } from 'gridstack';
 import 'gridstack/dist/gridstack.min.css';
 import { mountK9 } from './k9/k9.mjs';
 import { openFilesAt } from './chat-paths.mjs';
+import { phoneChat } from './next/phone-chat.mjs';
 import './k9/k9.css';
 import BUILT_IN from '../../../community/widgets/built-in.json';
 
@@ -21,25 +22,33 @@ const community = () => Promise.all(BUILT_IN.filter((from) => file(from, 'widget
 // Test hooks (window.k9, data-k9-ready, data-k9) only when localStorage k9.test is '1' (dropin/run.mjs sets it).
 const testing = () => { try { return localStorage.getItem('k9.test') === '1'; } catch { return false; } };
 
-// The board's reads on a phone, on the routes the desktop maps them to; every other action (a save, a run, an answer) is refused.
-const PHONE_READS = {
-  overview: () => '/mission', data: (p) => '/mission/data?' + new URLSearchParams({ id: p.id }), card: (p) => '/mission/card?' + new URLSearchParams({ id: p.id }),
-  folder: (p) => '/mission/folder?' + new URLSearchParams({ id: p.id }), folderFile: (p) => '/mission/folder/file?' + new URLSearchParams({ id: p.id, path: p.path }),
-  checklist: (p) => '/mission/checklist?' + new URLSearchParams({ id: p.id }),
+// The board's actions on a phone, on the routes the desktop maps them to (main.mjs missionRoutes); the daemon checks each again.
+const q = (o) => new URLSearchParams(o);
+const PHONE_ROUTES = {
+  overview: () => ['GET', '/mission'], data: (p) => ['GET', '/mission/data?' + q({ id: p.id })], card: (p) => ['GET', '/mission/card?' + q({ id: p.id })],
+  folder: (p) => ['GET', '/mission/folder?' + q({ id: p.id })], folderFile: (p) => ['GET', '/mission/folder/file?' + q({ id: p.id, path: p.path })],
+  checklist: (p) => ['GET', '/mission/checklist?' + q({ id: p.id })], community: () => ['GET', '/mission/community'],
+  output: ({ run, from }) => ['GET', `/runs/${encodeURIComponent(run)}?from=${Number(from) || 0}`],
+  run: ({ id, ...body }) => ['POST', `/scripts/${encodeURIComponent(id)}/run`, body],
+  launch: ({ kind, id, ...body }) => ['apps', 'pages'].includes(kind) && ['POST', `/${kind}/${encodeURIComponent(id)}/launch`, body],
+  answer: (p) => ['POST', '/mission/answer', p], dataAllow: ({ id }) => ['POST', '/mission/data/allow', { id }],
+  checklistSet: (p) => ['POST', '/mission/checklist', p], folderArchive: (p) => ['POST', '/mission/folder/archive', p],
+  board: (p) => ['POST', '/mission/board', p],
 };
-// A phone's board, read-only, for the phone page and the phone's /next. read(path): the daemon's { status, body } for a GET.
+// A phone's board, for the phone page and the phone's /next. request(method, path, body): the daemon's { status, body }.
 // shown(): whether the board is on screen, so it reads only then.
-export function phoneBoard(pane, read, shown) {
+export function phoneBoard(pane, request, shown) {
   const bridge = {
-    mission: (action, p = {}) => PHONE_READS[action] ? read(PHONE_READS[action](p)) : Promise.resolve({ status: 403, body: { error: 'read-only' } }),
-    usage: () => read('/usage'),
+    mission: (action, p = {}) => { const r = PHONE_ROUTES[action]?.(p); return r ? request(...r) : Promise.resolve({ status: 400, body: { error: 'request-refused' } }); },
+    usage: () => request('GET', '/usage'),
+    chat: phoneChat(), // Waiting's Send to Claude and Build with an agent start their chat as the phone's New chat does
     openLink: (url) => { // web links only, as on the desktop; a throw makes the board say the link did not open
       const u = String(url ?? '').trim();
       if (!/^https?:\/\//i.test(u)) throw new Error('only web links open');
       Object.assign(document.createElement('a'), { href: u, target: '_blank', rel: 'noopener' }).click(); return { status: 200, body: {} };
     },
   };
-  return startBoard({}, pane, { bridge, framePage: '/frame/', readOnly: true, openChat: null, startChat: null, openFolder: null, openFile: null, shown });
+  return startBoard({}, pane, { bridge, framePage: '/frame/', openChat: null, startChat: null, openFolder: null, openFile: null, shown });
 }
 
 // opts: mountK9 options that replace the desktop's (the phone passes its own bridge, frame page and readOnly).
