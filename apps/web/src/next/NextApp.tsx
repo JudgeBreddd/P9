@@ -545,7 +545,7 @@ const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: "Ctrl 1
 // A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone git and the
 // plan windows, so those sections leave its card and its checklist.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
-const PHONE_OFF: CardSection[] = ["git", "usage"]
+const PHONE_OFF: CardSection[] = ["git", "usage", "dev"]
 // The phone's bottom nav, in order; a tab other than Chat is a footer page.
 const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquareIcon },
@@ -757,7 +757,7 @@ export default function NextApp() {
       // its mode is on. Ctrl Tab goes back to the chat shown before this one, in Chat. Ctrl =, - and 0 zoom: the window has
       // no menu, so nothing else answers them, and a browser keeps its own.
       ...([["chat", "Chat Focus"], ["dev", "Dev Focus"], ["bento", "Bento"]] as const).map(([f, label], i) => [label, () => { setPage(null); store.setFocus(f) },
-        { hint: `Ctrl ${i + 1}`, key: (e: KeyboardEvent) => e.code === `Digit${i + 1}` && e.ctrlKey !== e.altKey && !e.shiftKey, when: () => focusOn(settings.get(), f) }] as const),
+        { hint: `Ctrl ${i + 1}`, key: (e: KeyboardEvent) => e.code === `Digit${i + 1}` && e.ctrlKey !== e.altKey && !e.shiftKey, when: () => focusOn(settings.get(), f) && !(isPhone && f === "dev") }] as const),
       ["Previous chat", () => { const id = chatsSeen.current[1]; store.selectChat(id); setPage(null); setProjectPage(null) },
         { hint: "Ctrl Tab", key: (e: KeyboardEvent) => e.ctrlKey && e.key === "Tab",
           when: (e?: KeyboardEvent) => store.getState().focus === "chat" && store.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1] && !c.archived) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
@@ -1308,7 +1308,7 @@ export default function NextApp() {
   // A search pick (chat-search.tsx): the chat opens in Chat focus and earlier pages load until its message is in (live-store
   // reveal); the message scrolls to the middle with the words flashing. A title match just opens the chat.
   const pickHit = async (h: SearchHit, words: string) => {
-    store.setFocus("chat"); setProjectPage(null); setMobileDrawer(null); setPhoneSearch(false)
+    store.setFocus("chat"); setPage(null); setProjectPage(null); setMobileDrawer(null); setPhoneSearch(false)
     const reveal = (store as { reveal?: (id: string, cursor: number) => Promise<boolean | "left"> }).reveal
     if (h.cursor === undefined || !reveal) return void store.selectChat(h.chat)
     const shown = await reveal(h.chat, h.cursor)
@@ -2092,7 +2092,15 @@ export default function NextApp() {
         </Collapsible>
       )}
 
-      <SidebarFooter
+      {/* A phone's drawer foot holds Settings only: Usage and Terminal are its bottom tabs, and it has no room to split. */}
+      {isPhone ? (
+        <div data-slot="sidebar-footer" className="flex shrink-0 items-center gap-1 border-t border-border pt-2.5">
+          <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-settings" aria-pressed={settingsOpen}
+            onClick={() => { setSettingsOpen(true); setMobileDrawer(null) }} className="text-muted-foreground">
+            <SettingsIcon />Settings
+          </Button>
+        </div>
+      ) : <SidebarFooter
         active={settingsOpen ? "settings" : page && page !== "files" && page !== "bento" ? page : termHere && term[termFocus(snap.focus)] ? "terminal" : null}
         onAction={(action) => {
           if (action === "settings") setSettingsOpen(true)
@@ -2100,7 +2108,7 @@ export default function NextApp() {
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
           setMobileDrawer(null)
         }}
-      />
+      />}
       {isPhone && <div data-slot="status-bar" className="next-status px-1">{statusLine}</div>}
     </div>
   )
@@ -2490,6 +2498,8 @@ export default function NextApp() {
   // Only when the on/off set changes (or loads): a chat opened later from the Bell, search or Ctrl 1 still shows.
   const fociKey = foci.map((f) => f.id).join()
   React.useEffect(() => { if (!focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  // No Dev on a phone: a phone left on it (a focus saved on a desktop) shows the chat, which its Chat tab marks.
+  React.useEffect(() => { if (isPhone && snap.focus === "dev") store.setFocus("chat") }, [isPhone, snap.focus]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", dev && devChat && devLeft && "flex-row-reverse")}>
@@ -3264,10 +3274,11 @@ export default function NextApp() {
               Event Horizon
             </span>
           </div>
-          <FocusSwitcher items={foci}
+          {/* A phone has no top switcher: its bottom tabs are the one way between Chat, Usage, Files, Terminal and Bento. */}
+          {!isPhone && <FocusSwitcher items={foci}
             value={shownFocus as FocusMode}
             onValueChange={(next) => store.setFocus(next)}
-          />
+          />}
           {sidebarShut !== null && (
             <Button type="button" variant="ghost" size="icon-sm" aria-label="Chats sidebar" aria-pressed={sidebarOn} title="Chats sidebar (Ctrl B)"
               onClick={flipSidebar} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
@@ -3309,7 +3320,7 @@ export default function NextApp() {
             </span>
           )
         })()}
-        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setProjectPage(null) }} />
+        <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}

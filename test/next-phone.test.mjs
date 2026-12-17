@@ -169,8 +169,9 @@ test('the phone\'s Usage switch opens /next, and its Back returns to the phone p
   // While it is on, the phone page (where a sign-in lands) opens /next.
   await page.goto(server.origin + '/phone/');
   await page.waitForURL((u) => u.pathname === '/next/');
-  // Dev is where a phone looks for Terminal: its placeholder has the way back.
-  await page.getByText('Dev', { exact: true }).first().click();
+  // A phone has no Dev (row 155): the way back is in Settings, at the drawer's foot.
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const back = page.getByRole('button', { name: 'Back to the old screen', exact: true });
   await back.waitFor({ timeout: 5000 });
   await shot(page, 'phone-next-back');
@@ -357,10 +358,19 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   const tab = (name) => nav.getByRole('button', { name, exact: true });
   assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
-  // Bento or Dev on screen: no tab is the one shown.
-  await page.locator('[data-slot="focus-switcher"]').getByRole('button', { name: 'Bento', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('[data-slot="phone-nav"] [aria-current]'));
-  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 }); // the Bento focus is the phone's board, as its tab
+  // The bottom tabs are the phone's one way around: no top switcher (and so no Dev), and the Chats drawer's foot holds
+  // Settings only, not Usage, Terminal or Split view again.
+  assert.equal(await page.locator('[data-slot="focus-switcher"]').count(), 0, 'no top switcher on a phone');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const foot = page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-footer"]');
+  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings'], 'the drawer foot is Settings only');
+  await shot(page, 'phone-next-nav-drawer');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Chats' }).waitFor({ state: 'detached' });
+  await shot(page, 'phone-next-nav-top');
+  await tab('Bento').click();
+  assert.equal(await tab('Bento').getAttribute('aria-current'), 'page');
+  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
   await shot(page, 'phone-next-nav-bento');
   await tab('Chat').click();
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
@@ -1169,9 +1179,16 @@ test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its vie
   assert.equal(await page.locator('[data-slot="phone-bento"] [data-k9="edit"], [data-slot="phone-bento"] [data-k9="omakase"]').count(), 0, 'read-only: no Edit layout or Build with an agent');
   await page.waitForTimeout(1000);
   await shot(page, 'phone-next-bento');
-  await tab('Chat').click();
+  // Back from Bento by a search pick (not the Chat tab): the chat shows with its message box, which takes a tap.
+  await page.getByRole('button', { name: 'Search chats' }).click();
+  await page.locator('input[aria-label="Search chats"]').fill('hello from the desk');
+  await page.locator('[data-slot="command-item"]', { hasText: 'hello from the desk' }).first().click({ timeout: 30000 });
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor();
-  assert.equal(await page.locator('[data-slot="phone-bento"]').count(), 0, 'Bento left with its tab');
+  assert.equal(await page.locator('[data-slot="phone-bento"]').count(), 0, 'Bento closed for the picked chat');
+  assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
+  const box = page.locator('[data-slot="chat-dock"] textarea');
+  await box.click();
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('[data-slot="chat-dock"] textarea')), true, 'the message box has the focus');
   assert.deepEqual(errors, []);
 });
 
