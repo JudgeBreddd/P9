@@ -332,8 +332,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
               <span>Work folder</span>
               {p.work.kind === "p9"
                 ? <span className="text-foreground">P9's folder for this project</span>
-                : <span className="min-w-0 truncate font-mono text-xs text-foreground" title="Chats in this project start here">{p.work.folder}</span>}
-              {onOpenFolder && p.work.kind !== "p9" && p.work.folder && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p.work.folder) && (
+                : <span className="min-w-0 truncate font-mono text-xs text-foreground" title="Chats in this project start here">{p.work.folder === "" ? "Workspace" : p.work.folder}</span>}
+              {onOpenFolder && p.work.kind !== "p9" && typeof p.work.folder === "string" && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p.work.folder) && (
                 <Button type="button" variant="ghost" size="xs" title="Show it in the Files pane" onClick={() => onOpenFolder(p.work.folder!)}>Open</Button>
               )}
             </div>
@@ -349,15 +349,15 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
               <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <div>
                 <div className="font-medium text-foreground">Folder not found</div>
-                <div className="text-muted-foreground">{p.work.folder ?? "Its folder"} was moved or deleted. New chats in this project can't start until P9 knows where it is.</div>
+                <div className="text-muted-foreground">{p.work.folder === "" ? "Workspace" : p.work.folder ?? "Its folder"} was moved or deleted. New chats in this project can't start until P9 knows where it is.</div>
               </div>
               {locate && p.work.kind !== "p9" && (
                 <Button type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={async () => {
                   const r = await locate(id)
                   if (r === undefined) return
                   if (r === null) return setNote("Choose a folder inside the workspace, or turn off both restrictions to choose another folder.")
-                  if (r.status !== 200 || !r.body?.project) return setNote(said(r))
-                  setNote(""); adopt(r.body.project); setFound("Found it: " + (r.body.project.work.folder ?? ""))
+                  if (r.status !== 200 || !r.body?.project) return setNote(refused(r))
+                  setNote(""); adopt(r.body.project); setFound("Found it: " + (r.body.project.work.folder || "Workspace"))
                 }}>Locate…</Button>
               )}
             </div>
