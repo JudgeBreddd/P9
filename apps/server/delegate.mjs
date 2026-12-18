@@ -54,6 +54,7 @@ export const DELEGATE_TOOLS = (input) => {
     pause_sprint: 'Do not pause to stop a turn already running; it finishes.',
     sprint_event: 'Do not report a merge, a red run or a gate that is not happening; do not merge after a refusal.',
     schedule_prompt: 'Do not schedule work the user did not ask for.', remove_schedule: 'Do not remove a schedule another chat relies on without saying so.',
+    pause_schedule: 'Do not pause one the user scheduled unless they asked you to stop it.',
     list_schedules: 'Do not poll it to wait for a run; a scheduled prompt arrives as a message.',
     ask_user: 'Do not use it for a destructive action (deleting, overwriting, force-pushing): ask in your reply and wait for the yes.',
     withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike.',
@@ -89,7 +90,8 @@ export const DELEGATE_TOOLS = (input) => {
       options: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } }, why: { type: 'string', maxLength: WHY_MAX, description: 'Why it needs the user, and what it blocks.' } }, ['question'])],
     ['withdraw_ask', 'Withdraw one of your open Asks once you no longer need its answer: it leaves the user\'s list. Only the chat that asked withdraws it; '
       + 'one already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
-    ['list_schedules', 'The prompts you scheduled, soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result.', input({})],
+    ['list_schedules', 'The prompts you scheduled (by: agent), then the ones the user scheduled on this chat (by: you), each soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result.', input({})],
+    ['pause_schedule', 'Pause one of your scheduled prompts, or one the user scheduled on this chat, by id. Only the user resumes or removes theirs.', input({ id: { type: 'string' } }, ['id'])],
     ['remove_schedule', 'Delete one of your scheduled prompts by id.', input({ id: { type: 'string' } }, ['id'])],
     ['set_rules', 'Replace your sprint rules: one text, at most ' + MAX_RULES + ' characters, that P9 sends along with every message you send a chat you started, so a worker '
       + 'keeps them through a long task. Until you set them, P9 sends its own short default (state the folder and branch first, wait for what you started, end with pass or fail). '
@@ -1678,7 +1680,14 @@ export function createDelegate({ chat, allowed, usage }) {
       return out;
     },
     schedule_prompt: (args, caller) => schedulePrompt(caller, args),
-    list_schedules: (args, caller) => (schedules ? { schedules: schedules.list(caller) } : NO_SCHEDULES),
+    list_schedules: (args, caller) => (schedules ? { schedules: [...schedules.list(caller).map((x) => ({ ...x, by: 'agent' })), ...schedules.list(USER + caller).map((x) => ({ ...x, by: 'you' }))] } : NO_SCHEDULES),
+    // Pause only: the user's schedule on this chat is theirs to resume, change or remove.
+    pause_schedule: (args, caller) => {
+      if (chat.lock(caller).on) return { error: 'agent-lock-on' };
+      if (!schedules) return NO_SCHEDULES;
+      const mine = schedules.save(caller, { id: args.id, paused: true }, caller);
+      return mine.error === 'schedule-not-found' ? schedules.save(USER + caller, { id: args.id, paused: true }, caller) : mine;
+    },
     ask_user: (args, caller) => (userAsks ? userAsks.ask(caller, args) : NO_ASKS),
     withdraw_ask: (args, caller) => { if (!userAsks) return NO_ASKS; const { status, ...r } = userAsks.withdraw(args.askId, 'agent', caller); return r; },
     remove_schedule: (args, caller) => (chat.lock(caller).on ? { error: 'agent-lock-on' } : schedules ? schedules.remove(caller, args.id) : NO_SCHEDULES),

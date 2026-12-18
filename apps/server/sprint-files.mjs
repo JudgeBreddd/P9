@@ -95,7 +95,7 @@ export const itemsOf = (plan, key) => planItems(plan).filter((i) => i.role && i.
 // ponytail: a turn that ends between list_chats and the note gets the note with its next message, the carry-on at release
 // (seconds wide, at a turn's end); the carry-on says an earlier note no longer applies, so the worker carries on.
 const LEAD = 'Watching plan use is part of leading this sprint: a window that hits its cap stops every worker, holding one stops only that one.\n'
-  + '- At your first turn, call list_schedules. With no usage watch there, call schedule_prompt to yourself every 10 minutes with this text: '
+  + '- At your first turn, call list_schedules. With no usage watch of yours there (by: agent), call schedule_prompt to yourself every 10 minutes with this text: '
   + '"Usage watch: call plan_usage and list_chats. A window calls for a hold when its reading is not stale, its pace is ahead and its '
   + 'projected is over 100; a window whose reading has no projected neither calls for a hold nor clears one. A worker (a chat list_chats '
   + 'marks yours whose parent is no chat it marks yours) draws on a window when list_chats gives its plan as that reading\'s pool and, for a window under '
