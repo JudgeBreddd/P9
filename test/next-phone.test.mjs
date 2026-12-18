@@ -1690,3 +1690,29 @@ test('a phone\'s /next return key adds a new line in the message box, and Send s
   assert.equal(await box.inputValue(), '');
   assert.deepEqual(errors, []);
 });
+
+test('a phone\'s /next keeps the unsent box and its file through a reload; a send clears what was kept', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-kept-box');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('half a thought');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('[data-slot="attach-chip"]', { hasText: 'notes.txt' }).waitFor();
+  // The app is killed while hidden: the page is told it is hidden, then reloaded.
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForTimeout(300);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="attach-chip"]', { hasText: 'notes.txt' }).waitFor({ timeout: 10000 });
+  assert.equal(await box.inputValue(), 'half a thought');
+  await shot(page, 'phone-next-kept-box');
+  await box.press('Enter');
+  await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(700); // the write after a change
+  await page.reload();
+  await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(500);
+  assert.equal(await box.inputValue(), '', 'a sent message is not kept');
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0);
+  assert.deepEqual(errors, []);
+});

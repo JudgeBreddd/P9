@@ -141,6 +141,7 @@ import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings"
 import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
+import { readKept, seenKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = React.lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -1119,6 +1120,29 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     return w.length ? { ...n, waiting: w } : n
   }
   draftsRef.current = drafts
+  // A live window's unsent boxes are kept in this browser (kept-drafts.mjs): read once at start into the boxes still empty,
+  // written a moment after a change, and at once when the page is hidden or left (a phone may never come back to it).
+  const keepDrafts = !pane && isLive
+  React.useEffect(() => {
+    if (!keepDrafts) return
+    let on = true
+    void readKept().then((kept: Record<string, Draft>) => {
+      seenKept(kept)
+      // A kept quote chip takes a new key: this window's count started again at 0.
+      const back = Object.entries(kept).map(([id, d]): [string, Draft] => [id, { ...d, quotes: d.quotes?.map((q) => ({ ...q, key: ++quoteNo.current })) }])
+      if (on) setDrafts((all) => ({ ...all, ...Object.fromEntries(back.filter(([id]) => !all[id] || empty(all[id]))) }))
+    })
+    const now = () => { if (document.visibilityState === "hidden") void writeKept(draftsRef.current) }
+    const left = () => void writeKept(draftsRef.current)
+    document.addEventListener("visibilitychange", now)
+    window.addEventListener("pagehide", left)
+    return () => { on = false; document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
+  }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => {
+    if (!keepDrafts) return
+    const t = window.setTimeout(() => void writeKept(drafts), 400)
+    return () => clearTimeout(t)
+  }, [drafts, keepDrafts])
   const activeIdRef = React.useRef(activeId)
   activeIdRef.current = activeId
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
