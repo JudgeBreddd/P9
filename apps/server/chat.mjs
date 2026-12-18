@@ -545,7 +545,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const cap = quick ? QUICK_MS : SEARCH_MS;
     const want = typeof q === 'string' ? q.trim().toLowerCase() : '';
     if (want.length < 2 || want.length > 200) return { status: 400, error: 'bad-query' };
-    const found = new Map(), replies = new Map(), per = new Map(), hits = [], start = Date.now(), run = ++searches;
+    const found = new Map(), replies = new Map(), per = new Map(), hits = [], run = ++searches;
+    let start = Date.now();
     let more = false; // a chat said it more than HITS_PER_CHAT times, or more than HITS hits in all
     const full = (id) => (per.get(id) ?? 0) >= HITS_PER_CHAT;
     // pieces: one saying's events, oldest first ({ cursor, text }), joined; who: 'you' for a prompt, 'agent' for a reply;
@@ -579,6 +580,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // quick: the index as far as it has got, the rest marked partial for the full search after it.
       const caught = await Promise.race([indexing().then(() => true), new Promise((resolve) => setTimeout(resolve, cap, false).unref?.())]);
       if (!caught) partial = true;
+      if (!quick) start = Date.now(); // a slow catch-up does not also eat the full search's own time
       if (run !== searches) return { status: 200, matches: [], hits: [], partial: true };
     }
     if (indexable && indexBuilt && !indexFailed) {

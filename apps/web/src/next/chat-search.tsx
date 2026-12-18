@@ -37,7 +37,7 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
     const show = (r: Answer, last: boolean) => {
       if (n !== asked.current) return false
       const b = r?.status === 200 ? r.body : undefined
-      setFound({ words, hits: b?.hits ?? [], note: !b ? "Search did not answer; only titles are shown." : b.partial ? (last ? "Stopped early, so older chats may match too." : "Searching older chats…") : b.more ? "Only the newest matches are shown." : "" })
+      setFound({ words, hits: b?.hits ?? [], note: !b ? "Search did not answer; only titles are shown." : b.partial ? (last ? "Stopped early, so some matches may be missing." : "Still searching…") : b.more ? "Only the newest matches are shown." : "" })
       return !!b?.partial && !last
     }
     const t = setTimeout(() => {

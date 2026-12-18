@@ -218,7 +218,8 @@ test('#1250 item 6: search reads through the index: a reply still open, events w
   assert.deepEqual([warm.status, warm.hits], [200, []], 'a click on the box searches nothing');
   const quick = await chat.search('quokka', { quick: true });
   assert.equal(quick.status, 200);
-  assert.deepEqual(Object.keys(found(quick)), [id(2)], 'a quick search finds it once the warm-up has caught up');
+  assert.ok(quick.partial || Object.keys(found(quick)).join() === id(2), 'a quick search finds it, or says it is partial when the catch-up took over its moment');
+  assert.deepEqual(Object.keys(found(await chat.search('quokka'))), [id(2)], 'the full search after it finds it');
   assert.ok(db.prepare('SELECT cursor FROM search_state').get().cursor > 0, 'the index caught up');
   assert.equal(db.prepare("SELECT count(*) AS n FROM search_sayings WHERE conversation = ?").get(id(1)).n, 2);
   db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id(1));
