@@ -612,8 +612,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A sprint's close comes as its lead's sprint-state (server delegate.mjs closeSprint): its card then offers Clear this chat.
     if (ev.type === 'sprint-state' && ev.data?.sprintClosed) s.sprintClosed = true;
     if (s.reading) s.buf.push(ev);
-    const was = picks(s);
+    const was = picks(s), mode0 = s.mode;
     try { apply(s, ev, null, on); } catch {}
+    // A mode the user picked, taken by the chat as it happens, is said in the chat (the old screen's turnEnd notice).
+    if (ev.type === 'mode' && s.modePick && s.mode !== mode0 && s.mode === s.modePick) s.events.push({ t: 'notice', text: `Mode is now ${s.mode}.`, at: ev.at });
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); finished(s); }
     if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { unseen[s.id] = 'failed'; keepUnseen(); }
     // A chat P9 stopped by itself (server idle-stop.mjs, for idle time or memory) says which one and why; an archived one is done with.

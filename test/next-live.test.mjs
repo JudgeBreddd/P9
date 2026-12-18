@@ -4320,6 +4320,7 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   b.push(ev(20, A, 'mode', { mode: 'look', name: 'Look' }));
   await until(store, s => !/pending/.test(s.modelMenu.note));
   assert.equal(mode(), 'Look');
+  assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.divider === 'Mode is now Look.').length, 1, 'the mode taken is said once in the chat');
   assert.equal(await store.sendMessage(A, 'Again'), null);
   assert.equal(sends(b).at(-1).mode, 'Look', 'the mode always goes, so messages waiting under two modes are never run as one');
   // A loosened mode asks first: Cancel keeps the mode as it was; Turn on picks it.
