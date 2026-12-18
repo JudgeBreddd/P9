@@ -1749,3 +1749,18 @@ test('a phone\'s /next shows Jump to latest once scrolled well up a chat, and on
   await jump.waitFor({ state: 'detached', timeout: 5000 });
   assert.deepEqual(errors, []);
 });
+
+test('a phone\'s /next shows the running turn\'s latest step over the box, wherever the chat is scrolled; Stop takes it away', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-now-step');
+  const now = page.locator('[data-slot="now-step"]');
+  assert.equal(await now.count(), 0, 'nothing runs yet');
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'long step' })).status, 202);
+  await now.waitFor({ timeout: 30000 });
+  assert.equal(await now.innerText(), 'Building the app');
+  await page.locator('[data-slot="thread-scroll"]').evaluate((el) => { el.scrollTop = 0; });
+  assert.ok(await now.isVisible(), 'still in view scrolled up');
+  await shot(page, 'phone-next-now-step');
+  await server.desk('/chat/' + chat + '/cancel', 'POST', {});
+  await now.waitFor({ state: 'detached', timeout: 30000 });
+  assert.deepEqual(errors, []);
+});

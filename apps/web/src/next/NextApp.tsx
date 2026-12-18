@@ -3257,6 +3257,17 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               data-slot="dock-column"
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
+              {/* A phone's running turn shows its latest step over the box, one line, so a long turn reads without scrolling the
+                  chat (the old phone page's now-step). */}
+              {(() => {
+                if (!isPhone || activeChat?.state !== "running") return null
+                const last = activeChat.messages.findLast((m) => m.role === "steps")?.steps?.at(-1)
+                return last?.status === "running" ? (
+                  <div data-slot="now-step" role="status" className="truncate px-1 text-[12.5px] text-muted-foreground">
+                    <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />{last.label}
+                  </div>
+                ) : null
+              })()}
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
               {(liveError || !liveReady || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
