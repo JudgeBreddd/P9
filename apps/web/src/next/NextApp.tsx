@@ -2468,7 +2468,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
                   onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
                   onSprintView={isPhone ? null : live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} />
-                {live && on("goal") && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
+                {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
                   onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} />)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
