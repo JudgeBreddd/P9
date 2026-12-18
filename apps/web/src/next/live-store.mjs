@@ -9,6 +9,8 @@ import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
+// A provider profile chat runs on Claude: the daemon starts one only there.
+const PROFILE_AGENT = 'claude';
 import { ownPrompts } from './prompt-recall.mjs';
 import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
@@ -472,10 +474,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     return {
       // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
       // ponytail: an agent that has reported no model list yet has no row to click; it shows once any chat reads its list.
-      agents: !s ? [] : s.profile || !fresh(s) || !agentList ? [{ id: a, name, icon: 'bot' }] : [...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name, icon: 'bot' })),
+      // The provider profiles that list a model follow (Claude behind another provider's models), as 'profile:<id>' (the old
+      // New chat menu's rows).
+      agents: !s ? [] : s.profile || !fresh(s) || !agentList ? [{ id: a, name, icon: 'bot' }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name, icon: 'bot' })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name, icon: 'bot' }))],
       // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
-      models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o]))]
+      models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
+        ...(s && !s.profile && fresh(s) && agentList ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
         .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: o.name, agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' }))
         // The menu tells rows apart by name for the keyboard (model-menu's cmdk value, which it trims), so no two rows share
         // one once trimmed: a name an earlier row has gets its agent's name, then a number, until none has it.
@@ -1365,6 +1370,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // replaces the chat; on a started one it is not offered, and is ignored.
     setModelConfig(patch) {
       const s = chats.get(active); if (!s) return;
+      // A profile's row on an empty chat: a new Claude chat on that profile and model (its first model when only the profile was picked).
+      const prof = typeof patch.agentId === 'string' && patch.agentId.startsWith('profile:') && profiles.find(p => 'profile:' + p.id === patch.agentId);
+      if (prof) { const model = (patch.modelId ?? '').replace(/^[^\n]*\n/, '') || prof.models?.[0]; return void (!s.profile && fresh(s) && model && replace(s, PROFILE_AGENT, model, { id: prof.id, name: prof.name })); }
       if (patch.agentId && patch.agentId !== s.agent) return void (!s.profile && fresh(s) && agentList?.some(x => x.id === patch.agentId) && replace(s, patch.agentId, (patch.modelId ?? '').replace(/^[^\n]*\n/, '')));
       if (s.profile && fresh(s) && patch.modelId && patch.modelId !== s.profile.model && live(s).options.some(o => o.value === patch.modelId)) return void replace(s, s.agent, patch.modelId, s.profile);
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };

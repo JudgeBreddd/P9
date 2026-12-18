@@ -676,6 +676,19 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     // "long work": a prompted turn that works on its own until cancelled, a step every 300 ms, as an unattended agent does.
+    // "long step": one step that runs until Stop, as a long build.
+    if (text === 'long step') {
+      cancelled.delete(sessionId);
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'ls-1', title: 'Building the app', kind: 'execute', status: 'in_progress' } });
+      while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 200));
+      return { stopReason: 'cancelled' };
+    }
+    // "long quiet": a turn that writes nothing and makes no step until Stop.
+    if (text === 'long quiet') {
+      cancelled.delete(sessionId);
+      while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 200));
+      return { stopReason: 'cancelled' };
+    }
     if (text === 'long work') {
       cancelled.delete(sessionId);
       for (let i = 1; !cancelled.has(sessionId); i++) {

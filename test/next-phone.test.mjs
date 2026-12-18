@@ -25,6 +25,10 @@ test('the phone chat names the shared routes, with the CSRF token and operation 
   assert.equal(f.calls[0].url, '/chat?lists=fresh');
   assert.equal(f.calls[0].method, 'GET');
   assert.deepEqual(f.calls[0].headers, {}, 'a read carries no token');
+  // Provider profiles: only their names and models, from the phone's own route (New chat on a profile).
+  await chat('profiles', {});
+  assert.equal(f.calls.at(-1).url, '/profiles/names');
+  f.calls.pop();
   const id = '99999999-8888-4777-8666-555555555555';
   await chat('cancel', { op: OP, id });
   const write = f.calls[1];
@@ -1688,5 +1692,148 @@ test('a phone\'s /next return key adds a new line in the message box, and Send s
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Send', exact: true }).tap();
   await page.getByText(/echo:line one/).waitFor({ timeout: 15000 });
   assert.equal(await box.inputValue(), '');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next keeps the unsent box and its file through a reload; a send clears what was kept', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-kept-box');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('half a thought');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('[data-slot="attach-chip"]', { hasText: 'notes.txt' }).waitFor();
+  // The app is killed while hidden: the page is told it is hidden, then reloaded.
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForTimeout(300);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="attach-chip"]', { hasText: 'notes.txt' }).waitFor({ timeout: 10000 });
+  assert.equal(await box.inputValue(), 'half a thought');
+  await shot(page, 'phone-next-kept-box');
+  // Typing beside a kept file writes the words only, never the file again.
+  await page.evaluate(() => { const put = IDBObjectStore.prototype.put; window.puts = []; IDBObjectStore.prototype.put = function (...a) { window.puts.push(this.name); return put.apply(this, a); }; });
+  await box.pressSequentially(' more', { delay: 500 });
+  await page.waitForTimeout(700);
+  const puts = await page.evaluate(() => window.puts);
+  assert.ok(puts.includes('chats'), 'the words were written');
+  assert.ok(!puts.includes('files'), 'the file was not written again: ' + puts);
+  await box.fill('half a thought');
+  // A box kept for a chat that no longer exists is dropped once the chat list is in.
+  await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const tx = o.result.transaction('chats', 'readwrite'); tx.objectStore('chats').put({ text: 'lost', chips: [] }, 'gone-chat'); tx.oncomplete = () => { o.result.close(); resolve(); }; }; }));
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  const keys = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const r = o.result.transaction('chats').objectStore('chats').getAllKeys(); r.onsuccess = () => { o.result.close(); resolve(r.result); }; }; }));
+  assert.ok(!keys.includes('gone-chat'), 'a gone chat\'s box is dropped: ' + keys);
+  assert.equal(keys.length, 1, 'the open chat\'s box stays');
+  await box.press('Enter');
+  await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(700); // the write after a change
+  await page.reload();
+  await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(500);
+  assert.equal(await box.inputValue(), '', 'a sent message is not kept');
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next Back on a chat opens the Chats list; Back from the list leaves', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-back-list');
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  assert.equal(await drawer.count(), 0);
+  await page.goBack();
+  await drawer.waitFor({ timeout: 10000 });
+  assert.equal(new URL(page.url()).pathname, '/next/', 'still in P9');
+  await shot(page, 'phone-next-back-list');
+  // A chat picked from the list: Back opens the list again.
+  await drawer.getByText('Claude', { exact: true }).first().click();
+  await drawer.waitFor({ state: 'detached', timeout: 10000 });
+  await page.goBack();
+  await drawer.waitFor({ timeout: 10000 });
+  assert.equal(new URL(page.url()).pathname, '/next/');
+  // The list opened with the menu button: Back closes it, and the next Back opens it again.
+  await drawer.getByText('Claude', { exact: true }).first().click();
+  await drawer.waitFor({ state: 'detached', timeout: 10000 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await drawer.waitFor({ timeout: 10000 });
+  await page.goBack();
+  await drawer.waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal(new URL(page.url()).pathname, '/next/');
+  await page.goBack();
+  await drawer.waitFor({ timeout: 10000 });
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next shows Jump to latest once scrolled well up a chat, and one tap goes back to the bottom', { timeout: 150000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-jump-latest');
+  for (let i = 0; i < 12; i++) assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'line ' + i + ' ' + 'word '.repeat(60) })).status, 202);
+  await page.getByText(/^echo:line 11 /).first().waitFor({ timeout: 60000 });
+  const jump = page.getByRole('button', { name: 'Jump to the latest message' });
+  assert.equal(await jump.count(), 0, 'not at the bottom');
+  const scroller = page.locator('[data-slot="thread-scroll"]');
+  await scroller.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+  await jump.waitFor({ timeout: 5000 });
+  await shot(page, 'phone-next-jump-latest');
+  await jump.click();
+  await page.waitForFunction(() => { const el = document.querySelector('[data-slot="thread-scroll"]'); return el.scrollHeight - el.scrollTop - el.clientHeight < 4; }, null, { timeout: 5000 });
+  await jump.waitFor({ state: 'detached', timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next shows the running turn\'s latest step over the box, wherever the chat is scrolled; Stop takes it away', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-now-step');
+  const now = page.locator('[data-slot="now-step"]');
+  assert.equal(await now.count(), 0, 'nothing runs yet');
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'long step' })).status, 202);
+  await now.waitFor({ timeout: 30000 });
+  assert.equal(await now.innerText(), 'Building the app');
+  await page.locator('[data-slot="thread-scroll"]').evaluate((el) => { el.scrollTop = 0; });
+  assert.ok(await now.isVisible(), 'still in view scrolled up');
+  await shot(page, 'phone-next-now-step');
+  // A follow-up sent meanwhile waits for the turn's end; the step stays.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('after the build');
+  await box.press('Enter');
+  await page.getByText('after the build', { exact: true }).first().waitFor({ timeout: 10000 });
+  await page.waitForTimeout(500);
+  assert.equal(await now.innerText(), 'Building the app', 'a held message does not hide the step');
+  await server.desk('/chat/' + chat + '/cancel', 'POST', {});
+  await now.waitFor({ state: 'detached', timeout: 30000 });
+  // The next turn makes no step: the stopped turn's step is not shown for it.
+  await page.waitForTimeout(500);
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'long quiet' })).status, 202);
+  await page.waitForTimeout(1500);
+  assert.equal(await now.count(), 0, 'no step from an earlier turn');
+  await server.desk('/chat/' + chat + '/cancel', 'POST', {});
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s model menu', { timeout: 150000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-profile-chat');
+  const saved = await server.desk('/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: 'sk-profile-test-phone-0001' });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }).click();
+  // Words typed in the empty chat go with it to the chat that replaces it, and are kept under that one.
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ state: 'detached', timeout: 10000 });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('for the far cloud');
+  await page.getByRole('button', { name: 'Model and reasoning menu' }).first().click();
+  const tab = page.locator('[data-slot="model-menu-popover"]').getByRole('button', { name: 'Far Cloud', exact: true });
+  await tab.waitFor({ timeout: 15000 });
+  await tab.click();
+  await shot(page, 'phone-next-profile-menu');
+  await page.getByText('kimi-k3:cloud', { exact: true }).first().click();
+  const made = async () => (await server.desk('/chat')).body.conversations?.find((c) => c.profile?.name === 'Far Cloud');
+  for (let i = 0; i < 50 && !(await made()); i++) await page.waitForTimeout(200);
+  const chat = await made();
+  assert.ok(chat, 'a chat on the profile was made');
+  assert.equal(chat.profile.model, 'kimi-k3:cloud');
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'for the far cloud', null, { timeout: 10000 });
+  await page.waitForTimeout(700);
+  const kept = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const st = o.result.transaction('chats').objectStore('chats'), v = st.getAll(), k = st.getAllKeys(); k.transaction.oncomplete = () => { o.result.close(); resolve(Object.fromEntries(k.result.map((key, n) => [key, v.result[n].text]))); }; }; }));
+  assert.deepEqual(kept, { [chat.id]: 'for the far cloud' }, 'kept under the new chat only');
   assert.deepEqual(errors, []);
 });

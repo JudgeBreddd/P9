@@ -37,6 +37,7 @@ import {
   XIcon,
   SettingsIcon,
   RadioTowerIcon,
+  ArrowDownIcon,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -141,6 +142,7 @@ import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings"
 import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
+import { readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = React.lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -721,6 +723,25 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   React.useEffect(() => {
     if (mobileDrawer && !navOpen) setMobileDrawer(null)
   }, [mobileDrawer, navOpen])
+  // A phone's Back (Android's button, iOS's edge swipe) on a chat opens the Chats list, as the old phone page did, rather
+  // than leaving P9: the chat on screen holds one history entry, and going back past it opens the drawer. Back from the
+  // list leaves.
+  const phoneBack = !isDesktop && !pane
+  React.useEffect(() => {
+    if (!phoneBack) return
+    // The Chats list opened with the menu button is closed by Back instead (the entry comes back with the chat), and so is
+    // an open Settings window.
+    const pop = () => {
+      if (history.state?.p9chat) return
+      if (settingsOpenRef.current) { setSettingsOpen(false); setSettingsAt(null); history.pushState({ ...(history.state ?? {}), p9chat: true }, "") }
+      else setMobileDrawer((d) => d ? null : "nav")
+    }
+    window.addEventListener("popstate", pop)
+    return () => window.removeEventListener("popstate", pop)
+  }, [phoneBack])
+  React.useEffect(() => {
+    if (phoneBack && !navOpen && !history.state?.p9chat) history.pushState({ ...(history.state ?? {}), p9chat: true }, "")
+  }, [phoneBack, navOpen])
 
   const [phoneSearch, setPhoneSearch] = React.useState(false) // the search box under the header, below 64rem
   React.useEffect(() => { if (isWide) setPhoneSearch(false) }, [isWide]) // the header's own box takes over
@@ -763,6 +784,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })
   const flipSidebar = () => setSidebarOn((on) => { try { localStorage.setItem("p9-next-sidebar", on ? "off" : "on") } catch {} return !on })
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
+  const settingsOpenRef = React.useRef(settingsOpen)
+  settingsOpenRef.current = settingsOpen
   // L168: the sidebar's Updates arrow, colored while an update waits. It reads what Settings' Updates row reads (main's
   // updater, a window with one); undefined hides the arrow. Read on open, then every 30 minutes and when Settings closes.
   const [update, setUpdate] = React.useState<boolean | undefined>(undefined)
@@ -1119,6 +1142,37 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     return w.length ? { ...n, waiting: w } : n
   }
   draftsRef.current = drafts
+  // A live window's unsent boxes are kept in this browser (kept-drafts.mjs): read once at start into the boxes still empty,
+  // written a moment after a change, and at once when the page is hidden or left (a phone may never come back to it).
+  const keepDrafts = !pane && isLive
+  // The kept boxes' chats, until the first chat list says which of them still exist (a gone chat's box is then dropped).
+  const [keptIds, setKeptIds] = React.useState<string[] | null>(null)
+  React.useEffect(() => {
+    if (!keepDrafts) return
+    let on = true
+    void (readKept() as Promise<Record<string, Draft>>).then((kept) => {
+      if (on) setKeptIds(Object.keys(kept))
+      // A kept quote chip takes a new key: this window's count started again at 0.
+      const back = Object.entries(kept).map(([id, d]): [string, Draft] => [id, { ...d, quotes: d.quotes?.map((q) => ({ ...q, key: ++quoteNo.current })) }])
+      if (on) setDrafts((all) => ({ ...all, ...Object.fromEntries(back.filter(([id]) => !all[id] || empty(all[id]))) }))
+    })
+    const now = () => { if (document.visibilityState === "hidden") void writeKept(draftsRef.current) }
+    const left = () => void writeKept(draftsRef.current)
+    document.addEventListener("visibilitychange", now)
+    window.addEventListener("pagehide", left)
+    return () => { on = false; document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
+  }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => {
+    if (!keptIds || !liveReady || liveError) return
+    setKeptIds(null)
+    const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
+    if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
+  }, [keptIds, liveReady, liveError, chats])
+  React.useEffect(() => {
+    if (!keepDrafts) return
+    const t = window.setTimeout(() => void writeKept(drafts), 400)
+    return () => clearTimeout(t)
+  }, [drafts, keepDrafts])
   const activeIdRef = React.useRef(activeId)
   activeIdRef.current = activeId
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
@@ -1579,6 +1633,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
   // place); scrolled up to read, it stays put. Opening a chat starts at the bottom.
   const followRef = React.useRef(true)
+  // A phone scrolled well up a chat shows Jump to latest over the box (the old phone page's button): one tap back down.
+  const [farUp, setFarUp] = React.useState(false)
   // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
   const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
@@ -1591,6 +1647,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
   React.useLayoutEffect(() => {
     followRef.current = true
+    setFarUp(false)
     readTopRef.current = 0 // the chat left behind's place stops nothing here
     earlierRef.current = null // a page still loading for the chat left behind does not move this one
   }, [activeChat?.id])
@@ -2823,6 +2880,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               if (movedUp(el)) followRef.current = false
               else if (gap(el) < 48) followRef.current = true
               readTopRef.current = restTop(el)
+              if (isPhone) setFarUp(gap(el) > 400)
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
@@ -3150,6 +3208,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             aria-hidden="true"
             className="next-fade-edge-b pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7"
           />
+          {isPhone && farUp && chatShown && !page && !projectPage && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon-sm"
+              data-slot="jump-latest"
+              aria-label="Jump to the latest message"
+              title="Jump to the latest message"
+              onClick={() => { const el = threadScrollRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }) }}
+              className="absolute right-3 bottom-3 z-20 rounded-full shadow-md"
+            >
+              <ArrowDownIcon />
+            </Button>
+          )}
         </div>
 
         {sel && (
@@ -3201,6 +3273,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               data-slot="dock-column"
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
+              {/* A phone's running turn shows its latest step over the box, one line, so a long turn reads without scrolling the
+                  chat (the old phone page's now-step). */}
+              {(() => {
+                if (!isPhone || activeChat?.state !== "running") return null
+                // Only this turn's steps (after its last sent message; a held one waits behind the turn): a step a stopped turn left
+                // running is not this one's.
+                const ms = activeChat.messages, from = ms.findLastIndex((m) => m.role === "user" && !m.held)
+                const last = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps?.at(-1)
+                return last?.status === "running" ? (
+                  <div data-slot="now-step" role="status" className="truncate px-1 text-xs text-muted-foreground">
+                    <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />{last.label}
+                  </div>
+                ) : null
+              })()}
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
               {(liveError || !liveReady || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
