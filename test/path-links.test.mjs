@@ -70,6 +70,31 @@ test('path links: POST /chat/:id/paths answers the ones that resolve, and refuse
   console.log('PASS path links route: found once, line kept, bad lists refused');
 });
 
+test('path links: a link into the chat\'s own temp folder opens its contents, read-only, in normal mode', { timeout: 60000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    .then((r) => ({ ...r, body: JSON.parse(r.text) }));
+  const made = await call('/chat', 'POST', { provider: 'claude' });
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.conversation, other = (await call('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const base = path.join(instance.directory, '.local', 'state', 'p9-foundation');
+  const tmp = path.join(base, 'tmp', id.replace(/-/g, '').slice(0, 12)), theirs = path.join(base, 'tmp', other.replace(/-/g, '').slice(0, 12));
+  for (const dir of [tmp, theirs]) await mkdir(dir, { recursive: true });
+  await writeFile(path.join(tmp, 'draft.md'), '# the draft'); await writeFile(path.join(theirs, 'secret.md'), 'not yours');
+  await symlink(path.join(theirs, 'secret.md'), path.join(tmp, 'leak.md'));
+  const draft = path.join(await realpath(tmp), 'draft.md');
+  const got = await call(`/chat/${id}/paths`, 'POST', { paths: [path.join(tmp, 'draft.md'), path.join(theirs, 'secret.md'), path.join(tmp, 'leak.md'), tmp] });
+  assert.equal(got.status, 200, got.text);
+  assert.deepEqual(got.body.found, [{ text: path.join(tmp, 'draft.md'), real: draft, type: 'text', chat: true }], 'its own file only: not another chat\'s, not through a link, not the folder');
+  const read = await call('/files?' + new URLSearchParams({ chat: id, path: draft }));
+  assert.equal(read.status, 200, read.text); assert.equal(read.body.content, '# the draft', 'the link opens its contents');
+  assert.equal((await call('/files?' + new URLSearchParams({ chat: other, path: draft }))).status, 404, 'another chat cannot read it by its own id');
+  assert.equal((await call('/files?' + new URLSearchParams({ chat: id, path: path.join(tmp, 'leak.md') }))).status, 404, 'nor through a link out');
+  assert.equal((await call('/files?' + new URLSearchParams({ chat: id, path: path.join(base, 'ledger.db') }))).status, 404, 'nor anything else of P9\'s');
+  console.log('PASS path links: the chat\'s own temp file is found and read, nothing beside it');
+});
+
 test('path links: a reply marks path-shaped words, and only the ones the daemon finds become links, asked once', async () => {
   for (const w of ['main.c', 'src/a.mjs', './a.mjs', '../x/y', '~/p9/notes.md', '/etc/hosts', 'a.mjs:12', 'a.mjs:12:3', 'README.md']) assert.ok(pathLike(w), w);
   for (const w of ['e.g.', 'e.g', 'i.e', 'U.S.', 'https://x.io/a.md', 'www.x.io/a', 'and/or ', '12/34', 'a b/c', '<x>/y']) assert.ok(!pathLike(w), w);

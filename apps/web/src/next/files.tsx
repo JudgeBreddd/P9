@@ -48,6 +48,9 @@ type Mission = (action: string, body: Record<string, unknown>) => Promise<Answer
 
 // A project's own files are named ':project-files/<id>/<path>' and read by its id; they open read-only.
 const PROJECT = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/
+// A file in a chat's own temp or attachments folder, linked in its reply: ':chat-files/<chat>/<real path>', read by the
+// chat's id; it opens read-only, in any mode.
+const CHAT = /^:chat-files\/([0-9a-f-]{36})\/(.+)$/
 const why = (r: Answer) => r.body?.error || String(r.status)
 // A save's hash, and the text the daemon wrote when it wrote another than the one sent.
 const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
@@ -58,7 +61,10 @@ const done = (r: Answer): Done => r.status < 300 ? { ok: true, ...(typeof r.body
 // host: the remote P9's name, for the save words.
 export function desktopFiles(mission: Mission, host?: string): Files {
   const ask = (a: string, b: Record<string, unknown>) => mission(a, b).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
-  const at = (action: string, name: string) => { const m = PROJECT.exec(name); return m ? ask("project" + action[0].toUpperCase() + action.slice(1), { project: m[1], path: m[2] || "" }) : ask(action, { path: name }) }
+  const at = (action: string, name: string) => {
+    const m = PROJECT.exec(name), c = CHAT.exec(name)
+    return m ? ask("project" + action[0].toUpperCase() + action.slice(1), { project: m[1], path: m[2] || "" }) : c ? ask(action, { path: c[2], chat: c[1] }) : ask(action, { path: name })
+  }
   return {
     list: async (dir) => { const r = await at("list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
     read: async (name) => { const r = await at("read", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: why(r) } },
@@ -320,10 +326,10 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const [reads, setReads] = React.useState(0)
   const [copied, setCopied] = React.useState("")
   const gutter = React.useRef<HTMLPreElement>(null), area = React.useRef<HTMLTextAreaElement>(null), jumped = React.useRef("")
-  const project = name ? PROJECT.exec(name) : null
-  const shownName = project ? project[2] ?? "" : name ?? ""
+  const project = name ? PROJECT.exec(name) : null, own = name ? CHAT.exec(name) : null
+  const shownName = project ? project[2] ?? "" : own ? own[2] : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
-  const fixed = !!project || (!!name && !!files.readOnly?.(name))
+  const fixed = !!project || !!own || (!!name && !!files.readOnly?.(name))
   const isMd = !!readMd && !!name && /\.md$/i.test(name)
   const [reading, setReading] = React.useState(isMd)
   const key = name && (files.place ?? "") + "\0" + name
@@ -461,7 +467,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
 // again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. line: a `file:line`
 // path's line, where the editor opens. dir: a workspace folder, for the Files panel. A pdf or any other kind goes to main, as
 // on the old screen; without main (the phone, a browser) a workspace one opens here (openHere). null: nothing for NextApp to open.
-type Found = { type: string; rel?: string; real?: string; project?: boolean; line?: number }
+type Found = { type: string; rel?: string; real?: string; project?: boolean; chat?: boolean; line?: number }
 
 // A pdf or listed document linked in a reply, opened on a device with no main (the phone): its pieces from the daemon
 // (found-piece, workspace files only for a phone), put together into one file whose type comes from its kind, never from
@@ -533,7 +539,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (phone && (f.rel === undefined || f.project)) return away(), null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
-  const name = f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
+  const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
   return name ? { name, line: f.line } : null
 }
 
