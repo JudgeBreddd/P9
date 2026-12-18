@@ -829,6 +829,34 @@ test('Bento rows: a tile saved far down by the earlier release is drawn under th
 
 // A widget new to a board the user arranged (one made by hand, or a built-in added by an update) has no saved spot. Its
 // default spot is for an unarranged board: taken here, it would sit on top of the user's tiles and push them down.
+// The same, in a section holding a Minimal tile (drawn packed): a save there keeps a never-saved tile's Normal spot, and
+// that must be the spot under the arranged tiles, or the tile jumps back on top once the section is all Normal again.
+test('Bento rows: a save in a packed section keeps a widget with no saved spot under the arranged tiles', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const space = ['ops', 'a', 'b'].map((id) => ({ ...section, id, title: id.toUpperCase() }));
+  const items = { 'section:a': { x: 0, y: 0, w: 6, h: 4 }, 'section:b': { x: 6, y: 2, w: 6, h: 3 } };
+  const store = { 'k9.views.v1.main': JSON.stringify({ Main: { tiles: { 'section:a': 'min' }, secs: {} } }) };
+  await mount(page, url, { overviews: [{ ...overview({ active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [] }] }), space }], store, answers: [{ status: 200, body: { action: 'board' } }] });
+  await page.locator('.k9-bar [data-k9="omakase"]').click();
+  await page.locator('[data-k9="omakase-hand"]').click();
+  await page.locator('#k9-hand-name').fill('Moon');
+  await page.locator('#k9-hand-about').fill('The moon tonight.');
+  await page.locator('#k9-hand-html').fill('<p>Full moon</p>');
+  await page.locator('[data-k9="hand-form"] [type="submit"]').click();
+  await page.locator('.grid-stack-item', { hasText: 'Moon' }).waitFor();
+  // Hide B and show it again in Edit layout: putting it back saves the whole section.
+  await page.getByRole('button', { name: 'Edit layout' }).click();
+  await page.locator('.grid-stack-item[gs-id="section:b"] [data-k9="hide"]').click();
+  await page.locator('.k9-tray [data-k9="show"]').click();
+  await page.locator('.k9-bar [data-k9="done"]').click();
+  const saved = await until(page, () => { const it = window.sent.at(-1)?.board.layouts[0].items; return it && Object.keys(it).some((k) => k.includes('moon')) ? it : null; });
+  const moon = Object.keys(saved).find((k) => k.includes('moon'));
+  for (const k of ['section:a', 'section:b']) assert.deepEqual([saved[k].x, saved[k].y], [items[k].x, items[k].y], k + ' keeps its spot');
+  assert.deepEqual([saved['section:ops'].y >= 5, saved[moon].y >= 5], [true, true], 'the tiles never placed are saved under the arranged ones: ' + JSON.stringify(saved));
+});
+
 test('Bento rows: a widget with no saved spot on an arranged board goes under the others, and moves none of them', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
