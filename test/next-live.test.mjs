@@ -1475,7 +1475,7 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   await menu.getByText('Different git repository folder…').click();
   await page.waitForFunction(() => window.__calls.some(([a]) => a === 'repoChat'));
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
-  await menu.getByText('Change git repository folder…').waitFor();
+  await menu.getByText('Git repository: /code/app. Change…').waitFor(); // the menu names the folder set
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT repo-menu ' + (await page.screenshot()).toString('base64'));
   await menu.getByText('Use the chat\'s folder for git').click();
   await page.waitForFunction(() => window.__calls.filter(([a]) => a === 'repoChat').length === 2);

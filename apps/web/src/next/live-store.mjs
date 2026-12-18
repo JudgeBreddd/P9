@@ -784,6 +784,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick;
     // A new folder only (same agent and profile): the picks made in the box go along, as on the old screen.
     if (folder !== s.folder && agent === s.agent) Object.assign(c, { modelPick: s.modelPick, modePick: s.modePick, pick: s.pick });
+    // The git repository folder set on the empty chat goes along (the delete took its own).
+    if (typeof s.repo === 'string') await call('repoChat', { id, folder: s.repo }).then(r => { if (r?.status === 200) c.repo = s.repo; });
     await Promise.all([...swappers].map(fn => Promise.resolve(fn(old, id)).catch(() => {})));
     swaps.delete(old); made.delete(id); hidden.delete(id); s.swapNote = null;
     if (s.gone || d?.status === 200 || d?.status === 404) chats.delete(old);

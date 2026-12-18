@@ -29,7 +29,7 @@ test('git repository folder: the git rows and the agent use the folder the user 
   assert.ok(!first.system.includes('git repository'), 'nothing said about a repository while none is set');
 
   // The route: only { folder: string | null }, only a chat there is, only a folder a chat could start in.
-  for (const body of [{}, { folder: 1 }, { folder: '' }, { folder: 'other', more: 1 }, ['other']]) assert.equal((await repo(body)).status, 400, JSON.stringify(body));
+  for (const body of [{}, { folder: 1 }, { folder: 'other', more: 1 }, ['other']]) assert.equal((await repo(body)).status, 400, JSON.stringify(body));
   assert.equal((await call(instance, '/chat/00000000-0000-4000-8000-000000000000/repo', 'POST', { folder: 'other' })).status, 404);
   for (const folder of ['missing', '../outside', instance.workspace]) assert.deepEqual([(await repo({ folder })).status, (await repo({ folder })).body.error], [409, 'folder-unavailable'], folder);
   assert.equal((await row()).repo, undefined);

@@ -2482,9 +2482,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           <>
             <M.Separator />
             <M.Item onClick={() => pickRepo()} className="text-[12.5px]">
-              {activeChat?.repo ? "Change git repository folder…" : "Different git repository folder…"}
+              {typeof activeChat?.repo === "string" ? `Git repository: ${activeChat.repo || "Workspace"}. Change…` : "Different git repository folder…"}
             </M.Item>
-            {activeChat?.repo && (
+            {typeof activeChat?.repo === "string" && (
               <M.Item onClick={() => pickRepo(true)} className="text-[12.5px]">
                 Use the chat's folder for git
               </M.Item>
