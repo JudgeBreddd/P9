@@ -115,7 +115,7 @@ export async function mountK9(outer, opts = {}) {
   const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null, openSetup = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
-  // readOnly: a board to look at (the phone): no layout saves, Edit layout, Build with an agent or tile menus; the host's bridge refuses writes.
+  // readOnly: a board to look at (the phone): no layout saves, Edit layout, Omakase or tile menus; the host's bridge refuses writes.
   const readOnly = opts.readOnly === true;
   if (readOnly) lockReadOnly(outer);
   // The host ends the board (k9:stop on outer) while this first load or Try again still waits on P9: it stops at its next
@@ -686,12 +686,12 @@ export async function mountK9(outer, opts = {}) {
         + btn('sec-add', 'rows', 'Add section', secsNow().length >= MAX_SECTIONS ? ` disabled title="Up to ${MAX_SECTIONS} sections"` : '')
         + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
     } else {
-      tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Build with an agent', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="An agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
+      tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Omakase', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="Build with an agent: an agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
       // A community tile whose widget is neither built in nor installed (dropped from the list, placed by an agent, or from
       // a newer P9): its spot stays in the layout, and this says so with the way back (+ Add lists it from GitHub; adding it fills the kept spot).
       const lost = Object.keys(cur.items).filter((k) => k.startsWith('folder:ekiben:') && !byKey.has(k) && !Object.hasOwn(pins, k.slice(14)));
       if (lost.length) tools += `<span class="k9-note" data-k9-lost>${esc(lost.map((k) => k.slice(14)).join(', '))} ${lost.length === 1 ? 'is' : 'are'} not installed. `
-        + (readOnly ? 'Install it from Community on the desktop to bring the tile back.</span>' : `Install from Community to bring the tile back.</span>${btn('lost', 'plus', 'Install from Community')}`);
+        + (readOnly ? 'Install it from Ekiben on the desktop to bring the tile back.</span>' : `Install from Ekiben to bring the tile back.</span>${btn('lost', 'plus', 'Install from Ekiben')}`);
     }
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top
     bar.innerHTML = `<h1 class="k9-title">Bento</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
@@ -703,7 +703,7 @@ export async function mountK9(outer, opts = {}) {
       : '<p>Drag a tile to move it, pull an edge or corner to resize it. The eye button hides a widget; it waits here to come back.'
         + (secsNow().length ? ' Drag a tile onto another section to move it there.' : ' Add section splits the board into named groups.') + '</p>';
     const mine = insts.filter((i) => i.hand);
-    tray.innerHTML += `<label class="k9-agent">Build with an agent: <select class="k9-input" data-k9="agent">${AGENTS.map((a) => `<option value="${esc(a.id)}"${a.id === agent ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
+    tray.innerHTML += `<label class="k9-agent" title="The agent Omakase asks to build a widget">Omakase agent <select class="k9-input" data-k9="agent">${AGENTS.map((a) => `<option value="${esc(a.id)}"${a.id === agent ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
     tray.innerHTML += (mine.length ? '<p>Made by hand:</p>' + mine.map((i) => `<button type="button" class="k9-action" data-k9="wdel" data-key="${esc(i.key)}">${icon('trash')}Delete ${esc(i.title)}</button>`).join('') : '')
       + refusedHtml(folders.refused);
     drawAdd();
@@ -748,13 +748,13 @@ export async function mountK9(outer, opts = {}) {
         : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
         : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
       const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
-      // One that comes with P9 uses its own copy; Install from Community takes main's copy into the space instead (as Update does).
-      const install = n >= 0 && !i.pin && c?.inst && !moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Install ${name} from Community">${icon('out')}Install from Community</button>` : '';
+      // One that comes with P9 uses its own copy; Install from Ekiben takes main's copy into the space instead (as Update does).
+      const install = n >= 0 && !i.pin && c?.inst && !moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Install ${name} from Ekiben">${icon('out')}Install from Ekiben</button>` : '';
       // A catalog entry not added yet (n < 0) carries the pin it would get, so only one on the board's list says installed.
-      const from = groupOf(i) !== 'ekiben' || n < 0 ? '' : i.pin ? `Installed from Community at ${esc(String(i.pin.commit ?? '').slice(0, 7))}.${unsaved(i) ? ' Not saved yet.' : ''}` : 'Comes with P9.';
+      const from = groupOf(i) !== 'ekiben' || n < 0 ? '' : i.pin ? `Installed from Ekiben at ${esc(String(i.pin.commit ?? '').slice(0, 7))}.${unsaved(i) ? ' Not saved yet.' : ''}` : 'Comes with P9.';
       const remove = i.pin && Object.hasOwn(pins, i.pin.slug) && byKey.get(i.key) === i ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
       const gone = i.pin && cat?.items && !cat.items.some((x) => x.slug === i.pin.slug) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
-      const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Community">${icon('out')}Share to Community</button>` : '';
+      const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Ekiben, the community catalog" title="Share to the community catalog">${icon('out')}Share to Ekiben</button>` : '';
       const needs = needsOf(i);
       if (i.type === 'folder') prevs.push(i);
       return `<li class="k9-add-item" data-key="${esc(i.key)}"><div class="k9-add-head"><h4>${name}</h4>${i.author ? `<span class="k9-add-by">by ${esc(i.author)}</span>` : ''}</div>`
@@ -763,14 +763,14 @@ export async function mountK9(outer, opts = {}) {
         + (from ? `<p class="k9-add-about k9-add-from">${from}</p>` : '') + gone + `<div class="k9-omk-row">${act}${update}${install}${remove}${share}</div></li>`;
     };
     const builtIn = insts.some((i) => groupOf(i) === 'makunouchi');
-    const EMPTY = { makunouchi: builtIn ? 'Everything built in is on the board.' : 'None in this space yet: built-in widgets come from its sections. Add a section in P9 and it shows here.', tezukuri: 'None yet. Ask an agent for one: Build with an agent, outside Edit layout.', ekiben: 'No community widgets yet.' };
+    const EMPTY = { makunouchi: builtIn ? 'Everything built in is on the board.' : 'None in this space yet: built-in widgets come from its sections. Add a section in P9 and it shows here.', tezukuri: 'None yet. Ask an agent for one: Omakase, outside Edit layout.', ekiben: 'No community widgets yet.' };
     const catOf = (i) => found.find((c) => c.key === i.key) ?? null;
     const newOnes = found.filter((c) => c.inst && !byKey.has(c.key)), broken = found.filter((c) => !c.inst).length;
     // An installed copy that no longer loads (withPins left it out): listed so it can still be removed from the file.
     const dead = Object.keys(pins).filter((s) => !insts.some((i) => i.pin?.slug === s)).map((s) => `<li class="k9-add-item"><div class="k9-add-head"><h4>${esc(s)}</h4></div>`
       + `<p class="k9-add-about">This installed copy does not load.</p><div class="k9-omk-row"><button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(s)}" aria-label="Remove ${esc(s)}">${icon('x')}Remove</button></div></li>`);
     const strays = stray.map((k) => `<li class="k9-add-item" data-key="${esc(k)}"><div class="k9-add-head"><h4>${esc(k.slice(14))}</h4></div>`
-      + '<p class="k9-add-about">A tile on this layout, but Community has no copy of this widget to install. Remove the tile, or add the widget\'s folder to this space.</p>'
+      + '<p class="k9-add-about">A tile on this layout, but Ekiben has no copy of this widget to install. Remove the tile, or add the widget\'s folder to this space.</p>'
       + `<div class="k9-omk-row"><button type="button" class="k9-action" data-k9="stray-drop" data-key="${esc(k)}" aria-label="Remove the ${esc(k.slice(14))} tile">${icon('x')}Remove tile</button></div></li>`);
     const catNote = cat?.loading ? '<p class="k9-note" role="status">Looking on GitHub for community widgets…</p>'
       : cat?.say ? `<p class="k9-note" role="status">${esc(cat.say)} <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>`
@@ -778,20 +778,20 @@ export async function mountK9(outer, opts = {}) {
     const lists = GROUPS.map((g) => {
       const mine = insts.filter((i) => groupOf(i) === g.id && (g.id !== 'makunouchi' || !there(i)));
       const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? [...newOnes.map((c) => item(c.inst, c)), ...dead, ...strays] : [])];
-      return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}">${g.name} <small>${g.sub}</small></h3>` + (g.id === 'ekiben' ? catNote : '')
+      return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}" title="${g.about}">${g.name} <small>${g.sub}</small></h3>` + (g.id === 'ekiben' ? catNote : '')
         + (rows.length ? `<ul class="k9-add-list">${rows.join('')}</ul>` : g.id === 'ekiben' && cat?.loading ? '' : `<p class="k9-note">${EMPTY[g.id]}</p>`) + '</section>';
     }).join('');
     let note = '';
     if (shared) {
       const what = esc(titleOf(shared.key));
       note = shared.where
-        ? `<p class="k9-omk-text k9-add-shared" role="status" tabindex="-1">The Community draft for ${what} is saved in <code>${esc(shared.where)}</code>: the two files and the PR text. Nothing was sent; open a pull request on P9 from it when you're ready.</p>`
-        : `<div class="k9-add-shared" tabindex="-1"><p class="k9-omk-text" id="k9-share-how">${shared.error ? `The draft could not be saved here (${esc(shared.error)}). ` : ''}The Community draft for ${what}: copy it into a pull request on P9. Nothing was sent.</p>`
+        ? `<p class="k9-omk-text k9-add-shared" role="status" tabindex="-1">The Ekiben draft for ${what} is saved in <code>${esc(shared.where)}</code>: the two files and the PR text. Nothing was sent; open a pull request on P9 from it when you're ready.</p>`
+        : `<div class="k9-add-shared" tabindex="-1"><p class="k9-omk-text" id="k9-share-how">${shared.error ? `The draft could not be saved here (${esc(shared.error)}). ` : ''}The Ekiben draft for ${what}: copy it into a pull request on P9. Nothing was sent.</p>`
           + `<textarea id="k9-share-text" class="k9-input k9-omk-prompt" rows="8" readonly aria-describedby="k9-share-how">${esc(shared.text)}</textarea>`
           + `<div class="k9-omk-row"><button type="button" class="k9-action is-primary" data-k9="share-copy">${icon('copy')}Copy draft</button></div></div>`;
     }
     const had = addEl.contains(document.activeElement);
-    addEl.innerHTML = '<div class="k9-add-top"><h2 id="k9-add-title" class="k9-omk-title">Add a widget <small>built in, yours, or from the community</small></h2>'
+    addEl.innerHTML = '<div class="k9-add-top"><h2 id="k9-add-title" class="k9-omk-title">Add a widget <small>built in, custom, or from the community</small></h2>'
       + '<button type="button" class="k9-action" data-k9="add">Close</button></div>' + note + `<div id="k9-add-list" class="k9-add-groups">${lists}</div>`;
     for (const box of addEl.querySelectorAll('[data-prev]')) {
       const i = prevs[+box.dataset.prev];
@@ -826,7 +826,7 @@ export async function mountK9(outer, opts = {}) {
   const drawOmakase = () => {
     omkEl.hidden = !omk;
     if (!omk) { omkEl.innerHTML = ''; return; }
-    const top = '<h2 id="k9-omk-title" class="k9-omk-title">Build with an agent <small>say what it should show; an agent makes it</small></h2>';
+    const top = '<h2 id="k9-omk-title" class="k9-omk-title" title="Build with an agent">Omakase <small>say what it should show; an agent makes it</small></h2>';
     const close = (label = 'Cancel') => `<button type="button" class="k9-action" data-k9="omakase-close">${label}</button>`;
     let body;
     if (omk.step === 'ask' || omk.step === 'wait') {
@@ -1337,9 +1337,9 @@ export async function mountK9(outer, opts = {}) {
           const was = Boolean(old.pin), cur = current(st), off = !onBoard(cur, old) || cur.hidden.includes(old.key);
           for (const k of Object.keys(old)) if (!Object.hasOwn(c.inst, k)) delete old[k];
           Object.assign(old, c.inst); repaint(old.key); drawAdd();
-          if (off) { const el = putOn(old); drawBar(); el?.focus?.(); return say(`${old.title} is installed from Community and on the board.`); } // putOn saves the board
+          if (off) { const el = putOn(old); drawBar(); el?.focus?.(); return say(`${old.title} is installed from Ekiben and on the board.`); } // putOn saves the board
           if (fileBoard) persist();
-          return say(was ? `${old.title} is updated to the newest copy.` : `${old.title} now uses the copy installed from Community.`);
+          return say(was ? `${old.title} is updated to the newest copy.` : `${old.title} now uses the copy installed from Ekiben.`);
         }
         insts.push(c.inst); byKey.set(c.key, c.inst); data[FOLDERS].push(c.inst);
         const el = putOn(c.inst);
@@ -1375,12 +1375,12 @@ export async function mountK9(outer, opts = {}) {
         if (!inst || groupOf(inst) !== 'tezukuri') return;
         const d = shareDraft(inst);
         const show = (s) => { shared = s; drawAdd(); addEl.querySelector('.k9-add-shared')?.focus(); };
-        if (typeof saveDraft !== 'function') { show({ key: inst.key, text: draftText(d) }); return say(`The Community draft for ${inst.title} is ready to copy.`); }
+        if (typeof saveDraft !== 'function') { show({ key: inst.key, text: draftText(d) }); return say(`The Ekiben draft for ${inst.title} is ready to copy.`); }
         b.disabled = true;
         return Promise.resolve().then(() => saveDraft(d)).then(
           (r) => (typeof r?.where === 'string' ? show({ key: inst.key, where: r.where }) : show({ key: inst.key, text: draftText(d), error: String(r?.error ?? 'no answer') })),
           (e) => show({ key: inst.key, text: draftText(d), error: String(e?.message ?? e) }),
-        ).then(() => say(shared?.where ? `Community draft for ${inst.title} saved. Nothing was sent.` : `The Community draft for ${inst.title} is ready to copy.`));
+        ).then(() => say(shared?.where ? `Ekiben draft for ${inst.title} saved. Nothing was sent.` : `The Ekiben draft for ${inst.title} is ready to copy.`));
       }
       case 'share-copy': {
         const ta = addEl.querySelector('#k9-share-text');

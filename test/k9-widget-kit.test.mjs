@@ -218,7 +218,7 @@ test('widget.json uses: only asks is allowed, anything else is refused by name, 
   assert.match(parseWidget({ name: 'Both', about: 'x', uses: ['asks'], data: 'pulse' }, '<p>x</p>').error, /cannot also name "data"/);
   const [inst] = loadFolders([{ from: 'asks-inbox', json: { name: 'Asks inbox', about: 'x', uses: ['asks'] }, html: '<p>x</p>', group: 'ekiben' }]).ok;
   assert.deepEqual(inst.uses, ['asks']);
-  assert.deepEqual(JSON.parse(shareDraft({ ...inst, html: '<p>x</p>' }).files['widget.json']).uses, ['asks'], 'Share to Community keeps it');
+  assert.deepEqual(JSON.parse(shareDraft({ ...inst, html: '<p>x</p>' }).files['widget.json']).uses, ['asks'], 'Share to Ekiben keeps it');
   assert.deepEqual(cardNotes('<button onclick="window.p9answer(a, b)">Yes</button>'), [], 'p9answer is not flagged as reaching for the page');
 });
 

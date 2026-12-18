@@ -939,7 +939,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // else the first agent; in the project picked in the list (passed as picked, so the daemon refuses one that is gone), none
   // for All projects. Shown once the daemon made it, on the saved New chats defaults its agent offers (the old screen's
   // startDefaults; a pick made in the chat after wins). A refusal says the old screen's words. One at a time: a second
-  // click while one is out makes nothing. agent and title: a chat asked for by name (Bento's Build with an agent), made on
+  // click while one is out makes nothing. agent and title: a chat asked for by name (Bento's Omakase), made on
   // that agent, or not at all when it is not one P9 offers. quiet (the board's chats): the open chat stays open and the Chat
   // screen says nothing; a press while connecting, busy or refused just resolves null (the board offers the prompt to copy).
   const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false } = {}) => {

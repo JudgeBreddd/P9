@@ -11,9 +11,9 @@ import { PINS_BYTES } from '../../../../packages/protocol/index.mjs';
 
 // The "+ Add" panel's three groups, with the plain-English subtitle the UI shows beside each name.
 export const GROUPS = [
-  { id: 'makunouchi', name: 'Built in', sub: 'comes with P9' },
-  { id: 'tezukuri', name: 'Yours', sub: 'made by you or an agent' },
-  { id: 'ekiben', name: 'Community', sub: 'shared by others' },
+  { id: 'makunouchi', name: 'Makunouchi', sub: 'built in', about: 'Built in: widgets that come with P9' },
+  { id: 'tezukuri', name: 'Tezukuri', sub: 'custom', about: 'Custom: widgets you or an agent made' },
+  { id: 'ekiben', name: 'Ekiben', sub: 'community', about: 'Community: widgets installed from the community catalog' },
 ];
 export const groupOf = (inst) => (inst?.type === 'folder' ? (inst.group === 'ekiben' ? 'ekiben' : 'tezukuri') : 'makunouchi');
 // A community widget is on a layout's board only once that layout has a spot for it; everything else is on unless hidden.
@@ -114,13 +114,13 @@ export function shareDraft(inst, { author } = {}) {
     '**Review checklist** (from `community/widgets/README.md`)',
     ...CHECKLIST.map((c) => '- [ ] ' + c),
     '',
-    'Prepared with "Share to Community" in Bento.',
+    'Prepared with "Share to Ekiben" in Bento.',
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
   return {
     slug: s,
     folder: `community/widgets/${s}/`,
     files: { 'widget.json': JSON.stringify(json, null, 2) + '\n', 'card.html': inst.html.endsWith('\n') ? inst.html : inst.html + '\n' },
-    title: `Community: add the ${name} widget`,
+    title: `Ekiben: add the ${name} widget`,
     body,
     notes,
   };

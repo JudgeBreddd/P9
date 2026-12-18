@@ -2110,7 +2110,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     setMobileDrawer(null)
     showChat()
   }
-  // Bento's Build with an agent: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box
+  // Bento's Omakase: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box
   // sends one. Not made or not sent: the board offers the prompt to copy (and the chat to paste it in, if there is one).
   const startBoardChat = async ({ agent, title, text }: { agent: string; title: string; text: string }) => {
     const chat = await (store.addChat({ agent, title, quiet: true }) as unknown as Promise<string | null>)

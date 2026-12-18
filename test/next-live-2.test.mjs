@@ -2144,11 +2144,11 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   await store.sendMessage(F, 'more words');
   const sentF = b.calls.find(([a, x]) => a === 'prompt' && x.id === F)[1];
   assert.deepEqual([sentF.model, sentF.config?.effort], ['quick', 'high'], 'the last good defaults are kept through a failed read');
-  // A chat asked for by name (Bento's Build with an agent) is made on that agent, not the last one sent to, with its title,
+  // A chat asked for by name (Bento's Omakase) is made on that agent, not the last one sent to, with its title,
   // and takes the saved defaults; an agent P9 does not offer makes nothing.
   noDefaults = false; made.push(G); kept.set('p9-agent-last', 'codex');
-  assert.equal(await store.addChat({ agent: 'claude', title: 'Build with an agent' }), G);
-  assert.deepEqual([creates().at(-1).provider, creates().at(-1).title], ['claude', 'Build with an agent']);
+  assert.equal(await store.addChat({ agent: 'claude', title: 'Omakase: my PRs' }), G);
+  assert.deepEqual([creates().at(-1).provider, creates().at(-1).title], ['claude', 'Omakase: my PRs']);
   await store.sendMessage(G, 'build it');
   const sentG = b.calls.find(([a, x]) => a === 'prompt' && x.id === G)[1];
   assert.deepEqual([sentG.model, sentG.config?.effort], ['quick', 'high'], 'a chat asked for by name takes the saved defaults');
