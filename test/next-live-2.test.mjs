@@ -8561,3 +8561,17 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   await f.page.locator('[data-slot="sprint-scripts"]').getByRole('heading', { name: 'Your script library' }).waitFor({ timeout: 10000 });
   assert.deepEqual(f.errors, []);
 });
+
+// #1250 R3: a streamed piece hands the screen the same object for every message it did not change, so only the reply
+// that grew is drawn again (NextApp.tsx keepRow).
+test('live store: a streamed piece keeps every unchanged message the same object; only the growing reply is new', async (t) => {
+  const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
+  b.push(chunk(9, A, ' Done.'));
+  const before = (await until(store, s => s.chats.find(c => c.id === A).messages.at(-1).text === ' Done.')).chats.find(c => c.id === A).messages;
+  b.push(chunk(10, A, ' More.'));
+  const after = (await until(store, s => s.chats.find(c => c.id === A).messages.at(-1).text === ' Done. More.')).chats.find(c => c.id === A).messages;
+  assert.equal(after.length, before.length);
+  assert.deepEqual(after.map((m, i) => m === before[i]), [...before.slice(0, -1).map(() => true), false]);
+});

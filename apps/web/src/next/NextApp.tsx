@@ -1203,6 +1203,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     window.getSelection()?.removeAllRanges()
     return true
   }
+  // #1250 R3: a row drawn for a message is drawn again only when the store hands a new message object (live-store.mjs keep)
+  // or Hide steps or the chat changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
+  // more than its message (an ask, a held message, pictures still loading). Its Quote reads the box as it is now.
+  const quoteNow = React.useRef(addQuote)
+  quoteNow.current = addQuote
+  const rows = React.useRef(new WeakMap<object, { deps: string; el: React.ReactNode }>())
+  const keepRow = (msg: { userAsk?: unknown; ask?: unknown; held?: unknown; images?: unknown[] }, draw: () => React.ReactNode) => {
+    if (msg.userAsk || msg.ask || msg.held || msg.images?.length) return draw()
+    const deps = `${hideSteps}\n${activeChat?.id}`, was = rows.current.get(msg)
+    if (was?.deps === deps) return was.el
+    const el = draw()
+    rows.current.set(msg, { deps, el })
+    return el
+  }
   // The editor's Send to chat: the file, or the lines picked with their text, goes in the box as a file chip (nothing is
   // sent), Chat beside turned on so it is seen. Main sends it to the window's page; the old screen took it the same way.
   toChatNow = (x) => {
@@ -2927,7 +2941,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   </div>
                 )
               })()}
-              {(activeChat?.messages ?? []).map((msg) => {
+              {(activeChat?.messages ?? []).map((msg) => keepRow(msg, () => {
                 if (msg.userAsk) {
                   const ask = msg.userAsk
                   return (
@@ -3028,7 +3042,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       {msg.time && <span className="text-muted-foreground">· {msg.time}</span>}
                       {msg.text && !msg.ask && (
                         <QuoteBox box={composerBox}
-                          onAdd={(c) => addQuote(msg.id, msg.text ?? "", c)}
+                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
                           trigger={
                             <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
                               <QuoteIcon className="size-3" /> Quote
@@ -3092,7 +3106,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                     )}
                   </div>
                 )
-              })}
+              }))}
             </div>
             )}
             </div>
