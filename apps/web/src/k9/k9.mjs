@@ -95,10 +95,11 @@ const xywh = ({ x, y, w, h }) => ({ x, y, w, h });
 
 // What makes two overviews the same board: everything but a script's last run and a waiting item's age text ("5 min",
 // then "6 min": the clock moving; K9 shows neither, and works out its own ages from the file time), and the board, which
-// refresh compares itself (K9's own saves come back in it).
+// refresh compares itself (K9's own saves come back in it). The day is in it: the Waiting tile counts whole days itself and
+// has no timer, so a new day draws the board once.
 const REFRESH_MS = 20000, BOARD_SAVE_MS = 1000;
 const without = (list, key) => (Array.isArray(list) ? list : []).map((x) => (x && typeof x === 'object' ? { ...x, [key]: undefined } : x));
-const keyOf = (b) => JSON.stringify({ ...b, board: undefined, scripts: without(b?.scripts, 'last'), queue: without(b?.queue, 'age') });
+const keyOf = (b) => JSON.stringify({ ...b, board: undefined, scripts: without(b?.scripts, 'last'), queue: without(b?.queue, 'age'), day: new Date().toDateString() });
 
 export async function mountK9(outer, opts = {}) {
   // widgets: widget folders the host read for K9 ([{ from, json, html, group? }]); K9 itself reads no files.
