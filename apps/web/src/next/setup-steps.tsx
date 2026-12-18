@@ -116,9 +116,9 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   // A command typed into a new P9 terminal (the agent's own sign-in, or an install that asks for the password there); nothing
   // runs before Enter. The terminal shows over the wizard, and closing it checks again.
   const [term, setTerm] = React.useState<MacroOut | null>(null)
-  const inTerminal = async (k: string, route: string, body: object, name: string, say: string) => {
+  const inTerminal = async (k: string, ask: () => Promise<any>, name: string, say: string) => {
     setBusy(true)
-    const r = await p9().chat(route, body).catch(() => refused)
+    const r = await ask().catch(() => refused)
     setBusy(false)
     if (r.body?.terminal) { note(k, null); return setTerm({ name, terminal: r.body.terminal, say }) }
     note(k, { error: r.body?.error || String(r.status), detail: r.body?.command ? "Run it yourself in a terminal: " + r.body.command : "" })
@@ -217,7 +217,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
             {desk && s![a + "Cli"] && !s![a] && !login[a]?.running && agent.signIn !== "external" && <div className="flex items-center gap-2">
               <span className="flex-1 text-xs text-muted-foreground">Or sign in with {agent.short}'s own command in a P9 terminal.</span>
               <Button size="sm" variant="outline" aria-label={"Run " + agent.short + "'s sign-in in a terminal"} disabled={busy}
-                onClick={() => inTerminal(a, "agentTerminal", { agent: a, action: "login" }, "Sign in to " + agent.short, "Follow what " + agent.short + " prints, then close this and Retry:")}>Sign in in a terminal</Button>
+                onClick={() => inTerminal(a, () => p9().chat("agentTerminal", { agent: a, action: "login" }), "Sign in to " + agent.short, "Follow what " + agent.short + " prints, then close this and Retry:")}>Sign in in a terminal</Button>
             </div>}
             {info?.error && fail(info.error, info.detail)}
           </AgentSignIn>
@@ -245,7 +245,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
               <div className="flex items-center gap-2">
                 <code className="flex-1 font-mono text-xs" data-slot="wiz-command">{x.command}</code>
                 {desk && x.id !== "tmux" ? <Button size="sm" variant="outline" aria-label={"Run the " + n + " command in a terminal"} disabled={busy}
-                  onClick={() => inTerminal(x.id, "adminTerminal", { id: x.id }, "Install " + n, "Read it, press Enter, then type your password there:")}>Run in a terminal</Button>
+                  onClick={() => inTerminal(x.id, () => p9().chat("adminTerminal", { id: x.id }), "Install " + n, "Read it, press Enter, then type your password there:")}>Run in a terminal</Button>
                   : <Button size="sm" variant="outline" aria-label={"Copy the " + n + " command"} onClick={() => navigator.clipboard?.writeText(x.command).then(() => note(x.id, { info: "Copied." }), () => {})}>Copy</Button>}
               </div>
               <p className="text-xs text-muted-foreground">{x.id === "tmux" ? "P9's terminals need tmux, so run it in your own terminal app, then Retry." : desk ? "Types it into a P9 terminal. Read it, press Enter, then type your password there." : "Run it in your own terminal app and type your password there, then Retry."}</p>

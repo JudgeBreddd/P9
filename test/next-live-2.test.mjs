@@ -222,7 +222,7 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   // call("x") and act("x", …): a page's own liveCall over the bridge (sprint-scripts.tsx); p9().chat("x") and
   // (window as any).p9.chat("x"): the bridge itself.
   const fromPages = [...new Set([...pages.matchAll(/\b(?:p9(?:\(\))?\??\.chat\??\.?|call|act)\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
-  assert.ok(['notices', 'delegation', 'saveScript', 'notes', 'sprintFile', 'startSprint', 'pauseSprint', 'resumeSprint', 'standingMerge'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
+  assert.ok(['notices', 'delegation', 'saveScript', 'notes', 'sprintFile', 'startSprint', 'pauseSprint', 'resumeSprint', 'standingMerge', 'agentTerminal', 'adminTerminal'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
   assert.deepEqual(fromPages.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next pages');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
@@ -237,8 +237,8 @@ test('every desktop call a /next page makes reaches a handler that takes /next, 
   const preload = await readFile(new URL('../apps/desktop/preload.cjs', import.meta.url), 'utf8');
   const dir = new URL('../apps/web/src/next/', import.meta.url);
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
-  const used = [...new Set([...pages.matchAll(/\bp9\(\)\??\.([a-zA-Z]+)\??\.?\(/g)].map(m => m[1]))];
-  assert.ok(['remotes', 'remoteKeepSetting', 'sshKeySetting', 'chat'].every(f => used.includes(f)), 'the pages\' calls were found: ' + used);
+  const used = [...new Set([...pages.matchAll(/\bp9(?:\(\))?\??\.([a-zA-Z]+)\??\.?\(/g)].map(m => m[1]))]; // p9().x( and a kept p9.x(
+  assert.ok(['remotes', 'remoteKeepSetting', 'sshKeySetting', 'chat', 'remoteState'].every(f => used.includes(f)), 'the pages\' calls were found: ' + used);
   const refused = used.filter(fn => {
     const ch = new RegExp('\\b' + fn + ':[^\\n]*?ipcRenderer\\.invoke\\(\'(p9:[a-z-]+)\'').exec(preload)?.[1];
     const at = ch ? main.indexOf(`ipcMain.handle('${ch}'`) : -1;
