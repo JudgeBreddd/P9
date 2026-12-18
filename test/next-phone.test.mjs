@@ -1777,9 +1777,8 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }).click();
-  const menu = page.locator('[data-slot="chat-dock"]').getByRole('button', { name: /Default|Medium|Opus|Sonnet/ }).first();
-  await menu.click();
-  const tab = page.getByRole('button', { name: 'Far Cloud', exact: true }).or(page.getByRole('tab', { name: 'Far Cloud' })).first();
+  await page.getByRole('button', { name: 'Model and reasoning menu' }).first().click();
+  const tab = page.locator('[data-slot="model-menu-popover"]').getByRole('button', { name: 'Far Cloud', exact: true });
   await tab.waitFor({ timeout: 15000 });
   await tab.click();
   await shot(page, 'phone-next-profile-menu');
