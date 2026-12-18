@@ -6,11 +6,11 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { daemon, restart } from './helpers.mjs';
+import { daemon, restart, ledgerPath } from './helpers.mjs';
 
 test('MCP port: a restart with a fresh state folder listens on the same port', { skip: process.platform === 'win32' }, async (t) => {
   const instance = await daemon(t);
-  const portFile = path.join(instance.directory, 'p9-foundation', 'mcp-port');
+  const portFile = path.join(path.dirname(ledgerPath(instance)), 'mcp-port');
   const first = Number(await readFile(portFile, 'utf8'));
   assert.ok(first > 1023, String(first));
   assert.equal(existsSync(path.join(instance.state, 'mcp-port')), false, 'not in the state folder');
