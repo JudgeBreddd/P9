@@ -660,10 +660,17 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
 
   const [snap, setSnap] = React.useState(() => store.getState())
   React.useEffect(() => {
-    const unsub = store.subscribe(setSnap)
+    // A streaming reply sends many updates per frame; drawing each one laid the whole thread out several times a frame.
+    // Draw the newest once per frame instead. A hidden page gets no frames, so it takes each update as it comes.
+    let next: ReturnType<Store["getState"]> | null = null, frame = 0
+    const unsub = store.subscribe((s: ReturnType<Store["getState"]>) => {
+      if (typeof document !== "undefined" && document.hidden) { cancelAnimationFrame(frame); frame = 0; next = null; setSnap(s); return }
+      next = s
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; const n = next; next = null; if (n) setSnap(n) })
+    })
     // What the store took before this effect ran (a live daemon can answer before the first paint) is read once here.
     setSnap(store.getState())
-    return () => { unsub() }
+    return () => { unsub(); cancelAnimationFrame(frame) }
   }, [store])
   // Once per start: /setup for the bell's Set up row, and the wizard on the first start while a check fails (setup-open.tsx).
   React.useEffect(() => { if (!pane) void firstStart() }, []) // eslint-disable-line react-hooks/exhaustive-deps
