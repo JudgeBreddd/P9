@@ -856,7 +856,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       // Files open with its search box ready to type in (the old screen's Browse files).
       ["Browse files", () => {
         if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
-        requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLInputElement>('input[aria-label="Search files"]')?.focus()))
+        setFindFiles(true)
       }],
       ["Toggle chat split", () => splitRef.current(), { when: () => store.getState().focus === "chat" && matchMedia("(min-width: 48rem)").matches }],
       // Settings > Maintenance's fixes, each where this window offers it (Refresh Mission: /next has no Mission).
@@ -966,6 +966,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
+  // Browse files: Files focuses its own search box (its code may still be loading when asked).
+  const [findFiles, setFindFiles] = React.useState(false)
   // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
   React.useEffect(() => { if (!showFiles && page !== "files") setFilesAt(null) }, [showFiles, page])
   React.useEffect(() => {
@@ -1829,7 +1831,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       {artifact.list && !inPanel && <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false, full: false }); setShowArtifacts(true) }}>Back to list</Button>}
       <Button type="button" variant={artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.pinned} className="shrink-0"
         title={artifact.pinned ? "Back into its own window" : "Keep it open beside this chat"}
-        onClick={() => setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned })}>Pin</Button>
+        onClick={() => { if (!artifact.pinned) setCardsPref(true); setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned }) }}>Pin</Button>
       <Button type="button" variant={artifact.full ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full} className="shrink-0"
         onClick={() => setArtifact({ ...artifact, open: true, pinned: false, full: !artifact.full })}>Full screen</Button>
     </>
@@ -2630,7 +2632,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} />
+              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} />
             </React.Suspense>
           </div>
         )}
@@ -2986,7 +2988,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             ) : page === "usage" ? (
               <UsagePage names={usageNames} onClose={() => setPage(null)} />
             ) : page === "files" ? (
-              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} /></React.Suspense>
+              <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} /></React.Suspense>
             ) : page === "terminal" && isPhone ? (
               <React.Suspense fallback={null}><Terminal /></React.Suspense>
             ) : page === "bento" ? (

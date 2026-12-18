@@ -1006,6 +1006,10 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await ends(15, 'Nothing new.');
   await page.getByText('Nothing new.', { exact: true }).waitFor();
   assert.equal(await view.count(), 0, 'the artifact from before the page opened does not open');
+  // The side cards closed (as in a window under 1400 px): Pin below opens them, so the pinned artifact shows.
+  const cards = page.getByRole('button', { name: 'Toggle side cards' });
+  if (await cards.getAttribute('aria-pressed') === 'true') await cards.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Toggle side cards"]')?.getAttribute('aria-pressed') === 'false', null, { timeout: 3000 });
   await turn(20, 'one');
   await frame.getByText('one', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await view.getByRole('heading').innerText(), 'Demo page', 'one version has no version count');
@@ -1030,6 +1034,7 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await page.locator('[data-slot="artifact-view"]:not([data-full])').waitFor();
   await view.getByRole('button', { name: 'Pin' }).click();
   const pinned = page.locator('[data-slot="artifact-pinned"]');
+  await pinned.waitFor({ timeout: 5000 });
   await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByText('two', { exact: true }).waitFor({ timeout: 15000 });
   await view.waitFor({ state: 'detached' });
   await page.locator('[data-slot="chat-dock"] textarea').first().click({ timeout: 5000 }); // the chat is not covered
@@ -5156,6 +5161,12 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await page.keyboard.press('Escape');
   // Toggle files pane: Files counts as open only while the side cards show it.
   const files = page.locator('[data-slot="files-panel"]'), filesRow = async () => { await page.keyboard.press('Control+KeyK'); await box.fill('files pane'); await page.keyboard.press('Enter'); await box.waitFor({ state: 'detached' }); };
+  // Browse files, before Files was ever opened (its code still loading): Files opens with its search box ready to type in.
+  await page.keyboard.press('Control+KeyK'); await box.fill('browse files'); await page.keyboard.press('Enter');
+  await files.waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search files', null, { timeout: 5000 });
+  await filesRow();
+  await files.waitFor({ state: 'hidden' });
   await filesRow();
   await files.waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Toggle side cards' }).click();
@@ -5164,10 +5175,6 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await files.waitFor({ timeout: 5000 });
   await filesRow();
   await files.waitFor({ state: 'hidden' });
-  // Browse files: Files opens with its search box ready to type in.
-  await page.keyboard.press('Control+KeyK'); await box.fill('browse files'); await page.keyboard.press('Enter');
-  await files.waitFor({ timeout: 5000 });
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search files', null, { timeout: 5000 });
   // Toggle chat split: the other chat opens in a right pane, and the row closes it again.
   const right = page.locator('[data-slot="split-pane"] [data-slot="chat-main"]'), splitRow = async () => { await page.keyboard.press('Control+KeyK'); await box.fill('chat split'); await page.keyboard.press('Enter'); await box.waitFor({ state: 'detached' }); };
   await splitRow();

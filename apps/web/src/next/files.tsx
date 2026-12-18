@@ -553,9 +553,17 @@ const readScope = (): Scope => localStorage.getItem(SCOPE_KEY) === "workspace" ?
 // send: Send files (the local desktop window only; move.tsx asks and sends): whether a send ran, null when its code did not
 // load; last: the remote it goes to.
 export type OpenAt = { dir: string; n: number }
-export function LiveFiles({ at, host, send, last, onClose, className, openAt }: {
-  at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null
+// Browse files asks once: the search box takes focus when the ask arrives or when Files mounts with it, then clears it.
+function useFind(find?: boolean, found?: () => void) {
+  const ref = React.useRef<HTMLInputElement>(null)
+  React.useEffect(() => { if (find && ref.current) { ref.current.focus(); found?.() } }, [find]) // eslint-disable-line react-hooks/exhaustive-deps
+  return ref
+}
+
+export function LiveFiles({ at, host, send, last, onClose, className, openAt, find, found }: {
+  at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null; find?: boolean; found?: () => void
 }) {
+  const findRef = useFind(find, found)
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => mission && desktopFiles(mission, host), [mission, host])
   const [scope, setScope] = React.useState<Scope>(() => openAt ? "workspace" : readScope())
@@ -585,7 +593,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt }: 
           <ToggleGroupItem value="project" className="text-xs">Current project</ToggleGroupItem>
           <ToggleGroupItem value="workspace" className="text-xs">Workspace</ToggleGroupItem>
         </ToggleGroup>
-        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files..." aria-label="Search files" className="h-7 rounded-lg border-border bg-card px-2 text-xs" />
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-7 rounded-lg border-border bg-card px-2 text-xs" />
         <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={label}>{label}</p>
         <div className="next-scroll next-fade-b flex max-h-64 flex-col overflow-y-auto pb-5">
           {files ? <FileTree key={root + "\0" + (openAt?.n ?? "")} reread={reads} files={files} root={root} query={query} current={openName} onOpen={setOpenName} opened={scope === "workspace" ? openAt?.dir : undefined} />
@@ -644,7 +652,8 @@ const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder th
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
 // and the file that was open opens again if it is in this folder.
-export function PhoneFiles({ net, openAt }: { net?: Net; openAt?: OpenAt | null }) {
+export function PhoneFiles({ net, openAt, find, found }: { net?: Net; openAt?: OpenAt | null; find?: boolean; found?: () => void }) {
+  const findRef = useFind(find, found)
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
   const [query, setQuery] = React.useState("")
   const [openName, setOpenName] = React.useState<string | null>(null)
@@ -677,7 +686,7 @@ export function PhoneFiles({ net, openAt }: { net?: Net; openAt?: OpenAt | null 
         <Button type="button" variant="ghost" size="xs" disabled={place === undefined}
           onClick={() => { setTyped(place ?? ""); setNote(""); setAsking(true) }}><FolderOpenIcon />Change folder</Button>
       </div>
-      <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
+      <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-8 rounded-lg border-border bg-card px-2 text-sm" />
       {files ? <FileTree key={(place ?? "") + "\0" + (openAt?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : openAt?.dir} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
       {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd />}
