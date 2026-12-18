@@ -42,7 +42,8 @@ export const projectRoutes = (uuid) => {
     sprintSettings: ({ id, source, setup, ...rest }) => uuid(id) && typeof source === 'string' && typeof setup === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/sprint-settings', { source, setup }],
     removeProjectFile: ({ id, name, ...rest }) => uuid(id) && typeof name === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/files/remove', { name }],
     startedIn: ({ folder, ...rest }) => typeof folder === 'string' && folder.length <= 4096 && !Object.keys(rest).length && ['GET', '/chat/started-in?' + new URLSearchParams({ folder })],
-    search: ({ q, ...rest }) => typeof q === 'string' && q.length <= 200 && !Object.keys(rest).length && ['GET', '/chat/search?' + new URLSearchParams({ q })], // O200
+    search: ({ q, warm, quick, ...rest }) => typeof q === 'string' && q.length <= 200 && [warm, quick].every((f) => f === undefined || f === true) && !Object.keys(rest).length
+      && ['GET', '/chat/search?' + new URLSearchParams({ q, ...(warm && { warm: '1' }), ...(quick && { quick: '1' }) })],
     // U11 Macros (SECURITY.md § Macros): a project's list, and a chat's runs, Run, Stop, Output and goal line (the card).
     macros: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', '/projects/' + id + '/macros'],
     // U11 PR3: the form's save (rev: the entry as the form opened it, left out for a new one) and Delete.

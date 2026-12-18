@@ -17,7 +17,7 @@ const marked = (text: string, at: number, n: number) =>
 
 export function ChatSearch({ chats, search, pick, className, autoFocus, onClose }: {
   chats: Chat[]
-  search?: (q: string) => Promise<Answer>
+  search?: (q: string, o?: { warm?: true; quick?: true }) => Promise<Answer>
   pick: (hit: SearchHit, words: string) => void
   className?: string
   autoFocus?: boolean
@@ -33,11 +33,16 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
   React.useEffect(() => {
     const n = ++asked.current
     if (words.length < 2 || !search) return
+    // What is found within a moment shows first; when that was cut short, the full search follows and replaces it.
+    const show = (r: Answer, last: boolean) => {
+      if (n !== asked.current) return false
+      const b = r?.status === 200 ? r.body : undefined
+      setFound({ words, hits: b?.hits ?? [], note: !b ? "Search did not answer; only titles are shown." : b.partial ? (last ? "Stopped early, so older chats may match too." : "Searching older chats…") : b.more ? "Only the newest matches are shown." : "" })
+      return !!b?.partial && !last
+    }
     const t = setTimeout(() => {
-      void search(words).catch(() => ({} as Answer)).then((r) => {
-        if (n !== asked.current) return
-        const b = r?.status === 200 ? r.body : undefined
-        setFound({ words, hits: b?.hits ?? [], note: !b ? "Search did not answer; only titles are shown." : b.partial ? "Stopped early, so older chats may match too." : b.more ? "Only the newest matches are shown." : "" })
+      void search(words, { quick: true }).catch(() => ({} as Answer)).then((r) => {
+        if (show(r, false)) void search(words).catch(() => ({} as Answer)).then((r) => show(r, true))
       })
     }, 250)
     return () => clearTimeout(t)
@@ -71,7 +76,7 @@ export function ChatSearch({ chats, search, pick, className, autoFocus, onClose 
           value={q}
           autoFocus={autoFocus}
           onValueChange={(v) => { setQ(v); setOpen(true) }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => { setOpen(true); void search?.("", { warm: true }).catch(() => {}) }}
           placeholder="Search chats and projects..."
           aria-label="Search chats"
           className="text-xs placeholder:text-muted-foreground/75 max-md:text-base"

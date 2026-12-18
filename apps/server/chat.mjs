@@ -437,7 +437,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     CASE type WHEN 'update' THEN json_extract(${valid}, '$.content.text') END AS text FROM events WHERE cursor < ? AND (type IN ('user', ${ENDS})
     OR (type = 'update' AND json_extract(${valid}, '$.sessionUpdate') = 'agent_message_chunk'
     AND json_extract(${valid}, '$.content.text') NOT LIKE '${WARN}%')) ORDER BY cursor DESC LIMIT ?`);
-  const SEARCH_PAGE = 2000, SEARCH_MS = 3000, HITS = 50, HITS_PER_CHAT = 5, LINES = 2, SIDE = 300;
+  const SEARCH_PAGE = 2000, SEARCH_MS = 3000, QUICK_MS = 300, HITS = 50, HITS_PER_CHAT = 5, LINES = 2, SIDE = 300;
   let searches = 0; // the newest search's number: an older one still reading stops at its next page
   // The lines around text[i, i + n): LINES either side, at most SIDE characters either side; at is where the words start in it.
   const around = (text, i, n) => {
@@ -538,7 +538,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     indexSoon = setTimeout(() => { indexSoon = null; if (!closing) indexing(); }, 5000);
     indexSoon.unref?.();
   };
-  const search = async (q) => {
+  // warm: the search box was clicked; the index catches up while the words are typed, and nothing is searched.
+  // quick: answer within QUICK_MS with what is found by then (partial), so the box shows it while a full search follows.
+  const search = async (q, { warm = false, quick = false } = {}) => {
+    if (warm) { if (indexBuilt && !indexFailed) indexing(); return { status: 200, matches: [], hits: [] }; }
+    const cap = quick ? QUICK_MS : SEARCH_MS;
     const want = typeof q === 'string' ? q.trim().toLowerCase() : '';
     if (want.length < 2 || want.length > 200) return { status: 400, error: 'bad-query' };
     const found = new Map(), replies = new Map(), per = new Map(), hits = [], start = Date.now(), run = ++searches;
@@ -572,7 +576,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // a trigram is 3 characters, not 3 UTF-16 units: two emoji are 4 units but only 2 characters, which the index cannot find.
     const indexable = [...want].length >= 3;
     if (indexable && indexBuilt) {
-      try { await indexing(); } catch {}
+      // quick: the index as far as it has got, the rest marked partial for the full search after it.
+      const caught = await Promise.race([indexing().then(() => true), new Promise((resolve) => setTimeout(resolve, cap, false).unref?.())]);
+      if (!caught) partial = true;
       if (run !== searches) return { status: 200, matches: [], hits: [], partial: true };
     }
     if (indexable && indexBuilt && !indexFailed) {
@@ -592,7 +598,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (pieces.length) check(id, pieces, 'agent', null);
         }
         if (++n % 200 === 0) {
-          if (Date.now() - start > SEARCH_MS) { partial = true; break; }
+          if (Date.now() - start > cap) { partial = true; break; }
           await new Promise((resolve) => setImmediate(resolve));
           if (run !== searches) { partial = true; break; }
         }
@@ -625,7 +631,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
         if (page.length < SEARCH_PAGE) break;
         before = page.at(-1).cursor;
-        if (Date.now() - start > SEARCH_MS) { partial = true; break; }
+        if (Date.now() - start > cap) { partial = true; break; }
         await new Promise((resolve) => setImmediate(resolve));
         if (run !== searches) { partial = true; break; }
       }
