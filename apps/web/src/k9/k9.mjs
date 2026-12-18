@@ -13,7 +13,7 @@ import { register, instancesOf, renderInstance, mountInstance } from './registry
 import {
   COLUMNS, NAME_MAX, ROW_PX, MAIN, MAX_SECTIONS, defaultLayout, sizeFor, toSquares, phoneOrder, loadLayouts, saveLayouts, current, nameProblem,
   boardOf, boardText, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey, spaceKey,
-  addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection,
+  addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection, BOTTOM, bottomOf,
 } from './layout.mjs';
 import { esc } from './html.mjs';
 import { fitArea } from './fit.mjs';
@@ -493,7 +493,11 @@ export async function mountK9(outer, opts = {}) {
   const target = (b) => {
     const cur = current(st), hidden = new Set(cur.hidden), pos = {};
     for (const i of insts) {
-      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id) pos[i.key] = xywh(cur.items[i.key] ?? first[i.key] ?? { x: 0, y: 2000, w: 6, h: 4 });
+      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && (cur.items[i.key] ?? first[i.key])) pos[i.key] = xywh(cur.items[i.key] ?? first[i.key]);
+    }
+    // A tile with no spot goes under the others (the grid does not float tiles up, so a far-down row would stay far down).
+    for (const i of insts) {
+      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && !pos[i.key]) pos[i.key] = { x: 0, y: Object.values(pos).reduce((m, p) => Math.max(m, p.y + p.h), 0), w: 6, h: 4 };
     }
     const cols = b.grid.getColumn(), cell = b.grid.getCellHeight() || sq();
     if (cols === 1) {
@@ -560,7 +564,8 @@ export async function mountK9(outer, opts = {}) {
   }
 
   const gridOpts = () => ({
-    column: COLUMNS, cellHeight: sq(), margin: 5, staticGrid: !editing, animate: !still, acceptWidgets: true,
+    column: COLUMNS, cellHeight: sq(), margin: 5, float: true, staticGrid: !editing, // float: a tile stays on the row it is put on
+    animate: !still, acceptWidgets: true,
     resizable: { handles: 'n,e,s,w,ne,se,sw,nw' },
     columnOpts: { columnMax: COLUMNS, breakpoints: [{ w: 700, c: 1 }] }, // phones: one column, full-width widgets (columnMax: gridstack's default is 12)
   });
@@ -816,7 +821,7 @@ export async function mountK9(outer, opts = {}) {
       return tileEl(inst.key) ?? el;
     }
     // its section is folded: open it
-    if (!cur.items[inst.key]) cur.items[inst.key] = sid === MAIN ? { x: 0, y: 1000, w, h } : { x: 0, y: 1000, w, h, s: sid };
+    if (!cur.items[inst.key]) { const y = bottomOf(cur.items, sid); cur.items[inst.key] = sid === MAIN ? { x: 0, y, w, h } : { x: 0, y, w, h, s: sid }; }
     Object.assign(cur, foldSection(cur, sid, false));
     persist(); build();
     return tileEl(inst.key);
@@ -898,11 +903,13 @@ export async function mountK9(outer, opts = {}) {
   };
   const refocus = (act, sec) => (act === 'wait-limit' || act === 'wset' ? tileEl(sec)?.querySelector('[data-k9="menu"]') : act === 'wdel' ? [...tray.querySelectorAll('[data-k9="wdel"]')].find((x) => x.dataset.key === sec)
     : sec ? bandsEl.querySelector(`[data-sec="${sec}"] [data-k9="${act}"]`) : bar.querySelector(`[data-k9="${act}"]`))?.focus();
-  // Moves a tile into section `to` at row y (1000 = its bottom), keeping its size. On the phone column the move is written
+  // Moves a tile into section `to` at row y (BOTTOM = under its tiles), keeping its size. On the phone column the move is written
   // straight into the layout (keep() saves only the full grid), then the board is drawn again.
   const moveTo = (el, from, to, y) => {
     const key = el.gridstackNode.id, inst = byKey.get(key);
     if (!inst || !to) return null;
+    const cur0 = current(st);
+    if (y === BOTTOM) y = to.grid && wide() ? to.grid.getRow() : bottomOf(Object.fromEntries(Object.entries(cur0.items).filter(([k]) => k !== key)), to.id);
     const { x } = el.gridstackNode, pos = { x, y, ...normOf(key) };
     if (to.grid && wide()) {
       unmount(key);
@@ -926,7 +933,7 @@ export async function mountK9(outer, opts = {}) {
     const key = el.gridstackNode.id, to = bands[bands.indexOf(from) + dir];
     if (!secsNow().length) return say('There are no sections yet. Add one with Add section.');
     if (!to || !byKey.get(key)) return say(`${titleOf(key)} is already in the ${dir < 0 ? 'top' : 'bottom'} section.`);
-    moveTo(el, from, to, dir < 0 ? 1000 : 0)?.focus();
+    moveTo(el, from, to, dir < 0 ? BOTTOM : 0)?.focus();
   };
   // Hides a tile; it comes back from Hidden widgets or Add widget in Edit layout.
   const hideTile = (el) => {
@@ -1084,7 +1091,7 @@ export async function mountK9(outer, opts = {}) {
         const i = order.findIndex((x) => x.id === key), stay = (order[i + 1] ?? order[i - 1])?.id;
         const anchorOf = () => (stay && tileEl(stay)) || bandsEl.querySelector(`[data-sec="${band.id}"]`) || bandsEl;
         const top0 = anchorOf().getBoundingClientRect().top;
-        moveTo(el, band, to, 1000);
+        moveTo(el, band, to, BOTTOM);
         // Grids settle over the next frames (fitCells, and gridstack's 300 ms slide when tiles move), so the view is held
         // on every frame for 600 ms, not at a few set times (a hold at 320 ms let the view drift while tiles slid).
         const t0 = performance.now();

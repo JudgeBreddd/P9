@@ -6,12 +6,29 @@
 // moves or changes size; the old key is left in place.
 import {
   layoutsKey as lk, rowLayoutsKey as rk, oldLayoutKey as ok, loadLayouts as load, defaultLayout as packed,
-  readLayouts as read, cleanName, COLUMNS as UNIT_COLUMNS, ROW_PX,
+  readLayouts as read, cleanName, COLUMNS as UNIT_COLUMNS, ROW_PX, MAIN, removeSection as bentoRemoveSection,
 } from './bento/layout.mjs';
 
 export * from './bento/layout.mjs';
 const NS = 'k9';
 export const COLUMNS = UNIT_COLUMNS * 2; // 24: half sizes
+// The board's grid does not float tiles up: a tile stays on the row it is put on, so a user can place one lower down. So "the bottom" of a section is worked out here, not left to a far-down
+// row the grid used to float up. BOTTOM is what a caller passes to mean it.
+export const BOTTOM = -1;
+// The first free row under a section's tiles (sid MAIN: the tiles with no section).
+export const bottomOf = (items, sid = MAIN) => Object.values(items ?? {})
+  .filter((p) => (p.s ?? MAIN) === sid).reduce((m, p) => Math.max(m, p.y + p.h), 0);
+// Bento's removeSection puts the section's tiles 500 rows down and lets the grid float them up; here they go straight
+// under "Everything else"'s tiles, keeping their own order and gaps.
+export function removeSection(l, id) {
+  const out = bentoRemoveSection(l, id);
+  if (out === l) return l;
+  const moving = Object.entries(l.items).filter(([, p]) => p.s === id);
+  if (!moving.length) return out;
+  const top = Math.min(...moving.map(([, p]) => p.y)), base = bottomOf(l.items, MAIN), items = { ...out.items };
+  for (const [k, p] of moving) items[k] = { ...items[k], y: base + p.y - top };
+  return { ...out, items };
+}
 // A space's part of every key the browser keeps: Main (no space) is main, and a scratch space named main gets its own, so
 // the two never share layouts, views, widget settings or the import choice. Passed to bento's own key code as the space.
 export const spaceKey = (space) => (space === 'main' ? '~main' : space || 'main');
