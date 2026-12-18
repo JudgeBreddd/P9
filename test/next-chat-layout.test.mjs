@@ -943,7 +943,7 @@ test('phone: the composer is the chat\'s size and no other text field is under 1
   const { page } = await openNext(t, { width: 390, height: 844 });
   assert.doesNotMatch(await meta(page), /maximum-scale/, 'pinch zoom is never limited off iOS (Android would block it)');
   // The chat's replies are text-sm, 14px (the page here may show none).
-  const reply = await page.locator('[data-reply]').first().evaluate((el) => getComputedStyle(el).fontSize).catch(() => '14px');
+  const reply = await page.evaluate(() => { const el = document.querySelector('[data-reply]'); return el ? getComputedStyle(el).fontSize : '14px'; });
   assert.equal(reply, '14px');
   assert.equal(await page.locator('[data-slot="composer"] textarea').evaluate((el) => getComputedStyle(el).fontSize), reply, 'the composer is the chat\'s size');
   const layout = () => page.evaluate(() => ['header', '[data-slot="composer"]'].map((s) => {
