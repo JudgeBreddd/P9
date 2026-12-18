@@ -104,6 +104,7 @@ import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
+import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
@@ -745,6 +746,27 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   React.useEffect(() => {
     if (phoneBack && !navOpen && !history.state?.p9chat) history.pushState({ ...(history.state ?? {}), p9chat: true }, "")
   }, [phoneBack, navOpen])
+  // On a phone in Chat Focus, a swipe right from the left edge opens the Chats list. A touch that starts in a window over
+  // the page (a picture, a menu) is that window's own.
+  const chatFocus = snap.focus === "chat"
+  React.useEffect(() => {
+    if (isDesktop || !chatFocus || navOpen) return
+    let start: { x: number; y: number } | null = null
+    const down = (e: TouchEvent) => {
+      const t = e.touches[0]
+      start = e.touches.length === 1 && fromEdge(t.clientX) && !(e.target as Element).closest?.("[role=dialog],[role=menu]") ? { x: t.clientX, y: t.clientY } : null
+    }
+    const move = (e: TouchEvent) => {
+      const t = e.touches[0]
+      if (start && t && isEdgeSwipe(start, { x: t.clientX, y: t.clientY })) { start = null; setMobileDrawer("nav") }
+    }
+    const up = () => { start = null }
+    window.addEventListener("touchstart", down, { passive: true })
+    window.addEventListener("touchmove", move, { passive: true })
+    window.addEventListener("touchend", up, { passive: true })
+    window.addEventListener("touchcancel", up, { passive: true })
+    return () => { window.removeEventListener("touchstart", down); window.removeEventListener("touchmove", move); window.removeEventListener("touchend", up); window.removeEventListener("touchcancel", up) }
+  }, [isDesktop, chatFocus, navOpen])
 
   const [phoneSearch, setPhoneSearch] = React.useState(false) // the search box under the header, below 64rem
   React.useEffect(() => { if (isWide) setPhoneSearch(false) }, [isWide]) // the header's own box takes over
