@@ -33,7 +33,7 @@ const sigOf = (d) => {
   return text.trim() || quotes.length || files ? { words: JSON.stringify([text, quotes]), files, text, quotes } : null;
 };
 
-// last: what storage holds, by chat (files: the list written, or null for none or not known to be written).
+// last: what storage holds, by chat (files: the list written, or null for none).
 const last = new Map();
 export async function readKept() {
   const all = {};
@@ -44,36 +44,36 @@ export async function readKept() {
     fr.onsuccess = () => { const c = fr.result; if (!c) return; if (Array.isArray(c.value)) (all[`\0${c.key}`] = c.value); c.continue(); };
   });
   const out = {};
-  for (const [id, d] of Object.entries(all)) {
+  for (const [id, { files: _, ...d }] of Object.entries(all)) {
     if (id.startsWith('\0')) continue;
     const own = all[`\0${id}`];
-    // A box kept before files had their own record carries them on itself: they count as not yet written apart.
     if (own) d.files = own;
     out[id] = d;
     const sig = sigOf(d);
-    if (sig) last.set(id, { words: sig.words, files: own ? d.files : null });
+    if (sig) last.set(id, { words: sig.words, files: sig.files });
   }
   return out;
 }
 
-// Writes only what changed since storage last took it; what was written counts once the transaction completed, so a
-// failed write (a full disk) is tried again on the next change instead of being counted as done.
+// Writes only what changed since storage last took it; what was written counts once its transaction completed, so a
+// failed write (a full disk) is tried again on the next change instead of being counted as done. One write at a time, each
+// against what the one before it stored; each chat in its own transaction, so one chat's file over the quota never keeps
+// another chat's change (a send's delete) from being stored.
+let queue = Promise.resolve();
 export function writeKept(drafts) {
+  return (queue = queue.then(() => writeNow(drafts)));
+}
+function writeNow(drafts) {
   const changes = [];
   for (const id of new Set([...Object.keys(drafts), ...last.keys()])) {
     const sig = sigOf(drafts[id]), was = last.get(id);
-    if (!sig) { if (was) changes.push([id, null, null, true]); continue; }
+    if (!sig) { if (was) changes.push([id, null, true, true]); continue; }
     const words = was?.words !== sig.words, files = (was?.files ?? null) !== sig.files;
     if (words || files || !was) changes.push([id, sig, words || !was, files]);
   }
-  if (!changes.length) return Promise.resolve();
-  return store('readwrite', (s, f) => {
-    for (const [id, sig, words, files] of changes) {
-      if (!sig) { s.delete(id); f.delete(id); continue; }
-      if (words) s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }) }, id);
-      if (files) sig.files ? f.put(strip(sig.files), id) : f.delete(id);
-    }
-  }).then((ok) => {
-    if (ok) for (const [id, sig] of changes) sig ? last.set(id, { words: sig.words, files: sig.files }) : last.delete(id);
-  });
+  return Promise.all(changes.map(([id, sig, words, files]) => store('readwrite', (s, f) => {
+    if (!sig) { s.delete(id); f.delete(id); return; }
+    if (words) s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }) }, id);
+    if (files) sig.files ? f.put(strip(sig.files), id) : f.delete(id);
+  }).then((ok) => { if (ok) sig ? last.set(id, { words: sig.words, files: sig.files }) : last.delete(id); })));
 }

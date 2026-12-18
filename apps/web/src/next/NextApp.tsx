@@ -3277,8 +3277,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   chat (the old phone page's now-step). */}
               {(() => {
                 if (!isPhone || activeChat?.state !== "running") return null
-                // Only this turn's steps: a step a stopped turn left running is not this one's.
-                const ms = activeChat.messages, from = ms.findLastIndex((m) => m.role === "user")
+                // Only this turn's steps (after its last sent message; a held one waits behind the turn): a step a stopped turn left
+                // running is not this one's.
+                const ms = activeChat.messages, from = ms.findLastIndex((m) => m.role === "user" && !m.held)
                 const last = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps?.at(-1)
                 return last?.status === "running" ? (
                   <div data-slot="now-step" role="status" className="truncate px-1 text-xs text-muted-foreground">

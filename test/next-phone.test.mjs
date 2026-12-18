@@ -1790,6 +1790,13 @@ test('a phone\'s /next shows the running turn\'s latest step over the box, where
   await page.locator('[data-slot="thread-scroll"]').evaluate((el) => { el.scrollTop = 0; });
   assert.ok(await now.isVisible(), 'still in view scrolled up');
   await shot(page, 'phone-next-now-step');
+  // A follow-up sent meanwhile waits for the turn's end; the step stays.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('after the build');
+  await box.press('Enter');
+  await page.getByText('after the build', { exact: true }).first().waitFor({ timeout: 10000 });
+  await page.waitForTimeout(500);
+  assert.equal(await now.innerText(), 'Building the app', 'a held message does not hide the step');
   await server.desk('/chat/' + chat + '/cancel', 'POST', {});
   await now.waitFor({ state: 'detached', timeout: 30000 });
   // The next turn makes no step: the stopped turn's step is not shown for it.
@@ -1810,6 +1817,7 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }).click();
   // Words typed in the empty chat go with it to the chat that replaces it, and are kept under that one.
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ state: 'detached', timeout: 10000 });
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('for the far cloud');
   await page.getByRole('button', { name: 'Model and reasoning menu' }).first().click();
