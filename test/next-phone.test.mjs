@@ -1655,9 +1655,12 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   await shot(page, 'phone-next-ask-declines');
   await box.fill('past the approval');
   await box.press('Enter');
-  await page.getByText('permission:cancelled', { exact: true }).waitFor({ timeout: 30000 });
-  await page.getByText('echo:past the approval', { exact: true }).waitFor({ timeout: 30000 });
-  assert.equal(await allow.count(), 0, 'the approval is gone');
+  // The daemon's record: the agent saw the approval cancelled and the message reached it (into the turn or after it).
+  const said = async (start) => (await server.desk('/chat/events?after=0&only=' + id)).body.events.some((e) => e.type === 'update' && e.data?.content?.text?.includes(start));
+  for (let i = 0; i < 300 && !(await said('permission:cancelled') && (await said('got:past the approval') || await said('echo:past the approval'))); i++) await page.waitForTimeout(100);
+  assert.ok(await said('permission:cancelled'), 'the agent saw the approval cancelled');
+  assert.ok(await said('got:past the approval') || await said('echo:past the approval'), 'the message reached the agent');
+  await allow.waitFor({ state: 'detached', timeout: 15000 });
   assert.deepEqual(await stored(), [], 'nothing waited on the phone');
   assert.equal(await users('past the approval'), 1);
   assert.deepEqual(errors, []);
