@@ -57,12 +57,12 @@ test('git repository folder: the git rows and the agent use the folder the user 
 test('git repository folder: set before the first message, the agent is given it at its start; a deleted chat leaves no setting behind', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
   for (const name of ['main', 'other']) await mkdir(path.join(instance.workspace, name));
-  await writeFile(path.join(instance.workspace, 'main', 'dirs.log'), '');
+  for (const d of ['', 'main']) await writeFile(path.join(instance.workspace, d, 'dirs.log'), '');
   const chat = (await call(instance, '/chat', 'POST', { provider: 'claude', folder: 'main' })).body.conversation;
   assert.deepEqual((await call(instance, `/chat/${chat}/repo`, 'POST', { folder: 'other' })).body, { folder: 'other' });
   assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'hi' })).status, 202);
   await until(instance, (e) => e.type === 'turn-end' && e.conversation === chat);
-  const dirs = (await readFile(path.join(instance.workspace, 'main', 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  const dirs = (await readFile(path.join(instance.workspace, 'dirs.log'), 'utf8') + await readFile(path.join(instance.workspace, 'main', 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(dirs.find((d) => d.what === 'new')?.dirs?.includes(path.join(instance.workspace, 'other')), JSON.stringify(dirs));
   assert.equal((await call(instance, `/chat/${chat}/delete`, 'POST', {})).status, 200);
   const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 });
