@@ -246,7 +246,7 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
         className="min-h-0 resize-none text-[13px]"
       />
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" variant="secondary" size="sm">Add comment</Button>
         {notes.say && <p role={notes.sent ? "status" : "alert"} className={cn("min-w-0 truncate text-[12px]", notes.sent ? "text-muted-foreground" : "text-destructive")}>{notes.say}</p>}
         <span className="flex-1" />
@@ -1116,7 +1116,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     return () => { cancelAnimationFrame(f); clearTimeout(t) }
   }, [activeChat?.id, activeChat?.loading, messageCount > 0, drawnWhole]) // not the count: each new row would put the full draw off
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
-  const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
+  // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
+  // Pinned, it stays at the top of the side stack beside its own chat; full, the view fills the window; list, it was opened
+  // from the Artifacts panel, so Back to list returns there. Stepping versions of the open artifact keeps all three.
+  const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean; pinned?: boolean; full?: boolean; list?: boolean } | null>(null)
+  const artPinned = !!artifact?.open && !!artifact.pinned && artifact.chat === activeChat?.id
+  const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview || artPinned
   const hasRightPanel = cardsOpen && floatStack && anyCard
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
   // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
@@ -1798,16 +1803,17 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
   // A picture shown full size, with the chat's others to step through; it stays while the dialog fades out.
   const [picture, setPicture] = React.useState<PictureAt | null>(null)
-  // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
-  const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean } | null>(null)
   // Hide steps, kept on this computer under the old screen's key (both screens share it).
   const [hideSteps, setHideSteps] = React.useState(() => { try { return localStorage.getItem("p9-hide-steps") === "1" } catch { return false } })
   // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
   const [notes, setNotes] = React.useState<ArtNotes | null>(null)
-  const openArtifact = (a: Artifact) => {
+  const openArtifact = (a: Artifact, list?: boolean) => {
     const chat = activeChat?.id ?? "", key = `${chat}\n${noteKind(a.kind)}\n${a.src}`
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
-    setArtifact({ a, chat, open: true })
+    setArtifact((v) => {
+      const same = !!v?.open && v.chat === chat && v.a.title === a.title // still open: a version step, or its chip while pinned
+      return { a, chat, open: true, pinned: same && v.pinned, full: same && v.full, list: list ?? (same && v.list) }
+    })
   }
   // The Plan view: kind plan is Markdown whose finished entries are struck (artifact.mjs), sharing a Markdown copy's comments.
   const planView = (src: string): Artifact => ({ kind: "plan", lang: "md", mode: "panel", title: "Plan", src })
@@ -1816,6 +1822,17 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // The open artifact's versions (the same title sent again in its chat, oldest first): the view steps between them.
   const versions = (artifact && artifact.chat === activeChat?.id && (snap.artifacts as { title: string; versions?: Artifact[] }[]).find((r) => r.title === artifact.a.title)?.versions) || []
   const versionAt = versions.length > 1 ? versions.findIndex((v) => artSig(v) === artSig(artifact!.a)) : -1
+  // The old artifact view's modes: Back to list (opened from the Artifacts panel), Pin, Full screen.
+  const artifactModes = (inPanel: boolean) => artifact && (
+    <>
+      {artifact.list && !inPanel && <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false, full: false }); setShowArtifacts(true) }}>Back to list</Button>}
+      <Button type="button" variant={artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.pinned} className="shrink-0"
+        title={artifact.pinned ? "Back into its own window" : "Keep it open beside this chat"}
+        onClick={() => setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned })}>Pin</Button>
+      <Button type="button" variant={artifact.full ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full} className="shrink-0"
+        onClick={() => setArtifact({ ...artifact, open: true, pinned: false, full: !artifact.full })}>Full screen</Button>
+    </>
+  )
   // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits). Each artifact
   // opens once: every other time the chat is looked at (opened, its history read, a turn ending off screen) its artifacts
   // count as seen, but those of a turn still going (running or waiting on an answer). An open artifact view is left as it
@@ -2453,6 +2470,17 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
 
     return (
       <div data-slot="right-panel-stack" className="flex flex-col gap-3">
+        {/* A pinned artifact, beside its own chat only; it comes back when that chat is opened again. */}
+        {artifact && artPinned && (
+          <div className={wrapClass}>
+            <Panel data-slot="artifact-pinned" title={artifact.a.title} actions={artifactModes(true)} onClose={() => setArtifact({ ...artifact, open: false, pinned: false })} className={panelClass}>
+              <div className="flex h-[60svh] flex-col gap-2 px-3 pb-3">
+                <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />
+                {notes && <ArtifactNotes notes={notes} set={setNote} onSend={sendNotes} />}
+              </div>
+            </Panel>
+          </div>
+        )}
         {/* First, so a page is read whole at the top of the stack, not under the cards. */}
         {preview && (
           <div className={wrapClass}>
@@ -2704,7 +2732,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   // A live chat's row opens its artifact, as its chip in the reply does; a sample row attaches a chip.
                   <PanelRow
                     key={art.id}
-                    onClick={() => (art.open ? openArtifact(art.open) : handleAttachChip(art.title))}
+                    onClick={() => (art.open ? openArtifact(art.open, true) : handleAttachChip(art.title))}
                     className="items-center justify-between gap-2 py-1.5 disabled:opacity-50"
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -3776,12 +3804,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         <PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} />
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
-        <Dialog open={!!artifact?.open} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
-          <DialogContent data-slot="artifact-view" initialFocus={artifactTitle} className="flex h-[85svh] w-[96vw] max-w-5xl flex-col gap-3 sm:max-w-5xl">
+        <Dialog open={!!artifact?.open && !artifact.pinned} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false, full: false }) }}>
+          <DialogContent data-slot="artifact-view" data-full={artifact?.full || undefined} initialFocus={artifactTitle}
+            className={cn("flex flex-col gap-3", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
             <div className="flex min-w-0 items-center gap-2 pr-8">
               <DialogTitle ref={artifactTitle} tabIndex={-1} className="min-w-0 truncate outline-none">{artifact?.a.title}{versionAt >= 0 ? ` · version ${versionAt + 1} of ${versions.length}` : ""}</DialogTitle>
               {versionAt > 0 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt - 1])}>Older version</Button>}
               {versionAt >= 0 && versionAt < versions.length - 1 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt + 1])}>Newer version</Button>}
+              <span className="flex-1" />
+              {artifactModes(false)}
             </div>
             <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame. Select text in it to comment on it.</DialogDescription>
             {artifact && <ArtifactFrame artifact={artifact.a} onSelection={(text) => { if (text.trim()) setNote((n) => ({ ...n, sel: text.trim() })) }} />}

@@ -1021,6 +1021,22 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT versions ' + (await page.screenshot()).toString('base64'));
   await view.getByRole('button', { name: 'Newer version' }).click();
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  // Full screen fills the window; Pin keeps it beside its chat with no dialog over the chat; Pin again puts it back.
+  await view.getByRole('button', { name: 'Full screen' }).click();
+  await page.locator('[data-slot="artifact-view"][data-full]').waitFor();
+  await page.waitForFunction(() => { const r = document.querySelector('[data-slot="artifact-view"]').getBoundingClientRect(); return r.width >= innerWidth - 2 && r.height >= innerHeight - 2; }, null, { timeout: 3000 })
+    .catch(async () => assert.fail(`full screen fills the window: ${JSON.stringify(await view.boundingBox())} in ${JSON.stringify(page.viewportSize())}`));
+  await view.getByRole('button', { name: 'Full screen' }).click();
+  await page.locator('[data-slot="artifact-view"]:not([data-full])').waitFor();
+  await view.getByRole('button', { name: 'Pin' }).click();
+  const pinned = page.locator('[data-slot="artifact-pinned"]');
+  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  await view.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="chat-dock"] textarea').first().click({ timeout: 5000 }); // the chat is not covered
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pinned ' + (await page.screenshot()).toString('base64'));
+  await pinned.getByRole('button', { name: 'Pin' }).click();
+  await pinned.waitFor({ state: 'detached' });
+  await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
   // A turn ending with the view open leaves it as it is (comments not sent yet stay): the new version waits as a chip.
   await ends(40, 'Here:\n\n```html artifact Demo page\n<p>three</p>\n```\n');
   await view.getByRole('heading', { name: 'Demo page · version 2 of 3' }).waitFor({ timeout: 10000 });
@@ -1157,6 +1173,16 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true });
   await row.click();
   await opens('its panel row');
+  // Opened from the row, Back to list closes it onto the Artifacts panel; opened from its chip, there is no Back to list.
+  await row.click();
+  await view.getByRole('button', { name: 'Back to list' }).click();
+  await view.waitFor({ state: 'detached' });
+  await row.waitFor();
+  await page.getByRole('button', { name: 'Open the artifact Demo page' }).click();
+  await view.waitFor();
+  assert.equal(await view.getByRole('button', { name: 'Back to list' }).count(), 0, 'from its chip: no Back to list');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Open the artifact Counter' }).click();
   await opens('a React one, its runtimes read through the frame page', 'Counter', 'drawn by react');
   assert.equal(await chipsIn(), 0, 'opening it put no chip in the box');
