@@ -16,6 +16,7 @@ import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { Pick } from "./settings"
 import { SprintControls, type Sprint } from "./sprint-setup"
 import { ACTS, CHANGE, CLOSE_ASK, CLOSE_TITLE, NO_EDITOR, NO_MOVE, STOPPED, actPress, applySaid, byPhase, cleanText, closeSaid, closedLine, copyAsk, ctxPct, facts, itemTag, lookFacts, lookItems, notesOf, phaseText, repickLists, repickPress, stands, tally, texted, unnamedText, usedText } from "../sprint-view-rules.mjs"
+import { Ring } from "./workers"
 
 type Answer = { status?: number; body?: any }
 type Item = { id: string; text: string; role?: string; ticked?: boolean; phase?: number; review?: { state: string; fixes?: number } }
@@ -27,18 +28,6 @@ const call = (action: string, body: object): Promise<Answer> =>
 const READ_MS = 5000
 
 // done of total as a ring; none drawn while there is nothing to count.
-function Ring({ done, total, label, big }: { done: number; total: number; label: string; big?: boolean }) {
-  const r = 16, around = 2 * Math.PI * r
-  return (
-    <span role="img" aria-label={label} className={"relative inline-flex shrink-0 items-center justify-center " + (big ? "size-16" : "size-10")}>
-      <svg viewBox="0 0 40 40" className="absolute inset-0 size-full -rotate-90 text-primary" aria-hidden="true">
-        <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="4" />
-        {done > 0 && total > 0 && <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${around * Math.min(1, done / total)} ${around}`} />}
-      </svg>
-      <b className={"tabular-nums " + (big ? "text-sm" : "text-xs")}>{done}/{total}</b>
-    </span>
-  )
-}
 const heading = (text: string) => <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{text}</h3>
 const pill = (text: string) => <span className="shrink-0 rounded-sm border border-border px-1.5 text-xs text-muted-foreground">{text}</span>
 const muted = (text: string, slot?: string) => <p data-slot={slot} className="text-xs text-muted-foreground">{text}</p>

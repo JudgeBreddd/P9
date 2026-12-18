@@ -22,5 +22,17 @@
     "name": "Settings > Notices (O197 gaps): a failed or hung first read says so and offers Try again",
     "row": "O433",
     "since": "2026-12-17"
+  },
+  {
+    "file": "test/queued-messages.test.mjs",
+    "name": "A message sent while the agent works on unprompted, with no turn-end, reaches it; one sent past its question declines it",
+    "row": "O434",
+    "since": "2026-12-18"
+  },
+  {
+    "file": "test/sprint-start.test.mjs",
+    "name": "Start sprint: one press makes every chat on exactly its row (lead included); a row P9 cannot start is refused by name before any chat; pressing again keeps what was made; the press is the approval record",
+    "row": "O435",
+    "since": "2026-12-18"
   }
 ]

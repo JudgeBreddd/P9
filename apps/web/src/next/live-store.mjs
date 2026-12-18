@@ -20,6 +20,11 @@ import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, picke
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
 const hhmm = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+// A message's time (the old screen's msgWhen): HH:MM from today, the short date before it when earlier; timeFull for its hover.
+// ponytail: "today" is when the chat's rows were made, so a chat left open past midnight keeps HH:MM until it is read again.
+const DAY = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' }), FULL = new Intl.DateTimeFormat([], { year: 'numeric', month: 'short', day: 'numeric' });
+const stamp = at => { const d = new Date(at); if (Number.isNaN(d.getTime())) return {}; const t = hhmm(at);
+  return { time: d.toDateString() === new Date().toDateString() ? t : DAY.format(d) + ' ' + t, timeFull: FULL.format(d) + ' ' + d.toTimeString().slice(0, 8) }; };
 // The list's short age, as the fake store writes it: now, 5m, 3h, 2d.
 export const ago = (at, now = Date.now()) => {
   const m = Math.floor((now - at) / 60000);
@@ -128,12 +133,12 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
       // A message P9 sent again after a restart (repeat) says so, as the agent was told.
       const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
-      out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && { time: hhmm(e.at) }), ...(e.images?.length && { images: e.images }) }); }
+      out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
-    else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
+    else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && stamp(e.at)) });
     // An agent not signed in here: its error has the old screen's Sign in, which opens the setup wizard.
     // level colours it (an error red, a warning amber); restart: an agent asked for a restart of P9 (request_restart).
     else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
@@ -161,7 +166,9 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // a prompted turn in a live session: the store's state for that is 'running' with prompted set, as chat-events.mjs
 // leaves it after a prompt, so the replayed tail (an error that does not end the turn, a costed usage line) keeps it working.
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
-const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
+// A sprint worker's review record and work queue, as the daemon's list carries them (the old card's sprintFields).
+const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
+const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
@@ -373,7 +380,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.at(-1)?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable, worker: !!s.parent, parentId: s.parent ?? null,
+    updated: ago(s.used ?? s.created), asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable, worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -468,8 +475,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     // The Permission control: the agent's modes, each said by its tier (the catalog's words), a loosened one by its warning.
     const perms = [...(s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] || '' })),
-      ...(plan && modes[a]?.length ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: 'Plans with you first: changes nothing until you go on.' }] : [])];
-    const note = !s ? '' : [status, gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said(lost),
+      ...(plan && modes[a]?.length ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: 'Plans with you first: changes nothing until you go on.' }] : []),
+      // An agent with no Plan mode of its own (Codex) whose running chat has not offered its collaboration picker yet: Plan is
+      // shown off, with why (the old Mode menu's noPlan).
+      ...(!plan && s?.pickers && modes[a]?.length && !modes[a].includes('Plan') ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: '', off: `${name} has not offered its plan mode in this chat yet` }] : [])];
+    const note = !s ? '' : [status, s.profile?.gone && 'This profile was removed in Settings, so this chat can be read but not continued.', gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said(lost),
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
@@ -604,8 +614,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A sprint's close comes as its lead's sprint-state (server delegate.mjs closeSprint): its card then offers Clear this chat.
     if (ev.type === 'sprint-state' && ev.data?.sprintClosed) s.sprintClosed = true;
     if (s.reading) s.buf.push(ev);
-    const was = picks(s);
+    const was = picks(s), mode0 = s.mode;
     try { apply(s, ev, null, on); } catch {}
+    // A mode the user picked, taken by the chat as it happens, is said in the chat (the old screen's turnEnd notice).
+    if (ev.type === 'mode' && s.modePick && s.mode !== mode0 && s.mode === s.modePick) s.events.push({ t: 'notice', text: `Mode is now ${s.mode}.`, at: ev.at });
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); finished(s); }
     if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { unseen[s.id] = 'failed'; keepUnseen(); }
     // A chat P9 stopped by itself (server idle-stop.mjs, for idle time or memory) says which one and why; an archived one is done with.
@@ -613,6 +625,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (by === 'idle') tell({ kind: 'chat stopped', txt: `${name} stopped after ${ev.data.minutes} minutes unused, to free its agent. A message resumes it.` });
     if (by === 'memory') tell({ kind: 'chat stopped', level: 'warn', txt: `${name} stopped to free memory: P9 is near its memory limit. A message resumes it.` });
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
+    // A macro's end, once, as it happens (the old screen's carry): finished is a quiet toast, failed a red one, lost a warning;
+    // all stay in the bell. A Stop the user pressed says nothing.
+    const run = ev.type === 'macro' && ev.data?.run, end = run && { exited: [undefined, ' finished'], failed: ['bad', run.why === 'launch' ? ' could not start' : ' failed with exit code ' + run.code], lost: ['warn', ': P9 lost track of it'] }[run.state];
+    if (end) tell({ kind: 'macro', txt: run.name + end[1], ...(end[0] && { level: end[0] }) });
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     // An open edit against the event, in stream order (the old screen's editSeen): its own save's held-text (its op) closes it,
@@ -773,6 +789,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const swappers = new Set();
   let remotePick = null, inputsAsk = null, previewOpen = null;
+  // A worker's events may move its review record or queue (ready, a verdict, an item merged), which only the list carries:
+  // read it again, at most once a second and a half while workers are busy (the old screen reads it again the same way).
+  let sprintTimer = null;
+  const sprintLater = () => { sprintTimer ??= setTimeout(async () => {
+    const l = await call('list', {}).catch(() => null); sprintTimer = null;
+    if (stopped || l?.status !== 200) return;
+    let moved = false;
+    for (const c of l.body.conversations ?? []) { const s = chats.get(c.id), n = sprintOf(c); if (s && JSON.stringify(n) !== JSON.stringify(s.sprint ?? null)) { s.sprint = n; moved = true; } }
+    if (moved) emit();
+  }, 1500); };
   const readLists = async lists => {
     const more = takeLists(lists, ids(lists));
     if (!more || asking) return;
@@ -853,6 +879,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r.body.events.length >= PAGE) { await catchUp(); if (error) await pause(2000); continue; }
       const was = error; error = null;
       for (const ev of r.body.events) take(ev);
+      if (r.body.events.some(ev => chats.get(ev.conversation)?.parent)) sprintLater();
       if (r.body.events.length) drainAll(); // an ask answered lets a queue kept on this phone go
       // A project saved or deleted (a rename has no chat event): the daemon's count moved, so read the projects again. The
       // first reply reads once too: a change between the first read and it has no other sign.

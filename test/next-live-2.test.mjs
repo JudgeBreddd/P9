@@ -1006,6 +1006,10 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await ends(15, 'Nothing new.');
   await page.getByText('Nothing new.', { exact: true }).waitFor();
   assert.equal(await view.count(), 0, 'the artifact from before the page opened does not open');
+  // The side cards closed (as in a window under 1400 px): Pin below opens them, so the pinned artifact shows.
+  const cards = page.getByRole('button', { name: 'Toggle side cards' });
+  if (await cards.getAttribute('aria-pressed') === 'true') await cards.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Toggle side cards"]')?.getAttribute('aria-pressed') === 'false', null, { timeout: 3000 });
   await turn(20, 'one');
   await frame.getByText('one', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await view.getByRole('heading').innerText(), 'Demo page', 'one version has no version count');
@@ -1020,6 +1024,23 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   assert.equal(await view.getByRole('heading').innerText(), 'Demo page · version 1 of 2');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT versions ' + (await page.screenshot()).toString('base64'));
   await view.getByRole('button', { name: 'Newer version' }).click();
+  await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  // Full screen fills the window; Pin keeps it beside its chat with no dialog over the chat; Pin again puts it back.
+  await view.getByRole('button', { name: 'Full screen' }).click();
+  await page.locator('[data-slot="artifact-view"][data-full]').waitFor();
+  await page.waitForFunction(() => { const r = document.querySelector('[data-slot="artifact-view"]').getBoundingClientRect(); return r.width >= innerWidth - 2 && r.height >= innerHeight - 2; }, null, { timeout: 3000 })
+    .catch(async () => assert.fail(`full screen fills the window: ${JSON.stringify(await view.boundingBox())} in ${JSON.stringify(page.viewportSize())}`));
+  await view.getByRole('button', { name: 'Full screen' }).click();
+  await page.locator('[data-slot="artifact-view"]:not([data-full])').waitFor();
+  await view.getByRole('button', { name: 'Pin' }).click();
+  const pinned = page.locator('[data-slot="artifact-pinned"]');
+  await pinned.waitFor({ timeout: 5000 });
+  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  await view.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="chat-dock"] textarea').first().click({ timeout: 5000 }); // the chat is not covered
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pinned ' + (await page.screenshot()).toString('base64'));
+  await pinned.getByRole('button', { name: 'Pin' }).click();
+  await pinned.waitFor({ state: 'detached' });
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
   // A turn ending with the view open leaves it as it is (comments not sent yet stay): the new version waits as a chip.
   await ends(40, 'Here:\n\n```html artifact Demo page\n<p>three</p>\n```\n');
@@ -1157,6 +1178,16 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true });
   await row.click();
   await opens('its panel row');
+  // Opened from the row, Back to list closes it onto the Artifacts panel; opened from its chip, there is no Back to list.
+  await row.click();
+  await view.getByRole('button', { name: 'Back to list' }).click();
+  await view.waitFor({ state: 'detached' });
+  await row.waitFor();
+  await page.getByRole('button', { name: 'Open the artifact Demo page' }).click();
+  await view.waitFor();
+  assert.equal(await view.getByRole('button', { name: 'Back to list' }).count(), 0, 'from its chip: no Back to list');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Open the artifact Counter' }).click();
   await opens('a React one, its runtimes read through the frame page', 'Counter', 'drawn by react');
   assert.equal(await chipsIn(), 0, 'opening it put no chip in the box');
@@ -4841,10 +4872,14 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   // A Claude chat stopped for idle time, a Codex one for memory, an archived one (done with: nothing said), and the memory notice.
   const MEM = { at: Date.now(), kind: 'memory', level: 'warn', txt: 'P9 is near its memory limit: it uses 6.6 GB of its 8.0 GB memory cap.' };
   await page.evaluate(([e, x]) => window.push(e, x), [[ev(9, A, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 }),
-    ev(10, B, 'stopped', { result: 'stopped', by: 'memory' }), ev(11, C, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 })], { health: { working: MEM } }]);
+    ev(10, B, 'stopped', { result: 'stopped', by: 'memory' }), ev(11, C, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 }),
+    // A macro's end: finished and failed, each said once and kept.
+    ev(12, A, 'macro', { run: { id: 'r1', macro: 'm1', name: 'Build', state: 'failed', code: 2 } }), ev(13, A, 'macro', { run: { id: 'r2', macro: 'm2', name: 'Lint', state: 'exited' } })], { health: { working: MEM } }]);
   await toast('Claude chat “Deploy check” stopped after 61 minutes unused');
   await toast('Codex chat “Old chat” stopped to free memory');
   await toast('P9 is near its memory limit');
+  await toast('Build failed with exit code 2');
+  await toast('Lint finished');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT notices-stopped ' + (await page.screenshot()).toString('base64')); }
   // Going down: said once, and the failed polls after it say nothing more; the new daemon's first reply says it is back.
   await page.evaluate(() => window.push([], { closing: true }));
@@ -4864,6 +4899,8 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
     'Claude chat “Deploy check” stopped after 61 minutes unused, to free its agent. A message resumes it.\nchat stopped · just now',
     'Codex chat “Old chat” stopped to free memory: P9 is near its memory limit. A message resumes it.\nchat stopped · just now',
     MEM.txt + '\nmemory · just now',
+    'Build failed with exit code 2\nmacro · just now',
+    'Lint finished\nmacro · just now',
     'P9 is answering again.\nP9 · just now'].sort(), 'each said once and kept in the bell, P9\'s own state only as it is now; the archived chat says nothing');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT notices-center ' + (await page.screenshot()).toString('base64')); }
   assert.deepEqual(errors, []);
@@ -5093,9 +5130,9 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await page.keyboard.press('Control+KeyK');
   await box.waitFor();
   const all = await labels();
-  assert.deepEqual(all.slice(0, 10), ['Notification Center', 'Chats sidebar', 'Chat Focus', 'Dev Focus', 'Bento', 'Settings', 'Usage', 'Stop all sessions', 'Toggle files pane', 'Reload window'],
+  assert.deepEqual(all.slice(0, 12), ['Notification Center', 'Chats sidebar', 'Chat Focus', 'Dev Focus', 'Bento', 'Settings', 'Usage', 'Stop all sessions', 'Toggle files pane', 'Browse files', 'Toggle chat split', 'Reload window'],
     'the commands first (each focus mode, as none is switched off); of Maintenance only Reload window, as the page has no desktop calls');
-  assert.deepEqual(all.slice(10).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, no Anymouse and no New chat rows before the agents answer');
+  assert.deepEqual(all.slice(12).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, no Anymouse and no New chat rows before the agents answer');
   assert.equal(await rows.first().locator('[data-slot="command-shortcut"]').innerText(), 'Ctrl Shift N', 'a command shows its key');
   assert.ok(!all.includes('Command list'), 'Ctrl+K itself is not a row');
   await box.fill('old');
@@ -5124,6 +5161,12 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await page.keyboard.press('Escape');
   // Toggle files pane: Files counts as open only while the side cards show it.
   const files = page.locator('[data-slot="files-panel"]'), filesRow = async () => { await page.keyboard.press('Control+KeyK'); await box.fill('files pane'); await page.keyboard.press('Enter'); await box.waitFor({ state: 'detached' }); };
+  // Browse files, before Files was ever opened (its code still loading): Files opens with its search box ready to type in.
+  await page.keyboard.press('Control+KeyK'); await box.fill('browse files'); await page.keyboard.press('Enter');
+  await files.waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search files', null, { timeout: 5000 });
+  await filesRow();
+  await files.waitFor({ state: 'hidden' });
   await filesRow();
   await files.waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Toggle side cards' }).click();
@@ -5132,6 +5175,13 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await files.waitFor({ timeout: 5000 });
   await filesRow();
   await files.waitFor({ state: 'hidden' });
+  // Toggle chat split: the other chat opens in a right pane, and the row closes it again.
+  const right = page.locator('[data-slot="split-pane"] [data-slot="chat-main"]'), splitRow = async () => { await page.keyboard.press('Control+KeyK'); await box.fill('chat split'); await page.keyboard.press('Enter'); await box.waitFor({ state: 'detached' }); };
+  await splitRow();
+  await right.waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT commands-split ' + (await page.screenshot()).toString('base64')); }
+  await splitRow();
+  await right.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 

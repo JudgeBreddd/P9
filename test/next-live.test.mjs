@@ -22,6 +22,10 @@ test('live store: the list comes in newest first, the newest open chat loads, it
   const s = await until(store, s => s.chats.find(c => c.id === A)?.messages.length && s.projects.length);
   assert.deepEqual(s.chats.map(c => c.id), [C, A, B], 'newest used first');
   assert.equal(s.activeChatId, A, 'the newest chat that is not archived opens');
+  // A message from before today shows its date with the time, and the full date and time on hover (the old screen's msgWhen).
+  const timed = s.chats.find(c => c.id === A).messages.find(m => m.time);
+  assert.match(timed.time, /^\S+ \d{1,2} \d\d:\d\d$|^\d{1,2} \S+ \d\d:\d\d$/, timed.time);
+  assert.match(timed.timeFull, /2026.* \d\d:\d\d:\d\d$/, timed.timeFull);
   const a = s.chats.find(c => c.id === A);
   assert.equal(a.agent, 'Claude');
   assert.equal(a.projectName, 'P9 · Event Horizon', 'the project name comes from the daemon');
@@ -1415,8 +1419,10 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const W1 = '66666666-6666-4666-8666-666666666666', W2 = '77777777-7777-4777-8777-777777777777', W3 = '88888888-8888-4888-8888-888888888888';
   const list = [{ ...LIST[0], used: T0 + 20000, tasks: 2, taskList: [{ id: 'k1', title: 'npm run watch', kind: 'Command', at: T0 }, { id: 'k2', title: 'Subagent running', kind: 'Subagent', at: T0 }] },
-    { id: W1, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0 + 9000, state: 'turn', turnAt: T0, parent: A },
-    { id: W2, provider: 'claude', title: 'Worker two', folder: '/w', project: 'p1', created: T0, used: T0 + 8500, state: 'stopped', parent: A },
+    { id: W1, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0 + 9000, state: 'turn', turnAt: T0, parent: A,
+      queue: { done: 1, total: 3, items: [{ id: 'O7', text: 'O7: first thing', state: 'passed' }, { id: 'O8', text: 'O8: next thing', state: 'ready' }, { id: 'O9', text: 'O9: last thing', state: 'todo' }] } },
+    { id: W2, provider: 'claude', title: 'Worker two', folder: '/w', project: 'p1', created: T0, used: T0 + 8500, state: 'stopped', parent: A,
+      task: { item: 'O5: a fix' }, ready: { commit: 'abc1234', at: T0 }, verdict: { commit: 'abc1234', result: 'fix', at: T0 } },
     { id: W3, provider: 'claude', title: 'Worker gone', folder: '/w', project: 'p1', created: T0, used: T0 + 8000, state: 'stopped', parent: A, archived: true }];
   await page.addInitScript(({ list, HISTORY }) => {
     window.__calls = [];
@@ -1443,13 +1449,15 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   assert.equal(await tasks.getByRole('button', { name: /^Stop/ }).count(), 0, 'no per-task Stop on a live chat');
   const rows = card.locator('[data-slot="workspace-worker-row"]');
   assert.equal(await rows.count(), 2, 'its two open workers, the archived one not');
-  assert.match(await rows.nth(0).textContent(), /Worker one.*Codex · Working/);
-  assert.match(await rows.nth(1).textContent(), /Worker two.*Claude · Stopped/);
+  // As the old card's rows: its ring (items merged), its item line, and the review's status over how the chat stands.
+  assert.match(await rows.nth(0).textContent(), /1\/3Worker oneWork Queue · O8: next thingCodex · Working/);
+  assert.equal(await rows.nth(0).getByRole('img', { name: '1 of 3 items merged' }).count(), 1);
+  assert.match(await rows.nth(1).textContent(), /0\/1Worker twoO5: a fixClaude · Fix/, 'a verdict on the commit it reported ready says Fix, though stopped');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l87-workspace-card ' + (await card.screenshot({ type: 'png' })).toString('base64'));
   assert.equal(await rows.nth(0).getByRole('button', { name: /^Clear/ }).count(), 0, 'a working one has no Clear');
   await card.getByRole('button', { name: 'Clear Worker two' }).click();
   await page.waitForFunction(id => window.__calls.some(([a, b]) => a === 'archiveChat' && b.id === id && b.archived === true), W2);
-  await rows.nth(0).getByRole('button', { name: /^Worker one/ }).click();
+  await rows.nth(0).getByRole('button', { name: /Worker one/ }).click();
   await page.waitForFunction(id => window.__calls.some(([a, b]) => a === 'events' && b.only?.includes(id)), W1, { timeout: 5000 }); // its chat opens and reads
   assert.deepEqual(errors, []);
 });
@@ -4316,6 +4324,7 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   b.push(ev(20, A, 'mode', { mode: 'look', name: 'Look' }));
   await until(store, s => !/pending/.test(s.modelMenu.note));
   assert.equal(mode(), 'Look');
+  assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.divider === 'Mode is now Look.').length, 1, 'the mode taken is said once in the chat');
   assert.equal(await store.sendMessage(A, 'Again'), null);
   assert.equal(sends(b).at(-1).mode, 'Look', 'the mode always goes, so messages waiting under two modes are never run as one');
   // A loosened mode asks first: Cancel keeps the mode as it was; Turn on picks it.
@@ -4366,6 +4375,20 @@ test('live store: Unrestricted mode moves the open chats to the loosest mode and
 
 // A chat that has reported no mode starts as a new chat does (startMode: here the catalog's first); Codex's Plan is its
 // collaboration picker's plan option, entered and left through that picker; a changed mode list reads GET /agents again.
+test('live store: an agent with no Plan of its own shows Plan off, with why, until its chat offers the plan pick; a chat whose provider profile was removed says it can be read, not continued', async (t) => {
+  const A = 'chat-m14', P = 'chat-m15';
+  const list = [{ id: A, provider: 'codex', title: 'No plan yet', folder: '/w', created: T0, used: T0 + 9600, state: 'idle' },
+    { id: P, provider: 'claude', title: 'On a profile', folder: '/w', created: T0, used: T0 + 9500, state: 'idle', profile: { id: 'pr1', name: 'GLM', model: 'glm-5.3', gone: true } }];
+  const b = bridge({ list, history: [ev(1, A, 'config', { pickers: [] })], act: a => a === 'agents' && { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }] }] } } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  assert.deepEqual(store.getState().modelMenu.permissions.map(p => [p.value, p.off ?? '']), [['Read only', ''], ['Workspace', ''], ['Plan', 'Codex has not offered its plan mode in this chat yet']]);
+  store.selectChat(P);
+  await until(store, s => s.activeChatId === P && /removed in Settings/.test(s.modelMenu.note));
+  assert.match(store.getState().modelMenu.note, /^This profile was removed in Settings, so this chat can be read but not continued\.$/);
+});
+
 test('live store: a chat with no mode report starts as a new chat does, Codex\'s Plan is its collaboration pick, and a changed mode list is read again', async (t) => {
   const A = 'chat-m13';
   const list = [{ id: A, provider: 'codex', title: 'Thirteenth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
