@@ -2,6 +2,7 @@
 // settings come from main (p9:settings); a save sends the whole object back, so the fields this window does not draw
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
+import type { SkillsApi } from "./project-skills"
 import { ChevronDownIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -23,6 +24,7 @@ const ChatFocusPage = React.lazy(() => import("./settings-chat"))
 const PhoneAsks = React.lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
 const GitPage = React.lazy(() => import("./settings-git"))
 const RemotePage = React.lazy(() => import("./settings-remote"))
+const Skills = React.lazy(() => import("./project-skills"))
 const Profiles = React.lazy(() => import("./settings-profiles"))
 const Pets = React.lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
 const BentoPage = React.lazy(() => import("./settings-bento"))
@@ -425,7 +427,7 @@ function Maintenance({ show }: { show?: boolean }) {
   )
 }
 
-export function SettingsWindow({ open, close, back, follow, runners, at, reloadProfiles, stop }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void }) {
+export function SettingsWindow({ open, close, back, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void ; skills?: SkillsApi}) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   return (
@@ -444,7 +446,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
             </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} updates={at?.id === "updates"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage />{!onPhone() && <Profiles profiles={runners().profiles} reload={reloadProfiles} />}</React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage />{!onPhone() && <Profiles profiles={runners().profiles} reload={reloadProfiles} />}{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>

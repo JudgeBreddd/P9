@@ -8,8 +8,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Textarea } from "@/components/ui/textarea"
 import { askText, sprintAsk } from "../phone-projects.mjs"
 import { ERR } from "../project-rules.mjs"
+import type { Skill, SkillsApi } from "./project-skills"
 
 const FolderSprints = React.lazy(() => import("./folder-sprints"))
+const ProjectSkills = React.lazy(() => import("./project-skills"))
 
 // A project's page on /next: its name and line, where its chats start, its instructions and its chats. The daemon's
 // record (GET /projects/:id) as the old page reads it (projects-view.mjs openProject); the chats are the store's own
@@ -24,6 +26,7 @@ type Project = {
   agentFiles?: string[] // the folder's own agent instruction files (AGENTS.md, CLAUDE.md…), read by the agents themselves
   instructions?: string
   files?: { name: string; size: number }[]
+  skills?: Skill[]
   sprints?: { lead: string; title: string; prep: boolean; paused?: boolean; started?: { at: number }; closed?: { at: number } }[]
   sprint?: { source: string; setup: string } // every sprint's Clone from and Setup command (desktop-only settings)
 }
@@ -100,13 +103,14 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
   remove: (id: string) => Promise<Read>
   addFile: (id: string, name: string, data: string) => Promise<Read>
   removeFile: (id: string, name: string) => Promise<Read>
+  skills?: SkillsApi // the Skills block beside Instructions and Files; its add is missing on a phone
   onOpenSprint?: (lead: string) => void // missing where there is no old screen to open it on (a phone)
   onSprint?: (lead: string, prep: boolean) => void // a sprint's Setup (prep) or page here; missing on a phone, which the daemon refuses
   onAskSprint?: (text: string, leads: string[]) => void // a phone: types a sprint's Start or Close ask into a chat of the project
@@ -418,6 +422,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
               <p className="text-sm text-muted-foreground">Drop files here, or Add files. Every chat in this project gets them.</p>
             )}
           </section>
+
+          {skills && <React.Suspense fallback={null}><ProjectSkills id={id} api={skills} initial={p.skills} scope="this project" /></React.Suspense>}
 
           <section aria-labelledby="pj-chats" className="flex flex-col gap-1">
             <h2 id="pj-chats" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">

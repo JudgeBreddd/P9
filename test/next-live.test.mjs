@@ -2934,6 +2934,77 @@ test('/next: the project page lists its added files, adds them from the picker o
   assert.deepEqual(errors, []);
 });
 
+test('/next: the project page lists its skills; one is read before it is switched on, with the digest of what was shown, and a changed one says which file', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [], sprints: [] };
+  await page.addInitScript(({ project, LIST, HISTORY }) => {
+    window.calls = [];
+    // deploy: off; its first switch-on meets a change made while the dialog was open. lint: on, but a file changed since.
+    let skills = [{ name: 'deploy', description: 'Ships the app.', on: false }, { name: 'lint', description: 'Checks style.', on: true, changed: true }], reads = 0;
+    window.p9 = { chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'skills') return { status: 200, body: { skills } };
+      if (action === 'skillText' && body.name === 'deploy') return { status: 200, body: { name: 'deploy', text: '---\ndescription: Ships the app.\n---\nRun scripts/ship.sh.\n', files: [{ path: 'SKILL.md', size: 50 }, { path: 'scripts/ship.sh', size: 9 }], digest: (++reads === 1 ? 'a' : 'b').repeat(64) } };
+      if (action === 'skillText') return { status: 200, body: { name: 'lint', text: 'No tabs.\n', files: [{ path: 'SKILL.md', size: 9 }, { path: 'rules.txt', size: 4 }], digest: 'c'.repeat(64), changedFiles: ['rules.txt'] } };
+      if (action === 'setSkill' && body.digest === 'a'.repeat(64)) return { status: 409, body: { error: 'skill-changed' } };
+      if (action === 'setSkill') { skills = skills.map(s => (s.name === body.name ? { ...s, on: body.on, changed: false } : s)); return { status: 200, body: { skills } }; }
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { project, LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-skills"]');
+  const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, { op, ...b }]) => b), a);
+  await pj.locator('[data-slot="project-skill"]').first().waitFor({ timeout: 15000 });
+  assert.match(await pj.getByRole('heading', { name: /Skills/ }).textContent(), /1 of 2 on/);
+  assert.match(await pj.locator('[data-slot="project-skill"]').nth(1).innerText(), /Changed/);
+  // A changed skill: the dialog names the file that changed, and offers Switch on again.
+  await pj.locator('[data-slot="project-skill"]').nth(1).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-slot="skill-files"]').waitFor();
+  assert.equal((await dialog.locator('[data-slot="skill-files"]').innerText()).trim(), 'Files: SKILL.md, rules.txt (changed)');
+  await dialog.getByRole('button', { name: 'Switch on again' }).waitFor();
+  const png = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-skills ' + png.toString('base64'));
+  await page.keyboard.press('Escape');
+  // deploy: read, then switched on with the digest shown; a change in between is refused, read again, then on.
+  await pj.locator('[data-slot="project-skill"]').first().click();
+  await dialog.getByText('Run scripts/ship.sh.').waitFor();
+  await dialog.getByRole('button', { name: 'Switch on', exact: true }).click();
+  await page.getByText('Not switched on: deploy: its files changed while it was open; read it again.').waitFor();
+  await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'skillText' && b.name === 'deploy').length === 2);
+  await dialog.getByRole('button', { name: 'Switch on', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+  assert.deepEqual((await sent('setSkill')).map(b => [b.name, b.on, b.digest[0]]), [['deploy', true, 'a'], ['deploy', true, 'b']]);
+  assert.match(await pj.getByRole('heading', { name: /Skills/ }).textContent(), /2 of 2 on/);
+  assert.equal(await pj.getByText(/Not switched/).count(), 0, 'a good switch clears the note');
+  // The all-chats skills: Settings, Chat Focus, listed from /skills (id null).
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  await win.locator('[data-slot="project-skills"]').waitFor();
+  await win.locator('[data-slot="project-skill"]').first().waitFor();
+  assert.ok((await sent('skills')).some(b => b.id === null), 'Settings lists the all-chats skills');
+  assert.deepEqual(errors, []);
+});
+
 test('/next: the project page lists its sprints with each one\'s state, and one not started opens its Setup here', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
