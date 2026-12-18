@@ -294,16 +294,17 @@ const widgets = [
 test('Bento names: Makunouchi, Tezukuri and Ekiben in the Add panel, Share to Ekiben, Omakase, each with its English words on hover', { timeout: 120000 }, async (t) => {
   // Every quoted string under the board's source, so states the screen check never draws are covered too. The four Japanese
   // names are the board's own words again; the English ones they replaced must not come back on screen.
-  const OLD = /Mission Control|^['`]Build with an agent|Share to Community|\bK9\b/;
+  const OLD = /Mission Control|Build with an agent|(Share to|Install from|from) Community\b|Community draft|\bYours\b|\bK9\b/;
   // Outside the board (its loader and the Settings page) Mission Control is still a focus's own name.
-  const BENTO_OLD = /Share to Community|\bK9\b/;
+  const BENTO_OLD = /(Share to|Install from) Community\b|\bK9\b/;
   const dir = path.join(root, 'apps/web/src/k9'), web = path.join(root, 'apps/web/src');
   const files = [...(await readdir(dir, { recursive: true })).filter((n) => n.endsWith('.mjs')).map((n) => [path.join(dir, n), OLD]),
     ...['k9-mount.mjs', 'k9-board.mjs', 'settings-view.mjs'].map((n) => [path.join(web, n), BENTO_OLD])];
   const found = [];
   for (const [file, old] of files) {
     const code = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
-    for (const lit of code.match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g) ?? []) {
+    // A title attribute is the English on hover, so it is left out of the check.
+    for (const lit of code.replace(/title="[^"]*"/g, '').match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g) ?? []) {
       if (old.test(lit)) found.push(path.relative(web, file) + ': ' + lit.slice(0, 80));
     }
   }
@@ -720,9 +721,9 @@ test('Bento Tidy section: a section shown Minimal is already packed, so Tidy say
   assert.equal((await page.evaluate(() => window.sent)).length, 0, 'nothing saved');
 });
 
-// A community widget that comes with P9 says so in the Add panel; Install from Community takes GitHub's copy into the space
+// A community widget that comes with P9 says so in the Add panel; Install from Ekiben takes GitHub's copy into the space
 // file (pinned), and the panel then says which commit it came from.
-test('Bento community widget that comes with P9: the panel says where it came from, and Install from Community pins it', { timeout: 60000 }, async (t) => {
+test('Bento community widget that comes with P9: the panel says where it came from, and Install from Ekiben pins it', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const KEY = 'folder:ekiben:tide', one = 'a'.repeat(40);
@@ -1027,7 +1028,7 @@ test('Bento legacy import: this browser\'s widgets too big for the space file st
   assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /too big for the space file/);
 });
 
-// Install from Community then Remove, on a widget that comes with P9: the tile stays where it was, on P9's own copy.
+// Install from Ekiben then Remove, on a widget that comes with P9: the tile stays where it was, on P9's own copy.
 test('Bento community widget that comes with P9: Remove after Install keeps its spot, on the copy that comes with P9', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
@@ -1093,7 +1094,7 @@ test('Bento community widget that comes with P9: Remove on a copy that does not 
 
 // A board using a widget's built-in copy, after that widget leaves the built-in list (never installed): the tile's spot
 // stays, the bar says the widget is not installed, and its button opens + Add, where it installs from GitHub.
-test('Bento: a tile whose widget left the built-in list keeps its spot and offers Install from Community; one Community lacks offers Remove tile', { timeout: 60000 }, async (t) => {
+test('Bento: a tile whose widget left the built-in list keeps its spot and offers Install from Ekiben; one Ekiben lacks offers Remove tile', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const KEY = 'folder:ekiben:moon';
@@ -1200,7 +1201,7 @@ test('Bento in P9: a community widget that does not come with P9, added from the
 });
 
 // Waiting on you's Send to Claude starts its chat through the host's startChat (P9's New chat, with the saved New chats
-// defaults), as Build with an agent does, not with the bridge's bare create.
+// defaults), as Omakase does, not with the bridge's bare create.
 test('Waiting on you: a save with Send to Claude starts its chat through the host\'s startChat', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());

@@ -44,7 +44,7 @@ export function phoneBoard(pane, read, shown, toLogin) {
   const bridge = {
     mission: (action, p = {}) => { const r = PHONE_ROUTES[action]?.(p); return r ? request(...r) : Promise.resolve({ status: 400, body: { error: 'request-refused' } }); },
     usage: () => request('GET', '/usage'),
-    chat: phoneChat(), // Waiting's Send to Claude and Build with an agent start their chat as the phone's New chat does
+    chat: phoneChat(), // Waiting's Send to Claude and Omakase start their chat as the phone's New chat does
     openLink: (url) => { // web links only, as on the desktop; a throw makes the board say the link did not open
       const u = String(url ?? '').trim();
       if (!/^https?:\/\//i.test(u)) throw new Error('only web links open');

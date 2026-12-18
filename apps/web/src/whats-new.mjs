@@ -12,5 +12,6 @@ export const WHATS_NEW = {
     "Mission and Bento: archive a listed file, attach a file (up to 8 MiB) to a Quick note, link an app's repo and folder.",
     "Linux: a chat that runs without its memory cap (no session bus) says so once, with the fix; install.sh can warn too.",
     "Agents that support it reach P9's tools over loopback HTTP, with no helper process per chat (less memory).",
+    "Bento's own names are back: Omakase, and Makunouchi, Tezukuri and Ekiben in Add widget. Hover one for the English.",
   ],
 };

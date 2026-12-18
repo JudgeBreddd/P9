@@ -115,7 +115,7 @@ export async function mountK9(outer, opts = {}) {
   const { GridStack, bridge = globalThis.window?.p9, storage = browserStore(), framePage = null, widgets = [], openChat = null, startChat = null, saveDraft = null, openFolder = null, openFile = null, openSetup = null } = opts;
   // overview: an answer already read (the board's own refresh hands it over, so a remount doesn't ask twice).
   const given = opts.overview && typeof opts.overview === 'object' ? opts.overview : null;
-  // readOnly: a board to look at (the phone): no layout saves, Edit layout, Build with an agent or tile menus; the host's bridge refuses writes.
+  // readOnly: a board to look at (the phone): no layout saves, Edit layout, Omakase or tile menus; the host's bridge refuses writes.
   const readOnly = opts.readOnly === true;
   if (readOnly) lockReadOnly(outer);
   // The host ends the board (k9:stop on outer) while this first load or Try again still waits on P9: it stops at its next
@@ -791,7 +791,7 @@ export async function mountK9(outer, opts = {}) {
           + `<div class="k9-omk-row"><button type="button" class="k9-action is-primary" data-k9="share-copy">${icon('copy')}Copy draft</button></div></div>`;
     }
     const had = addEl.contains(document.activeElement);
-    addEl.innerHTML = '<div class="k9-add-top"><h2 id="k9-add-title" class="k9-omk-title">Add a widget <small>built in, yours, or from the community</small></h2>'
+    addEl.innerHTML = '<div class="k9-add-top"><h2 id="k9-add-title" class="k9-omk-title">Add a widget <small>built in, custom, or from the community</small></h2>'
       + '<button type="button" class="k9-action" data-k9="add">Close</button></div>' + note + `<div id="k9-add-list" class="k9-add-groups">${lists}</div>`;
     for (const box of addEl.querySelectorAll('[data-prev]')) {
       const i = prevs[+box.dataset.prev];

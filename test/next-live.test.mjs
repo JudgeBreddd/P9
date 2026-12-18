@@ -1713,7 +1713,7 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   const edge = await board.locator('[data-k9="edit"]').first().boundingBox();
   assert.ok(card && edge && edge.x + edge.width <= card.x, `Edit layout (right edge ${edge && edge.x + edge.width}) is left of the cards (${card && card.x})`);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-wide ' + (await page.screenshot({ type: 'png' })).toString('base64'));
-  // Build with an agent makes its chat as New chat does (the store's create, with its op, so the saved New chats defaults
+  // Omakase makes its chat as New chat does (the store's create, with its op, so the saved New chats defaults
   // apply), on the agent picked, with the ask as its title, and sends the prompt as the chat box does.
   const open = await page.locator('[data-thread-chat]').getAttribute('data-thread-chat');
   await board.locator('.k9-bar [data-k9="omakase"]').click();
