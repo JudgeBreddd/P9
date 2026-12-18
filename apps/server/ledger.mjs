@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { RAISE } from '../../packages/protocol/index.mjs';
+import { checkpoint } from './checkpoint.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -189,6 +190,30 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // The chat list's "renamed?" check reads only these rows. Without the index, its EXISTS walks every event of each chat
   // never renamed, a full-ledger scan on the daemon's one thread every time anything lists the chats.
   db.exec("CREATE INDEX IF NOT EXISTS events_renamed ON events (conversation) WHERE type = 'renamed'");
+  // opening a chat (tail() below) read four things by walking every event of the chat, slow on a long chat. Each has its own small index now; each query keeps its WHERE terms word for word so SQLite uses it.
+  db.exec("CREATE INDEX IF NOT EXISTS events_kept ON events (conversation, cursor) WHERE type IN ('card', 'unpin', 'config')");
+  db.exec("CREATE INDEX IF NOT EXISTS events_held_all ON events (conversation, cursor) WHERE type IN ('held', 'held-text')");
+  db.exec("CREATE INDEX IF NOT EXISTS events_asks ON events (conversation, cursor) WHERE type IN ('approval', 'question')");
+  db.exec(`CREATE INDEX IF NOT EXISTS events_plan ON events (conversation, cursor) WHERE type = 'update' AND instr(data, '"sessionUpdate":"plan"') > 0`);
+  // chat search's index (chat.mjs), one row per prompt or reply with its text in a trigram FTS table. Outside
+  // MIGRATIONS like the indexes above: an older build leaves it alone and chat.mjs catches it up from search_state's cursor.
+  // contentless: the text is not stored twice, only its trigrams; a delete takes those (forgetSearch below).
+  db.exec(`CREATE TABLE IF NOT EXISTS search_sayings (id INTEGER PRIMARY KEY, conversation TEXT NOT NULL, lo INTEGER NOT NULL, hi INTEGER);
+    CREATE INDEX IF NOT EXISTS search_sayings_conversation ON search_sayings (conversation);
+    CREATE INDEX IF NOT EXISTS search_sayings_open ON search_sayings (conversation) WHERE hi IS NULL;
+    CREATE VIRTUAL TABLE IF NOT EXISTS search_text USING fts5(text, tokenize = 'trigram', content = '', contentless_delete = 1);
+    CREATE TABLE IF NOT EXISTS search_state (id INTEGER PRIMARY KEY CHECK (id = 1), cursor INTEGER NOT NULL)`);
+  // A delete from search_text leaves SQLite's last insert rowid at an fts5 tombstone row's id (above 2^53), and node:sqlite
+  // throws on every later run() of this connection until an insert sets it again: the chat's delete answered 500. An
+  // insert into a temp table puts it back to a small number (resetRowid, also used by chat.mjs after its purge).
+  db.exec('CREATE TEMP TABLE IF NOT EXISTS rowid_reset (x)');
+  const resetRowid = () => db.exec('INSERT INTO temp.rowid_reset VALUES (NULL); DELETE FROM temp.rowid_reset');
+  const forgetSearch = (id) => {
+    // exec, not run(): run() reports that rowid and throws. The ids are integers from search_sayings, never outside text.
+    const rows = db.prepare('SELECT id FROM search_sayings WHERE conversation = ?').all(id).map((r) => Number(r.id)).filter(Number.isSafeInteger);
+    if (rows.length) { db.exec(`DELETE FROM search_text WHERE rowid IN (${rows.join(',')})`); resetRowid(); }
+    db.prepare('DELETE FROM search_sayings WHERE conversation = ?').run(id);
+  };
 
   // A2: the few updates that carry a goal, for chat.mjs goalNow (its WHERE must keep these two terms, word for word, so
   // SQLite uses it). json_valid first: a row that is not JSON (a test inserts one) is left out, not an error on insert or build.
@@ -231,6 +256,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       + "x.type = 'unheld' AND json_extract(CASE WHEN json_valid(x.data) THEN x.data END, '$.id') = json_extract(CASE WHEN json_valid(h.data) THEN h.data END, '$.id') OR "
       + "x.type = 'user' AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(x.data) THEN x.data ELSE '{}' END, '$.held') AS j WHERE j.value = json_extract(CASE WHEN json_valid(h.data) THEN h.data END, '$.id'))))"),
     latest: db.prepare('SELECT cursor, conversation, type, data, at FROM events WHERE conversation = ? AND cursor < ? AND type = ? AND instr(data, ?) > 0 ORDER BY cursor DESC LIMIT 1'),
+    plan: db.prepare(`SELECT cursor, conversation, type, data, at FROM events WHERE conversation = ? AND cursor < ? AND type = 'update' AND instr(data, '"sessionUpdate":"plan"') > 0 ORDER BY cursor DESC LIMIT 1`),
     // O249: the newest slash-command list before a cursor, by its top-level kind (a tool's output may hold the same words).
     commands: db.prepare(`SELECT cursor, conversation, type, data, at FROM events WHERE conversation = ? AND cursor < ? AND type = 'update' AND instr(data, '${COMMANDS}') > 0 AND CASE WHEN json_valid(data) THEN json_extract(data, '$.sessionUpdate') END = 'available_commands_update' ORDER BY cursor DESC LIMIT 1`),
     operation: db.prepare('SELECT * FROM operations WHERE id = ?'),
@@ -251,6 +277,12 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     return into.profiles.get(p.id);
   };
   let fold = fresh();
+  // a start picks the usage fold up where the last run saved it (checkpoint.mjs: same code, same ledger),
+  // so the first usage() reads only the rows after it instead of every event (6.6 s on the main thread, 4.2M events).
+  // Saved at most once a minute from usage() and after each remove(). A read-only ledger (scripts) keeps no checkpoint.
+  let saved = null, savedAt = 0;
+  try { saved = checkpoint({ db, key: 'usage', moduleUrl: import.meta.url }); fold = saved.load() ?? fresh(); } catch { saved = null; }
+  const keep = (now = Date.now()) => { if (saved && fold.cursor && now - savedAt >= 60_000 && saved.save(fold, fold.cursor)) savedAt = now; };
   // O190: token counts come from a prompted turn's reply (turn-end, its counted() figure when it has one) and from a Claude
   // chat's 'usage' events: the result of a run Claude Code started itself (a background task's notification, another
   // agent's message), which claude-agent-acp 0.106.0 leaves out of the turn's usage and sends as a raw SDK result only when
@@ -299,7 +331,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     into.latest = Math.max(into.latest, row.at);
   };
   return {
-    db,
+    db, resetRowid,
     // text: data already serialized by the caller (chat.mjs trim()), else it is serialized here.
     append(conversation, type, data, text) {
       const at = Date.now();
@@ -347,7 +379,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         events.push(...span.filter((e, i) => i === last || !commands(e)));
         if (cut) {
           more[id] = from;
-          events.push(...statements.kept.all(id, from), ...statements.held.all(id, from, from, top), ...statements.asks.all({ chat: id, from, top }), ...[['mode', ''], ['update', '"sessionUpdate":"plan"'], ...(user ? [] : [['user', '']])]
+          events.push(...statements.kept.all(id, from), ...statements.held.all(id, from, from, top), ...statements.asks.all({ chat: id, from, top }), ...[statements.plan.get(id, from)].filter(Boolean), ...[['mode', ''], ...(user ? [] : [['user', '']])]
             .map(([type, text]) => statements.latest.get(id, from, type, text)).filter(Boolean), ...(last < 0 ? [statements.commands.get(id, from)].filter(Boolean) : []));
         }
       }
@@ -359,6 +391,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // starts it again (remove).
     usage() {
       for (const row of statements.usage.all(fold.cursor)) add(fold, row);
+      keep();
       const { totals, contexts, costs, latest, samples, discarded, claudeLive } = fold;
       const sum = (map) => { let n = 0; for (const amount of map.values()) n += amount; return n; };
       const costUsd = sum(costs), any = samples || contexts.size;
@@ -397,6 +430,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         // Keep anonymous cursor placeholders so readers can distinguish deletion from lost history.
         db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id);
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+        forgetSearch(id); // a deleted chat's words leave the search index with it
         // Only a chat that named photos asks which are still named, and only rows that name any are parsed.
         const still = new Set(hashes.length ? statements.named.all(JSON.stringify(hashes)).map((row) => row.hash) : []);
         unused = hashes.filter((hash) => !still.has(hash));
@@ -405,12 +439,14 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       const from = profile ? fold.profiles.get(profile.id) ?? fold : fold;
       from.totals.inputTokens -= totals.inputTokens; from.totals.outputTokens -= totals.outputTokens; from.totals.cachedTokens -= totals.cachedTokens;
       from.samples -= samples; fold.discarded -= discarded; from.costs.delete(id); fold.contexts.delete(id);
+      savedAt = 0; keep();
       return { usage: { ...totals, costUsd, samples, discarded, latest, ...(profile && { profile }) }, unused };
     },
     // The old-chat cleanup (retention.mjs): up to limit of a chat's events blanked as remove() blanks them, in one short
     // write, so a chat of a million events goes in steps that never hold the daemon. Left for remove(): the rows its
     // spend and photo reads use, and the archive events the cleanup reads. Returns how many it blanked.
     blank(id, limit) {
+      forgetSearch(id);
       return Number(db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE cursor IN (SELECT cursor FROM events"
         + " WHERE conversation = ? AND type NOT IN ('turn-end', 'usage', 'user', 'held', 'archived')"
         + " AND NOT (type = 'update' AND (instr(data, 'usage_update') > 0 OR NOT json_valid(data))) LIMIT ?)").run(id, limit).changes);

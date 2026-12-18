@@ -38,8 +38,9 @@ const extra = (unit === 'p9-foundation' ? '' : ' --ownership ' + quote(owned))
   + (options['remote-port'] === undefined ? '' : ' --remote-port ' + quote(options['remote-port']) + ' --remote-origin ' + quote(options['remote-origin']));
 await mkdir(directory, { recursive: true });
 // p9.slice holds the daemon, its tmux server, every chat and the editor host, so P9 running out of memory kills only
-// P9, never the rest of the machine. P9_MEMORY_HIGH / P9_MEMORY_MAX set it (systemd sizes: 8G, 33%), else
-// sliceLimits (a share of RAM with a floor for small machines); rewritten each install.
+// P9, never the rest of the machine. P9_MEMORY_MAX sets it (systemd sizes: 8G, 33%), else sliceLimits (a share of RAM
+// with a floor for small machines); P9_MEMORY_HIGH adds a slice-wide throttle, none by default (sliceLimits says why);
+// rewritten each install.
 const caps = sliceLimits(), limit = (name, fallback) => {
   const value = process.env[name] || fallback;
   if (!/^(\d+(\.\d+)?[KMGT%]?|infinity)$/.test(value)) throw new Error('invalid-' + name);
@@ -48,7 +49,7 @@ const caps = sliceLimits(), limit = (name, fallback) => {
 await writeFile(path.join(directory, 'p9.slice'), `[Unit]
 Description=P9: daemon, chats, terminals and editor host
 [Slice]
-MemoryHigh=${limit('P9_MEMORY_HIGH', caps.high)}
+MemoryHigh=${limit('P9_MEMORY_HIGH', 'infinity')}
 MemoryMax=${limit('P9_MEMORY_MAX', caps.max)}
 `, { mode: 0o600 });
 // The main.mjs the old unit ran: a drop-in naming it follows this install (followDropins below).

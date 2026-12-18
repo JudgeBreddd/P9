@@ -153,6 +153,7 @@
       "apps/server/child-env.mjs",
       "apps/server/anymouse.mjs",
       "apps/server/ledger.mjs",
+      "apps/server/checkpoint.mjs",
       "apps/server/file-kind.mjs",
       "apps/server/mission-fields.mjs",
       "apps/server/templates/**",

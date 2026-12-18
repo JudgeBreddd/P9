@@ -262,11 +262,14 @@ test('chat isolation: locked, read-only or corrupt telemetry.db never delays a t
   for (const [name, result] of Object.entries({ locked, readOnly, corrupt })) {
     assert.ok(median(result.times) <= base + 50, name + ': turns took ' + JSON.stringify(result.times) + ' ms against ' + JSON.stringify(off.times) + ' with the watcher off');
   }
-  // 3 the start's replay tried again (already in the file) plus the 6 new turns: none written.
-  assert.equal(locked.stats.droppedRows, 3 + 6, 'locked drops: ' + JSON.stringify(locked.stats));
+  // The start resumes after the 3 turns already in the file (the saved checkpoint), so only the 6 new turns are dropped.
+  assert.equal(locked.stats.droppedRows, 6, 'locked drops: ' + JSON.stringify(locked.stats));
   assert.equal(rows(locked.file).length, 3);
-  assert.equal(readOnly.stats.droppedRows, 3 + 6, 'read-only drops: ' + JSON.stringify(readOnly.stats));
+  assert.equal(readOnly.stats.droppedRows, 6, 'read-only drops: ' + JSON.stringify(readOnly.stats));
   assert.equal(rows(readOnly.file).length, 3);
+  // Unlocked, the next start writes what was dropped: no saved state got past the drop.
+  await replay(locked.ledgerFile, locked.file);
+  assert.equal(rows(locked.file).length, 3 + 6, 'dropped rows written at the next start');
   assert.equal(corrupt.stats.setAside.length, 1, JSON.stringify(corrupt.stats));
   assert.deepEqual(await readFile(corrupt.stats.setAside[0]), garbage, 'the corrupt file is kept as it was');
   assert.equal(rows(corrupt.file).length, 3 + 6, 'rebuilt from the ledger, then the new turns');
@@ -388,4 +391,26 @@ test('replay after a restart never records a turn twice: in process, and through
   assert.deepEqual(after[0], before[0]);
   assert.notEqual(after[0].key, after[1].key);
   console.log('PASS replay: in process 11 rows, a second start wrote 0, a new turn 1 (12 unique keys); daemon restart kept 1 row and added 1');
+});
+test('#1250 item 11: a start resumes from the saved replay state, mid-turn included, and gives the same rows as one full replay', async (t) => {
+  const { dir, ledgerFile, file } = await scratch(t, 'resume');
+  const ledger = openLedger(ledgerFile), cut = 3; // inside the first turn: its open state must carry over the restart
+  write(ledger, METRIC.slice(0, cut));
+  const first = await replay(ledgerFile, file);
+  assert.equal(first.resumedAt, undefined, 'a new file replays from 0');
+  write(ledger, METRIC.slice(cut));
+  const second = await replay(ledgerFile, file);
+  assert.equal(second.resumedAt, cut, JSON.stringify(second));
+  assert.equal(second.replayedEvents, METRIC.length - cut, 'only the events after the saved cursor are read');
+  assert.deepEqual(rows(file), EXPECTED);
+  // Other code (here: the saved version changed) or a ledger that no longer has the saved event: a full replay, same rows.
+  const db = new DatabaseSync(file);
+  db.exec("UPDATE checkpoints SET version = 'other'"); db.close();
+  const third = await replay(ledgerFile, file);
+  assert.equal(third.resumedAt, undefined);
+  assert.equal(third.replayedEvents, METRIC.length);
+  assert.deepEqual(rows(file), EXPECTED);
+  await replay(ledgerFile, path.join(dir, 'whole.db'));
+  assert.deepEqual(rows(path.join(dir, 'whole.db')), EXPECTED);
+  console.log('PASS resume: restart mid-turn reads ' + second.replayedEvents + ' events, rows equal one full replay; other code replays all');
 });

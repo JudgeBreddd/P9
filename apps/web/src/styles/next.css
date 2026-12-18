@@ -116,6 +116,17 @@ body {
 [data-slot="thread-scroll"] {
   overscroll-behavior: contain;
 }
+/* No blur inside the chat's scroller, nor on the workspace panel that floats
+   over the scroller's right edge: behind both is only the plain thread and the
+   page's soft gradients, so the blur shows nothing (screenshots match with and
+   without), yet a software compositor redraws every blurred box on each frame a
+   reply streams in (frame p95 50 ms with, 17 without). */
+[data-slot="thread-scroll"] *,
+[data-slot="workspace-panel"],
+[data-slot="workspace-panel"] * {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 
 /* Shared translucent pill scrollbar with no track. */
 .next-scroll {

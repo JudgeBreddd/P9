@@ -201,3 +201,42 @@ test('O200 FIX1 panel search: only the newest answer is used (same words after n
   a = ask('q2'); await flush(); void ask(''); answer(0, ['y']); await a;
   assert.deepEqual(applied, [], 'an answer arriving after the box is cleared is dropped');
 });
+
+test('#1250 item 6: search reads through the index: a reply still open, events written behind its back, a deleted chat leaves no trigrams', async (t) => {
+  const { db, chat, chatOf, user, say, add } = await setup(t, 'ledger.db');
+  chatOf(1); chatOf(2);
+  user(id(1), 'tell me about the numbat'); say(id(1), 'The numbat eats ter'); say(id(1), 'mites.'); add(id(1), 'turn-end', {});
+  user(id(2), 'and the bilby'); say(id(2), 'A bilby digs'); // open: no end yet
+  assert.deepEqual(Object.keys(found(await chat.search('termites'))), [id(1)], 'a word across two chunks, through the index');
+  assert.deepEqual(Object.keys(found(await chat.search('bilby digs'))), [id(2)], 'the open reply is read too');
+  say(id(2), ' burrows'); add(id(2), 'turn-end', {});
+  assert.match(found(await chat.search('digs burrows'))[id(2)] ?? '', /digs burrows/, 'the closed reply joined whole');
+  user(id(2), 'great job 👍👍'); add(id(2), 'turn-end', {});
+  assert.deepEqual(Object.keys(found(await chat.search('👍👍'))), [id(2)], 'two emoji are 4 UTF-16 units but 2 characters: too short for a trigram, so scanned');
+  assert.ok(db.prepare('SELECT cursor FROM search_state').get().cursor > 0, 'the index caught up');
+  assert.equal(db.prepare("SELECT count(*) AS n FROM search_sayings WHERE conversation = ?").get(id(1)).n, 2);
+  db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id(1));
+  db.prepare('DELETE FROM conversations WHERE id = ?').run(id(1));
+  assert.deepEqual(found(await chat.search('numbat')), {}, 'a hit is read back from the ledger, so blanked events are never a result');
+});
+
+test('#1250 item 6: ledger remove() takes a chat out of the search index', async () => {
+  const { openLedger } = await import('../apps/server/ledger.mjs');
+  const ledger = openLedger(':memory:');
+  ledger.db.prepare("INSERT INTO conversations (id, provider, title, state, created) VALUES ('c', 'claude', 't', 'idle', 0)").run();
+  // Another chat's sayings in the same fts5 segment (one write, as the indexer's pages are), so the delete leaves a
+  // tombstone; a segment whose every row goes is dropped whole instead.
+  ledger.db.prepare("INSERT INTO conversations (id, provider, title, state, created) VALUES ('d', 'claude', 't', 'idle', 0)").run();
+  ledger.db.exec('BEGIN');
+  for (const [chat, words] of [['c', 'secret wombat words'], ['d', 'a quoll saying'], ['c', 'more wombat talk'], ['d', 'another quoll']]) {
+    const row = Number(ledger.db.prepare('INSERT INTO search_sayings (conversation, lo, hi) VALUES (?, 1, 1)').run(chat).lastInsertRowid);
+    ledger.db.prepare('INSERT INTO search_text (rowid, text) VALUES (?, ?)').run(row, words);
+  }
+  ledger.db.exec('COMMIT');
+  ledger.remove('c');
+  // A tombstone's rowid (above 2^53) was left as the last insert rowid, and the next run() threw.
+  assert.doesNotThrow(() => ledger.db.prepare("UPDATE conversations SET title = title WHERE id = 'none'").run());
+  assert.equal(ledger.db.prepare("SELECT count(*) AS n FROM search_text WHERE search_text MATCH '\"wombat\"'").get().n, 0);
+  assert.equal(ledger.db.prepare("SELECT count(*) AS n FROM search_text WHERE search_text MATCH '\"quoll\"'").get().n, 2, 'the other chat keeps its words');
+  assert.equal(ledger.db.prepare('SELECT count(*) AS n FROM search_sayings').get().n, 2);
+});

@@ -46,8 +46,7 @@ test('Phase 13: a unit that fails to start is removed, so the installer can be r
 // from 12 GB up the shares win and stay shares.
 test('the memory cap has a floor for small machines, never more than half of one; big machines keep the shares', () => {
   const G = 2 ** 30;
-  assert.deepEqual([4, 8, 12, 16, 64].map((g) => sliceLimits(g * G)), [{ high: '1638M', max: '2048M' }, { high: '3072M', max: '4096M' },
-    { high: '25%', max: '4096M' }, { high: '25%', max: '33%' }, { high: '25%', max: '33%' }]);
+  assert.deepEqual([4, 8, 12, 16, 64].map((g) => sliceLimits(g * G)), [{ max: '2048M' }, { max: '4096M' }, { max: '4096M' }, { max: '33%' }, { max: '33%' }]);
 });
 
 test('Phase 13: a unit that starts but whose daemon never answers is removed too', { skip: process.platform !== 'linux' }, async () => {
@@ -65,6 +64,9 @@ test('Phase 13: a unit that starts but whose daemon never answers is removed too
   // The daemon runs in p9.slice, capped so P9 can only take itself down (a share of RAM with a floor when unset).
   assert.ok(readFileSync(path.join(home, 'unit.copy'), 'utf8').includes('\nSlice=p9.slice\n'));
   assert.ok(readFileSync(path.join(home, '.config', 'systemd', 'user', 'p9.slice'), 'utf8').includes(`\nMemoryHigh=5G\nMemoryMax=${sliceLimits().max}\n`));
+  // Unset, the slice has no throttle of its own (each chat's scope has one), only the hard cap.
+  spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env, encoding: 'utf8' });
+  assert.ok(readFileSync(path.join(home, '.config', 'systemd', 'user', 'p9.slice'), 'utf8').includes(`\nMemoryHigh=infinity\nMemoryMax=${sliceLimits().max}\n`));
   const bad = spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env: { ...env, P9_MEMORY_MAX: '10G\nExecStart=/bin/sh' }, encoding: 'utf8' });
   assert.match(bad.stderr, /invalid-P9_MEMORY_MAX/);
   assert.notEqual(result.status, 0);

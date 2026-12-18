@@ -340,7 +340,10 @@ let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 function Markdown({ text, chat }: { text: string; chat?: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
-  const html = React.useMemo(() => pathAsk.links(copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), chat), [text, chat, v])
+  // a found path only re-marks links; the parse waits for a new text or a late code colour.
+  const colours = v.slice(0, v.lastIndexOf("/"))
+  const parsed = React.useMemo(() => copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), [text, colours])
+  const html = React.useMemo(() => pathAsk.links(parsed, chat), [parsed, chat, v])
   return <div data-part data-md dangerouslySetInnerHTML={{ __html: html }} />
 }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
@@ -657,10 +660,19 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
 
   const [snap, setSnap] = React.useState(() => store.getState())
   React.useEffect(() => {
-    const unsub = store.subscribe(setSnap)
+    // A streaming reply sends many updates per frame; drawing each one laid the whole thread out several times a frame.
+    // The first update draws at once (a click shows in its own frame); more in that frame wait and the newest draws on the
+    // next one. A hidden page gets no frames, so it takes each update as it comes.
+    let next: ReturnType<Store["getState"]> | null = null, frame = 0
+    const unsub = store.subscribe((s: ReturnType<Store["getState"]>) => {
+      if (typeof document !== "undefined" && document.hidden) { cancelAnimationFrame(frame); frame = 0; next = null; setSnap(s); return }
+      if (frame) { next = s; return }
+      setSnap(s)
+      frame = requestAnimationFrame(() => { frame = 0; const n = next; next = null; if (n) setSnap(n) })
+    })
     // What the store took before this effect ran (a live daemon can answer before the first paint) is read once here.
     setSnap(store.getState())
-    return () => { unsub() }
+    return () => { unsub(); cancelAnimationFrame(frame) }
   }, [store])
   // Once per start: /setup for the bell's Set up row, and the wizard on the first start while a check fails (setup-open.tsx).
   React.useEffect(() => { if (!pane) void firstStart() }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1046,6 +1058,18 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     void (p9?.serverOff ? p9.serverOff() : p9?.server?.(null))
   }
   const messageCount = activeChat?.messages.length ?? 0
+  // Opening a chat draws its newest FIRST_ROWS rows, enough to fill the screen, so they show in one frame; the rest go in
+  // just after that frame is painted (a chat of 50 long replies took about 220 ms to draw in one go).
+  const FIRST_ROWS = 12
+  const [drawnWhole, setDrawnWhole] = React.useState<string | undefined>()
+  const shortDraw = !!activeChat && drawnWhole !== activeChat.id && messageCount > FIRST_ROWS
+  React.useEffect(() => {
+    if (!activeChat || drawnWhole === activeChat.id || activeChat.loading || !messageCount) return
+    const id = activeChat.id
+    let t = 0
+    const f = requestAnimationFrame(() => { t = window.setTimeout(() => setDrawnWhole(id), 0) })
+    return () => { cancelAnimationFrame(f); clearTimeout(t) }
+  }, [activeChat?.id, activeChat?.loading, messageCount > 0, drawnWhole]) // not the count: each new row would put the full draw off
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
@@ -1199,6 +1223,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     setAttachSay(null)
     window.getSelection()?.removeAllRanges()
     return true
+  }
+  // a row drawn for a message is drawn again only when the store hands a new message object (live-store.mjs keep)
+  // or Hide steps or the chat changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
+  // more than its message (an ask, a held message, pictures still loading). Its Quote reads the box as it is now.
+  const quoteNow = React.useRef(addQuote)
+  quoteNow.current = addQuote
+  const rows = React.useRef(new WeakMap<object, { deps: string; el: React.ReactNode }>())
+  const keepRow = (msg: { userAsk?: unknown; ask?: unknown; held?: unknown; images?: unknown[] }, draw: () => React.ReactNode) => {
+    if (msg.userAsk || msg.ask || msg.held || msg.images?.length) return draw()
+    const deps = `${hideSteps}\n${activeChat?.id}`, was = rows.current.get(msg)
+    if (was?.deps === deps) return was.el
+    const el = draw()
+    rows.current.set(msg, { deps, el })
+    return el
   }
   // The editor's Send to chat: the file, or the lines picked with their text, goes in the box as a file chip (nothing is
   // sent), Chat beside turned on so it is seen. Main sends it to the window's page; the old screen took it the same way.
@@ -1553,7 +1591,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       if (movedUp(el)) followRef.current = false
       else readTopRef.current = follow(el)
     }
-  }, [activeChat?.id, activeChat?.messages, messageCount, chatShown])
+  }, [activeChat?.id, activeChat?.messages, messageCount, chatShown, shortDraw])
   // A footer page (Usage, Terminal, Split view), Mission or a hidden chat clamps the scroll to the top; showing the chat
   // again puts the reader back where they were, or at the bottom when they were following.
   React.useLayoutEffect(() => {
@@ -2869,7 +2907,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             ) : (
               <div data-slot="thread-messages" className="contents wrap-anywhere">
               {/* A long path or word wraps anywhere rather than run out of its bubble; ordinary words still wrap at spaces. */}
-              {activeChat?.more && (
+              {activeChat?.more && !shortDraw && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -2924,7 +2962,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   </div>
                 )
               })()}
-              {(activeChat?.messages ?? []).map((msg) => {
+              {(shortDraw ? activeChat!.messages.slice(-FIRST_ROWS) : activeChat?.messages ?? []).map((msg) => keepRow(msg, () => {
                 if (msg.userAsk) {
                   const ask = msg.userAsk
                   return (
@@ -3025,7 +3063,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       {msg.time && <span className="text-muted-foreground">· {msg.time}</span>}
                       {msg.text && !msg.ask && (
                         <QuoteBox box={composerBox}
-                          onAdd={(c) => addQuote(msg.id, msg.text ?? "", c)}
+                          onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
                           trigger={
                             <Button type="button" variant="ghost" size="xs" aria-label="Quote this reply" className="ml-auto h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground">
                               <QuoteIcon className="size-3" /> Quote
@@ -3089,7 +3127,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                     )}
                   </div>
                 )
-              })}
+              }))}
             </div>
             )}
             </div>

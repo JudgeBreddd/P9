@@ -88,6 +88,9 @@ const partsOf = e => {
   if (parts && text.slice(at).trim()) parts.push({ text: text.slice(at).trim() });
   cuts.set(e, { n: e.text?.length, parts }); return parts;
 };
+// Plain data (a message as toMessages makes it) equal all the way down.
+export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)
+  && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k])));
 export function toMessages(s, titleOf = () => null, skip = null) {
   const out = [], author = NAMES[s.agent] ?? s.agent;
   // An Ask (apply's 'ask', above): one block, where it was first asked, in its newest state (Show earlier can put an older
@@ -358,6 +361,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!own.length && !k.loaded) load(k);
     return own.map(m => ({ ...m, ask: { ...m.ask, from: k.title || 'New chat' } }));
   });
+  // a message equal to the one drawn last time is that same object, so the screen skips redrawing it (NextApp.tsx
+  // keeps each drawn row by its message); one streamed batch then redraws only the reply that grew.
+  let shownMsgs = new Map();
+  const keep = list => { const was = shownMsgs; shownMsgs = new Map(); return list.map(m => { const old = was.get(m.id), out = old && same(old, m) ? old : m; shownMsgs.set(m.id, out); return out; }); };
   // The chats with a worker still running (busy or holding background tasks): their side bar menu offers Stop session.
   const workersRunning = () => new Set([...chats.values()].filter(c => c.parent && (busy(c) || c.tasks) && c.state !== 'stopped').map(c => c.parent));
   const rows = () => { const held = workersRunning(); return order().map(s => thread(s, held)); };
@@ -370,7 +377,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
     goal: (plan => s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }), agent: { status: s.goal.status ?? 'active', checks: s.goal.iterations ?? 0, lastCheck: s.goal.lastReason ?? null, fixed: !sendable(s) } } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
-    messages: s.id === active && s.loaded ? [...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m) : [], loading: s.id === active && !s.loaded,
+    messages: s.id === active && s.loaded ? keep([...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m)) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
     loadError: s.id === active ? s.loadError ?? null : null, more: s.id === active && !!s.loaded && s.more !== undefined,
