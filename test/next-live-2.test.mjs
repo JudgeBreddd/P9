@@ -3832,6 +3832,20 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
   assert.equal(await goal.getAttribute('title'), 'Only you see this; it is never sent to the agent');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT macro-goal-line ' + (await page.screenshot()).toString('base64')); }
+  // L175: the card's right-click list switches the Goal line off on its own; Macros stay.
+  await page.locator('[data-slot="workspace-panel"]').click({ button: 'right', position: { x: 40, y: 20 } });
+  const sections = page.locator('[data-slot="card-sections-menu"]');
+  await sections.getByRole('menuitemcheckbox', { name: 'Goal line', exact: true }).click();
+  await page.keyboard.press('Escape');
+  if (await sections.isVisible()) await page.keyboard.press('Escape');
+  await page.locator('[data-slot="goal-line"]').waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await row.isVisible(), true, 'Macros stay with the Goal line off');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-goal-off ' + (await page.screenshot()).toString('base64'));
+  await page.locator('[data-slot="workspace-panel"]').click({ button: 'right', position: { x: 40, y: 20 } });
+  await sections.getByRole('menuitemcheckbox', { name: 'Goal line', exact: true }).click();
+  await page.keyboard.press('Escape');
+  if (await sections.isVisible()) await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
   // A page over the chat (Usage) takes the key, nothing focused; with the page gone the same key runs it.
   const usage = page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true });
   await usage.click();

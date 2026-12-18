@@ -625,6 +625,27 @@ test('review #683 r1b #4: a dragged sidebar width survives a trip below phone wi
   assert.ok(Math.abs(back - dragged) <= 2, `dragged ${dragged}, came back at ${back}`);
 });
 
+test('L174: Dev and Bento open with the chats sidebar and the cards closed, Chat with both open', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const side = page.locator('[data-slot="next-sidebar-surface"]'), cards = page.locator('[data-slot="workspace-panel"]');
+  const shows = async (on, why) => { for (const l of [side, cards]) await l.waitFor({ state: on ? 'visible' : 'hidden', timeout: 5000 }).catch(() => assert.fail(why)); };
+  await shows(true, 'Chat starts with both open');
+  for (const [key, focus] of [['Control+Digit2', 'Dev'], ['Control+Digit1', 'Chat'], ['Control+Digit3', 'Bento'], ['Control+Digit1', 'Chat']]) {
+    await page.keyboard.press(key);
+    await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: focus }).waitFor({ timeout: 5000 });
+    await shows(focus === 'Chat', `${focus}: both ${focus === 'Chat' ? 'open' : 'closed'}`);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT l174-${focus.toLowerCase()} ` + (await page.screenshot()).toString('base64'));
+  }
+  // Closed in Chat, both come back the next time Chat is picked; opened in Dev by its button, it opens there.
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.keyboard.press('Control+Digit2');
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'visible', timeout: 5000 });
+  await page.keyboard.press('Control+Digit1');
+  await shows(true, 'Chat again: both open');
+});
+
 test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; macros advertise no key they do not have', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
   for (const [key, focus] of [['Control+Digit2', 'Dev'], ['Alt+Digit3', 'Bento'], ['Control+Digit3', 'Bento'], ['Control+Digit1', 'Chat']]) {
