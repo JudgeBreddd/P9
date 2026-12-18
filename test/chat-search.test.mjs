@@ -211,6 +211,8 @@ test('#1250 item 6: search reads through the index: a reply still open, events w
   assert.deepEqual(Object.keys(found(await chat.search('bilby digs'))), [id(2)], 'the open reply is read too');
   say(id(2), ' burrows'); add(id(2), 'turn-end', {});
   assert.match(found(await chat.search('digs burrows'))[id(2)] ?? '', /digs burrows/, 'the closed reply joined whole');
+  user(id(2), 'great job 👍👍'); add(id(2), 'turn-end', {});
+  assert.deepEqual(Object.keys(found(await chat.search('👍👍'))), [id(2)], 'two emoji are 4 UTF-16 units but 2 characters: too short for a trigram, so scanned');
   assert.ok(db.prepare('SELECT cursor FROM search_state').get().cursor > 0, 'the index caught up');
   assert.equal(db.prepare("SELECT count(*) AS n FROM search_sayings WHERE conversation = ?").get(id(1)).n, 2);
   db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id(1));

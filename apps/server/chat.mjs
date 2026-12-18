@@ -526,9 +526,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         indexBuilt = true;
       } catch { indexFailed = true; }
     })();
-    building = run.finally(() => { if (building === run || building?.source === run) building = null; });
-    building.source = run;
+    building = run; // run never rejects
+    run.finally(() => { if (building === run) building = null; });
     return building;
+  };
+  // Kept current in the background: a few seconds after a prompt or a reply's end is written, so a search waits only
+  // for the events of those few seconds, not for everything since the last search.
+  let indexSoon = null;
+  const indexLater = () => {
+    if (indexSoon || !indexBuilt || indexFailed || closing) return;
+    indexSoon = setTimeout(() => { indexSoon = null; if (!closing) indexing(); }, 5000);
+    indexSoon.unref?.();
   };
   const search = async (q) => {
     const want = typeof q === 'string' ? q.trim().toLowerCase() : '';
@@ -561,16 +569,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // read back from the ledger and matched as below, so the index can narrow what is read but never change a result.
     // Under 3 characters a trigram cannot say, so those still read the whole ledger; so does every search while a new
     // index is first built (in the background, from the start).
-    if (want.length >= 3 && indexBuilt) {
+    // a trigram is 3 characters, not 3 UTF-16 units: two emoji are 4 units but only 2 characters, which the index cannot find.
+    const indexable = [...want].length >= 3;
+    if (indexable && indexBuilt) {
       try { await indexing(); } catch {}
       if (run !== searches) return { status: 200, matches: [], hits: [], partial: true };
     }
-    if (want.length >= 3 && indexBuilt && !indexFailed) {
+    if (indexable && indexBuilt && !indexFailed) {
       const phrase = '"' + want.replaceAll('"', '""') + '"';
       const candidates = [...searchOpen.all(), ...searchHits.all(phrase)].sort((x, y) => (y.hi ?? Infinity) - (x.hi ?? Infinity) || y.lo - x.lo);
       let n = 0;
       for (const { id, lo, hi } of candidates) {
-        if (full(id)) { more = true; continue; }
+        if (full(id)) { more ||= hi != null; continue; } // an open reply is listed whether it matches or not
         if (lo === hi) {
           const row = promptAt.get(lo, id);
           let d = null;
@@ -978,7 +988,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // wake and after-turn work, done after the caller's COMMIT. emit itself is unchanged for every other caller.
   // A held text run is written first, so it stays ahead of this event. A caller that opens a transaction first writes the
   // run before BEGIN (macro finish, held-text edit), so its rollback cannot take the run along.
-  const appendEvent = (conversation, type, data = {}) => { flushChunks(conversation); return ledger.append(conversation, type, data, measured.get(data)); };
+  const appendEvent = (conversation, type, data = {}) => {
+    flushChunks(conversation);
+    const event = ledger.append(conversation, type, data, measured.get(data));
+    if (type !== 'update') indexLater();
+    return event;
+  };
   const publish = (conversation, type) => {
     wakeAll(type, conversation);
     if (type === 'turn-end' || type === 'interrupted' || type === 'exited' || type === 'stopped') queueMicrotask(() => folderPublish(conversation).catch(() => {}));

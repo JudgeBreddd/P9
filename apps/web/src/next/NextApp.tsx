@@ -1067,7 +1067,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     let t = 0
     const f = requestAnimationFrame(() => { t = window.setTimeout(() => setDrawnWhole(id), 0) })
     return () => { cancelAnimationFrame(f); clearTimeout(t) }
-  }, [activeChat?.id, activeChat?.loading, messageCount, drawnWhole])
+  }, [activeChat?.id, activeChat?.loading, messageCount > 0, drawnWhole]) // not the count: each new row would put the full draw off
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard

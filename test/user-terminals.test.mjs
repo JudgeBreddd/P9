@@ -118,6 +118,19 @@ test('Agent chats: a tool shell still runs in a scope, which keeps the daemon\'s
   assert.ok(call.args.includes('--scope'), call.args.join(' '));
 });
 
+test('A chat scope gets a MemoryHigh under its MemoryMax; a Mission run (a button\'s build) gets only the MemoryMax', { skip: !linux }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-user-high-'));
+  const calls = await fakeSystemd(t, dir);
+  for (const prefix of ['p9-chat', 'p9-run']) {
+    const tree = launchTree(['true'], dir, { scope: true, prefix });
+    await new Promise((resolve) => tree.child.once('exit', resolve));
+  }
+  const [chat, run] = (await calls()).filter((entry) => entry.tool === 'systemd-run').map((entry) => entry.args.join(' '));
+  assert.match(chat, /-p MemoryMax=\d+ -p MemoryHigh=\d+ /);
+  assert.match(run, /-p MemoryMax=\d+ /);
+  assert.doesNotMatch(run, /MemoryHigh/);
+});
+
 // Real units: only where a systemd user manager runs (not the dev space). From the daemon (NoNewPrivileges=yes) the scope
 // these replaced showed NoNewPrivs 1; a user service shows 0 and the umask any user service gets, the login umask.
 test('Dev Focus and Terminal tab shells on a real user manager: NoNewPrivs 0, the login umask, and sudo asks for a password', { skip: !linux || !hasUserManager() ? 'needs a systemd user manager' : false, timeout: 60000 }, async (t) => {
