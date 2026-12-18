@@ -376,6 +376,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const outsidePath = (c, file) => loose() && !c.get('device') && typeof file === 'string' && path.isAbsolute(file);
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
   const readTarget = async (c) => {
+    // A file in a chat's own temp or attachments folder, linked in its reply: the desktop's only, in any mode, read-only.
+    if (c.req.query('chat') !== undefined) return c.get('device') ? { status: 404, error: 'not-found' } : chat.mine(c.req.query('chat'), c.req.query('path'));
     if (c.req.query('project') === undefined && outsidePath(c, c.req.query('path'))) return absTarget(c.req.query('path'));
     const project = c.req.query('project');
     if (project !== undefined) {

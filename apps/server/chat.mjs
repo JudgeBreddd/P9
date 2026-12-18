@@ -698,6 +698,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // the 108-byte limit. ponytail: 12 hex of the id; two chats sharing them (1 in 2^48) would share a folder.
   const tmpRoot = ownership && path.join(ownership, 'tmp');
   const tmpName = (id) => id.replace(/-/g, '').slice(0, 12);
+  // The chat's own temp and attachments folders, real paths, those that are there (nothing is made): its links into them open.
+  // A folder or root swapped for a link is not the chat's own (the agent can write there), as in tmpOf and rootOk.
+  const mineOf = (id) => Promise.all([[tmpRoot, tmpName(id)], [attachDir, id]].map(([root, name]) => {
+    const dir = root && path.join(root, name);
+    return dir && lstatSync(root, { throwIfNoEntry: false })?.isDirectory() && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? realpath(dir).catch(() => null) : null;
+  })).then((a) => a.filter(Boolean));
   const tmpOf = (id) => {
     mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
     if (!lstatSync(tmpRoot).isDirectory()) throw new Error('tmp-not-a-folder');
@@ -2831,9 +2837,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const start = await startOf(conversation).catch(() => null);
       const project = conversation.project ? await projects.readRoot(conversation.project).catch(() => null) : null;
       const own = project?.privateRoot ? await realpath(project.root).catch(() => null) : null;
-      const o = { workspace: await realpath(workspace), home: os.homedir(), loose, bases: [start, project?.root], own };
+      const o = { workspace: await realpath(workspace), home: os.homedir(), loose, bases: [start, project?.root], own, mine: await mineOf(id) };
       const found = await Promise.all([...new Set(list)].map((text) => resolvePath(text, o).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };
+    },
+    // A file in the chat's own temp or attachments folder, by its real path (a link into them, see paths): the root it sits in
+    // and its path there, for GET /files and /files/image, read-only (no save takes a chat). Asked again on each read.
+    async mine(id, file) {
+      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
+      if (typeof file !== 'string' || file.length > 4096 || file.includes('\0') || !path.isAbsolute(file)) return refused(400, 'request-refused');
+      const real = await realpath(file).catch(() => null);
+      const root = real && (await mineOf(id)).find((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); });
+      return root ? { root, file: path.relative(root, real).split(path.sep).join('/'), privateRoot: true } : refused(404, 'not-found');
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without

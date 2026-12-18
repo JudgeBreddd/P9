@@ -764,8 +764,9 @@ export async function createDesktop({ state, open } = {}) {
     projectRead: ({ project, path: file, folder }) => uuid(project) && typeof file === 'string' && (folder === undefined || typeof folder === 'string') && ['GET', '/files?' + new URLSearchParams({ project, path: file, ...(folder !== undefined && { folder }) })],
     projectImage: ({ project, path: file }) => uuid(project) && typeof file === 'string' && ['GET', '/files/image?' + new URLSearchParams({ project, path: file })],
     folders: ({ path: dir = '' }) => typeof dir === 'string' && ['GET', '/files/folders?' + new URLSearchParams({ path: dir })], // U4: Unrestricted only
-    read: ({ path: file }) => typeof file === 'string' && ['GET', '/files?' + new URLSearchParams({ path: file })],
-    image: ({ path: file }) => typeof file === 'string' && ['GET', '/files/image?' + new URLSearchParams({ path: file })],
+    // chat: a file in that chat's own temp or attachments folder, by its real path (read-only; the daemon checks it is there).
+    read: ({ path: file, chat }) => typeof file === 'string' && (chat === undefined || uuid(chat)) && ['GET', '/files?' + new URLSearchParams({ path: file, ...(chat && { chat }) })],
+    image: ({ path: file, chat }) => typeof file === 'string' && (chat === undefined || uuid(chat)) && ['GET', '/files/image?' + new URLSearchParams({ path: file, ...(chat && { chat }) })],
     // The Chat Focus file window's Save (row 23): exactly the guarded PUT /files, which re-checks the path, locked names and the hash.
     save: ({ path: file, hash, content, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
       && typeof content === 'string' && Buffer.byteLength(content) <= 2 * 1024 * 1024 && ['PUT', '/files', { path: file, hash, content }],

@@ -322,10 +322,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
   const onScreen = id => (id === active || panes.has(id)) && base.getState().focus === 'chat' && (globalThis.document?.hasFocus?.() ?? true);
   const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
-  // A turn that ends with nothing held after it, off screen, leaves its mark; with the window in the background, also a
-  // desktop notice that opens the chat. Only P9's words, never reply text (the old screen's finished()).
+  // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
+  // background, also a desktop notice that opens the chat. A note and a message waiting for a paused sprint start no turn
+  // (server chat.mjs drain), so they do not hold the notice back. Only P9's words, never reply text (the old screen's finished()).
   const finished = s => {
-    if (s.held?.length || onScreen(s.id)) return;
+    if (s.held?.some(h => !h.info && h.when !== 'pause') || onScreen(s.id)) return;
     if (unseen[s.id] !== 'failed') { unseen[s.id] = 'done'; keepUnseen(); } // failed outranks done, as the old keepUnseen
     if (globalThis.document?.hasFocus?.() !== false || typeof Notification !== 'function') return;
     const n = new Notification((NAMES[s.agent] ?? s.agent) + ' finished', { body: s.title || 'New chat' });

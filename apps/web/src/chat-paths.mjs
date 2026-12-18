@@ -101,7 +101,8 @@ async function openPath(s, text) {
 if (outer) {
   Object.assign(pathAsk, {
     ask: (id, paths) => outer.liveChat.call('chatPaths', { id, paths }, { quiet: true }).then(r => r.status === 200 ? r.body.found : null),
-    usable: f => OPENS.has(f.type) && (f.type === 'dir' ? typeof f.rel === 'string' && !f.project : typeof f.rel === 'string' || typeof f.real === 'string'),
+    // f.chat (a file in the chat's own temp or attachments folder) opens on /next only: the old screen shows it as text.
+    usable: f => !f.chat && OPENS.has(f.type) && (f.type === 'dir' ? typeof f.rel === 'string' && !f.project : typeof f.rel === 'string' || typeof f.real === 'string'),
   });
   const go = e => { const b = e.target.closest?.('[data-path-link]'), s = b && outer.S.sessions.find(x => x.id === b.dataset.pathChat);
     if (s && (e.type === 'click' || e.key === 'Enter')) { e.preventDefault(); openPath(s, b.dataset.path); } };

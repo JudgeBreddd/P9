@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, realpath, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, realpath, rename, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -68,6 +68,37 @@ test('path links: POST /chat/:id/paths answers the ones that resolve, and refuse
   assert.equal((await call(`/chat/${id}/paths`, 'POST', { paths: [3] })).status, 400);
   assert.equal((await call('/chat/00000000-0000-4000-8000-000000000000/paths', 'POST', { paths: ['a'] })).status, 404);
   console.log('PASS path links route: found once, line kept, bad lists refused');
+});
+
+test('path links: a link into the chat\'s own temp folder opens its contents, read-only, in normal mode', { timeout: 60000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    .then((r) => ({ ...r, body: JSON.parse(r.text) }));
+  const made = await call('/chat', 'POST', { provider: 'claude' });
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.conversation, other = (await call('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const base = path.join(instance.directory, '.local', 'state', 'p9-foundation');
+  const tmp = path.join(base, 'tmp', id.replace(/-/g, '').slice(0, 12)), theirs = path.join(base, 'tmp', other.replace(/-/g, '').slice(0, 12));
+  for (const dir of [tmp, theirs]) await mkdir(dir, { recursive: true });
+  await writeFile(path.join(tmp, 'draft.md'), '# the draft'); await writeFile(path.join(theirs, 'secret.md'), 'not yours');
+  await symlink(path.join(theirs, 'secret.md'), path.join(tmp, 'leak.md'));
+  const draft = path.join(await realpath(tmp), 'draft.md');
+  const got = await call(`/chat/${id}/paths`, 'POST', { paths: [path.join(tmp, 'draft.md'), path.join(theirs, 'secret.md'), path.join(tmp, 'leak.md'), tmp] });
+  assert.equal(got.status, 200, got.text);
+  assert.deepEqual(got.body.found, [{ text: path.join(tmp, 'draft.md'), real: draft, type: 'text', chat: true }], 'its own file only: not another chat\'s, not through a link, not the folder');
+  const read = await call('/files?' + new URLSearchParams({ chat: id, path: draft }));
+  assert.equal(read.status, 200, read.text); assert.equal(read.body.content, '# the draft', 'the link opens its contents');
+  assert.equal((await call('/files?' + new URLSearchParams({ chat: other, path: draft }))).status, 404, 'another chat cannot read it by its own id');
+  assert.equal((await call('/files?' + new URLSearchParams({ chat: id, path: path.join(tmp, 'leak.md') }))).status, 404, 'nor through a link out');
+  assert.equal((await call('/files?' + new URLSearchParams({ chat: id, path: path.join(base, 'ledger.db') }))).status, 404, 'nor anything else of P9\'s');
+  await writeFile(path.join(tmp, '.env'), 'KEY=1');
+  assert.deepEqual((await call(`/chat/${id}/paths`, 'POST', { paths: [path.join(tmp, '.env')] })).body.found, [], 'a locked name in its own folder is no link');
+  // The temp folder swapped for a link to somewhere else is not the chat's own any more.
+  await rename(tmp, tmp + '-aside'); await symlink(theirs, tmp);
+  assert.deepEqual((await call(`/chat/${id}/paths`, 'POST', { paths: [path.join(tmp, 'secret.md')] })).body.found, [], 'not through its folder swapped for a link');
+  assert.equal((await call('/files?' + new URLSearchParams({ chat: id, path: path.join(theirs, 'secret.md') }))).status, 404, 'nor read through it');
+  console.log('PASS path links: the chat\'s own temp file is found and read, nothing beside it');
 });
 
 test('path links: a reply marks path-shaped words, and only the ones the daemon finds become links, asked once', async () => {

@@ -6,8 +6,9 @@ const path = require('node:path');
 const os = require('node:os');
 
 // lastSeen: on a crash no-stop, the time of the dead run's last line, which dates a kill no one saw.
-// exe: an escaped process's program name, never its path.
-const FIELDS = ['at', 'proc', 'pid', 'version', 'kind', 'reason', 'exitCode', 'stack', 'chat', 'turn', 'tool', 'mem', 'cpu', 'freeMem', 'lastSeen', 'exe'];
+// exe: an escaped process's program name, never its path. cap: an agent tree's memory cap, so a missed agent-mem
+// pressure line can be told from a cap that was never read.
+const FIELDS = ['at', 'proc', 'pid', 'version', 'kind', 'reason', 'exitCode', 'stack', 'chat', 'turn', 'tool', 'mem', 'cap', 'cpu', 'freeMem', 'lastSeen', 'exe'];
 const LOG_MAX = 5 * 1024 * 1024;
 // The home folder as ~, as written natively, with forward slashes, and in a file URL (Windows stacks: file:///C:/Users/...).
 const hide = (text) => {
