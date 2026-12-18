@@ -470,8 +470,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const sayingClose = db.prepare('UPDATE search_sayings SET hi = ? WHERE id = ?');
   const textAdd = db.prepare('INSERT INTO search_text (rowid, text) VALUES (?, ?)');
   let indexed = 0, indexBuilt = false, indexFailed = false, building = null;
-  let open = new Map(); // conversation -> { row, lo, parts }: its reply still open; parts null when it began before this run
-  const loadOpen = () => { open = new Map(db.prepare('SELECT id, conversation, lo FROM search_sayings WHERE hi IS NULL').all().map((r) => [r.conversation, { row: r.id, lo: r.lo, parts: null }])); };
+  let openReplies = new Map(); // conversation -> { row, lo, parts }: its reply still open; parts null when it began before this run
+  const loadOpen = () => { openReplies = new Map(db.prepare('SELECT id, conversation, lo FROM search_sayings WHERE hi IS NULL').all().map((r) => [r.conversation, { row: r.id, lo: r.lo, parts: null }])); };
   try {
     indexed = Number(stateGet.get()?.cursor ?? 0);
     // A chat an older build deleted (it does not know the index) leaves no words behind.
@@ -488,14 +488,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const { cursor, id, type, data, text } of sayingRows.all(indexed, to)) {
         if (type === 'update') {
           if (typeof text !== 'string') continue;
-          const reply = open.get(id);
+          const reply = openReplies.get(id);
           if (reply) reply.parts?.push(text);
-          else open.set(id, { row: Number(sayingAdd.run(id, cursor, null).lastInsertRowid), lo: cursor, parts: [text] });
+          else openReplies.set(id, { row: Number(sayingAdd.run(id, cursor, null).lastInsertRowid), lo: cursor, parts: [text] });
           continue;
         }
-        const reply = open.get(id);
+        const reply = openReplies.get(id);
         if (reply) {
-          open.delete(id);
+          openReplies.delete(id);
           const joined = reply.parts ? reply.parts.join('') : replyPieces.all(id, reply.lo, cursor).map((p) => p.text ?? '').join('');
           if (sayingClose.run(cursor, reply.row).changes) textAdd.run(reply.row, joined); // none: the chat was deleted meanwhile
         }

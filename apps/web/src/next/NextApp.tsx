@@ -340,7 +340,10 @@ let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 function Markdown({ text, chat }: { text: string; chat?: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
-  const html = React.useMemo(() => pathAsk.links(copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), chat), [text, chat, v])
+  // #1250 item 10: a found path only re-marks links; the parse waits for a new text or a late code colour.
+  const colours = v.slice(0, v.lastIndexOf("/"))
+  const parsed = React.useMemo(() => copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), [text, colours])
+  const html = React.useMemo(() => pathAsk.links(parsed, chat), [parsed, chat, v])
   return <div data-part data-md dangerouslySetInnerHTML={{ __html: html }} />
 }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
