@@ -44,7 +44,7 @@ export function Ring({ done, total, label, big, small }: { done: number; total: 
         <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="4" />
         {done > 0 && total > 0 && <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${around * Math.min(1, done / total)} ${around}`} />}
       </svg>
-      <b className={"tabular-nums " + (big ? "text-sm" : small ? "text-[9px]" : "text-xs")}>{done}/{total}</b>
+      <b className={"tabular-nums " + (big ? "text-sm" : small ? "text-xs scale-75" : "text-xs")}>{done}/{total}</b>
     </span>
   )
 }
