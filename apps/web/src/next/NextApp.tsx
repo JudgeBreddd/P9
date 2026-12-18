@@ -1056,6 +1056,18 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     void (p9?.serverOff ? p9.serverOff() : p9?.server?.(null))
   }
   const messageCount = activeChat?.messages.length ?? 0
+  // Opening a chat draws its newest FIRST_ROWS rows, enough to fill the screen, so they show in one frame; the rest go in
+  // just after that frame is painted (a chat of 50 long replies took about 220 ms to draw in one go).
+  const FIRST_ROWS = 12
+  const [drawnWhole, setDrawnWhole] = React.useState<string | undefined>()
+  const shortDraw = !!activeChat && drawnWhole !== activeChat.id && messageCount > FIRST_ROWS
+  React.useEffect(() => {
+    if (!activeChat || drawnWhole === activeChat.id || activeChat.loading || !messageCount) return
+    const id = activeChat.id
+    let t = 0
+    const f = requestAnimationFrame(() => { t = window.setTimeout(() => setDrawnWhole(id), 0) })
+    return () => { cancelAnimationFrame(f); clearTimeout(t) }
+  }, [activeChat?.id, activeChat?.loading, messageCount, drawnWhole])
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
@@ -1577,7 +1589,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       if (movedUp(el)) followRef.current = false
       else readTopRef.current = follow(el)
     }
-  }, [activeChat?.id, activeChat?.messages, messageCount, chatShown])
+  }, [activeChat?.id, activeChat?.messages, messageCount, chatShown, shortDraw])
   // A footer page (Usage, Terminal, Split view), Mission or a hidden chat clamps the scroll to the top; showing the chat
   // again puts the reader back where they were, or at the bottom when they were following.
   React.useLayoutEffect(() => {
@@ -2893,7 +2905,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             ) : (
               <div data-slot="thread-messages" className="contents wrap-anywhere">
               {/* A long path or word wraps anywhere rather than run out of its bubble; ordinary words still wrap at spaces. */}
-              {activeChat?.more && (
+              {activeChat?.more && !shortDraw && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -2948,7 +2960,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   </div>
                 )
               })()}
-              {(activeChat?.messages ?? []).map((msg) => keepRow(msg, () => {
+              {(shortDraw ? activeChat!.messages.slice(-FIRST_ROWS) : activeChat?.messages ?? []).map((msg) => keepRow(msg, () => {
                 if (msg.userAsk) {
                   const ask = msg.userAsk
                   return (
