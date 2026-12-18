@@ -1037,7 +1037,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     showEarlier(chatId) { const s = chats.get(chatId); if (s?.loaded && s.more !== undefined) earlier(s); },
     // The top bar's search: the daemon's matches in what was said in every chat (chat.mjs search), { status, body }.
-    searchChats: q => call('search', { q }),
+    // warm: the box was clicked, so the index catches up while the words are typed; quick: what is found within a moment.
+    searchChats: (q, o) => call('search', { q, ...o }),
     // A search result opened: the chat shown, then paged back as Show earlier does until the event at cursor is loaded.
     // 'left' when another chat was opened meanwhile (nothing to say); false when a page it asked for failed, or it is still
     // not loaded after 100 pages. An earlier Show earlier's failure does not stop it: it asks again.

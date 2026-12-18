@@ -18,7 +18,7 @@ const ALLOW = {
   'apps/desktop/installed-offer.mjs': 1,
   'apps/desktop/main.mjs': 15,
   'apps/desktop/pets-ipc.mjs': 2,
-  'apps/desktop/project-routes.mjs': 8,
+  'apps/desktop/project-routes.mjs': 7,
   'apps/desktop/remote.mjs': 4,
   'apps/desktop/server-update.mjs': 1,
   'apps/desktop/use-installed.mjs': 2,
