@@ -865,6 +865,20 @@ test('live store: Stop cancels a running turn while a send is on its way; a send
   assert.equal(chat().stopping, false);
 });
 
+// A turn's end marks an off-screen chat finished unless a held message will start the next turn: a note and a message
+// waiting for a paused sprint start none, so they do not hold the mark back; a queued one does, until its own turn ends.
+test('live store: a held note or paused message does not keep a turn end from marking the chat finished', async (t) => {
+  const b = bridge({}), store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const row = () => store.getState().chats.find(c => c.id === B);
+  b.push(ev(30, B, 'held', { id: 'q1', text: 'next', when: 'queue' }), ev(31, B, 'turn-end', { stopReason: 'end_turn' }), ev(32, B, 'created', { title: 'Read' }));
+  await waitFor(() => row()?.title === 'Read', 'the turn end read');
+  assert.ok(!row().unseen, 'a queued message starts the next turn: no mark yet');
+  b.push(ev(33, B, 'held', { id: 'p1', text: 'after the pause', when: 'pause' }), ev(34, B, 'held', { id: 'n1', text: 'fyi', when: 'queue', info: true }),
+    ev(35, B, 'user', { text: 'next', held: ['q1'] }), ev(36, B, 'turn-end', { stopReason: 'end_turn' }));
+  await waitFor(() => row()?.unseen === 'done', 'marked when its turn ends, with a note and a paused message still held');
+});
+
 // A send that left before the Stop and got there after it is refused turn-stopping; the messages of ours the daemon held
 // before it come back at the turn's end. Its text goes in the box behind them, whichever answer comes first.
 test('live store: a send refused by a Stop goes back after the held messages the Stop hands back', async (t) => {
