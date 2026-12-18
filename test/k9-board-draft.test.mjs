@@ -1284,9 +1284,10 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   assert.equal(await win.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY), false, 'off the board after Remove');
 });
 
-// Waiting on you's Send to Claude starts its chat through the host's startChat (P9's New chat, with the saved New chats
-// defaults), as Omakase does, not with the bridge's bare create.
-test('Waiting on you: a save with Send to Claude starts its chat through the host\'s startChat', { timeout: 60000 }, async (t) => {
+// Waiting on you: Save only saves (an answer given from inside a chat goes to that chat alone); Save and start a
+// chat, beside it, starts the chat through the host's startChat (P9's New chat, with the saved New chats defaults), as
+// Omakase does, not with the bridge's bare create.
+test('Waiting on you: Save starts no chat; Save and start a chat starts one through the host\'s startChat', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -1295,8 +1296,9 @@ test('Waiting on you: a save with Send to Claude starts its chat through the hos
     const { mountK9 } = await import('/k9/k9.mjs');
     const wait = { id: 'w', title: 'Waiting on you', text: '', logs: [], folders: [], refs: [], widget: 'waiting' };
     const item = { name: 'trip.md', hash: 'h1', content: 'Project: Trip\nWritten: 2026-12-14\n\nQ. Book the train?\nA.\n' };
+    const home = { name: 'home-gutters.md', hash: 'h2', content: 'Written: 2026-12-14\n\nQ. Clean the gutters Saturday?\nA.\n' };
     const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'p9:waiting': { x: 0, y: 0, w: 6, h: 4 } }, hidden: [], sections: [] }] };
-    const ov = { space: [wait], scripts: [], apps: [], pages: [], queue: [item], invalid: [], spaces: [], spaceName: null, board, waiting: '_waiting', icmFiles: false, primary: null };
+    const ov = { space: [wait], scripts: [], apps: [], pages: [], queue: [item, home], invalid: [], spaces: [], spaceName: null, board, waiting: '_waiting', icmFiles: false, primary: null };
     window.calls = []; window.started = [];
     const bridge = { mission: async (action, body) => { window.calls.push(action); return action === 'overview' ? { status: 200, body: structuredClone(ov) } : action === 'answer' ? { status: 200, body: {} } : { status: 404, body: {} }; },
       chat: async (action) => { window.calls.push('chat:' + action); return action === 'setup' ? { status: 200, body: { workspace: '/w', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: false, agyCli: false, tmux: null, found: {} } } : action === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }] } } : { status: 500, body: {} }; } };
@@ -1304,15 +1306,23 @@ test('Waiting on you: a save with Send to Claude starts its chat through the hos
     const startChat = async (ask) => { window.started.push(ask); return { how: 'sent', chat: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }; };
     await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, startChat, openChat: () => {} });
   });
-  await page.locator('[data-k9w="open"]').first().click();
+  await page.addStyleTag({ url: '/k9/k9.css' });
+  await page.locator('[data-k9w="open"][data-p="trip"]').click();
   await page.locator('[data-q="trip.md"] textarea').fill('Yes, the 9:10');
-  const send = page.locator('[data-k9w="send"]');
-  if (!await send.isChecked()) await send.check();
+  assert.equal(await page.locator('.k9-side [type="checkbox"], .k9-side [type="radio"]').count(), 0, 'no switch to remember');
+  assert.deepEqual(await page.locator('.k9-side-save button').allInnerTexts(), ['Save', 'Save and start a chat'], 'the two, side by side');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT waiting-save-buttons ' + (await page.locator('.k9-side').screenshot({ type: 'png' })).toString('base64'));
   await page.locator('[data-k9w="save"]').click();
+  await page.getByText('Saved 1 answer for trip.').waitFor({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => window.started.length), 0, 'Save starts no chat');
+  assert.ok(!(await page.evaluate(() => window.calls)).some((c) => c === 'chat:create' || c === 'chat:prompt'), 'nor asks the bridge for one');
+  await page.locator('[data-k9w="open"][data-p="home"]').click();
+  await page.locator('[data-q="home-gutters.md"] textarea').fill('Yes');
+  await page.locator('[data-k9w="savechat"]').click();
   await page.waitForFunction(() => window.started.length, null, { timeout: 10000 });
   const got = await page.evaluate(() => ({ started: window.started, calls: window.calls }));
-  assert.equal(got.started[0].title, 'Waiting: trip');
-  assert.match(got.started[0].text, /trip\.md/);
+  assert.equal(got.started[0].title, 'Waiting: home');
+  assert.match(got.started[0].text, /home-gutters\.md/);
   assert.ok(!got.calls.some((c) => c === 'chat:create' || c === 'chat:prompt'), 'no bare create beside it: ' + got.calls.join(','));
   await page.getByText('started a Claude chat').waitFor({ timeout: 5000 });
 });

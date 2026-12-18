@@ -641,11 +641,6 @@
 }
 .k9-q-st { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--success, var(--primary)); }
 .k9-q-st.is-bad { color: var(--destructive); }
-.k9-side-via { display: grid; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--k9-line); border-radius: 12px; }
-.k9-side-via legend { padding: 0 4px; font-size: 12px; color: var(--muted-foreground); }
-.k9-side-via label { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; font-size: 14px; cursor: pointer; }
-.k9-side-via input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--primary); }
-.k9-side-via small { display: block; font-size: 12px; color: var(--muted-foreground); }
 .k9-side-save { position: sticky; bottom: -24px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
   padding: 10px 0; background: var(--card); box-shadow: -24px 0 0 var(--card), 24px 0 0 var(--card); } /* Save always in reach on a long list; shadows (not margins) widen the band, so nothing scrolls sideways */
 .k9-q-dec .k9-action[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in oklch, var(--primary) 22%, var(--card)); }
