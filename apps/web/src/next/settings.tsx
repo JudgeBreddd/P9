@@ -20,6 +20,7 @@ import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
 const ChatFocusPage = React.lazy(() => import("./settings-chat"))
+const PhoneAsks = React.lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
 const GitPage = React.lazy(() => import("./settings-git"))
 const RemotePage = React.lazy(() => import("./settings-remote"))
 const Profiles = React.lazy(() => import("./settings-profiles"))
@@ -172,6 +173,8 @@ function General({ back, follow, runners, close, stop, show, updates }: { back: 
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
       <Security follow={follow} />
+      {/* A phone shows General alone, so the Asks switch from Chat Focus shows here too. */}
+      {onPhone() && <React.Suspense fallback={null}><PhoneAsks /></React.Suspense>}
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
       <Maintenance show={updates} />
