@@ -89,7 +89,7 @@ test('Bento on the phone: Mission shows the widget board when Bento is on and it
   await page.locator('#missionBoard a.k9-link').first().click();
   await (await tab).waitForURL(/example\.test\/docs/);
   assert.doesNotMatch(await page.locator('#missionBoard').textContent(), /That link did not open/, 'the link opened');
-  // Waiting's panel answers a card: Save writes the answer into its file and closes the panel.
+  // Waiting's panel answers a card: Save and start a chat writes the answer into its file and closes the panel.
   await page.locator('#missionBoard [data-k9w="open"]').first().click();
   const ans = page.locator('#missionBoard .k9-side [data-q="pick-a-color.md"] textarea');
   await ans.waitFor({ timeout: 10000 });
@@ -97,10 +97,10 @@ test('Bento on the phone: Mission shows the widget board when Bento is on and it
   assert.notEqual(await page.locator('#missionBoard .k9-side').evaluate((e) => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)', 'the panel has the phone\'s card colour behind it');
   await ans.fill('The blue one.');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-phone-waiting ' + (await page.screenshot({ type: 'png' })).toString('base64'));
-  await page.locator('#missionBoard .k9-side [data-k9w="save"]').click();
+  await page.locator('#missionBoard .k9-side [data-k9w="savechat"]').click();
   await page.locator('#missionBoard .k9-side').waitFor({ state: 'detached', timeout: 15000 });
   assert.match(await readFile(path.join(wsDir, '_waiting/pick-a-color.md'), 'utf8'), /A\. The blue one\./, 'the answer is in the file');
-  await page.locator('#missionBoard').getByText('Saved 1 answer for pick · started a Claude chat.').waitFor({ timeout: 15000 }); // Send to Claude, as on the desktop
+  await page.locator('#missionBoard').getByText('Saved 1 answer for pick · started a Claude chat.').waitFor({ timeout: 15000 }); // Save and start a chat, as on the desktop
   // Leave Mission and come back: the tiles are still there.
   await page.click('[data-nav="chat"]'); await page.click('[data-nav="mission"]');
   await page.locator('#missionBoard .grid-stack-item').first().waitFor({ timeout: 10000 });

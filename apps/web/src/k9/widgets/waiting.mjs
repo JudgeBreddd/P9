@@ -151,13 +151,11 @@ function mountWaiting(box, inst, ctx) {
     const todo = (snap?.items ?? []).filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
     const nd = todo.filter((it) => decided.get(it.name)).length, na = todo.filter((it) => !decided.get(it.name) && answerFor(it)).length;
     const what = na + nd ? `Save sends ${[na && plural(na, 'answer'), nd && plural(nd, 'decision')].filter(Boolean).join(' and ')}`
-      + (side.querySelector('[data-k9w="send"]')?.checked ? ', then starts 1 Claude chat'
-        : side.querySelector('[data-k9w="sweep"]')?.checked ? `; the next sweep runs at ${sweepAt(today())}` : '') : '';
+      + (hasSweep(d) ? `; the next sweep runs at ${sweepAt(today())}` : '') : '';
     el.textContent = n ? `${plural(n, 'old item')} still need${n === 1 ? 's' : ''} a decision` : [due && 'Every old item has an answer or a decision.', what].filter(Boolean).join(' ');
   };
   const draw = (focus) => {
     const ps = groups(), i = ps.findIndex((p) => p.name === cur), limit = limitOf(d);
-    const send = side.querySelector('[data-k9w="send"]')?.checked ?? true, sweep = hasSweep(d);
     const closeBtn = `<button type="button" class="k9-iconbtn" data-k9w="close" aria-label="Close (Esc)" title="Close (Esc)">${icon('x')}</button>`;
     const sorter = snap.items.length > 1 ? sortHtml(d) : '';
     let top, body;
@@ -182,12 +180,10 @@ function mountWaiting(box, inst, ctx) {
         + (fresh.length ? `<h3 class="k9-side-h">Newer</h3>${fresh.map((it) => card(it, snap.items.indexOf(it))).join('')}` : '');
     }
     side.innerHTML = top + body + (ro ? '' : ''
-      + `<fieldset class="k9-side-via"><legend>When I save</legend><label><input type="${sweep ? `radio" name="${pid}-via` : 'checkbox'}" data-k9w="send"${send ? ' checked' : ''}><span>Send to Claude now`
-      + `<small>${all ? 'one Claude chat' : `one Claude chat for ${esc(cur)}`} with every answer and decision saved</small></span></label>`
-      + (sweep ? `<label><input type="radio" name="${pid}-via" data-k9w="sweep"${send ? '' : ' checked'}><span>Leave them for the sweep`
-        + '<small>every 2 hours a Claude run carries out plain answers; anything big (delete, publish, pay...) stays for you</small></span></label>' : '')
-      + '</fieldset>'
-      + `<div class="k9-side-save"><button type="button" class="k9-action is-primary" data-k9w="save"${busy ? ' disabled' : ''}>${busy ? 'Saving…' : 'Save'}</button><span class="k9-side-left" role="status" aria-live="polite"></span></div>`
+      // Save only saves (answering from inside a chat, that chat alone acts on it); the second button also starts one chat with every answer saved.
+      + `<div class="k9-side-save"><button type="button" class="k9-action is-primary" data-k9w="save"${busy ? ' disabled' : ''}>${busy ? 'Saving…' : 'Save'}</button>`
+      + `<button type="button" class="k9-action" data-k9w="savechat"${busy ? ' disabled' : ''} title="${all ? 'One chat' : `One chat for ${esc(cur)}`} with every answer and decision saved">Save and start a chat</button>`
+      + '<span class="k9-side-left" role="status" aria-live="polite"></span></div>'
       + '<p class="k9-err k9-side-err" role="alert"></p>');
     left();
     // A phone opens the keyboard (and may zoom in on a box with small text) when a box gets focus: there the panel itself takes it, the boxes wait for a tap.
@@ -295,7 +291,7 @@ function mountWaiting(box, inst, ctx) {
     const c = choicesOf(it.content), o = c.options.find((x) => x.n === chosen.get(it.name));
     return !o ? answer : c.yesNo ? (o.text === 'yes' ? 'Yes' : 'No') : o.n + '. ' + o.text;
   };
-  async function save() {
+  async function save(send) {
     if (busy || !snap) return;
     const err = side.querySelector('.k9-side-err'); err.textContent = '';
     const open = snap.items.filter((it) => it.answerable !== false && !['saved', 'conflict'].includes(state.get(it.name)?.kind));
@@ -308,8 +304,7 @@ function mountWaiting(box, inst, ctx) {
     if (!out.length) { err.textContent = 'Choose or write at least one answer first.'; return side.querySelector('textarea:not(:disabled)')?.focus(); }
     const long = out.find((x) => x.answer.length > ANSWER_MAX);
     if (long) { err.textContent = `That answer is too long: keep it under ${ANSWER_MAX} characters.`; return side.querySelector(`[data-q="${CSS.escape(long.it.name)}"] textarea`)?.focus(); }
-    // The choice for after the save is read now: Esc during the save closes the panel and its radio buttons with it.
-    const project = cur, send = !!side.querySelector('[data-k9w="send"]')?.checked, sweep = !!side.querySelector('[data-k9w="sweep"]')?.checked;
+    const project = cur, sweep = hasSweep(d);
     busy = true; box.dataset.k9Busy = '1'; draw(false); side.focus({ preventScroll: true }); // the redraw dropped focus: keep Tab and Esc in the panel
     const saved = [];
     for (const { it, answer } of out) { // one at a time: a refusal on one never stops the others
@@ -343,7 +338,7 @@ function mountWaiting(box, inst, ctx) {
     if (a === 'close') return close();
     if (busy) return;
     if (a === 'prev' || a === 'next') return step(a === 'next' ? 1 : -1);
-    if (a === 'save') return void save();
+    if (a === 'save' || a === 'savechat') return void save(a === 'savechat');
     if (a === 'rallow') return void allowRecord();
     if (a === 'sort') return setSort(b.dataset.s);
     if (a === 'dec') {

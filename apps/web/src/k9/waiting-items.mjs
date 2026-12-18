@@ -155,7 +155,7 @@ export function sweepWhen(at, now, timeZone) {
   return `${clock}, in ${[h && `${h} h`, (m || !h) && `${m} min`].filter(Boolean).join(' ')}`;
 }
 
-// The one chat a save starts ("Send to Claude now"): for a project, or (project null) for the panel with every project.
+// The one chat Save and start a chat starts: for a project, or (project null) for the panel with every project.
 export const chatTitleFor = (project) => { const t = 'Waiting: ' + (project == null ? 'all projects' : String(project).replace(/\s+/g, ' ').trim()); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
 export function claudePrompt(project, names) {
   return [
