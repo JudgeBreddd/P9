@@ -205,6 +205,35 @@ test('Bento refresh: a waiting item whose age text moved on is not a change, so 
   assert.equal(await until(page, () => !document.querySelector('.grid-stack-item[data-mark]')), true, 'a new day draws the board again');
 });
 
+// Only what changed is drawn again (as P9's panes are): an answered waiting item repaints the Waiting tile alone, so a tile
+// you are reading or a card you are in keeps its place; a tile added or gone still draws the whole board.
+test('Bento refresh: a waiting item that changed repaints only the Waiting tile; a new tile draws the board again', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  const item = (name, title) => ({ name, project: '', title, age: '1 h', updated: 1, hash: name, content: '# ' + title, answerable: true });
+  const wait = { id: 'w', title: 'Waiting on you', text: '', widget: 'waiting', logs: [], folders: [], refs: [] };
+  const at = (queue, more = []) => ({ ...overview(layout(12)), queue, space: [section, wait, ...more] });
+  const extra = { ...section, id: 'ops2', title: 'Ops 2' };
+  await mount(page, url, { overviews: [at([item('alpha-one.md', 'Pick one')]), at([item('beta-two.md', 'Second ask')]), at([item('beta-two.md', 'Second ask')], [extra])],
+    answers: [{ status: 200, body: { action: 'board' } }] });
+  const tile = (id) => `[...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === '${id}')`;
+  const marks = () => page.evaluate(`[${tile('section:ops')}?.dataset.mark ?? null, ${tile('p9:waiting')}?.querySelector('.grid-stack-item-content [data-mark]') ? 'inner' : null, ${tile('p9:waiting')}?.dataset.mark ?? null]`);
+  await page.evaluate(`${tile('section:ops')}.dataset.mark = 'ops'; ${tile('p9:waiting')}.dataset.mark = 'w'; ${tile('p9:waiting')}.querySelector('.grid-stack-item-content').firstElementChild.dataset.mark = '1'`);
+  assert.deepEqual(await marks(), ['ops', 'inner', 'w'], 'both tiles marked');
+  const refresh = async (n) => {
+    await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+    assert.equal(await until(page, (n) => window.reads >= n, n), true, 'the overview was read again');
+    await page.waitForTimeout(300);
+  };
+  await refresh(2);
+  assert.equal(await until(page, () => document.body.innerText.includes('beta')), true, 'the new waiting item is shown (its project row)');
+  assert.deepEqual(await marks(), ['ops', null, 'w'], 'the Ops tile and the Waiting tile itself are kept; only its content is new');
+  await refresh(3);
+  assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'the new tile is drawn');
+  assert.deepEqual(await marks(), [null, null, null], 'by drawing the board again');
+});
+
 test('#667 split round 1: no browser write once the file keeps boards; a held layout survives a redraw; another file is drawn as such; old browser layouts are offered', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());

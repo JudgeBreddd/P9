@@ -139,7 +139,8 @@ export async function mountK9(outer, opts = {}) {
   outer.removeEventListener('k9:stop', end); // from here the board's own teardown hears k9:stop
   if (wasStopped) return null;
   if (r?.status !== 200 || !r.body || typeof r.body !== 'object') return fail(Number(r?.status) || 'no answer from P9');
-  const data = r.body, space = data.spaceName, seen = keyOf(data);
+  const data = r.body, space = data.spaceName;
+  let seen = keyOf(data);
   // Installed community widgets (ekiben.mjs): with the board in the file, the file's pins plus, until this browser's first save
   // to that file, this browser's own (the file's win by slug; the same mark as views below); else this browser's. A board held
   // from the last redraw brings its own (a change the file has not taken yet).
@@ -1600,6 +1601,29 @@ export async function mountK9(outer, opts = {}) {
     || (outer.contains(document.activeElement) && !!document.activeElement.matches?.('input, textarea, select'));
   // This page's own board: the same space and the same file (Settings can point Main at another file).
   const ownBoard = (b) => b.spaceName === space && (b.spaceId ?? null) === (fileNow ?? b.spaceId ?? null);
+  // Only what changed is drawn again (as P9's panes are, morph.mjs): the same tiles on the same board repaint just the tiles
+  // whose own part of the overview moved, so the others keep their place, scroll and frames. A tile added or gone, a tile's
+  // starting size, the board, a deleted space, a new day or any other field draws the whole board as before.
+  const PARTS = { waiting: ['queue', 'space', 'scripts'], section: ['space', 'scripts'], apps: ['apps', 'pages'], primary: ['primary'], usage: [], folder: [] };
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const own = (d, i) => arr(d.space).flatMap((x) => [...arr(x?.cards), ...arr(x?.data)]).filter((x) => x?.id === i.id); // a card's or data tile's own entry
+  const patch = (body) => {
+    if ((fileBoard && boardText(body.board) !== boardSeen) || (deletes.get(space ?? '') ?? 0) !== born) return false; // a space made anew starts clean
+    const was = JSON.parse(seen), now = JSON.parse(keyOf(body));
+    const moved = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((f) => JSON.stringify(was[f]) !== JSON.stringify(now[f]));
+    if (moved.some((f) => !['queue', 'space', 'scripts', 'apps', 'pages', 'primary'].includes(f))) return false;
+    const after = { ...data }; for (const f of moved) after[f] = body[f];
+    let fresh; try { fresh = instancesOf(after); } catch { return false; }
+    const shape = (l) => JSON.stringify(l.map((i) => [i.key, i.type, i.place ?? null, i.size ?? null]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+    if (shape(fresh) !== shape(insts)) return false;
+    const part = (i, d) => JSON.stringify([i, i.type === 'card' || i.type === 'data' ? own(d, i) : (PARTS[i.type] ?? moved).filter((f) => moved.includes(f)).map((f) => d[f])]);
+    const redo = fresh.filter((i) => part(i, after) !== part(byKey.get(i.key), data));
+    for (const f of moved) data[f] = body[f];
+    seen = keyOf(body);
+    insts.splice(0, insts.length, ...fresh); byKey.clear(); for (const i of fresh) byKey.set(i.key, i);
+    for (const i of redo) { const el = tileEl(i.key); if (el) paint(el, i); }
+    return true;
+  };
   const apply = () => {
     const body = next;
     if (fileBoard && ownBoard(body)) {
@@ -1610,6 +1634,7 @@ export async function mountK9(outer, opts = {}) {
     }
     next = null;
     const moved = !ownBoard(body);
+    if (!moved && patch(body)) return;
     const at = moved ? null : document.activeElement?.closest?.('.grid-stack-item')?.gridstackNode?.id ?? null;
     return remount(moved ? (body.spaceName !== space ? `Bento now shows ${body.spaceName ?? 'another space'}.` : 'Bento now shows another space file.') : null, body, at);
   };
