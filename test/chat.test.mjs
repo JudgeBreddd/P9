@@ -1429,8 +1429,8 @@ test('a failed scope query makes Stop report cleanup-failed, never stopped', asy
     await mkdir(runtime, { mode: 0o700 });
     await writeFile(path.join(runtime, 'bus'), '');
     await mkdir(path.join(runtime, 'systemd')); await writeFile(path.join(runtime, 'systemd', 'private'), ''); // the user manager's socket
-    // systemd-run runs the command unscoped; systemctl fails with no output, as with a dead user bus.
-    await writeFile(path.join(bin, 'systemd-run'), '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n');
+    // systemd-run runs the command unscoped (its arguments kept beside it); systemctl fails with no output, as with a dead user bus.
+    await writeFile(path.join(bin, 'systemd-run'), '#!/bin/sh\necho "$*" >> "$0.args"\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n');
     await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n');
     await chmod(path.join(bin, 'systemd-run'), 0o755);
     await chmod(path.join(bin, 'systemctl'), 0o755);
@@ -1439,6 +1439,10 @@ test('a failed scope query makes Stop report cleanup-failed, never stopped', asy
   const id = await create(instance);
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
   const { cursor } = await until(instance, (event) => event.type === 'turn-end');
+  // #1250: the chat's scope carries its own throttle at 3/4 of its hard cap, so its file cache is dropped there, not in the
+  // daemon's slice.
+  const scope = (await readFile(path.join(instance.directory, 'bin', 'systemd-run.args'), 'utf8')).split('\n').find((l) => l.includes('--scope'));
+  assert.match(scope, /-p MemoryMax=4294967296 -p MemoryHigh=3221225472 /);
   const stopped = await json(call(instance, `/chat/${id}/stop`, 'POST'));
   assert.equal(stopped.status, 500);
   assert.equal(stopped.body.result, 'cleanup-failed');
