@@ -1675,6 +1675,22 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   await allow.waitFor({ state: 'detached', timeout: 15000 });
   assert.deepEqual(await stored(), [], 'nothing waited on the phone');
   assert.equal(await users('past the approval'), 1);
+
+  // A message already waiting on this phone holds until the ask is answered, so the card says that instead of declining.
+  await box.fill('permission');
+  await box.press('Enter');
+  await allow.waitFor({ timeout: 30000 });
+  await setOnline(false);
+  await box.fill('held behind');
+  await box.press('Enter');
+  await setOnline(true);
+  await page.getByText('Queued until you answer', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('Your messages waiting on this phone go once you answer this.', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Sending a message declines this and sends the message instead.', { exact: true }).count(), 0);
+  await shot(page, 'phone-next-ask-queued');
+  await allow.click();
+  for (let i = 0; i < 300 && !(await said('got:held behind') || await said('echo:held behind')); i++) await page.waitForTimeout(100);
+  assert.ok(await said('got:held behind') || await said('echo:held behind'), 'the held message went once answered');
   assert.deepEqual(errors, []);
 });
 

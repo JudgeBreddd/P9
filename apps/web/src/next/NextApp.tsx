@@ -42,7 +42,7 @@ import {
 
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
-import { QuestionForm, type QuestionField } from "./question-form"
+import { QuestionForm, QUEUED_HINT, type QuestionField } from "./question-form"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { PictureView, type PictureAt } from "./picture-view"
@@ -1019,6 +1019,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     handleSelectThread(id)
   } : undefined
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
+  const queuedHere = !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
   shownChat.id = activeChat?.id ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
@@ -3213,6 +3214,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
+                                queued={queuedHere}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}
                                 onAnswer={(vals, touched) =>
@@ -3239,7 +3241,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                               )}
                               {isLive && !msg.ask.sending && !msg.ask.from && (
                                 <p className="mt-1.5 text-[11.5px] text-muted-foreground">
-                                  Sending a message declines this and sends the message instead.
+                                  {queuedHere ? QUEUED_HINT : "Sending a message declines this and sends the message instead."}
                                 </p>
                               )}
                             </AskCard>
