@@ -277,6 +277,7 @@ type ChatMessage = {
   role: "user" | "assistant" | "steps"
   author?: string
   time?: string
+  timeFull?: string // the full date and time, on hover
   divider?: string
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
@@ -3082,7 +3083,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                         <div className="mb-1 text-[11px] text-muted-foreground">
                           <div className="flex items-center gap-1">
-                          <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time ? ` · ${msg.time}` : ""}</span>
+                          <span className="min-w-0 flex-1">{msg.author ?? "You"}{msg.time && <span title={msg.timeFull}>{` · ${msg.time}`}</span>}</span>
                           {msg.held && activeChat && (() => {
                             const { id, back, now, edit } = msg.held, unhold = (store as { unhold?: (chat: string, held: string, drop?: boolean, now?: boolean) => Promise<unknown> }).unhold
                             const edits = store as HeldEdits
@@ -3141,7 +3142,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       <span className="font-medium text-ring">
                         {msg.author ?? "Primary Agent · Model Large"}
                       </span>
-                      {msg.time && <span className="text-muted-foreground">· {msg.time}</span>}
+                      {msg.time && <span className="text-muted-foreground" title={msg.timeFull}>· {msg.time}</span>}
                       {msg.text && !msg.ask && (
                         <QuoteBox box={composerBox}
                           onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}

@@ -20,6 +20,11 @@ import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, picke
 const NAMES = { claude: 'Claude', codex: 'Codex' };
 const two = n => String(n).padStart(2, '0');
 const hhmm = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+// A message's time (the old screen's msgWhen): HH:MM from today, the short date before it when earlier; timeFull for its hover.
+// ponytail: "today" is when the chat's rows were made, so a chat left open past midnight keeps HH:MM until it is read again.
+const DAY = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' }), FULL = new Intl.DateTimeFormat([], { year: 'numeric', month: 'short', day: 'numeric' });
+const stamp = at => { const d = new Date(at); if (Number.isNaN(d.getTime())) return {}; const t = hhmm(at);
+  return { time: d.toDateString() === new Date().toDateString() ? t : DAY.format(d) + ' ' + t, timeFull: FULL.format(d) + ' ' + d.toTimeString().slice(0, 8) }; };
 // The list's short age, as the fake store writes it: now, 5m, 3h, 2d.
 export const ago = (at, now = Date.now()) => {
   const m = Math.floor((now - at) / 60000);
@@ -128,12 +133,12 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
       // A message P9 sent again after a restart (repeat) says so, as the agent was told.
       const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
-      out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && { time: hhmm(e.at) }), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && { time: hhmm(e.at) }), ...(e.images?.length && { images: e.images }) }); }
+      out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push({ id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
-    else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && { time: hhmm(e.at) }) });
+    else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && stamp(e.at)) });
     // An agent not signed in here: its error has the old screen's Sign in, which opens the setup wizard.
     // level colours it (an error red, a warning amber); restart: an agent asked for a restart of P9 (request_restart).
     else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });

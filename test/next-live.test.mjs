@@ -22,6 +22,10 @@ test('live store: the list comes in newest first, the newest open chat loads, it
   const s = await until(store, s => s.chats.find(c => c.id === A)?.messages.length && s.projects.length);
   assert.deepEqual(s.chats.map(c => c.id), [C, A, B], 'newest used first');
   assert.equal(s.activeChatId, A, 'the newest chat that is not archived opens');
+  // A message from before today shows its date with the time, and the full date and time on hover (the old screen's msgWhen).
+  const timed = s.chats.find(c => c.id === A).messages.find(m => m.time);
+  assert.match(timed.time, /^\S+ \d{1,2} \d\d:\d\d$|^\d{1,2} \S+ \d\d:\d\d$/, timed.time);
+  assert.match(timed.timeFull, /2026.* \d\d:\d\d:\d\d$/, timed.timeFull);
   const a = s.chats.find(c => c.id === A);
   assert.equal(a.agent, 'Claude');
   assert.equal(a.projectName, 'P9 · Event Horizon', 'the project name comes from the daemon');
