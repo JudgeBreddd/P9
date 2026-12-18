@@ -494,7 +494,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: o.name, agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' }))
         // The menu tells rows apart by name for the keyboard (model-menu's cmdk value, which it trims), so no two rows share
         // one once trimmed: a name an earlier row has gets its agent's name, then a number, until none has it.
-        .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
+        .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
           while (this.has(n)) n = `${b} (${g}${k > 1 ? ' ' + k : ''})`, k++; this.add(n); return n === r.name ? r : { ...r, name: n }; }, new Set()),
       modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
       modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },

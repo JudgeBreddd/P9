@@ -1742,12 +1742,36 @@ test('a phone\'s /next keeps the unsent box and its file through a reload; a sen
   assert.ok(!keys.includes('gone-chat'), 'a gone chat\'s box is dropped: ' + keys);
   assert.equal(keys.length, 1, 'the open chat\'s box stays');
   await box.press('Enter');
+  await page.waitForFunction((el) => el.value === '', await box.elementHandle(), { timeout: 30000 }); // the send empties the box
+  await page.waitForTimeout(100); // well inside the 400 ms wait after typing: a box emptied by a send is written at once
+  const left = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const r = o.result.transaction('chats').objectStore('chats').getAllKeys(); r.onsuccess = () => { o.result.close(); resolve(r.result); }; }; }));
+  assert.deepEqual(left, [], 'the emptied box was written at once');
   await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
-  await page.waitForTimeout(700); // the write after a change
   await page.reload();
   await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(500);
   assert.equal(await box.inputValue(), '', 'a sent message is not kept');
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next keeps the words when the file cannot be stored, and does not try the file again until it changes', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-kept-full');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  // Storage is full for files: each files write is aborted, as a write over the quota is.
+  await page.evaluate(() => { const put = IDBObjectStore.prototype.put; window.fileTries = 0; IDBObjectStore.prototype.put = function (...a) { const r = put.apply(this, a); if (this.name === 'files') { window.fileTries++; this.transaction.abort(); } return r; }; });
+  await box.fill('words beside a photo');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'photo.txt', mimeType: 'text/plain', buffer: Buffer.from('photo') });
+  await page.locator('[data-slot="attach-chip"]', { hasText: 'photo.txt' }).waitFor();
+  await page.waitForTimeout(700);
+  await box.pressSequentially(' and more', { delay: 500 });
+  await page.waitForTimeout(700);
+  assert.equal(await page.evaluate(() => window.fileTries), 1, 'the files were tried once, not again with each pause in typing');
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(500);
+  assert.equal(await box.inputValue(), 'words beside a photo and more', 'the words were kept');
   assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0);
   assert.deepEqual(errors, []);
 });
