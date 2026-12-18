@@ -1419,8 +1419,10 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const W1 = '66666666-6666-4666-8666-666666666666', W2 = '77777777-7777-4777-8777-777777777777', W3 = '88888888-8888-4888-8888-888888888888';
   const list = [{ ...LIST[0], used: T0 + 20000, tasks: 2, taskList: [{ id: 'k1', title: 'npm run watch', kind: 'Command', at: T0 }, { id: 'k2', title: 'Subagent running', kind: 'Subagent', at: T0 }] },
-    { id: W1, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0 + 9000, state: 'turn', turnAt: T0, parent: A },
-    { id: W2, provider: 'claude', title: 'Worker two', folder: '/w', project: 'p1', created: T0, used: T0 + 8500, state: 'stopped', parent: A },
+    { id: W1, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0 + 9000, state: 'turn', turnAt: T0, parent: A,
+      queue: { done: 1, total: 3, items: [{ id: 'O7', text: 'O7: first thing', state: 'passed' }, { id: 'O8', text: 'O8: next thing', state: 'ready' }, { id: 'O9', text: 'O9: last thing', state: 'todo' }] } },
+    { id: W2, provider: 'claude', title: 'Worker two', folder: '/w', project: 'p1', created: T0, used: T0 + 8500, state: 'stopped', parent: A,
+      task: { item: 'O5: a fix' }, ready: { commit: 'abc1234', at: T0 }, verdict: { commit: 'abc1234', result: 'fix', at: T0 } },
     { id: W3, provider: 'claude', title: 'Worker gone', folder: '/w', project: 'p1', created: T0, used: T0 + 8000, state: 'stopped', parent: A, archived: true }];
   await page.addInitScript(({ list, HISTORY }) => {
     window.__calls = [];
@@ -1447,13 +1449,15 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   assert.equal(await tasks.getByRole('button', { name: /^Stop/ }).count(), 0, 'no per-task Stop on a live chat');
   const rows = card.locator('[data-slot="workspace-worker-row"]');
   assert.equal(await rows.count(), 2, 'its two open workers, the archived one not');
-  assert.match(await rows.nth(0).textContent(), /Worker one.*Codex · Working/);
-  assert.match(await rows.nth(1).textContent(), /Worker two.*Claude · Stopped/);
+  // As the old card's rows: its ring (items merged), its item line, and the review's status over how the chat stands.
+  assert.match(await rows.nth(0).textContent(), /1\/3Worker oneWork Queue · O8: next thingCodex · Working/);
+  assert.equal(await rows.nth(0).getByRole('img', { name: '1 of 3 items merged' }).count(), 1);
+  assert.match(await rows.nth(1).textContent(), /0\/1Worker twoO5: a fixClaude · Fix/, 'a verdict on the commit it reported ready says Fix, though stopped');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l87-workspace-card ' + (await card.screenshot({ type: 'png' })).toString('base64'));
   assert.equal(await rows.nth(0).getByRole('button', { name: /^Clear/ }).count(), 0, 'a working one has no Clear');
   await card.getByRole('button', { name: 'Clear Worker two' }).click();
   await page.waitForFunction(id => window.__calls.some(([a, b]) => a === 'archiveChat' && b.id === id && b.archived === true), W2);
-  await rows.nth(0).getByRole('button', { name: /^Worker one/ }).click();
+  await rows.nth(0).getByRole('button', { name: /Worker one/ }).click();
   await page.waitForFunction(id => window.__calls.some(([a, b]) => a === 'events' && b.only?.includes(id)), W1, { timeout: 5000 }); // its chat opens and reads
   assert.deepEqual(errors, []);
 });

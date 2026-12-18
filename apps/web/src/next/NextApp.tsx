@@ -77,7 +77,7 @@ import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
-import { WorkersSection } from "./workers"
+import { WorkersSection, type WorkerSprint } from "./workers"
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -502,6 +502,7 @@ type ChatThread = {
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
+  sprint?: WorkerSprint // live: a worker's review record and work queue, for its row on the card
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
   sprintClosed?: boolean // live: it leads a sprint that was closed
   depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)

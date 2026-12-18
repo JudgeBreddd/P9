@@ -9,9 +9,45 @@ import { ageOf } from "../helpers.mjs"
 // them. A row opens its chat; a stopped one can be cleared (archived), as there. Sprint view opens the sprint's page; with
 // more than one stopped, Clear N stopped archives them all. A closed sprint's lead also clears itself (and with no
 // workers left the section stays for that), as the old card's.
-export type WorkerRow = { id: string; title: string; agent: string; state: "running" | "idle" | "stopped" | "needs-review" }
+type Mark = { commit?: string; at?: number; result?: string } | null
+type Queue = { done: number; total: number; items: { id?: string; text?: string; state: string }[] } | null
+/** A sprint worker's review record and work queue (the daemon's list, live-store sprintOf). */
+export type WorkerSprint = { task: { item?: string } | null; ready: Mark; verdict: Mark; idleSince: number | null; work: Queue; paused: boolean }
+export type WorkerRow = { id: string; title: string; agent: string; state: "running" | "idle" | "stopped" | "needs-review"; sprint?: WorkerSprint }
 
-const LABEL: Record<WorkerRow["state"], string> = { running: "Working", "needs-review": "Asked", idle: "Idle", stopped: "Stopped" }
+// The old card's statuses (macro-card.mjs workerStatus): an ask first, then a paused sprint, then P9's review of the commit
+// it reported ready (a verdict on an older commit is not one of this version), then ready, then how the chat stands.
+const LABEL = { asked: "Asked", paused: "Paused", passed: "Passed", fix: "Fix", ready: "Ready", stopped: "Stopped", idle: "Idle", working: "Working" }
+export function workerStatus(w: WorkerRow): keyof typeof LABEL {
+  const k = w.sprint, v = k?.verdict?.commit && k.ready?.commit === k.verdict.commit ? k.verdict : null
+  if (w.state === "needs-review") return "asked"
+  if (k?.paused && w.state !== "stopped") return "paused"
+  if (v) return v.result === "pass" ? "passed" : "fix"
+  if (k?.ready) return "ready"
+  if (w.state === "stopped") return "stopped"
+  return w.state === "running" ? "working" : "idle"
+}
+// Its line under the name: a queue worker names the first item not yet passed; else the item it was given.
+const itemLine = (k?: WorkerSprint) => {
+  const q = k?.work?.items
+  if (!q?.length) return k?.task?.item || "No item set"
+  const next = q.find((i) => i.state !== "passed")
+  return "Work Queue · " + (next ? next.text || next.id || "next item" : `all ${q.length} passed`)
+}
+
+/** done of total as a ring with the count inside (the sprint page and the card's worker rows). */
+export function Ring({ done, total, label, big, small }: { done: number; total: number; label: string; big?: boolean; small?: boolean }) {
+  const r = 16, around = 2 * Math.PI * r
+  return (
+    <span role="img" aria-label={label} className={"relative inline-flex shrink-0 items-center justify-center " + (big ? "size-16" : small ? "size-7" : "size-10")}>
+      <svg viewBox="0 0 40 40" className="absolute inset-0 size-full -rotate-90 text-primary" aria-hidden="true">
+        <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="4" />
+        {done > 0 && total > 0 && <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${around * Math.min(1, done / total)} ${around}`} />}
+      </svg>
+      <b className={"tabular-nums " + (big ? "text-sm" : small ? "text-[9px]" : "text-xs")}>{done}/{total}</b>
+    </span>
+  )
+}
 
 export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onClearAll, onSprintView, closed, className }: {
   workers: WorkerRow[]
@@ -62,13 +98,17 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
           )}
         </span>
       </div>
-      {workers.map((w) => (
-        <div key={w.id} data-key={w.id} data-slot="workspace-worker-row" data-state={w.state} className="flex items-center gap-1">
+      {workers.map((w) => { const st = workerStatus(w), k = w.sprint, total = k?.work?.total ?? (k?.task?.item ? 1 : 0), done = k?.work ? k.work.done : st === "passed" ? 1 : 0
+        return (
+        <div key={w.id} data-key={w.id} data-slot="workspace-worker-row" data-state={w.state} data-status={st} className="flex items-center gap-1">
           <Button type="button" variant="ghost" size="sm" title={`Open ${w.title}`} onClick={() => onOpen(w.id)}
-            className="h-8 min-w-0 flex-1 justify-start gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-normal">
-            {w.state === "running" ? <StatusGlyph activity="running" /> : null}
-            <span className="truncate font-medium text-foreground">{w.title}</span>
-            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{w.agent} · {LABEL[w.state]}</span>
+            className="h-auto min-h-8 min-w-0 flex-1 justify-start gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-normal">
+            {k ? <Ring small done={done} total={total || 1} label={`${done} of ${total || 1} items merged`} /> : w.state === "running" ? <StatusGlyph activity="running" /> : null}
+            <span className="flex min-w-0 flex-col items-start">
+              <span className="max-w-full truncate font-medium text-foreground">{w.title}</span>
+              {k && <span data-slot="workspace-worker-item" className="max-w-full truncate text-muted-foreground">{itemLine(k)}</span>}
+            </span>
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{w.agent} · {LABEL[st]}</span>
           </Button>
           {w.state === "stopped" && onClear && (
             <Button type="button" variant="ghost" size="icon-xs" aria-label={`Clear ${w.title}`} title="Clear from the card (archives the chat)"
@@ -77,7 +117,7 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
             </Button>
           )}
         </div>
-      ))}
+      ) })}
       {clearAll}
       {asks.length > 0 && (
         <div data-slot="workspace-worker-asks" className="mt-1 flex flex-col gap-1">

@@ -166,7 +166,9 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // a prompted turn in a live session: the store's state for that is 'running' with prompted set, as chat-events.mjs
 // leaves it after a prompt, so the replayed tail (an error that does not end the turn, a costed usage line) keeps it working.
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
-const stubOf = c => ({ taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
+// A sprint worker's review record and work queue, as the daemon's list carries them (the old card's sprintFields).
+const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
+const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
@@ -378,7 +380,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.at(-1)?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable, worker: !!s.parent, parentId: s.parent ?? null,
+    updated: ago(s.used ?? s.created), asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable, worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -787,6 +789,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const swappers = new Set();
   let remotePick = null, inputsAsk = null, previewOpen = null;
+  // A worker's events may move its review record or queue (ready, a verdict, an item merged), which only the list carries:
+  // read it again, at most once a second and a half while workers are busy (the old screen reads it again the same way).
+  let sprintTimer = null;
+  const sprintLater = () => { sprintTimer ??= setTimeout(async () => {
+    const l = await call('list', {}).catch(() => null); sprintTimer = null;
+    if (stopped || l?.status !== 200) return;
+    let moved = false;
+    for (const c of l.body.conversations ?? []) { const s = chats.get(c.id), n = sprintOf(c); if (s && JSON.stringify(n) !== JSON.stringify(s.sprint ?? null)) { s.sprint = n; moved = true; } }
+    if (moved) emit();
+  }, 1500); };
   const readLists = async lists => {
     const more = takeLists(lists, ids(lists));
     if (!more || asking) return;
@@ -867,6 +879,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r.body.events.length >= PAGE) { await catchUp(); if (error) await pause(2000); continue; }
       const was = error; error = null;
       for (const ev of r.body.events) take(ev);
+      if (r.body.events.some(ev => chats.get(ev.conversation)?.parent)) sprintLater();
       if (r.body.events.length) drainAll(); // an ask answered lets a queue kept on this phone go
       // A project saved or deleted (a rename has no chat event): the daemon's count moved, so read the projects again. The
       // first reply reads once too: a change between the first read and it has no other sign.
