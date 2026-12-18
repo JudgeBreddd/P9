@@ -2449,6 +2449,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const asksShown = shows("asks", askOpen > 0)
     const macrosShown = shows("macros", snap.macros.some((m: { running?: boolean }) => m.running))
     const showUsage = on("usage") || on("context")
+    const repoSet = typeof activeChat?.repo === "string"
     const pickRepo = (clear?: boolean) => void (store as { pickRepo?: (id: string, clear?: boolean) => Promise<void> }).pickRepo?.(snap.activeChatId!, clear)
     // One checklist, opened by right-clicking the card or by the button in its header (keyboard users).
     const cardChecklist = (M: {
@@ -2482,9 +2483,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           <>
             <M.Separator />
             <M.Item onClick={() => pickRepo()} className="text-[12.5px]">
-              {typeof activeChat?.repo === "string" ? `Git repository: ${activeChat.repo || "Workspace"}. Change…` : "Different git repository folder…"}
+              {repoSet ? `Git repository: ${activeChat!.repo || "Workspace"}. Change…` : "Different git repository folder…"}
             </M.Item>
-            {typeof activeChat?.repo === "string" && (
+            {repoSet && (
               <M.Item onClick={() => pickRepo(true)} className="text-[12.5px]">
                 Use the chat's folder for git
               </M.Item>

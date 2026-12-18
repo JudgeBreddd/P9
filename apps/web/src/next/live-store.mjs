@@ -1402,7 +1402,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const picked = clear ? null : await this.pickDir('Git repository folder', 'Use for git', 'repo');
       if (picked === undefined || !clear && picked === s.repo) return;
       const why = picked === null && !clear ? 'folder-unavailable' : await this.chatAction(id, 'repo', picked);
-      if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose one inside the workspace, or turn off both restrictions to choose another.' : ' (' + why + ').'); return emit(); }
+      if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose one in the workspace, or turn off both restrictions.' : ' (' + why + ').'); return emit(); }
       card.gitMoved(s);
     },
     // L167: the Project line on an empty chat. The chat is made again in the picked project (or none) with no folder, so it
