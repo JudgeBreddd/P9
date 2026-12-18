@@ -7808,10 +7808,13 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
         if (action === 'code') { f.login[agent] = { running: false, exit: 0 }; f.claude = true; }
         if (action === 'stop') f.login[agent] = { running: false, exit: 1 };
         put(f); return action === 'state' ? { status: 200, body: f.login } : action === 'open' ? { status: 200, body: { opened: true } } : { status: 200, body: {} }; },
+      // The desktop app (its admin install), where the sign-in can also run in a P9 terminal.
+      adminInstall: async () => ({ ok: true }),
       workspaceChange: async () => { const f = st(); f.changes++; if (f.changes === 1) { put(f); return { error: 'workspace-refused' }; } f.writable = true; put(f); return { changed: true, workspace: '/work/mine' }; },
       chat: async function (action) {
         if (action === 'setup') { const f = st(); if (f.down > 0) { f.down--; put(f); return { status: 503, body: { error: 'daemon-unavailable' } }; }
           return { status: 200, body: { workspace: f.writable ? '/work/mine' : '/work/app', writable: f.writable, claude: f.claude, codex: false, agy: false, claudeCli: f.cli, codexCli: f.cli, agyCli: false, tmux: null, settingsPresent: false, found: {} } }; }
+        if (action === 'agentTerminal') { const f = st(); f.asked.push('terminal ' + JSON.stringify(arguments[1])); put(f); return { status: 503, body: { error: 'terminal-unavailable', command: 'claude /login' } }; }
         if (action === 'agents') return { status: 200, body: { agents: [
           { id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' },
           { id: 'codex', name: 'Codex', short: 'Codex', pick: 'Codex, by OpenAI.', account: 'A ChatGPT account.', signIn: 'device-code' },
@@ -7874,6 +7877,13 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   assert.deepEqual(await wiz.locator('[data-slot="wiz-agent"]').evaluateAll(n => n.map(x => x.dataset.agent)), ['claude', 'codex']);
   assert.match(await wiz.innerText(), /Sign in to one to go on, or Skip\./);
   assert.equal(await wiz.getByRole('button', { name: 'Next' }).isDisabled(), true);
+  // Or the agent's own sign-in in a P9 terminal: one that does not open says so, with the command to run by hand.
+  assert.match(await wiz.locator('[data-agent="claude"]').innerText(), /Or sign in with Claude's own command in a P9 terminal\./);
+  await wiz.getByRole('button', { name: "Run Claude's sign-in in a terminal" }).click();
+  const noTerm = wiz.locator('[data-agent="claude"] [data-slot="wiz-fail"]');
+  await noTerm.waitFor();
+  assert.match(await noTerm.innerText(), /The terminal did not open\.[\s\S]*Run it yourself in a terminal: claude \/login/);
+  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a.startsWith('terminal')), ['terminal {"agent":"claude","action":"login"}']);
   // Skip here: the bell keeps the Set up row, which opens the wizard again on the sign-in.
   await wiz.getByRole('button', { name: 'Skip' }).click();
   await wiz.waitFor({ state: 'hidden' });
@@ -7901,7 +7911,7 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   await claude.getByLabel('Sign-in code').fill('  pasted-code ');
   await claude.getByRole('button', { name: 'Send' }).click();
   await claude.getByText('✓ Signed in').waitFor();
-  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a !== 'state'), ['start codex', 'open codex', 'stop codex', 'start claude', 'code claude pasted-code']);
+  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a !== 'state' && !a.startsWith('terminal')), ['start codex', 'open codex', 'stop codex', 'start claude', 'code claude pasted-code']);
   await claude.getByRole('button', { name: 'Sign in again to Claude' }).waitFor();
   // Your name, saved as it is left; then done lists each check.
   await wiz.getByRole('button', { name: 'Next' }).click();
@@ -7977,6 +7987,7 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
         if (action === 'setup') { const f = st();
           return { status: 200, body: { workspace: '/work/mine', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: true, agyCli: false,
             tmux: f.tmux, dependencies: f.tmux ? [] : f.mode === 'server' ? [TMUX] : [TMUX, SANDBOX], settingsPresent: false, found: {} } }; }
+        if (action === 'adminTerminal') { const f = st(); f.asked.push('terminal ' + arguments[1].id); put(f); return { status: 503, body: { error: 'terminal-unavailable', command: SANDBOX.command } }; }
         if (action === 'agents') return { status: 200, body: { agents: [
           { id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' },
           { id: 'codex', name: 'Codex', short: 'Codex', pick: 'Codex, by OpenAI.', account: 'A ChatGPT account.', signIn: 'device-code' }] } };
@@ -7992,8 +8003,11 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
   assert.match(await wiz.innerText(), /Step 5 of 7/);
   const tmux = wiz.locator('[data-admin="tmux"]'), sandbox = wiz.locator('[data-admin="sandbox"]');
   assert.match(await tmux.innerText(), /^tmux\nP9's terminals run in tmux\.\nNot installed\n[\s\S]*so your computer asks for your password\.\s+sudo apt-get install -y tmux\nAdmin password for your account on this computer\n[\s\S]*P9 runs the command above as admin with it\./);
-  // A command P9 cannot run with a password here is copied and run in your own terminal app.
-  assert.match(await sandbox.innerText(), /sudo apparmor_parser -r \/etc\/apparmor\.d\/p9-electron[\s\S]*Run it in your own terminal app and type your password there, then Retry\./);
+  // A command P9 cannot run with a password here is typed into a P9 terminal; one that does not open says so, with the command.
+  assert.match(await sandbox.innerText(), /sudo apparmor_parser -r \/etc\/apparmor\.d\/p9-electron[\s\S]*Types it into a P9 terminal\. Read it, press Enter, then type your password there\./);
+  await sandbox.getByRole('button', { name: 'Run the sandbox command in a terminal' }).click();
+  await sandbox.locator('[data-slot="wiz-fail"]').filter({ hasText: 'The terminal did not open.' }).filter({ hasText: 'Run it yourself in a terminal: sudo apparmor_parser' }).waitFor();
+  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a.startsWith('terminal')), ['terminal sandbox']);
   // No password, then a wrong one: each says so, with no Retry beside it (Install again fixes it).
   await tmux.getByRole('button', { name: 'Install tmux' }).click();
   await tmux.locator('[data-slot="wiz-fail"]').filter({ hasText: 'Type your admin password first.' }).waitFor();
@@ -8008,7 +8022,7 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
   // Installed: the screen re-reads /setup and shows tmux found.
   await wiz.getByText('✓ Found').waitFor();
   assert.equal(await wiz.locator('h2').innerText(), 'Terminal');
-  assert.deepEqual(await page.evaluate(() => window.fake.get().asked), ['install tmux wrong', 'install tmux right']);
+  assert.deepEqual(await page.evaluate(() => window.fake.get().asked.filter(a => !a.startsWith('terminal'))), ['install tmux wrong', 'install tmux right']);
   await wiz.getByRole('button', { name: 'Next' }).click();
   await wiz.and(page.locator('[data-step="you"]')).waitFor();
   await wiz.getByRole('button', { name: 'Next' }).click();
