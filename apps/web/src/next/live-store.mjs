@@ -169,7 +169,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // A sprint worker's review record and work queue, as the daemon's list carries them (the old card's sprintFields).
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
@@ -381,7 +381,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.at(-1)?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, archived: !!s.archived, askable: !!s.askable, worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), asks: openAsks(s.id).filter(a => a.state === 'open').length, state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -1167,11 +1167,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         move: () => call('moveChat', { id, project: v ?? null }), rename: () => call('renameChat', { id, title: v }),
         pin: () => call('pinChat', { id, on: v }), archive: () => call('archiveChat', { id, archived: v }),
         askable: () => call('askableChat', { id, on: v }), delete: () => call('deleteChat', { id }),
+        repo: () => call('repoChat', { id, folder: v ?? null }),
       })[what]();
       if (r?.status !== 200) return r?.body?.error ?? String(r?.status ?? 'no-answer');
       const b = r.body ?? {};
       if (what === 'move') s.project = v ?? null; else if (what === 'rename') { s.title = b.title ?? v; s.named = true; }
       else if (what === 'pin') s.pinned = !!b.on; else if (what === 'archive') s.archived = v; else if (what === 'askable') s.askable = !!b.on;
+      else if (what === 'repo') s.repo = b.folder ?? null;
       else if (chats.has(id)) on.deleted(s);
       if (!stopped) emit(); return null;
     },
@@ -1388,6 +1390,17 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const note = picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
       if (note) { s.swapNote = note; return emit(); }
       if (typeof picked === 'string' && picked !== s.folder && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);
+    },
+    // The chat's git repository folder, from the Workspace card's menu: the window's folder picker (clear: the chat's own
+    // folder again), checked by the daemon as a chat folder is. A refusal is said on the line above the box (swapNote).
+    async pickRepo(id, clear) {
+      const s = chats.get(id); if (!s) return;
+      if (s.swapNote) { s.swapNote = null; emit(); }
+      const picked = clear ? null : await this.pickDir('Git repository folder', 'Use for git');
+      if (picked === undefined || !clear && picked === s.repo) return;
+      const why = picked === null && !clear ? 'folder-unavailable' : await this.chatAction(id, 'repo', picked);
+      if (why) { s.swapNote = why === 'folder-unavailable' ? 'P9 cannot use that folder for git: choose one inside the workspace, or turn off both restrictions to choose another.' : 'The git repository folder was not changed (' + why + ').'; return emit(); }
+      card.gitMoved(s);
     },
     // L167: the Project line on an empty chat. The chat is made again in the picked project (or none) with no folder, so it
     // starts where New chat in that project starts; false: not an empty chat, the page moves it instead.

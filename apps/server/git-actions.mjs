@@ -1,7 +1,8 @@
 // Git actions (SECURITY.md § Git actions): a chat folder's git status, a commit on its current branch and a push of
 // it, from the card's git button. Runs git as the person would in a terminal there: the repository's commit hooks run (the snapshot
 // reads elsewhere turn hooks off; these must not), with the person's git config. The folder
-// is the chat's own (link.cwd, as a macro run finds it), never a path from the request.
+// is the chat's own (link.gitCwd: the git repository folder the user set for it, else link.cwd, as a macro run finds it),
+// never a path from the request.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, constants, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
@@ -130,7 +131,7 @@ export function createGit({ link, writer = null }) {
   async function folderOf(id) {
     const row = UUID.test(id ?? '') ? link.row(id) : null;
     if (!row) return { status: 404, body: { error: 'not-found' } };
-    try { return { cwd: await link.cwd(row) }; } catch { return { status: 409, body: { error: 'folder-unavailable' } }; }
+    try { return { cwd: await (link.gitCwd ?? link.cwd)(row) }; } catch { return { status: 409, body: { error: 'folder-unavailable' } }; }
   }
 
   // The chat folder's repository, read from its top folder (root): status paths are relative to it, and every action

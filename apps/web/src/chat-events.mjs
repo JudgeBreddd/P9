@@ -228,6 +228,7 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'archived': s.archived = !!d.archived; break;
     case 'askable': s.askable = !!d.on; break;
     case 'pinned': s.pinned = !!d.on; break;
+    case 'repo': s.repo = d.folder ?? null; break;
     case 'deleted': if (!into) on.deleted?.(s); break;
     // Background work still running past the turn (the daemon's count); the header Stop shows while there is any.
     case 'tasks': s.tasks = d.n; s.taskList = Array.isArray(d.list) ? d.list : []; break;

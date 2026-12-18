@@ -232,6 +232,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     usage() { planAt = 0; readPlan(); },
     // A chat's turn ended (its turn-end event, open or not): the agent may have changed files or added a macro. Other chats
     // may share its checkout, so every chat's git is read again when next shown (only the open one is drawn).
+    // The chat's git repository folder changed (pickRepo): its git rows are read again.
+    gitMoved(s) { gitStale.add(s.id); emit(); },
     turnEnded(s) { for (const id of gitSeen) gitStale.add(id); gitStale.add(s.id); if (s.project) listStale.add(s.project); },
     // The card shows the plan windows: read them now if older than a minute, then each minute, until unwatched.
     watch() {

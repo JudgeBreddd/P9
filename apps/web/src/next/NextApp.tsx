@@ -501,6 +501,7 @@ type ChatThread = {
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
+  repo?: string | null // live: the git repository folder the user set for it, when not its own folder
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   sprint?: WorkerSprint // live: a worker's review record and work queue, for its row on the card
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
@@ -2475,6 +2476,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <M.Item onClick={() => setCardHidden([])} className="text-[12.5px]">
           Reset to default
         </M.Item>
+        {/* The chat's git repository, when the one P9's git rows and the agent should use is not the chat's folder. */}
+        {isLive && snap.activeChatId && !isPhone && (
+          <>
+            <M.Separator />
+            <M.Item onClick={() => void (store as unknown as { pickRepo: (id: string, clear?: boolean) => Promise<void> }).pickRepo(snap.activeChatId)} className="text-[12.5px]">
+              {activeChat?.repo ? "Change git repository folder…" : "Different git repository folder…"}
+            </M.Item>
+            {activeChat?.repo && (
+              <M.Item onClick={() => void (store as unknown as { pickRepo: (id: string, clear?: boolean) => Promise<void> }).pickRepo(snap.activeChatId, true)} className="text-[12.5px]">
+                Use the chat's folder for git
+              </M.Item>
+            )}
+          </>
+        )}
       </>
     )
 

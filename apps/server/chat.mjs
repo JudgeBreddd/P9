@@ -1490,6 +1490,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const folderCheck = (folder) => (path.isAbsolute(folder) ? (loose() ? listDirectory(path.resolve(folder), '') :Promise.reject(new Error('unsafe-path'))) : listDirectory(workspace, folder));
   const folderThere = (folder) => folderCheck(folder).then(() => true, () => false);
   const folderPath = (folder) => path.resolve(workspace, folder ?? '');
+  // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
+  // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset or gone.
+  const repoOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo:' + id)?.value ?? null;
+  const repoDir = async (id) => { const repo = repoOf(id); return repo === null ? null : folderCheck(repo).then(() => folderPath(repo), () => null); };
+  const repoText = (dir) => `This chat's git repository is ${dir}, not its working folder: run git there (git -C ${dir} ...), and gh from there or with -R and that repository's GitHub name.`;
   // Where a chat starts, checked at every start (row 24). IN_P9 (N1b): its project's own files/, from the project id, never
   // a path a client sent; a chat no longer in an In P9 project starts in the workspace.
   // O12 piece 3: the folder line's git branch. The chat's 'folder' events ({ folder, branch }, folder null when it is gone)
@@ -2224,10 +2229,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
         // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
         // And its temp folder, so writing there never asks (the agent is told to use it).
-        const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : [])] } : {};
+        // The chat's git repository, when the user set one other than its folder: given to the agent and told with the temp folder.
+        const repo = await repoDir(conversation.id);
+        const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : []), ...(repo ? [repo] : [])] } : {};
+        const told = [tmp && tmpText(tmp, !!pool), repo && repoText(repo)].filter(Boolean).join('\n');
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
-        if (tmp && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: tmpText(tmp, !!pool) }] };
-        else if (tmp) session.tmpNote = tmpText(tmp, !!pool);
+        if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
+        else if (told) session.tmpNote = told;
         if (conversation.session) {
           // Joined before the resume, so what the agent sends while resuming reaches this chat; nothing held from an earlier start does.
           if (pool) { session.sessionId = conversation.session; pool.early.delete(session.sessionId); if (!session.stopping) joinPool(pool, session); }
@@ -2663,7 +2671,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id); // every pref keyed by the chat, so none outlives it
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id); // every pref keyed by the chat, so none outlives it
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
       goals.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -2812,7 +2820,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A prompt sent into a running unprompted run counts from the prompt, here and in the client. For a running chat only; /next's row counts from it before
       // the chat is read, and after, when its prompt is past the page read. The costed-usage lookup reads only the open
       // segment, so the list stays quick.
-      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size, taskList: taskList(live.get(c.id)) }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
+      .map(({ key, ...c }) => { const profile = c.provider === 'claude' ? profileOf(c.id) : null, s = sprintOf(c.id), queue = queueOf(c.parent, key, s, plans); return { ...c, ...s, ...(queue && { queue }), archived: c.archived === 1, sent: c.sent === 1, named: c.named === 1 || !!key || sprintFiles.exists(c.id), waiting: c.waiting === 1, turnAt: c.state === 'turn' || unpromptedOn(c.id) ? c.turnAt : null, ...(unpromptedOn(c.id) && { unprompted: true }), ...(live.get(c.id)?.tasks?.size && { tasks: live.get(c.id).tasks.size, taskList: taskList(live.get(c.id)) }), preview: preview(c.id), askable: api.askable(c.id), ...(api.pinned(c.id) && { pinned: true }), ...(repoOf(c.id) !== null && { repo: repoOf(c.id) }), ...((pausedOf(c.id) || pausedOf(c.parent)) && { paused: true }), ...(closedOf(c.id) && { sprintClosed: true }), ...(profile && { profile }), goal: goalNow(c.id) }; }),
     // folder: where the agent starts, workspace-relative; checked like GET /files/list (threat model row 24).
     // project (N1): the project the user started it in; without a folder it starts in the project's work folder. A chat
     // with no project is a general chat, wherever it starts: its project is never taken from its folder.
@@ -3493,6 +3501,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // publish (and the function park returns) run after its COMMIT.
     macroLink: {
       row: (id) => (ID.test(id ?? '') ? row(id) : null), cwd: (conversation) => startOf(conversation),
+      // Git actions run in the chat's git repository folder when one is set (a gone or refused one is unavailable, never
+      // the chat folder's repository in its place), else where the chat starts.
+      gitCwd: async (conversation) => { const repo = repoOf(conversation.id); if (repo === null) return startOf(conversation); await folderCheck(repo); return folderPath(repo); },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
@@ -3630,6 +3641,22 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       else db.prepare('DELETE FROM prefs WHERE key = ?').run('pinned:' + id);
       emit(id, 'pinned', { on: body.on });
       return { status: 200, on: body.on };
+    },
+    // The chat's git repository folder (prefs repo:<chat>; desktop only, server.mjs): { folder } checked like a chat's folder
+    // (workspace-relative, or absolute in Unrestricted mode), or { folder: null } for the chat's own folder again. A running
+    // agent is told with its next message; a new start is given the folder (startAgent).
+    async setRepo(id, body) {
+      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
+      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'folder') return refused(400, 'request-refused');
+      const folder = typeof body.folder === 'string' ? body.folder.trim() : body.folder;
+      if (folder !== null && (typeof folder !== 'string' || !folder || folder.length > 4096)) return refused(400, 'request-refused');
+      if (folder !== null && !(await folderThere(folder))) return refused(409, 'folder-unavailable');
+      if (folder === null) db.prepare('DELETE FROM prefs WHERE key = ?').run('repo:' + id);
+      else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('repo:' + id, folder);
+      const session = live.get(id);
+      if (session) { const note = folder === null ? "This chat's git repository is its working folder again." : repoText(folderPath(folder)); session.tmpNote = session.tmpNote ? session.tmpNote + '\n' + note : note; }
+      emit(id, 'repo', { folder });
+      return { status: 200, folder };
     },
     restarted: () => recovered.then(() => ({ chats: [...cut], storm: starts.length >= 3 })),
     rules: (id) => rulesOf(id),
