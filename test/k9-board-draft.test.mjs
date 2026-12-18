@@ -177,6 +177,27 @@ test('#667 Bento save: one save at a time, one choice per save, a read during a 
   await page.close();
 });
 
+// A waiting item's age ("5 min", then "6 min") is the server's clock moving, not a change: Bento works out its own ages, so a
+// read that differs only there must not draw the board again (it did, about once a minute, and lost what you were doing).
+test('Bento refresh: a waiting item whose age text moved on is not a change, so the board is not drawn again', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  const item = { name: 'a.md', project: '', title: 'Pick one', age: '5 min', updated: 1, hash: 'h', content: '# Pick one', answerable: true };
+  const at = (age, title = 'Ops') => ({ ...overview(layout(12)), queue: [{ ...item, age }], space: [{ ...section, title }] });
+  await mount(page, url, { overviews: [at('5 min'), at('6 min'), at('6 min', 'Ops 2')], answers: [{ status: 200, body: { action: 'board' } }] });
+  const mark = () => page.evaluate(() => { document.querySelector('.grid-stack-item').dataset.mark = '1'; });
+  const marked = () => page.evaluate(() => !!document.querySelector('.grid-stack-item[data-mark]'));
+  await mark();
+  await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+  await page.waitForTimeout(1000);
+  assert.equal(await marked(), true, 'an age that moved on does not draw the board again');
+  // A real change still does (the check is not blind).
+  await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+  assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'a renamed section is drawn');
+  assert.equal(await marked(), false, 'by drawing the board again');
+});
+
 test('#667 split round 1: no browser write once the file keeps boards; a held layout survives a redraw; another file is drawn as such; old browser layouts are offered', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
