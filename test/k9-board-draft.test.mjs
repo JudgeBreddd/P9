@@ -708,6 +708,9 @@ test('Bento rows: a tile placed lower down stays on its row, a removed section\'
   const two = { sections: [{ id: 'main', name: 'E' }, { id: 'a', name: 'A' }, { id: 'b', name: 'B' }], items: { p: { x: 0, y: 0, w: 6, h: 4 }, q: { x: 0, y: 3, w: 6, h: 2, s: 'a' }, r: { x: 6, y: 6, w: 6, h: 2, s: 'a' } } };
   const out = removeSection(two, 'a').items;
   assert.deepEqual([out.q.y, out.r.y, out.q.s, out.r.s], [4, 7, undefined, undefined], 'under Everything else, gap kept, not 500 rows down');
+  // A hidden tile keeps its spot in items but is not on the board: the bottom is worked out from the shown tiles only.
+  const hid = removeSection({ ...two, items: { ...two.items, z: { x: 0, y: 4, w: 6, h: 9 } }, hidden: ['z'] }, 'a').items;
+  assert.deepEqual([hid.q.y, hid.r.y], [4, 7], 'a hidden tile lower down does not push them under an empty band');
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -726,6 +729,36 @@ test('Bento rows: a tile placed lower down stays on its row, a removed section\'
   await page.locator('[data-sec="main"] [data-k9="sec-tidy"]').click();
   assert.equal(await y(), 0, 'Tidy section still packs it up');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT rows-tidied ' + (await page.locator('#o').screenshot({ type: 'png' })).toString('base64'));
+});
+
+// A board saved by the release before the grid kept rows: a tile moved on a phone, added into a folded section or left by a
+// removed section was saved hundreds of rows down for the grid to float up. Drawn now, it goes under its section's tiles.
+test('Bento rows: a tile saved far down by the earlier release is drawn under the others, at its own size', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const space = ['ops', 'a', 'b'].map((id) => ({ ...section, id, title: id.toUpperCase() }));
+  const items = { 'section:ops': { x: 0, y: 0, w: 6, h: 6 }, 'section:a': { x: 6, y: 1000, w: 8, h: 4 }, 'section:b': { x: 0, y: 520, w: 6, h: 3 } };
+  await mount(page, url, { overviews: [{ ...overview({ active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [] }] }), space }], answers: [{ status: 200, body: { action: 'board' } }] });
+  const node = (key) => page.evaluate((key) => { const n = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key)?.gridstackNode; return n && [n.y, n.w, n.h]; }, key);
+  assert.deepEqual([await node('section:ops'), await node('section:a'), await node('section:b')], [[0, 6, 6], [6, 8, 4], [10, 6, 3]], 'under the others in order, each at its own size');
+});
+
+// On the phone the column is P9's own order, never one the user arranged: a hidden tile leaves no hole in it.
+test('Bento phone column: hiding a tile closes its gap', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 420, height: 900 } });
+  const space = ['ops', 'a', 'b'].map((id) => ({ ...section, id, title: id.toUpperCase() }));
+  const items = { 'section:ops': { x: 0, y: 0, w: 12, h: 4 }, 'section:a': { x: 0, y: 4, w: 12, h: 4 }, 'section:b': { x: 0, y: 8, w: 12, h: 4 } };
+  await mount(page, url, { width: 400, overviews: [{ ...overview({ active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [] }] }), space }], answers: [{ status: 200, body: { action: 'board' } }] });
+  await page.locator('.grid-stack-item[gs-id="section:a"] [data-k9="menu"]').click();
+  await page.getByRole('menuitem', { name: 'Hide' }).click();
+  const gaps = await page.evaluate(() => {
+    const ns = [...document.querySelectorAll('.grid-stack-item')].map((e) => e.gridstackNode).filter(Boolean).sort((p, q) => p.y - q.y);
+    return ns.map((n, i) => n.y - (i ? ns[i - 1].y + ns[i - 1].h : 0));
+  });
+  assert.deepEqual(gaps, [0, 0], 'two tiles left, one under the other with no gap');
 });
 
 test('Bento Tidy section: a section shown Minimal is already packed, so Tidy says so and saves nothing', { timeout: 60000 }, async (t) => {

@@ -13,7 +13,7 @@ import { register, instancesOf, renderInstance, mountInstance } from './registry
 import {
   COLUMNS, NAME_MAX, ROW_PX, MAIN, MAX_SECTIONS, defaultLayout, sizeFor, toSquares, phoneOrder, loadLayouts, saveLayouts, current, nameProblem,
   boardOf, boardText, layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey, spaceKey,
-  addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection, BOTTOM, bottomOf,
+  addLayout, renameLayout, deleteLayout, secOf, sectionProblem, addSection, renameSection, foldSection, moveSection, removeSection, BOTTOM, bottomOf, FAR,
 } from './layout.mjs';
 import { esc } from './html.mjs';
 import { fitArea } from './fit.mjs';
@@ -491,13 +491,16 @@ export async function mountK9(outer, opts = {}) {
   };
   // Where each shown tile of a section goes: its saved or default spot; on a phone, those spots as one column, urgent first.
   const target = (b) => {
-    const cur = current(st), hidden = new Set(cur.hidden), pos = {};
+    const cur = current(st), hidden = new Set(cur.hidden), pos = {}, spot = (k) => cur.items[k] ?? first[k];
     for (const i of insts) {
-      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && (cur.items[i.key] ?? first[i.key])) pos[i.key] = xywh(cur.items[i.key] ?? first[i.key]);
+      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && spot(i.key)?.y < FAR) pos[i.key] = xywh(spot(i.key));
     }
-    // A tile with no spot goes under the others (the grid does not float tiles up, so a far-down row would stay far down).
+    // A tile with no spot, or one saved far down for the grid to float up, goes under the others at its own size.
     for (const i of insts) {
-      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && !pos[i.key]) pos[i.key] = { x: 0, y: Object.values(pos).reduce((m, p) => Math.max(m, p.y + p.h), 0), w: 6, h: 4 };
+      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && !pos[i.key]) {
+        const y = Object.values(pos).reduce((m, p) => Math.max(m, p.y + p.h), 0), s = spot(i.key);
+        pos[i.key] = s ? { ...xywh(s), x: 0, y } : { x: 0, y, w: 6, h: 4 };
+      }
     }
     const cols = b.grid.getColumn(), cell = b.grid.getCellHeight() || sq();
     if (cols === 1) {
@@ -806,6 +809,8 @@ export async function mountK9(outer, opts = {}) {
     // The redraw replaced the focused button (the catalog arriving, a row gone): focus stays in the panel, on Close.
     if (had && !addEl.contains(document.activeElement)) addEl.querySelector('[data-k9="add"]')?.focus();
   };
+  // Keys with a spot in the layout that are not on the board: hidden, or their widget is gone.
+  const unseen = (cur) => [...cur.hidden, ...Object.keys(cur.items).filter((k) => !byKey.has(k))];
   // Puts a widget on the board: a hidden one back where it was, a community one at the bottom of its section.
   const putOn = (inst) => {
     const cur = current(st);
@@ -821,7 +826,7 @@ export async function mountK9(outer, opts = {}) {
       return tileEl(inst.key) ?? el;
     }
     // its section is folded: open it
-    if (!cur.items[inst.key]) { const y = bottomOf(cur.items, sid); cur.items[inst.key] = sid === MAIN ? { x: 0, y, w, h } : { x: 0, y, w, h, s: sid }; }
+    if (!cur.items[inst.key]) { const y = bottomOf(cur.items, sid, unseen(cur)); cur.items[inst.key] = sid === MAIN ? { x: 0, y, w, h } : { x: 0, y, w, h, s: sid }; }
     Object.assign(cur, foldSection(cur, sid, false));
     persist(); build();
     return tileEl(inst.key);
@@ -909,7 +914,7 @@ export async function mountK9(outer, opts = {}) {
     const key = el.gridstackNode.id, inst = byKey.get(key);
     if (!inst || !to) return null;
     const cur0 = current(st);
-    if (y === BOTTOM) y = to.grid && wide() ? to.grid.getRow() : bottomOf(Object.fromEntries(Object.entries(cur0.items).filter(([k]) => k !== key)), to.id);
+    if (y === BOTTOM) y = to.grid && wide() ? to.grid.getRow() : bottomOf(cur0.items, to.id, [key, ...unseen(cur0)]);
     const { x } = el.gridstackNode, pos = { x, y, ...normOf(key) };
     if (to.grid && wide()) {
       unmount(key);
@@ -944,6 +949,7 @@ export async function mountK9(outer, opts = {}) {
     cur.hidden = [...cur.hidden, key];
     unmount(key);
     band.grid.removeWidget(el);
+    if (colsNow() === 1) placeAll(); // the phone column is P9's order, not the user's: no hole is kept
     persist(); marks(); drawBar();
     const edit = bar.querySelector('[data-k9="edit"]'), roomy = !!edit?.offsetParent; // Edit layout is not offered on a phone
     if (editing) tray.querySelector(`[data-k9="show"][data-i="${insts.indexOf(byKey.get(key))}"]`)?.focus();

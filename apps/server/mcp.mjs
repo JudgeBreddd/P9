@@ -346,6 +346,11 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
           if (!(at.sections ?? []).some((entry) => entry.id === section)) return { error: 'request-refused', detail: name + ' has no board section ' + section + '.' };
           place.s = section;
         }
+        // Moved to another section with no row: under that section's shown tiles (the board keeps rows, nothing floats up).
+        if (section !== undefined && box.y === undefined && (place.s ?? 'main') !== (old?.s ?? 'main')) {
+          place.y = Object.entries(at.items).filter(([k, p]) => k !== tile && (p.s ?? 'main') === (place.s ?? 'main') && p.y < 500 && !(at.hidden ?? []).includes(k))
+            .reduce((m, [, p]) => Math.max(m, p.y + p.h), 0);
+        }
         at.items[tile] = place;
       }
       if (hidden !== undefined) at.hidden = hidden ? [...new Set([...(at.hidden ?? []), tile])] : (at.hidden ?? []).filter((key) => key !== tile);
