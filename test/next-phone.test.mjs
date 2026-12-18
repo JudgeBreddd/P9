@@ -1742,8 +1742,11 @@ test('a phone\'s /next keeps the unsent box and its file through a reload; a sen
   assert.ok(!keys.includes('gone-chat'), 'a gone chat\'s box is dropped: ' + keys);
   assert.equal(keys.length, 1, 'the open chat\'s box stays');
   await box.press('Enter');
-  await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
+  await page.waitForFunction((el) => el.value === '', await box.elementHandle(), { timeout: 30000 }); // the send empties the box
   await page.waitForTimeout(100); // well inside the 400 ms wait after typing: a box emptied by a send is written at once
+  const left = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const r = o.result.transaction('chats').objectStore('chats').getAllKeys(); r.onsuccess = () => { o.result.close(); resolve(r.result); }; }; }));
+  assert.deepEqual(left, [], 'the emptied box was written at once');
+  await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
   await page.reload();
   await page.getByText(/^echo:half a thought/).first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(500);

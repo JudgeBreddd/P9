@@ -68,7 +68,9 @@ export function writeKept(drafts) {
     if (!sig) {
       if (!was) continue;
       last.delete(id);
-      writes.push(store([STORE, FILES], 'readwrite', (s, f) => { s.delete(id); f.delete(id); }).then((ok) => { if (!ok && !last.has(id)) last.set(id, { words: null, files: false }); }));
+      // one store each, so the words' delete never waits behind a big photo still being stored
+      writes.push(Promise.all([store(STORE, 'readwrite', (s) => s.delete(id)), store(FILES, 'readwrite', (f) => f.delete(id))])
+        .then(([w, f]) => { if (!(w && f) && !last.has(id)) last.set(id, { words: null, files: false }); }));
       continue;
     }
     const words = was?.words !== sig.words, files = (was?.files ?? null) !== sig.files;
