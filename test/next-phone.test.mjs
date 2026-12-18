@@ -1733,3 +1733,19 @@ test('a phone\'s /next Back on a chat opens the Chats list; Back from the list l
   assert.equal(new URL(page.url()).pathname, '/next/');
   assert.deepEqual(errors, []);
 });
+
+test('a phone\'s /next shows Jump to latest once scrolled well up a chat, and one tap goes back to the bottom', { timeout: 150000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-jump-latest');
+  for (let i = 0; i < 12; i++) assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'line ' + i + ' ' + 'word '.repeat(60) })).status, 202);
+  await page.getByText(/^echo:line 11 /).first().waitFor({ timeout: 60000 });
+  const jump = page.getByRole('button', { name: 'Jump to the latest message' });
+  assert.equal(await jump.count(), 0, 'not at the bottom');
+  const scroller = page.locator('[data-slot="thread-scroll"]');
+  await scroller.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+  await jump.waitFor({ timeout: 5000 });
+  await shot(page, 'phone-next-jump-latest');
+  await jump.click();
+  await page.waitForFunction(() => { const el = document.querySelector('[data-slot="thread-scroll"]'); return el.scrollHeight - el.scrollTop - el.clientHeight < 4; }, null, { timeout: 5000 });
+  await jump.waitFor({ state: 'detached', timeout: 5000 });
+  assert.deepEqual(errors, []);
+});

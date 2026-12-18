@@ -37,6 +37,7 @@ import {
   XIcon,
   SettingsIcon,
   RadioTowerIcon,
+  ArrowDownIcon,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -1139,7 +1140,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   React.useEffect(() => {
     if (!keepDrafts) return
     let on = true
-    void readKept().then((kept: Record<string, Draft>) => {
+    void (readKept() as Promise<Record<string, Draft>>).then((kept) => {
       seenKept(kept)
       // A kept quote chip takes a new key: this window's count started again at 0.
       const back = Object.entries(kept).map(([id, d]): [string, Draft] => [id, { ...d, quotes: d.quotes?.map((q) => ({ ...q, key: ++quoteNo.current })) }])
@@ -1616,6 +1617,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // The transcript follows its newest line only while the reader is at the bottom (a new row or a reply growing in
   // place); scrolled up to read, it stays put. Opening a chat starts at the bottom.
   const followRef = React.useRef(true)
+  // A phone scrolled well up a chat shows Jump to latest over the box (the old phone page's button): one tap back down.
+  const [farUp, setFarUp] = React.useState(false)
   // Show earlier pressed: how far the view was from the bottom, kept until the older page is drawn.
   const earlierRef = React.useRef<{ below: number; pages?: number } | null>(null)
   // Where the scroller was last seen at rest: set by the reader's scroll (onScroll) and by each scroll made here, so a scroll
@@ -1628,6 +1631,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
   React.useLayoutEffect(() => {
     followRef.current = true
+    setFarUp(false)
     readTopRef.current = 0 // the chat left behind's place stops nothing here
     earlierRef.current = null // a page still loading for the chat left behind does not move this one
   }, [activeChat?.id])
@@ -2860,6 +2864,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               if (movedUp(el)) followRef.current = false
               else if (gap(el) < 48) followRef.current = true
               readTopRef.current = restTop(el)
+              setFarUp(gap(el) > 400)
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
@@ -3187,6 +3192,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             aria-hidden="true"
             className="next-fade-edge-b pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7"
           />
+          {isPhone && farUp && chatShown && !page && !projectPage && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon-sm"
+              data-slot="jump-latest"
+              aria-label="Jump to the latest message"
+              title="Jump to the latest message"
+              onClick={() => { const el = threadScrollRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }) }}
+              className="absolute right-3 bottom-3 z-20 rounded-full shadow-md"
+            >
+              <ArrowDownIcon />
+            </Button>
+          )}
         </div>
 
         {sel && (
