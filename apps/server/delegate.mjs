@@ -54,7 +54,7 @@ export const DELEGATE_TOOLS = (input) => {
     pause_sprint: 'Do not pause to stop a turn already running; it finishes.',
     sprint_event: 'Do not report a merge, a red run or a gate that is not happening; do not merge after a refusal.',
     schedule_prompt: 'Do not schedule work the user did not ask for.', remove_schedule: 'Do not remove a schedule another chat relies on without saying so.',
-    pause_schedule: 'Pause the user\'s own only when they asked you to stop it.',
+    pause_schedule: 'Do not pause one the user scheduled unless they asked you to stop it.',
     list_schedules: 'Do not poll it to wait for a run; a scheduled prompt arrives as a message.',
     ask_user: 'Do not use it for a destructive action (deleting, overwriting, force-pushing): ask in your reply and wait for the yes.',
     withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike.',
