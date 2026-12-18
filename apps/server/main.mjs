@@ -128,7 +128,7 @@ if (windows) {
 } else {
   const socketName = path.basename(socketPath);
   // editor.sock: Server mode's Dev Focus editor (server.mjs /dev/editor), and pv.sock (U11 macro preview), left by a
-  // daemon that died; the next start replaces them. mcp-port: the last start's MCP port, kept so a kept agent's URL holds.
+  // daemon that died; the next start replaces them. mcp-port: where an older start kept its MCP port.
   if (stateEntries.some((name) => !['desktop.json', socketName, 'editor.sock', 'pv.sock', 'mcp-port'].includes(name))) throw new Error('state-directory-not-empty');
   await unlink(path.join(state, 'desktop.json')).catch((error) => { if (error.code !== 'ENOENT') throw error; });
   await unlink(socketPath).catch((error) => { if (error.code !== 'ENOENT') throw error; });
@@ -225,8 +225,9 @@ try {
   }
   // O316: the MCP listener for agents that take HTTP. A free port on 127.0.0.1; if it cannot bind, chats keep the relay.
   try {
-    // The last start's port first: an agent an update kept running (holders.mjs) still calls the URL it was given.
-    const portFile = path.join(values.state, 'mcp-port'), last = Number(await readFile(portFile, 'utf8').catch(() => ''));
+    // The last start's port first: an agent an update kept running (holders.mjs) still calls the URL it was given. Kept
+    // beside p9.db, as the black box is: the state folder (the unit's RuntimeDirectory) goes at every stop.
+    const portFile = path.join(ownershipDirectory, 'mcp-port'), last = Number(await readFile(portFile, 'utf8').catch(() => ''));
     const bind = (port) => new Promise((resolve, reject) => { server.mcp.once('error', reject); server.mcp.listen(port, '127.0.0.1', () => { server.mcp.off('error', reject); resolve(); }); });
     await (Number.isInteger(last) && last > 1023 && last < 65536 ? bind(last).catch(() => bind(0)) : bind(0));
     await writeFile(portFile, String(server.mcp.address().port), { mode: 0o600 }).catch(() => {});
