@@ -1080,6 +1080,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       lastSave.set(key, save);
       return save;
     },
+    // Locate…: a project whose folder moved points at the picked one; its chats in the old folder start in the new one.
+    locateProject: (id, folder) => call('locateProject', { id, folder }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.
     createProject: body => call('createProject', body).then(r => { if (r?.status === 201) loadProjects(); return r; }),

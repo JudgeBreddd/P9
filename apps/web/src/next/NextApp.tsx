@@ -2934,6 +2934,16 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
                 onClose={() => setProjectPage(null)}
+                locate={isLive ? async (pid) => {
+                  const live = store as unknown as { pickDir: (title: string, verb: string) => Promise<string | null | undefined>; locateProject: (id: string, folder: string) => Promise<{ status?: number; body?: { project?: never; error?: string } }> }
+                  const f = await live.pickDir("Locate the project's folder", "Use")
+                  return typeof f === "string" ? live.locateProject(pid, f) : f
+                } : undefined}
+                onOpenFolder={(dir) => {
+                  setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 }))
+                  // As a reply's folder link opens: the Files page on a phone (it takes the page), the Files pane beside the page here.
+                  if (isPhone) { setProjectPage(null); setPage("files") } else { setShowFiles(true); setCardsPref(true) }
+                }}
               />
             ) : page === "usage" ? (
               <UsagePage names={usageNames} onClose={() => setPage(null)} />
