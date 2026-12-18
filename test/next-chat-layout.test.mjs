@@ -644,6 +644,18 @@ test('L174: Dev and Bento open with the chats sidebar and the cards closed, Chat
   await side.waitFor({ state: 'visible', timeout: 5000 });
   await page.keyboard.press('Control+Digit1');
   await shows(true, 'Chat again: both open');
+  // A move to Dev is not the user's choice: P9 starts again in Chat with the sidebar as they left it (open).
+  await page.keyboard.press('Control+Digit2');
+  await side.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.reload();
+  await side.waitFor({ state: 'visible', timeout: 10000 }).catch(() => assert.fail('after a Dev visit and a reload, Chat has its sidebar'));
+  // Bento's sidebar opens and closes by its key, as Dev's does.
+  await page.keyboard.press('Control+Digit3');
+  await side.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'visible', timeout: 5000 }).catch(() => assert.fail('Bento: Ctrl B opens the sidebar'));
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => assert.fail('Bento: Ctrl B closes it again'));
 });
 
 test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; macros advertise no key they do not have', { timeout: 30000 }, async (t) => {

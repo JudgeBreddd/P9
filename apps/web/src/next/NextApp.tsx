@@ -708,8 +708,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (lastFocus.current === snap.focus) return
     lastFocus.current = snap.focus
     const chat = snap.focus === "chat"
-    setSidebarOn(chat); try { localStorage.setItem("p9-next-sidebar", chat ? "on" : "off") } catch {}
-    setCardsPref(chat ? null : false)
+    // Only what is shown: the saved sidebar choice stays the user's own (Ctrl B or its button), so P9 starts in Chat as they
+    // left it. A true cards choice made in the same click (Bento's open folder) is kept.
+    setSidebarOn(chat)
+    setCardsPref((p) => (chat ? p || null : false))
   }, [snap.focus])
   // Ctrl K's Toggle files pane reads it (its rows are made once).
   const filesShown = React.useRef(false)
