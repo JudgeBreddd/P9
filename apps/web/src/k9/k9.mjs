@@ -386,12 +386,12 @@ export async function mountK9(outer, opts = {}) {
     const cur = current(st);
     for (const b of grids()) {
       // A section holding a Minimal or Expanded tile is packed (target): those spots are not the Normal arrangement, so
-      // a tile already saved in this section keeps its saved x and y, one never saved keeps its default spot (defaults
-      // are in main), and only a tile new to this section takes where it is now.
-      const items = b.grid.getGridItems(), packed = items.some((el) => el.dataset.view && el.dataset.view !== 'norm');
+      // a tile already saved in this section keeps its saved x and y, one never saved keeps its Normal spot (normal(),
+      // in main), and only a tile new to this section takes where it is now.
+      const items = b.grid.getGridItems(), packed = items.some((el) => el.dataset.view && el.dataset.view !== 'norm'), norm = packed ? normal(b) : {};
       for (const el of items) {
         const { id } = el.gridstackNode, was = cur.items[id], { w, h } = el.dataset.view && el.dataset.view !== 'norm' ? normOf(id) : el.gridstackNode;
-        const base = was ? ((was.s ?? MAIN) === b.id ? was : null) : (b.id === MAIN ? first[id] : null);
+        const base = was ? ((was.s ?? MAIN) === b.id ? was : null) : (b.id === MAIN ? norm[id] ?? first[id] : null);
         const { x, y } = packed && base ? base : el.gridstackNode;
         if (id !== '__proto__') cur.items[id] = b.id === MAIN ? { x, y, w, h } : { x, y, w, h, s: b.id };
       }
@@ -490,19 +490,36 @@ export async function mountK9(outer, opts = {}) {
     paint(el, inst);
     return el;
   };
-  // Where each shown tile of a section goes: its saved or default spot; on a phone, those spots as one column, urgent first.
-  const target = (b) => {
+  // Where each shown tile of a section goes in the Normal arrangement: its saved or default spot. keep() saves a never-saved
+  // tile of a packed section at this spot too, so what is drawn and what is saved agree.
+  const normal = (b) => {
     const cur = current(st), hidden = new Set(cur.hidden), pos = {}, spot = (k) => cur.items[k] ?? first[k];
-    for (const i of insts) {
-      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && spot(i.key)?.y < FAR) pos[i.key] = xywh(spot(i.key));
+    const mine = insts.filter((i) => !hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id);
+    const bottom = () => Object.values(pos).reduce((m, p) => Math.max(m, p.y + p.h), 0);
+    // Default spots are for a section nobody arranged. In one the user arranged, the tiles new to it (made by hand, added
+    // by an update) keep their default spots among themselves, moved down under the arranged tiles so none is pushed.
+    const arranged = mine.some((i) => cur.items[i.key]);
+    for (const i of mine) {
+      const s = cur.items[i.key] ?? (arranged ? null : first[i.key]);
+      if (s?.y < FAR) pos[i.key] = xywh(s);
+    }
+    const fresh = arranged ? mine.filter((i) => !cur.items[i.key] && first[i.key]) : [];
+    if (fresh.length) {
+      const y0 = bottom(), top = Math.min(...fresh.map((i) => first[i.key].y)), left = Math.min(...fresh.map((i) => first[i.key].x));
+      for (const i of fresh) pos[i.key] = { ...xywh(first[i.key]), x: first[i.key].x - left, y: first[i.key].y - top + y0 };
     }
     // A tile with no spot, or one saved far down for the grid to float up, goes under the others at its own size.
-    for (const i of insts) {
-      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && !pos[i.key]) {
-        const y = Object.values(pos).reduce((m, p) => Math.max(m, p.y + p.h), 0), s = spot(i.key);
+    for (const i of mine) {
+      if (!pos[i.key]) {
+        const y = bottom(), s = spot(i.key);
         pos[i.key] = s ? { ...xywh(s), x: 0, y } : { x: 0, y, w: 6, h: 4 };
       }
     }
+    return pos;
+  };
+  // Where each shown tile of a section goes: its Normal spot; on a phone, those spots as one column, urgent first.
+  const target = (b) => {
+    const cur = current(st), pos = normal(b);
     const cols = b.grid.getColumn(), cell = b.grid.getCellHeight() || sq();
     if (cols === 1) {
       const rows = defaults(ROW_PX);
