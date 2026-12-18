@@ -2482,11 +2482,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         {isLive && snap.activeChatId && !isPhone && (
           <>
             <M.Separator />
-            <M.Item onClick={() => pickRepo()} className="text-[12.5px]">
+            <M.Item onClick={() => pickRepo()} className="text-xs">
               {repoSet ? `Git repository: ${activeChat!.repo || "Workspace"}. Change…` : "Different git repository folder…"}
             </M.Item>
             {repoSet && (
-              <M.Item onClick={() => pickRepo(true)} className="text-[12.5px]">
+              <M.Item onClick={() => pickRepo(true)} className="text-xs">
                 Use the chat's folder for git
               </M.Item>
             )}
