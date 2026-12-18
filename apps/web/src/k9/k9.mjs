@@ -879,7 +879,7 @@ export async function mountK9(outer, opts = {}) {
   // overview: an answer already read; focusKey: the tile that had focus, given it back on the new board.
   const remount = (note, overview = null, focusKey = null) => {
     redrawing = true; teardown();
-    return mountK9(outer, { ...opts, note, editing, overview, focusKey });
+    return mountK9(outer, { ...opts, note, editing, adding, overview, focusKey });
   };
 
   const setEditing = (on) => {
@@ -1644,7 +1644,8 @@ export async function mountK9(outer, opts = {}) {
 
   build();
   drawBar();
-  if (opts.editing && colsNow() === COLUMNS) { setEditing(true); bar.querySelector('[data-k9="done"]')?.focus(); } // a remount from Edit layout stays in it
+  // A remount from Edit layout stays in it, and one from the Add widget list (a Remove there) keeps the list open, focus on its Close.
+  if (opts.editing && colsNow() === COLUMNS) { adding = Boolean(opts.adding); setEditing(true); (adding ? addEl.querySelector('[data-k9="add"]') : bar.querySelector('[data-k9="done"]'))?.focus(); }
   if (opts.focusKey && !editing) focusTile(opts.focusKey, { preventScroll: true }); // a refresh gives focus back where it was
   if (opts.note) setTimeout(() => say(opts.note), 50); // after a remount: what changed
   return { get grid() { return grids()[0]?.grid; }, grids: () => grids().map((b) => b.grid), data, layouts: () => st, refresh };
