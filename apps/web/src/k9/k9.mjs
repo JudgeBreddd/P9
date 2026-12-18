@@ -493,13 +493,24 @@ export async function mountK9(outer, opts = {}) {
   // Where each shown tile of a section goes: its saved or default spot; on a phone, those spots as one column, urgent first.
   const target = (b) => {
     const cur = current(st), hidden = new Set(cur.hidden), pos = {}, spot = (k) => cur.items[k] ?? first[k];
-    for (const i of insts) {
-      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && spot(i.key)?.y < FAR) pos[i.key] = xywh(spot(i.key));
+    const mine = insts.filter((i) => !hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id);
+    const bottom = () => Object.values(pos).reduce((m, p) => Math.max(m, p.y + p.h), 0);
+    // Default spots are for a section nobody arranged. In one the user arranged, the tiles new to it (made by hand, added
+    // by an update) keep their default spots among themselves, moved down under the arranged tiles so none is pushed.
+    const arranged = mine.some((i) => cur.items[i.key]);
+    for (const i of mine) {
+      const s = cur.items[i.key] ?? (arranged ? null : first[i.key]);
+      if (s?.y < FAR) pos[i.key] = xywh(s);
+    }
+    const fresh = arranged ? mine.filter((i) => !cur.items[i.key] && first[i.key]) : [];
+    if (fresh.length) {
+      const y0 = bottom(), top = Math.min(...fresh.map((i) => first[i.key].y)), left = Math.min(...fresh.map((i) => first[i.key].x));
+      for (const i of fresh) pos[i.key] = { ...xywh(first[i.key]), x: first[i.key].x - left, y: first[i.key].y - top + y0 };
     }
     // A tile with no spot, or one saved far down for the grid to float up, goes under the others at its own size.
-    for (const i of insts) {
-      if (!hidden.has(i.key) && onBoard(cur, i) && secOf(cur, i.key) === b.id && !pos[i.key]) {
-        const y = Object.values(pos).reduce((m, p) => Math.max(m, p.y + p.h), 0), s = spot(i.key);
+    for (const i of mine) {
+      if (!pos[i.key]) {
+        const y = bottom(), s = spot(i.key);
         pos[i.key] = s ? { ...xywh(s), x: 0, y } : { x: 0, y, w: 6, h: 4 };
       }
     }
