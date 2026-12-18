@@ -61,7 +61,7 @@ export async function readKept() {
 // another chat's change (a send's delete) from being stored.
 let queue = Promise.resolve();
 export function writeKept(drafts) {
-  return (queue = queue.then(() => writeNow(drafts)));
+  return (queue = queue.then(() => writeNow(drafts)).catch(() => {}));
 }
 function writeNow(drafts) {
   const changes = [];
