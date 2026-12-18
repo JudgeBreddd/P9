@@ -2,6 +2,8 @@
 // old screen's sprint-view.mjs and /next's Sprint page (next/sprint-page.tsx). Nothing here counts on its own: every
 // number is in that answer. Its own module, not helpers.mjs, so the shell's startup bundle does not carry it.
 import { bytes } from './helpers.mjs';
+// A provider profile chat runs on Claude: the daemon starts one only there.
+export const PROFILE_AGENT = 'claude';
 // Usage: compact counts, the cost only when one was reported; a field not reported counts as 0.
 const k = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 // With a budget (US dollars, the plan's Budget line) the cost reads "$11.65 of $40 budget (29%)"; with no cost reported, "no cost
@@ -120,7 +122,7 @@ export async function actPress(act, text, notes, go) {
 // l: model-lists.mjs (lastModels, lastPickers, pickerKind), the page's own copy.
 const flat = xs => xs.flatMap(x => Array.isArray(x.options) ? flat(x.options) : [[x.value, x.name]]);
 export function repickLists(w, l) {
-  const a = w.profile ? 'claude' : w.provider, ep = l.lastPickers[a]?.find(p => l.pickerKind(p) === 'effort');
+  const a = w.profile ? PROFILE_AGENT : w.provider, ep = l.lastPickers[a]?.find(p => l.pickerKind(p) === 'effort');
   const has = (opts, now) => now && opts.length && !opts.some(([v]) => v === now) ? [[now, now], ...opts] : opts;
   return { a, models: w.profile ? [] : has(flat(l.lastModels[a]?.options ?? []), w.model), effort: ep ? { id: ep.id, choices: has(flat(ep.options ?? []), w.effort) } : null };
 }

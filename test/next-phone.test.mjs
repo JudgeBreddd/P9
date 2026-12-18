@@ -25,6 +25,10 @@ test('the phone chat names the shared routes, with the CSRF token and operation 
   assert.equal(f.calls[0].url, '/chat?lists=fresh');
   assert.equal(f.calls[0].method, 'GET');
   assert.deepEqual(f.calls[0].headers, {}, 'a read carries no token');
+  // Provider profiles: only their names and models, from the phone's own route (New chat on a profile).
+  await chat('profiles', {});
+  assert.equal(f.calls.at(-1).url, '/profiles/names');
+  f.calls.pop();
   const id = '99999999-8888-4777-8666-555555555555';
   await chat('cancel', { op: OP, id });
   const write = f.calls[1];
@@ -1762,5 +1766,28 @@ test('a phone\'s /next shows the running turn\'s latest step over the box, where
   await shot(page, 'phone-next-now-step');
   await server.desk('/chat/' + chat + '/cancel', 'POST', {});
   await now.waitFor({ state: 'detached', timeout: 30000 });
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s model menu', { timeout: 150000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-profile-chat');
+  const saved = await server.desk('/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: 'sk-profile-test-phone-0001' });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }).click();
+  const menu = page.locator('[data-slot="chat-dock"]').getByRole('button', { name: /Default|Medium|Opus|Sonnet/ }).first();
+  await menu.click();
+  const tab = page.getByRole('button', { name: 'Far Cloud', exact: true }).or(page.getByRole('tab', { name: 'Far Cloud' })).first();
+  await tab.waitFor({ timeout: 15000 });
+  await tab.click();
+  await shot(page, 'phone-next-profile-menu');
+  await page.getByText('kimi-k3:cloud', { exact: true }).first().click();
+  const made = async () => (await server.desk('/chat')).body.conversations?.find((c) => c.profile?.name === 'Far Cloud');
+  for (let i = 0; i < 50 && !(await made()); i++) await page.waitForTimeout(200);
+  const chat = await made();
+  assert.ok(chat, 'a chat on the profile was made');
+  assert.equal(chat.profile.model, 'kimi-k3:cloud');
   assert.deepEqual(errors, []);
 });

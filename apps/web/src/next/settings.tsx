@@ -441,7 +441,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
             </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} updates={at?.id === "updates"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles profiles={runners().profiles} reload={reloadProfiles} /></React.Suspense>
+                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage />{!onPhone() && <Profiles profiles={runners().profiles} reload={reloadProfiles} />}</React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>

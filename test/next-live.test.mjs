@@ -4490,6 +4490,20 @@ test('live store: an agent change the daemon refuses to finish (a message got th
   assert.equal(store.getState().chats.find(c => c.id === E).pickNote, null, 'a send ends the note');
 });
 
+test('live store: an empty chat offers each provider profile and its models; picking one starts a Claude chat on it', async (t) => {
+  const E = 'chat-s6';
+  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], profiles: [{ id: 'pr1', name: 'Router', models: ['m1', 'm2'] }] });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.some(a => a.id === 'profile:pr1'));
+  assert.deepEqual(store.getState().agents.find(a => a.id === 'profile:pr1').name, 'Router');
+  assert.deepEqual(store.getState().models.filter(m => m.agentId === 'profile:pr1').map(m => m.id), ['profile:pr1\nm1', 'profile:pr1\nm2']);
+  store.setModelConfig({ modelId: 'profile:pr1\nm2', agentId: 'profile:pr1' });
+  await until(store, s => s.activeChatId === N0);
+  const made = b.calls.find(([a]) => a === 'create')[1];
+  assert.deepEqual([made.provider, made.profile, made.model], ['claude', 'pr1', 'm2']);
+});
+
 test('live store: an empty profile chat may take another of the profile\'s models (a new chat); a started one keeps its one model', async (t) => {
   const P = 'chat-s4', Q = 'chat-s5', pr = { id: 'pr1', name: 'Router', model: 'm1' };
   const list = [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0 + 5000, state: 'idle', profile: pr },
