@@ -142,7 +142,7 @@ import { ChatSearch, type SearchHit } from "./chat-search"
 import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings"
 import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
-import { readKept, seenKept, writeKept } from "./kept-drafts.mjs"
+import { readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = React.lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -729,7 +729,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const phoneBack = !isDesktop && !pane
   React.useEffect(() => {
     if (!phoneBack) return
-    const pop = () => { if (!history.state?.p9chat) setMobileDrawer("nav") }
+    // The Chats list opened with the menu button is closed by Back instead (the entry comes back with the chat), and so is
+    // an open Settings window.
+    const pop = () => {
+      if (history.state?.p9chat) return
+      if (settingsOpenRef.current) { setSettingsOpen(false); setSettingsAt(null); history.pushState({ ...(history.state ?? {}), p9chat: true }, "") }
+      else setMobileDrawer((d) => d ? null : "nav")
+    }
     window.addEventListener("popstate", pop)
     return () => window.removeEventListener("popstate", pop)
   }, [phoneBack])
@@ -778,6 +784,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [sidebarOn, setSidebarOn] = React.useState(() => { try { return (localStorage.getItem("p9-next-sidebar") ?? localStorage.getItem("p9-next-sidebar:dev")) !== "off" } catch { return true } })
   const flipSidebar = () => setSidebarOn((on) => { try { localStorage.setItem("p9-next-sidebar", on ? "off" : "on") } catch {} return !on })
   const [settingsAt, setSettingsAt] = React.useState<SettingsAt | null>(null)
+  const settingsOpenRef = React.useRef(settingsOpen)
+  settingsOpenRef.current = settingsOpen
   // L168: the sidebar's Updates arrow, colored while an update waits. It reads what Settings' Updates row reads (main's
   // updater, a window with one); undefined hides the arrow. Read on open, then every 30 minutes and when Settings closes.
   const [update, setUpdate] = React.useState<boolean | undefined>(undefined)
@@ -1137,11 +1145,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // A live window's unsent boxes are kept in this browser (kept-drafts.mjs): read once at start into the boxes still empty,
   // written a moment after a change, and at once when the page is hidden or left (a phone may never come back to it).
   const keepDrafts = !pane && isLive
+  // The kept boxes' chats, until the first chat list says which of them still exist (a gone chat's box is then dropped).
+  const [keptIds, setKeptIds] = React.useState<string[] | null>(null)
   React.useEffect(() => {
     if (!keepDrafts) return
     let on = true
     void (readKept() as Promise<Record<string, Draft>>).then((kept) => {
-      seenKept(kept)
+      if (on) setKeptIds(Object.keys(kept))
       // A kept quote chip takes a new key: this window's count started again at 0.
       const back = Object.entries(kept).map(([id, d]): [string, Draft] => [id, { ...d, quotes: d.quotes?.map((q) => ({ ...q, key: ++quoteNo.current })) }])
       if (on) setDrafts((all) => ({ ...all, ...Object.fromEntries(back.filter(([id]) => !all[id] || empty(all[id]))) }))
@@ -1152,6 +1162,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     window.addEventListener("pagehide", left)
     return () => { on = false; document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => {
+    if (!keptIds || !liveReady || liveError) return
+    setKeptIds(null)
+    const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
+    if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
+  }, [keptIds, liveReady, liveError, chats])
   React.useEffect(() => {
     if (!keepDrafts) return
     const t = window.setTimeout(() => void writeKept(drafts), 400)
@@ -2864,7 +2880,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               if (movedUp(el)) followRef.current = false
               else if (gap(el) < 48) followRef.current = true
               readTopRef.current = restTop(el)
-              setFarUp(gap(el) > 400)
+              if (isPhone) setFarUp(gap(el) > 400)
             }}
             className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
           >
@@ -3261,7 +3277,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   chat (the old phone page's now-step). */}
               {(() => {
                 if (!isPhone || activeChat?.state !== "running") return null
-                const last = activeChat.messages.findLast((m) => m.role === "steps")?.steps?.at(-1)
+                // Only this turn's steps: a step a stopped turn left running is not this one's.
+                const ms = activeChat.messages, from = ms.findLastIndex((m) => m.role === "user")
+                const last = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps?.at(-1)
                 return last?.status === "running" ? (
                   <div data-slot="now-step" role="status" className="truncate px-1 text-xs text-muted-foreground">
                     <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />{last.label}

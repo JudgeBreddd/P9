@@ -6,10 +6,11 @@ import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEve
 import { liveCall } from '../live-call.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
 import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput } from '../helpers.mjs';
-import { PROFILE_AGENT } from '../sprint-view-rules.mjs';
 import { artifactInfo } from '../artifact.mjs';
 import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
+// A provider profile chat runs on Claude: the daemon starts one only there.
+const PROFILE_AGENT = 'claude';
 import { ownPrompts } from './prompt-recall.mjs';
 import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
@@ -473,8 +474,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     return {
       // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
       // ponytail: an agent that has reported no model list yet has no row to click; it shows once any chat reads its list.
-      // The provider profiles follow (Claude behind another provider's models), as 'profile:<id>' (the old New chat menu's rows).
-      agents: !s ? [] : s.profile || !fresh(s) || !agentList ? [{ id: a, name, icon: 'bot' }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name, icon: 'bot' })), ...profiles.map(p => ({ id: 'profile:' + p.id, name: p.name, icon: 'bot' }))],
+      // The provider profiles that list a model follow (Claude behind another provider's models), as 'profile:<id>' (the old
+      // New chat menu's rows).
+      agents: !s ? [] : s.profile || !fresh(s) || !agentList ? [{ id: a, name, icon: 'bot' }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name, icon: 'bot' })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name, icon: 'bot' }))],
       // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
       models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),

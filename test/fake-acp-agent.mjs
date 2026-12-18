@@ -683,6 +683,12 @@ const connection = acp.connectAgent(stream, {
       while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 200));
       return { stopReason: 'cancelled' };
     }
+    // "long quiet": a turn that writes nothing and makes no step until Stop.
+    if (text === 'long quiet') {
+      cancelled.delete(sessionId);
+      while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 200));
+      return { stopReason: 'cancelled' };
+    }
     if (text === 'long work') {
       cancelled.delete(sessionId);
       for (let i = 1; !cancelled.has(sessionId); i++) {

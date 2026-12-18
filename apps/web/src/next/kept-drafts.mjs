@@ -1,49 +1,79 @@
 // Each live chat's unsent box (its words, attached files and quote chips) kept in this browser's IndexedDB, so a reload,
 // an app the phone killed or a sign-in gives it back. IndexedDB, not localStorage: four photos can pass localStorage's
-// 5 MB. A box with nothing in it is removed. Never throws: a browser without storage keeps the box in memory only.
-const DB = 'p9-next-drafts', STORE = 'chats';
+// 5 MB. A box's words and quotes are one record and its files another, written only when the files list itself changed,
+// so typing beside a photo never copies the photo again. A box with nothing in it is removed. Never throws: a browser
+// without storage keeps the box in memory only.
+const DB = 'p9-next-drafts', STORE = 'chats', FILES = 'files';
 
+// Resolves true once the transaction completed, false when it failed or there is no storage.
 function store(mode, use) {
   return new Promise((resolve) => {
     let open;
-    try { open = indexedDB.open(DB, 1); } catch { return resolve(null); }
-    open.onupgradeneeded = () => open.result.createObjectStore(STORE);
-    open.onerror = () => resolve(null);
+    try { open = indexedDB.open(DB, 2); } catch { return resolve(false); }
+    open.onupgradeneeded = () => { const db = open.result; for (const n of [STORE, FILES]) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n); };
+    open.onerror = () => resolve(false);
     open.onsuccess = () => {
-      const db = open.result, tx = db.transaction(STORE, mode), out = use(tx.objectStore(STORE));
-      tx.oncomplete = () => { db.close(); resolve(out?.result ?? null); };
-      tx.onerror = tx.onabort = () => { db.close(); resolve(null); };
+      const db = open.result;
+      try {
+        const tx = db.transaction([STORE, FILES], mode);
+        use(tx.objectStore(STORE), tx.objectStore(FILES));
+        tx.oncomplete = () => { db.close(); resolve(true); };
+        tx.onerror = tx.onabort = () => { db.close(); resolve(false); };
+      } catch { db.close(); resolve(false); }
     };
   });
 }
 
-// What is kept of a box: never a handed-back mark or a held message (those belong to the send that made them).
-export const keptOf = (d) => {
-  const text = d?.text ?? '', files = (d?.files ?? []).map(({ back: _, ...f }) => f), quotes = (d?.quotes ?? []).map(({ back: _, ...q }) => q);
-  return text.trim() || files.length || quotes.length ? { text, chips: [], ...(files.length && { files }), ...(quotes.length && { quotes }) } : null;
+// Never a handed-back mark or a held message (those belong to the send that made them).
+const strip = (xs) => (xs ?? []).map(({ back: _, ...x }) => x);
+// What a box is, to tell a change: its words and quotes as text (both small), its files by the list itself (a box's
+// files list is replaced, never changed in place, so the same list is the same files).
+const sigOf = (d) => {
+  const text = d?.text ?? '', quotes = strip(d?.quotes), files = d?.files?.length ? d.files : null;
+  return text.trim() || quotes.length || files ? { words: JSON.stringify([text, quotes]), files, text, quotes } : null;
 };
 
+// last: what storage holds, by chat (files: the list written, or null for none or not known to be written).
+const last = new Map();
 export async function readKept() {
   const all = {};
-  await store('readonly', (s) => {
+  await store('readonly', (s, f) => {
     const req = s.openCursor();
-    req.onsuccess = () => { const c = req.result; if (!c) return; if (c.value && typeof c.value.text === 'string') all[c.key] = c.value; c.continue(); };
+    req.onsuccess = () => { const c = req.result; if (!c) return; if (c.value && typeof c.value.text === 'string') all[c.key] = { ...c.value }; c.continue(); };
+    const fr = f.openCursor();
+    fr.onsuccess = () => { const c = fr.result; if (!c) return; if (Array.isArray(c.value)) (all[`\0${c.key}`] = c.value); c.continue(); };
   });
-  return all;
+  const out = {};
+  for (const [id, d] of Object.entries(all)) {
+    if (id.startsWith('\0')) continue;
+    const own = all[`\0${id}`];
+    // A box kept before files had their own record carries them on itself: they count as not yet written apart.
+    if (own) d.files = own;
+    out[id] = d;
+    const sig = sigOf(d);
+    if (sig) last.set(id, { words: sig.words, files: own ? d.files : null });
+  }
+  return out;
 }
 
-// Writes only the chats whose box changed since the last write (last: what was written, by chat).
-const last = new Map();
+// Writes only what changed since storage last took it; what was written counts once the transaction completed, so a
+// failed write (a full disk) is tried again on the next change instead of being counted as done.
 export function writeKept(drafts) {
   const changes = [];
   for (const id of new Set([...Object.keys(drafts), ...last.keys()])) {
-    const kept = keptOf(drafts[id]), was = last.get(id) ?? null;
-    if (JSON.stringify(kept) === JSON.stringify(was)) continue;
-    changes.push([id, kept]);
-    if (kept) last.set(id, kept); else last.delete(id);
+    const sig = sigOf(drafts[id]), was = last.get(id);
+    if (!sig) { if (was) changes.push([id, null, null, true]); continue; }
+    const words = was?.words !== sig.words, files = (was?.files ?? null) !== sig.files;
+    if (words || files || !was) changes.push([id, sig, words || !was, files]);
   }
   if (!changes.length) return Promise.resolve();
-  return store('readwrite', (s) => { for (const [id, kept] of changes) kept ? s.put(kept, id) : s.delete(id); });
+  return store('readwrite', (s, f) => {
+    for (const [id, sig, words, files] of changes) {
+      if (!sig) { s.delete(id); f.delete(id); continue; }
+      if (words) s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }) }, id);
+      if (files) sig.files ? f.put(strip(sig.files), id) : f.delete(id);
+    }
+  }).then((ok) => {
+    if (ok) for (const [id, sig] of changes) sig ? last.set(id, { words: sig.words, files: sig.files }) : last.delete(id);
+  });
 }
-// The boxes read at start count as written.
-export const seenKept = (all) => { for (const [id, d] of Object.entries(all)) last.set(id, d); };
