@@ -6102,6 +6102,10 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
         setSettings: async s => s,
         server: keep('server', (...a) => a.length ? { ok: true } : { host, last: null, connected: window.up, error: null, hosts: ['devbox', 'constructor'], remotes: ['box'], keep: {}, noKey: [], openOn: null, self: 'stub-host', names: names() }),
         serverOff: keep('serverOff', () => ({ ok: true })),
+        // A saved remote is asked whether P9 runs there; the one in use, whether this window reaches it (a slim Temporary P9).
+        remoteState: h => new Promise(r => setTimeout(r, 400, h === 'box' ? 'no-p9' : 'unreachable')),
+        ...(host && { getStatus: async () => ({ status: 'ok', mode: 'server', host, slim: true }) }),
+        remoteAgents: keep('remoteAgents', () => ({ ok: true })),
         remotes: keep('remotes', (action, h, v) => {
           if (action !== 'name') return { remotes: ['box'] };
           const n = names(); if (v) n[h] = v; else delete n[h];
@@ -6143,7 +6147,10 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
   });
   assert.equal(box.alpha, 1, 'menu background ' + box.bg);
   assert.ok(box.right <= box.width && box.right <= box.card, JSON.stringify(box));
-  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['This computer (stub-host)\nIn use', 'box', 'devbox', 'constructor', 'Add a machine…'], 'a host named as an object key is still its own name');
+  // Each saved or last-used machine is checked as the menu opens (the old menu's dots); the others are not asked about.
+  await menu.getByRole('menuitem', { name: /^box\s*P9 not running$/ }).waitFor();
+  assert.equal(await menu.locator('[data-slot="server-dot"][data-s="warn"]').count(), 1);
+  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['This computer (stub-host)\nIn use', 'box\nP9 not running', 'devbox', 'constructor', 'Add a machine…'], 'a host named as an object key is still its own name');
   await menu.getByRole('menuitem', { name: 'devbox' }).click();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1)), [['server', 'devbox']]);
   // Settings → Remote Connect: a name for this computer and one for box; after a reload the card and the menu use them.
@@ -6167,14 +6174,18 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
   await shot(page, 'card-remote');
   // On a remote: its row is in use, This computer goes back, and Disconnect turns P9 there off.
   await line(page).click();
-  await page.getByRole('menu').getByRole('menuitem', { name: 'Disconnect and turn off P9 on Garage server' }).waitFor();
+  await page.getByRole('menu').getByRole('menuitem', { name: /^Garage server\s*Connected$/ }).waitFor();
   await shot(page, 'server-menu-remote');
   assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allInnerTexts(),
-    ['This computer (Desk)', 'Garage server\nIn use', 'devbox', 'constructor', 'Disconnect and turn off P9 on Garage server', 'Add a machine…']);
+    ['This computer (Desk)', 'Garage server\nConnected', 'devbox', 'constructor', 'AI agents on Garage server…', 'Disconnect and turn off P9 on Garage server', 'Add a machine…']);
+  // Which agents to download there, asked again (the after-connect window opens on main's next status).
+  await page.getByRole('menu').getByRole('menuitem', { name: 'AI agents on Garage server…' }).click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'remoteAgents' && c[1] === null));
+  await line(page).click();
   await page.getByRole('menu').getByRole('menuitem', { name: 'This computer (Desk)' }).click();
   await line(page).click();
   await page.getByRole('menu').getByRole('menuitem', { name: 'Disconnect and turn off P9 on Garage server' }).click();
-  assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1 || c[0] === 'serverOff')), [['server', null], ['serverOff']]);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1 || c[0] === 'serverOff')), [['remoteAgents', null], ['server', null], ['serverOff']]);
   assert.deepEqual(errors, []);
 });
 
