@@ -68,6 +68,7 @@ export const DELEGATE_TOOLS = (input) => {
     input({ text: { type: 'string', description: 'The first message: the whole task, since the worker knows nothing of your chat.' },
       item: { type: 'string', description: 'The plan item this worker builds. Give item, done_means and checks together, or none of them.' }, done_means: { type: 'string', description: 'What done means for the item. Needs item and checks.' }, checks: { type: 'array', items: { type: 'string' }, description: 'The checks the worker reports against, 1 to 50. Needs item and done_means.' },
       title: { type: 'string', maxLength: 120 }, key: { type: 'string', description: 'Your name for it: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID' },
+      skills: { type: 'array', items: { type: 'string' }, maxItems: 40, description: 'Skill names from your own Skills list: the worker is told about only these. Left out, it gets what its project has.' },
       provider: { type: 'string', description: AGENT_IDS.join(', ') + ', or profile:<id> of a provider profile (list_providers gives each one\'s id and models).' }, model: { type: 'string', description: 'A model that agent or profile offers.' },
       effort: { type: 'string' }, mode: { type: 'string', description: CATALOG.map((a) => a.name + ': ' + Object.keys(a.modes).join(', ')).join('. ') + '.' }, // CAT-1d: each catalog agent's modes
       folder: { type: 'string', description: 'Where it starts, relative to the workspace. With worktree, every worker of your sprint comes from one repository: a folder of another is refused.' },
@@ -299,6 +300,7 @@ export function createDelegate({ chat, allowed, usage }) {
   async function openChat(caller, args, signal, opts = {}) {
     // An archived project starts no worker. Read first, so the sync checks below see the state after this await.
     const away = chat.info(caller)?.project ? (await chat.projects.record(chat.info(caller).project))?.archived === true : false;
+    const mine = args.skills !== undefined && chat.info(caller) ? (await chat.projects.skillsFor(chat.info(caller))).map((s) => s.name) : [];
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (chat.paused(caller)) return PAUSED;
     const me = chat.info(caller);
@@ -309,6 +311,12 @@ export function createDelegate({ chat, allowed, usage }) {
         || (args.budget !== undefined && !(Number.isFinite(args.budget) && args.budget > 0 && args.budget <= 100_000))) return { error: 'request-refused' };
     // A worker without a key keeps notes/<chat ID>.md: a key shaped like a chat ID could name another worker's notes.
     if (args.key !== undefined && ID.test(args.key)) return { error: 'request-refused', detail: 'A key cannot be shaped like a chat ID: workers without a key keep their notes under their chat ID.' };
+    // skills names some of this chat's own (its project note's Skills list, read above); the worker is told about only those.
+    if (args.skills !== undefined) {
+      if (!Array.isArray(args.skills) || args.skills.length > 40 || args.skills.some((n) => typeof n !== 'string')) return { error: 'request-refused', detail: 'skills: a list of up to 40 skill names.' };
+      const unknown = args.skills.filter((n) => !mine.includes(n));
+      if (unknown.length) return { error: 'request-refused', detail: 'skills names only skills in your own Skills list (' + (mine.join(', ') || 'none') + '). Not in it: ' + unknown.slice(0, 5).join(', ') + '.' };
+    }
     const taskGiven = ['item', 'done_means', 'checks'].some((k) => args[k] !== undefined);
     if (taskGiven && (!text(args.item, 200) || !text(args.done_means, 4000) || !Array.isArray(args.checks) || !args.checks.length || args.checks.length > 50 || args.checks.some((c) => !text(c, 4000)))) {
       const missing = ['item', 'done_means', 'checks'].filter((k) => args[k] === undefined); // field names only, never what was sent
@@ -472,6 +480,7 @@ export function createDelegate({ chat, allowed, usage }) {
     const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(me.project && { project: me.project }), ...profile }, undefined, { parent: caller, key: args.key });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
     chat.setSlot(made.conversation, at);
+    if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.budget !== undefined) chat.setSprint(made.conversation, { budget: args.budget });
     if (args.rules !== undefined) chat.setRules(caller, args.rules);
@@ -1446,6 +1455,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!reach(caller, args.chat, true)) return { error: reach(caller, args.chat) ? 'not-a-descendant' : 'chat-not-found' };
     const ask = chat.info(args.chat).asks.find((a) => a.request === args.request);
     if (!ask) return { error: 'no-such-request' };
+    if (ask.userOnly) return { error: 'user-only', guidance: CROSS_CHAT, detail: 'P9 asks the user this one in the worker; only the user answers it.' };
     if (ask.kind !== 'question') {
       // daemon-9: an answer that names none of the approval's options is refused before the user is asked about it, with
       // the options, so the parent can answer again (validAnswer in chat.mjs accepts the same two shapes).

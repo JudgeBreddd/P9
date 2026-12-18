@@ -2657,7 +2657,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id); // every pref keyed by the chat, so none outlives it
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id); // every pref keyed by the chat, so none outlives it
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id);
       goals.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -2716,10 +2716,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return found;
     },
     // True only when the user picked Allow in that chat's own approval prompt; a stop, the lock or signal end it as false.
+    // userOnly: a parent chat's answer_chat may not answer it (answer's from), Unrestricted mode included.
     async approve(id, toolCall, signal) {
       const session = live.get(id);
       if (!session?.approve || session.stopping) return false;
-      const answer = await session.approve({ toolCall, options: MCP_OPTIONS }, signal);
+      const answer = await session.approve({ toolCall, options: MCP_OPTIONS, userOnly: true }, signal);
       return answer?.outcome?.outcome === 'selected' && answer.outcome.optionId === 'allow';
     },
     // request_restart: shown in the chat; the user restarts P9 (or not) themselves.
@@ -3306,6 +3307,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const session = ID.test(id) && live.get(id);
       const pending = session && typeof body?.request === 'string' && session.pending.get(body.request);
       if (!pending) return refused(404, 'no-such-request');
+      if (from && pending.request.userOnly) return refused(409, 'user-only');
       const answer = validAnswer(pending, body.answer);
       if (!answer) return refused(400, 'request-refused');
       // The route's own check ran before later awaits; a device revoked since then must not approve the agent's action.
@@ -3450,7 +3452,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const session = live.get(id), effort = session?.pickers?.find((o) => o.category === 'thought_level');
       // asks: the approvals and questions the agent waits on now (session.pending), not the Asks of asks.mjs (ask_user).
       const asks = session && !session.stopping ? [...session.pending].map(([request, p], _, __, full = String(p.kind === 'approval' ? p.request.toolCall?.title ?? '' : p.request.message ?? '')) => ({ kind: p.kind, request,
-        text: full.slice(0, 2000), ...(full.length > 2000 && { cut: true }), ...(p.form && { form: p.form }),
+        text: full.slice(0, 2000), ...(full.length > 2000 && { cut: true }), ...(p.form && { form: p.form }), ...(p.request.userOnly && { userOnly: true }),
         // daemon-9: an approval's answer is one of its options' optionId; without them a parent chat cannot answer it.
         ...(p.kind === 'approval' && { options: (p.request.options ?? []).map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })) }) })) : [];
       return { id: c.id, provider: c.provider, title: c.title, state: c.state, archived: c.archived === 1, folder: c.folder, project: c.project, parent: c.parent, key: c.key,

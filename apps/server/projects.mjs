@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createDirectory, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
+import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from './skills.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_NAME = 120, MAX_ABOUT = 4000, MAX_INSTRUCTIONS = 32000, MAX_FILE = 4 * 1024 * 1024, MAX_FILES = 200;
@@ -167,7 +168,28 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     return { id: value.id, name: value.name, about: value.about, archived: value.archived === true, created: value.created,
       work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
       agentFiles: (entries ?? []).filter((entry) => !entry.dir && AGENT_FILES.includes(entry.name)).map((entry) => entry.name), chats,
-      ...(full && { instructions: await instructions(value.id), files: await files(value.id), sharedWith, sprints, sprint: sprintOf(value) }) };
+      ...(full && { instructions: await instructions(value.id), files: await files(value.id), skills: await listIn(skillsOf(value.id), onOf(value.skills)), sharedWith, sprints, sprint: sprintOf(value) }) };
+  }
+
+  // Skills (SECURITY.md § Skills). A project's are in its own skills/; the all-chats ones in skills/ beside projects/
+  // (id null), switched on in prefs. A skill is on when its name is in the on record with the digest it had then.
+  const skillsOf = (id) => (id === null ? path.join(path.dirname(home), 'skills') : path.join(folderOf(id), 'skills'));
+  // One switch of the on record, with no await between its read and its write. Locked per project; all chats' is one pref.
+  const switchOn = (id, change) => (id === null ? (async () => { put('skills-on', change(onOf(pref('skills-on')))); changed(); return { status: 200 }; })()
+    : locked(id, async () => { const value = await record(id); if (!value) return refused(404, 'unknown-project'); await save({ ...value, skills: change(onOf(value.skills)) }); return { status: 200 }; }));
+  const scopeOk = async (id) => (id === null ? Boolean(home && db) : Boolean(await record(id)));
+  const skillList = async (id) => (id === null ? { status: 200, skills: await listIn(skillsOf(null), onOf(pref('skills-on'))) }
+    : (await record(id)) ? { status: 200, skills: await listIn(skillsOf(id), onOf((await record(id)).skills)) } : refused(404, 'unknown-project'));
+  // The skills a chat's agent is told about, in the order the note lists them: its project's, then the all-chats ones a
+  // project's skill of the same name does not hide. A Delegate worker opened with skills keeps only those (skills:<chat>).
+  async function skillsFor(conversation) {
+    const value = conversation.project ? await record(conversation.project) : null, out = [], seen = new Set();
+    for (const [scope, on] of [[value?.id ?? null, value && onOf(value.skills)], [null, onOf(pref('skills-on'))]]) {
+      if (!on) continue;
+      for (const [name, s] of Object.entries(on)) if (!seen.has(name)) { seen.add(name); out.push({ name, description: s.description, digest: s.digest, scope }); }
+    }
+    const only = ID.test(conversation.id ?? '') ? pref('skills:' + conversation.id) : null;
+    return (Array.isArray(only) ? out.filter((s) => only.includes(s.name)) : out).slice(0, MAX_LISTED);
   }
 
   // A1, A4: a project's sprint source (a repository address, '' = the folder a worker would start in) and its own setup
@@ -298,6 +320,98 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       await unlink(target);
       return { status: 200, files: await files(id) };
     },
+    // The skills on a project's page (id) or in Settings (null). Adding (desktop only: a path on this computer) copies
+    // the folder, or one .md file as SKILL.md, into P9's folder and leaves it off: the user reads SKILL.md, then switches
+    // it on, which records its digest then. Removing deletes P9's copy only.
+    skills: skillList,
+    async addSkill(id, body) {
+      if (!(await scopeOk(id))) return refused(404, 'unknown-project');
+      if (!only(body, ['folder']) || !text(body.folder, 4096) || body.folder.includes('\0') || !path.isAbsolute(body.folder)) return refused(400, 'request-refused');
+      const staged = await stage(body.folder, skillsOf(id));
+      if (staged.error) return { status: staged.error === 'skill-not-found' ? 404 : 400, ...staged };
+      const done = await publish(staged, skillsOf(id));
+      if (done.error) return refused(409, done.error);
+      changed();
+      return { ...(await skillList(id)), added: done.name };
+    },
+    async skillText(id, name) {
+      if (!(await scopeOk(id))) return refused(404, 'unknown-project');
+      if (!NAME.test(name ?? '')) return refused(400, 'request-refused');
+      const folder = path.join(skillsOf(id), name);
+      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(404, 'unknown-skill');
+      const [walked, read] = [await walk(folder), await card(folder, name)];
+      if (read.error || walked.error) return { status: 409, ...(read.error ? read : walked) };
+      // changedFiles: for a skill switched on whose files changed since, the ones added, removed or edited, so the page
+      // can say what to look at; digest: what switching it on must send back (setSkill).
+      const kept = onOf(id === null ? pref('skills-on') : (await record(id))?.skills)[name], was = kept?.sums;
+      const changedFiles = kept && kept.digest !== walked.digest && was && typeof was === 'object'
+        ? [...new Set([...Object.keys(was), ...Object.keys(walked.sums)])].filter((f) => was[f] !== walked.sums[f]).sort() : undefined;
+      return { status: 200, name, text: read.text, files: walked.files, digest: walked.digest, ...(changedFiles && { changedFiles }) };
+    },
+    // on: true records the digest the page showed (skillText's), refused when the folder no longer has it; false takes
+    // it out of the record.
+    async setSkill(id, name, body) {
+      if (!(await scopeOk(id))) return refused(404, 'unknown-project');
+      if (!NAME.test(name ?? '') || !only(body, ['on', 'digest']) || typeof body.on !== 'boolean'
+        || (body.on ? !/^[0-9a-f]{64}$/.test(body.digest ?? '') : body.digest !== undefined)) return refused(400, 'request-refused');
+      const folder = path.join(skillsOf(id), name);
+      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(404, 'unknown-skill');
+      let kept = null;
+      if (body.on) {
+        const [walked, read] = [await walk(folder), await card(folder, name)];
+        if (walked.error || read.error) return { status: 409, ...(walked.error ? walked : read) };
+        if (walked.digest !== body.digest) return { status: 409, error: 'skill-changed', reason: 'its files changed since it was shown; read it again' };
+        kept = { digest: walked.digest, description: read.description, sums: walked.sums };
+      }
+      const done = await switchOn(id, (on) => { const next = { ...on }; if (kept) next[name] = kept; else delete next[name]; return next; });
+      return done.status === 200 ? skillList(id) : done;
+    },
+    async removeSkill(id, name) {
+      if (!(await scopeOk(id))) return refused(404, 'unknown-project');
+      if (!NAME.test(name ?? '')) return refused(400, 'request-refused');
+      const folder = path.join(skillsOf(id), name);
+      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(404, 'unknown-skill');
+      const done = await switchOn(id, (on) => { const next = { ...on }; delete next[name]; return next; });
+      if (done.status !== 200) return done;
+      await drop(folder);
+      return skillList(id);
+    },
+    skillsFor,
+    // read_skill: a skill in this chat's list, its SKILL.md or one file of it (a path from its own file list, so never
+    // outside it), and its folder for its scripts. A skill whose files changed since it was switched on is not handed out.
+    async readSkill(conversation, name, file) {
+      const skill = (await skillsFor(conversation)).find((s) => s.name === name);
+      if (!skill) return { error: 'unknown-skill', detail: 'Not a skill in this chat\'s list (the Skills lines of the project note).' };
+      const folder = path.join(skillsOf(skill.scope), name), walked = await walk(folder);
+      if (walked.error || walked.digest !== skill.digest) return { error: 'skill-changed', detail: 'This skill\'s files changed since the user switched it on. Ask the user to look at it on the project page and switch it on again.' };
+      const want = file ?? 'SKILL.md', entry = walked.files.find((f) => f.path === want);
+      if (!entry) return { error: 'unknown-file', files: walked.files };
+      // The bytes read are the ones the digest named: a file replaced after the walk is refused too.
+      const bytes = await readFile(path.join(folder, want));
+      if (createHash('sha256').update(bytes).digest('hex') !== walked.sums[want]) return { error: 'skill-changed', detail: 'This skill\'s files changed while it was read. Ask the user to look at it on the project page.' };
+      const text = !bytes.includes(0) && bytes.toString('utf8');
+      const shown = !text || !text.isWellFormed() ? { binary: true, size: bytes.length } : bytes.length > 262144 ? { tooLarge: true, size: bytes.length, detail: 'Over 256 KB: read it from folder.' } : { text };
+      return { name, folder, file: want, ...shown, files: walked.files };
+    },
+    // add_skill: staged (copied and checked) before the user is asked, published only on a yes, switched on with the
+    // digest of the copy that was shown. A chat outside a project has no project to add to.
+    stageSkill: async (id, folder) => (await record(id) ? stage(folder, skillsOf(id)) : { error: 'unknown-project' }),
+    dropStaged: (staged) => drop(staged.temp),
+    async publishSkill(id, staged) {
+      const done = await publish(staged, skillsOf(id));
+      if (done.error) return done;
+      // The user's yes switches it on: a moment's hold on the project's lock (a macro's preflight) is waited out.
+      let set;
+      for (let tries = 0; tries < 10; tries++) {
+        set = await switchOn(id, (on) => ({ ...on, [staged.name]: { digest: staged.digest, description: staged.description, sums: staged.sums } }));
+        if (set.error !== 'locating') break;
+        await new Promise((res) => setTimeout(res, 200));
+      }
+      if (set.status !== 200) return { error: set.error, detail: 'The skill was added but is off; switch it on from the project page.' };
+      return { name: staged.name };
+    },
+    // open_chat's skills: names from the parent's list, kept for the worker.
+    setChildSkills: (id, names) => put('skills:' + id, names),
     // One sprint file, from the project page: the lead chat must be in this project, the name one of the sprint's.
     // hash: the file as the page opened it (list's hash), '' to make one again that was deleted since. The lead and the
     // workers edit these files too: one changed since is not replaced (sprintFiles.write checks it and puts the new
@@ -363,14 +477,18 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // What the agent gets (N1 chats): the project's instructions and its added files' paths, as one text block before
     // the message. hash names what was sent; prompt() sends it only when it differs from the chat's last message's.
     // The work folder's AGENTS.md or CLAUDE.md is the agent's to read; nothing here opens it.
+    // And the skills on for it (skillsFor), name and description only, from the on record (never the skill's own
+    // file, which may have changed since it was switched on); the agent reads one with read_skill. A chat outside a
+    // project gets a note only when all-chats skills are on.
     async note(conversation) {
-      const value = conversation.project ? await record(conversation.project) : null;
-      if (!value) return null;
-      const said = (await instructions(value.id)).trim(), added = await files(value.id);
+      const value = conversation.project ? await record(conversation.project) : null, skills = await skillsFor(conversation);
+      if (!value && !skills.length) return null;
+      const said = value ? (await instructions(value.id)).trim() : '', added = value ? await files(value.id) : [];
       const body = (said ? '\nProject instructions:\n' + said + '\n' : '')
-        + (added.length ? '\nFiles added to this project:\n' + added.map((file) => '- ' + path.join(filesOf(value.id), file.name)).join('\n') + '\n' : '');
-      const hash = createHash('sha256').update(value.id + '\n' + body).digest('hex');
-      return { hash, text: body ? `[P9: this chat is in the project "${value.name}".\n${body}]\n\n` : null };
+        + (added.length ? '\nFiles added to this project:\n' + added.map((file) => '- ' + path.join(filesOf(value.id), file.name)).join('\n') + '\n' : '')
+        + (skills.length ? '\nSkills (read one with the read_skill tool when the work calls for it):\n' + skills.map((s) => '- ' + s.name + ': ' + s.description).join('\n') + '\n' : '');
+      const hash = createHash('sha256').update((value?.id ?? '') + '\n' + body).digest('hex');
+      return { hash, text: body ? (value ? `[P9: this chat is in the project "${value.name}".\n` : '[P9: skills for this chat.\n') + body + ']\n\n' : null };
     },
   };
 
