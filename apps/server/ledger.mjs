@@ -198,8 +198,15 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     CREATE INDEX IF NOT EXISTS search_sayings_open ON search_sayings (conversation) WHERE hi IS NULL;
     CREATE VIRTUAL TABLE IF NOT EXISTS search_text USING fts5(text, tokenize = 'trigram', content = '', contentless_delete = 1);
     CREATE TABLE IF NOT EXISTS search_state (id INTEGER PRIMARY KEY CHECK (id = 1), cursor INTEGER NOT NULL)`);
+  // A delete from search_text leaves SQLite's last insert rowid at an fts5 tombstone row's id (above 2^53), and node:sqlite
+  // throws on every later run() of this connection until an insert sets it again: the chat's delete answered 500. An
+  // insert into a temp table puts it back to a small number (resetRowid, also used by chat.mjs after its purge).
+  db.exec('CREATE TEMP TABLE IF NOT EXISTS rowid_reset (x)');
+  const resetRowid = () => db.exec('INSERT INTO temp.rowid_reset VALUES (NULL); DELETE FROM temp.rowid_reset');
   const forgetSearch = (id) => {
-    db.prepare('DELETE FROM search_text WHERE rowid IN (SELECT id FROM search_sayings WHERE conversation = ?)').run(id);
+    // exec, not run(): run() reports that rowid and throws. The ids are integers from search_sayings, never outside text.
+    const rows = db.prepare('SELECT id FROM search_sayings WHERE conversation = ?').all(id).map((r) => Number(r.id)).filter(Number.isSafeInteger);
+    if (rows.length) { db.exec(`DELETE FROM search_text WHERE rowid IN (${rows.join(',')})`); resetRowid(); }
     db.prepare('DELETE FROM search_sayings WHERE conversation = ?').run(id);
   };
 
@@ -318,7 +325,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     into.latest = Math.max(into.latest, row.at);
   };
   return {
-    db,
+    db, resetRowid,
     // text: data already serialized by the caller (chat.mjs trim()), else it is serialized here.
     append(conversation, type, data, text) {
       const at = Date.now();

@@ -222,9 +222,19 @@ test('#1250 item 6: ledger remove() takes a chat out of the search index', async
   const { openLedger } = await import('../apps/server/ledger.mjs');
   const ledger = openLedger(':memory:');
   ledger.db.prepare("INSERT INTO conversations (id, provider, title, state, created) VALUES ('c', 'claude', 't', 'idle', 0)").run();
-  const row = Number(ledger.db.prepare("INSERT INTO search_sayings (conversation, lo, hi) VALUES ('c', 1, 1)").run().lastInsertRowid);
-  ledger.db.prepare('INSERT INTO search_text (rowid, text) VALUES (?, ?)').run(row, 'secret wombat words');
+  // Another chat's sayings in the same fts5 segment (one write, as the indexer's pages are), so the delete leaves a
+  // tombstone; a segment whose every row goes is dropped whole instead.
+  ledger.db.prepare("INSERT INTO conversations (id, provider, title, state, created) VALUES ('d', 'claude', 't', 'idle', 0)").run();
+  ledger.db.exec('BEGIN');
+  for (const [chat, words] of [['c', 'secret wombat words'], ['d', 'a quoll saying'], ['c', 'more wombat talk'], ['d', 'another quoll']]) {
+    const row = Number(ledger.db.prepare('INSERT INTO search_sayings (conversation, lo, hi) VALUES (?, 1, 1)').run(chat).lastInsertRowid);
+    ledger.db.prepare('INSERT INTO search_text (rowid, text) VALUES (?, ?)').run(row, words);
+  }
+  ledger.db.exec('COMMIT');
   ledger.remove('c');
+  // O73 FIX1 found it: a tombstone's rowid (above 2^53) was left as the last insert rowid, and the next run() threw.
+  assert.doesNotThrow(() => ledger.db.prepare("UPDATE conversations SET title = title WHERE id = 'none'").run());
   assert.equal(ledger.db.prepare("SELECT count(*) AS n FROM search_text WHERE search_text MATCH '\"wombat\"'").get().n, 0);
-  assert.equal(ledger.db.prepare('SELECT count(*) AS n FROM search_sayings').get().n, 0);
+  assert.equal(ledger.db.prepare("SELECT count(*) AS n FROM search_text WHERE search_text MATCH '\"quoll\"'").get().n, 2, 'the other chat keeps its words');
+  assert.equal(ledger.db.prepare('SELECT count(*) AS n FROM search_sayings').get().n, 2);
 });

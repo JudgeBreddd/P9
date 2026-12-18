@@ -476,6 +476,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     indexed = Number(stateGet.get()?.cursor ?? 0);
     // A chat an older build deleted (it does not know the index) leaves no words behind.
     db.exec('DELETE FROM search_text WHERE rowid IN (SELECT id FROM search_sayings WHERE conversation NOT IN (SELECT id FROM conversations))');
+    ledger.resetRowid?.(); // ledger.mjs forgetSearch: a search_text delete leaves a rowid node:sqlite cannot read
     db.exec('DELETE FROM search_sayings WHERE conversation NOT IN (SELECT id FROM conversations)');
     loadOpen();
   } catch { indexFailed = true; }
