@@ -1614,14 +1614,21 @@ export async function mountK9(outer, opts = {}) {
     if (moved.some((f) => !['queue', 'space', 'scripts', 'apps', 'pages', 'primary'].includes(f))) return false;
     const after = { ...data }; for (const f of moved) after[f] = body[f];
     let fresh; try { fresh = instancesOf(after); } catch { return false; }
-    const shape = (l) => JSON.stringify(l.map((i) => [i.key, i.type, i.place ?? null, i.size ?? null]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+    // Widget folders never come from the overview: the board's own (an Update in Add changes them in place) are kept.
+    fresh = fresh.map((i) => (i.type === 'folder' && byKey.has(i.key) ? byKey.get(i.key) : i));
+    // The tiles, in order, with what sets their starting size (a section's shape: a new link or button makes it taller).
+    const shape = (l) => JSON.stringify(l.map((i) => [i.key, i.type, i.place ?? null, i.size ?? null, i.shape ?? null]));
     if (shape(fresh) !== shape(insts)) return false;
     const part = (i, d) => JSON.stringify([i, i.type === 'card' || i.type === 'data' ? own(d, i) : (PARTS[i.type] ?? moved).filter((f) => moved.includes(f)).map((f) => d[f])]);
     const redo = fresh.filter((i) => part(i, after) !== part(byKey.get(i.key), data));
     for (const f of moved) data[f] = body[f];
     seen = keyOf(body);
     insts.splice(0, insts.length, ...fresh); byKey.clear(); for (const i of fresh) byKey.set(i.key, i);
+    // Focus in a repainted tile goes back to the same control (same data-* and label), else to the tile, as a remount does.
+    const f = document.activeElement, at = outer.contains(f) ? f.closest('.grid-stack-item')?.gridstackNode?.id : null;
+    const like = at && [...f.attributes].filter((a) => a.name.startsWith('data-') || a.name === 'aria-label').map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
     for (const i of redo) { const el = tileEl(i.key); if (el) paint(el, i); }
+    if (at && !outer.contains(document.activeElement)) { const el = like && tileEl(at)?.querySelector(f.tagName.toLowerCase() + like); if (el) el.focus({ preventScroll: true }); else focusTile(at, { preventScroll: true }); }
     return true;
   };
   const apply = () => {
