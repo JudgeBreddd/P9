@@ -333,7 +333,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
               {p.work.kind === "p9"
                 ? <span className="text-foreground">P9's folder for this project</span>
                 : <span className="min-w-0 truncate font-mono text-xs text-foreground" title="Chats in this project start here">{p.work.folder}</span>}
-              {onOpenFolder && p.work.kind !== "p9" && p.work.folder && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p.work.folder) && (
+              {onOpenFolder && p.work.kind !== "p9" && typeof p.work.folder === "string" && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p.work.folder) && (
                 <Button type="button" variant="ghost" size="xs" title="Show it in the Files pane" onClick={() => onOpenFolder(p.work.folder!)}>Open</Button>
               )}
             </div>
@@ -356,7 +356,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
                   const r = await locate(id)
                   if (r === undefined) return
                   if (r === null) return setNote("Choose a folder inside the workspace, or turn off both restrictions to choose another folder.")
-                  if (r.status !== 200 || !r.body?.project) return setNote(said(r))
+                  if (r.status !== 200 || !r.body?.project) return setNote(refused(r))
                   setNote(""); adopt(r.body.project); setFound("Found it: " + (r.body.project.work.folder ?? ""))
                 }}>Locate…</Button>
               )}
