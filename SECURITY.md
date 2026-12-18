@@ -1828,8 +1828,10 @@ beside `projects/` (0700). It never runs anything in a skill and fetches nothing
   256 KB with a description, and a name of 1 to 64 letters, digits and dashes. A name already there is refused, never
   replaced. A skill the user adds starts off.
 - **Switching on.** A skill reaches a chat only when it is on. The user switches it on after the page shows its
-  `SKILL.md`; P9 then records the skill's description and a digest of every file in it, in the project's record (or
-  P9's prefs for all chats), never in the skill's folder. The desktop and a paired phone can read `SKILL.md`, switch a
+  `SKILL.md` and its file list; P9 then records the skill's description and a digest of every file in it, in the
+  project's record (or P9's prefs for all chats), never in the skill's folder. The switch carries the digest of what the
+  page showed and is refused when the folder no longer has it. For a skill changed since it was switched on, the page
+  is told which files were added, removed or edited. The desktop and a paired phone can read `SKILL.md`, switch a
   skill and remove one, like a project's files.
 - **What a chat is told.** The project note lists the skills on for the chat: the project's, then the all-chats ones,
   40 at most, each as its name and the description recorded when it was switched on. Text in a skill's folder written
@@ -1841,8 +1843,10 @@ beside `projects/` (0700). It never runs anything in a skill and fetches nothing
   until the user looks at it again and switches it on.
 - **add_skill** (an agent adds a skill to its own chat's project, with the user's yes each time).
   P9 copies and checks the agent's folder first, then asks the user in the chat, every time, Unrestricted mode included,
-  showing the project, the copy's file list and its whole `SKILL.md`; a question that would not fit (5,000 characters)
-  is refused rather than cut, and the user adds that one on the project page. On a yes the copy is published and
+  showing the project, the copy's file list and its whole `SKILL.md`; a question that would not fit (60,000 characters,
+  under the chat's 64 KB event) is refused rather than cut, and the user adds that one on the project page. Only the
+  user answers it: a parent chat's `answer_chat` is refused for it (as for every question P9 itself asks the user in a
+  chat), Unrestricted mode included. A copy left by a P9 stopped while asking is removed after a day. On a yes the copy is published and
   switched on with the digest of what was shown; later changes to the agent's folder do not reach it. Refused under
   the agent lock and in a chat outside a project. File protection does not refuse it: the user sees every word first.
 - **Delegate.** `open_chat`'s `skills` names skills from the parent's own list; the worker is then told about only

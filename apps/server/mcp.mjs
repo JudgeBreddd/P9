@@ -843,7 +843,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     try {
       const title = 'P9: add the skill ' + quote(staged.name) + ' to the project ' + quote(project.name) + ' and switch it on, so its chats are told about it. '
         + 'Its files: ' + staged.files.map((f) => f.path + ' (' + f.size + ' bytes)').join(', ') + '. Its SKILL.md:\n\n' + staged.text;
-      if (title.length > TOO_LONG) return { error: 'request-refused', reason: 'SKILL.md and its file list are too long to show the user in full; ask the user to add it on the project page (Skills).' };
+      // Shown whole: the chat keeps an approval event whole up to 64 KB (chat.mjs MAX_EVENT), and only the user answers it.
+      if (JSON.stringify(title).length > 60_000) return { error: 'request-refused', reason: 'SKILL.md and its file list are too long to show the user in full; ask the user to add it on the project page (Skills).' };
       if (!await chat.approve(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'edit' }, signal) || signal?.aborted) return { error: 'not-allowed', detail: 'The user did not allow it.' };
       if (chat.lock().on) return { error: 'agent-lock-on' };
       const done = await chat.projects.publishSkill(id, staged);

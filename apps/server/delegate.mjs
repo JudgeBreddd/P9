@@ -1452,6 +1452,7 @@ export function createDelegate({ chat, allowed, usage }) {
     if (!reach(caller, args.chat, true)) return { error: reach(caller, args.chat) ? 'not-a-descendant' : 'chat-not-found' };
     const ask = chat.info(args.chat).asks.find((a) => a.request === args.request);
     if (!ask) return { error: 'no-such-request' };
+    if (ask.userOnly) return { error: 'user-only', guidance: CROSS_CHAT, detail: 'P9 asks the user this one in the worker; only the user answers it.' };
     if (ask.kind !== 'question') {
       // daemon-9: an answer that names none of the approval's options is refused before the user is asked about it, with
       // the options, so the parent can answer again (validAnswer in chat.mjs accepts the same two shapes).

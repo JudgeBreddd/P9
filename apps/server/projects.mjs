@@ -337,20 +337,31 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     async skillText(id, name) {
       if (!(await scopeOk(id))) return refused(404, 'unknown-project');
       if (!NAME.test(name ?? '')) return refused(400, 'request-refused');
-      const read = await card(path.join(skillsOf(id), name), name);
-      return read.error === 'skill-refused' && read.reason === 'no SKILL.md' ? refused(404, 'unknown-skill') : read.error ? { status: 409, ...read } : { status: 200, name, text: read.text };
+      const folder = path.join(skillsOf(id), name);
+      if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(404, 'unknown-skill');
+      const [walked, read] = [await walk(folder), await card(folder, name)];
+      if (read.error || walked.error) return { status: 409, ...(read.error ? read : walked) };
+      // changedFiles: for a skill switched on whose files changed since, the ones added, removed or edited, so the page
+      // can say what to look at; digest: what switching it on must send back (setSkill).
+      const kept = onOf(id === null ? pref('skills-on') : (await record(id))?.skills)[name], was = kept?.sums;
+      const changedFiles = kept && kept.digest !== walked.digest && was && typeof was === 'object'
+        ? [...new Set([...Object.keys(was), ...Object.keys(walked.sums)])].filter((f) => was[f] !== walked.sums[f]).sort() : undefined;
+      return { status: 200, name, text: read.text, files: walked.files, digest: walked.digest, ...(changedFiles && { changedFiles }) };
     },
-    // on: true records the digest the folder has now (what the page just showed), false takes it out of the record.
+    // on: true records the digest the page showed (skillText's), refused when the folder no longer has it; false takes
+    // it out of the record.
     async setSkill(id, name, body) {
       if (!(await scopeOk(id))) return refused(404, 'unknown-project');
-      if (!NAME.test(name ?? '') || !only(body, ['on']) || typeof body.on !== 'boolean') return refused(400, 'request-refused');
+      if (!NAME.test(name ?? '') || !only(body, ['on', 'digest']) || typeof body.on !== 'boolean'
+        || (body.on ? !/^[0-9a-f]{64}$/.test(body.digest ?? '') : body.digest !== undefined)) return refused(400, 'request-refused');
       const folder = path.join(skillsOf(id), name);
       if (!(await lstat(folder).catch(() => null))?.isDirectory()) return refused(404, 'unknown-skill');
       let kept = null;
       if (body.on) {
         const [walked, read] = [await walk(folder), await card(folder, name)];
         if (walked.error || read.error) return { status: 409, ...(walked.error ? walked : read) };
-        kept = { digest: walked.digest, description: read.description };
+        if (walked.digest !== body.digest) return { status: 409, error: 'skill-changed', reason: 'its files changed since it was shown; read it again' };
+        kept = { digest: walked.digest, description: read.description, sums: walked.sums };
       }
       const done = await switchOn(id, (on) => { const next = { ...on }; if (kept) next[name] = kept; else delete next[name]; return next; });
       return done.status === 200 ? skillList(id) : done;
@@ -378,8 +389,9 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       // The bytes read are the ones the digest named: a file replaced after the walk is refused too.
       const bytes = await readFile(path.join(folder, want));
       if (createHash('sha256').update(bytes).digest('hex') !== walked.sums[want]) return { error: 'skill-changed', detail: 'This skill\'s files changed while it was read. Ask the user to look at it on the project page.' };
-      const textOk = bytes.length <= 262144 && bytes.toString('utf8').isWellFormed() && !bytes.includes(0);
-      return { name, folder, file: want, ...(textOk ? { text: bytes.toString('utf8') } : { binary: true, size: bytes.length }), files: walked.files };
+      const text = !bytes.includes(0) && bytes.toString('utf8');
+      const shown = !text || !text.isWellFormed() ? { binary: true, size: bytes.length } : bytes.length > 262144 ? { tooLarge: true, size: bytes.length, detail: 'Over 256 KB: read it from folder.' } : { text };
+      return { name, folder, file: want, ...shown, files: walked.files };
     },
     // add_skill: staged (copied and checked) before the user is asked, published only on a yes, switched on with the
     // digest of the copy that was shown. A chat outside a project has no project to add to.
@@ -388,7 +400,13 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     async publishSkill(id, staged) {
       const done = await publish(staged, skillsOf(id));
       if (done.error) return done;
-      const set = await switchOn(id, (on) => ({ ...on, [staged.name]: { digest: staged.digest, description: staged.description } }));
+      // The user's yes switches it on: a moment's hold on the project's lock (a macro's preflight) is waited out.
+      let set;
+      for (let tries = 0; tries < 10; tries++) {
+        set = await switchOn(id, (on) => ({ ...on, [staged.name]: { digest: staged.digest, description: staged.description, sums: staged.sums } }));
+        if (set.error !== 'locating') break;
+        await new Promise((res) => setTimeout(res, 200));
+      }
       if (set.status !== 200) return { error: set.error, detail: 'The skill was added but is off; switch it on from the project page.' };
       return { name: staged.name };
     },
