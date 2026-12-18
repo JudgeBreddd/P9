@@ -1196,6 +1196,7 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   // Remove, from the open Add widget list: the tile goes and the list stays open, with Tide back to Add.
   await item.getByRole('button', { name: 'Remove Tide' }).click();
   await item.getByRole('button', { name: 'Add Tide' }).waitFor({ timeout: 10000 });
+  assert.equal(await win.evaluate(() => document.activeElement?.dataset.k9 === 'add' && document.activeElement.textContent.trim()), 'Close', 'focus is on the open list\'s Close, not lost');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT tide-removed ' + (await win.screenshot({ type: 'png' })).toString('base64'));
   assert.equal(await win.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY), false, 'off the board after Remove');
 });

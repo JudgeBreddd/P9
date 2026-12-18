@@ -1644,8 +1644,8 @@ export async function mountK9(outer, opts = {}) {
 
   build();
   drawBar();
-  if (opts.editing && colsNow() === COLUMNS) { setEditing(true); bar.querySelector('[data-k9="done"]')?.focus(); } // a remount from Edit layout stays in it
-  if (opts.adding && editing) { adding = true; drawBar(); } // and one from the Add widget list (a Remove there) keeps the list open
+  // A remount from Edit layout stays in it, and one from the Add widget list (a Remove there) keeps the list open, focus on its Close.
+  if (opts.editing && colsNow() === COLUMNS) { adding = Boolean(opts.adding); setEditing(true); (adding ? addEl.querySelector('[data-k9="add"]') : bar.querySelector('[data-k9="done"]'))?.focus(); }
   if (opts.focusKey && !editing) focusTile(opts.focusKey, { preventScroll: true }); // a refresh gives focus back where it was
   if (opts.note) setTimeout(() => say(opts.note), 50); // after a remount: what changed
   return { get grid() { return grids()[0]?.grid; }, grids: () => grids().map((b) => b.grid), data, layouts: () => st, refresh };
