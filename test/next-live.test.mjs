@@ -1829,9 +1829,10 @@ test('/next: on a phone, a scroll up during a running answer stays where the rea
   const seen = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
   await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 4, seen);
   assert.ok(Math.abs(await top() - held) < 1, 'four more lines did not pull the view back down');
-  // A redraw shifts the view a few px down without the reader (the browser's scroll anchoring does, as a line above
-  // changes height): still short of the end, so the next lines do not snap it to the bottom.
-  const nudged = await scroller.evaluate(e => { e.scrollTop += 5; return e.scrollTop; });
+  // A redraw shifts the view down to 20 px short of the end without the reader (the browser's scroll anchoring does, as a
+  // line above changes height): still short of the end, so the next lines do not snap it to the bottom.
+  const nudged = await scroller.evaluate(e => { e.scrollTop = e.scrollHeight - e.clientHeight - 20; return e.scrollTop; });
+  await page.waitForTimeout(100);
   assert.ok(await bottomGap() > 2, 'the shift left the view short of the end');
   const seen2 = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
   await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 4, seen2);
