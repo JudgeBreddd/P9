@@ -1235,7 +1235,7 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   assert.equal(await win.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY), false, 'off the board after Remove');
 });
 
-// Waiting on you: Save only saves (an answer given from inside a chat goes to that chat alone, #1312); Save and start a
+// Waiting on you: Save only saves (an answer given from inside a chat goes to that chat alone); Save and start a
 // chat, beside it, starts the chat through the host's startChat (P9's New chat, with the saved New chats defaults), as
 // Omakase does, not with the bridge's bare create.
 test('Waiting on you: Save starts no chat; Save and start a chat starts one through the host\'s startChat', { timeout: 60000 }, async (t) => {
