@@ -8,7 +8,7 @@ import { NOTICES, CHATS, hoursText, minutesText } from "../delegation.mjs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
-import { phoneRequest } from "./phone-chat.mjs"
+import { phoneChat } from "./phone-chat.mjs"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
 const p9 = () => (window as any).p9
@@ -64,9 +64,8 @@ function Notices() {
   )
 }
 
-// The Asks switch, also on a phone's Settings: a phone has no window bridge, so it asks the daemon's routes itself.
-const asksCall = (on?: boolean): Promise<any> => p9()?.chat ? p9().chat(on === undefined ? "asks" : "asksSetting", on === undefined ? {} : { on })
-  : phoneRequest(on === undefined ? "GET" : "POST", on === undefined ? "/asks" : "/asks/setting", on === undefined ? undefined : { on })
+// The Asks switch, also on a phone's Settings: a phone has no window bridge, so it goes through the phone's.
+const asksCall = (on?: boolean): Promise<any> => (p9()?.chat?.bind(p9()) ?? phoneChat())(on === undefined ? "asks" : "asksSetting", on === undefined ? {} : { on })
 export function Asks() {
   const [asks, setAsks] = React.useState<boolean | null>(null)
   const [note, setNote] = React.useState("")
