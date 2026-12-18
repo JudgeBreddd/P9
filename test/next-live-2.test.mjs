@@ -8568,6 +8568,7 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   await page.getByText('Archived 3 chats').waitFor({ timeout: 10000 });
   assert.deepEqual((await calls('archiveChat')).map(b => [b.id, b.archived]), W.map(id => [id, true]));
   await wk.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('[data-slot="macro-host"]').innerText(), 'Runs on this computer', 'no server: the macros run here');
   // Sprint Setup: the sprint this chat leads, its scripts.
   await page.locator('[data-slot="macro-sprint-setup"]').click();
   await page.locator('[data-slot="sprint-scripts"]').waitFor({ timeout: 10000 });

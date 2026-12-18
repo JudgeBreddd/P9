@@ -2604,6 +2604,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                         <SettingsIcon className="size-3" />Sprint Setup
                       </Button>
                     )}
+                    {/* The old card menu's last line: where its macros run (the server P9 is connected to, else this computer). */}
+                    {!isPhone && <p data-slot="macro-host" className="text-xs text-muted-foreground">Runs on {daemon?.remote || "this computer"}</p>}
                   </div>
                 )}
                 {live && activeChat && !activeChat.archived && (
