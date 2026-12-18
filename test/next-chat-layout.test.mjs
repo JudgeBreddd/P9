@@ -929,16 +929,23 @@ test('phone: the goal line fits one row, opens the whole width from the bar and 
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT composer-kbd-phone ' + (await page.screenshot()).toString('base64'));
 });
 
-// A phone browser zooms the page in when a text field under 16px gets focus. The browser here never zooms, so the
-// check is the computed size of every text field on screen, and the layout before and after focus.
-test('phone: no text field is under 16px, so focusing the composer never zooms the page; desktop keeps its sizes', { timeout: 40000 }, async (t) => {
+// iOS Safari zooms the page in when a text field under 16px gets focus. The browser here never zooms, so the check is
+// the computed size of every text field on screen, the viewport an iPhone gets, and the layout before and after focus.
+// The composer is the chat's size: on iOS the viewport's maximum scale stops the zoom (iOS keeps pinch zoom with it).
+test('phone: the composer is the chat\'s size and no other text field is under 16px; an iPhone\'s viewport stops focus zoom, others never limit zoom; desktop keeps its sizes', { timeout: 40000 }, async (t) => {
   const viewport = await readFile(path.join(root, 'apps/web/src/pages/next.astro'), 'utf8');
-  assert.doesNotMatch(viewport, /maximum-scale|user-scalable/, 'pinch zoom is never blocked');
+  assert.doesNotMatch(viewport.match(/<meta name="viewport"[^>]*>/)[0], /maximum-scale|user-scalable/, 'the page as served never limits zoom');
+  const meta = (page) => page.evaluate(() => document.querySelector('meta[name="viewport"]').content);
   const small = (page) => page.evaluate(() => [...document.querySelectorAll('input, textarea, select, [contenteditable]')]
     .filter((el) => el.getClientRects().length && !/^(checkbox|radio|range|color|file|button|submit|reset|image|hidden)$/.test(el.type || '') && el.contentEditable !== 'false')
     .map((el) => ({ what: el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.tagName, px: parseFloat(getComputedStyle(el).fontSize) }))
-    .filter((f) => f.px < 16));
+    .filter((f) => f.px < 16 && f.what !== 'Message composer'));
   const { page } = await openNext(t, { width: 390, height: 844 });
+  assert.doesNotMatch(await meta(page), /maximum-scale/, 'pinch zoom is never limited off iOS (Android would block it)');
+  // The chat's replies are text-sm, 14px (the page here may show none).
+  const reply = await page.evaluate(() => { const el = document.querySelector('[data-reply]'); return el ? getComputedStyle(el).fontSize : '14px'; });
+  assert.equal(reply, '14px');
+  assert.equal(await page.locator('[data-slot="composer"] textarea').evaluate((el) => getComputedStyle(el).fontSize), reply, 'the composer is the chat\'s size');
   const layout = () => page.evaluate(() => ['header', '[data-slot="composer"]'].map((s) => {
     const r = document.querySelector(s)?.getBoundingClientRect();
     return r && [r.left, r.top, r.width, r.height].map(Math.round).join(',');
@@ -955,6 +962,14 @@ test('phone: no text field is under 16px, so focusing the composer never zooms t
   await page.click('[data-slot="project-switcher-trigger"]');
   await page.locator('[data-slot="project-switcher-popover"] input').focus();
   assert.deepEqual(await small(page), [], 'the project search');
+  for (const ua of ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15']) {
+    const ios = await openNext(t, { width: 390, height: 844 }, (ua) => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => ua });
+      if (ua.includes('Macintosh')) Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 });
+    }, ua);
+    assert.match(await meta(ios.page), /maximum-scale=1/, 'iOS (and an iPad asking for the desktop site) does not zoom on focus');
+  }
   const desk = await openNext(t, { width: 1440, height: 900 });
   assert.equal(await desk.page.locator('[data-slot="composer"] textarea').evaluate((el) => getComputedStyle(el).fontSize), '14px', 'from md up the composer keeps its size');
 });
