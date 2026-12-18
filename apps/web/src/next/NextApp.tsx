@@ -722,6 +722,19 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   React.useEffect(() => {
     if (mobileDrawer && !navOpen) setMobileDrawer(null)
   }, [mobileDrawer, navOpen])
+  // A phone's Back (Android's button, iOS's edge swipe) on a chat opens the Chats list, as the old phone page did, rather
+  // than leaving P9: the chat on screen holds one history entry, and going back past it opens the drawer. Back from the
+  // list leaves.
+  const phoneBack = !isDesktop && !pane
+  React.useEffect(() => {
+    if (!phoneBack) return
+    const pop = () => { if (!history.state?.p9chat) setMobileDrawer("nav") }
+    window.addEventListener("popstate", pop)
+    return () => window.removeEventListener("popstate", pop)
+  }, [phoneBack])
+  React.useEffect(() => {
+    if (phoneBack && !navOpen && !history.state?.p9chat) history.pushState({ ...(history.state ?? {}), p9chat: true }, "")
+  }, [phoneBack, navOpen])
 
   const [phoneSearch, setPhoneSearch] = React.useState(false) // the search box under the header, below 64rem
   React.useEffect(() => { if (isWide) setPhoneSearch(false) }, [isWide]) // the header's own box takes over

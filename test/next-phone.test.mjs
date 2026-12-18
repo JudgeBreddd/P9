@@ -1716,3 +1716,20 @@ test('a phone\'s /next keeps the unsent box and its file through a reload; a sen
   assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test('a phone\'s /next Back on a chat opens the Chats list; Back from the list leaves', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-back-list');
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  assert.equal(await drawer.count(), 0);
+  await page.goBack();
+  await drawer.waitFor({ timeout: 10000 });
+  assert.equal(new URL(page.url()).pathname, '/next/', 'still in P9');
+  await shot(page, 'phone-next-back-list');
+  // A chat picked from the list: Back opens the list again.
+  await drawer.getByText('Claude', { exact: true }).first().click();
+  await drawer.waitFor({ state: 'detached', timeout: 10000 });
+  await page.goBack();
+  await drawer.waitFor({ timeout: 10000 });
+  assert.equal(new URL(page.url()).pathname, '/next/');
+  assert.deepEqual(errors, []);
+});
