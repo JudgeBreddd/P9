@@ -79,7 +79,7 @@ const EFFORTS: (MenuChoice & { value: EffortLevel })[] = [
 // A mode's tier (the agent catalog's: 0 reads only, 1 asks before each action, 2 edits files, 3 acts with a reviewer, 4 acts
 // unasked) picks its icon; the fixed four below are the menu's own when a live agent gives none.
 const TIER_ICON = [EyeIcon, ShieldAlertIcon, ShieldCheckIcon, ZapIcon, FlameIcon]
-export type PermissionChoice = MenuChoice & { tier: number }
+export type PermissionChoice = MenuChoice & { tier: number; off?: string } // off: why it cannot be picked now
 
 const PERMISSIONS: PermissionChoice[] = [
   { value: "read-only", label: "Read only", hint: "Inspect files and answer questions without making edits.", tier: 0 },
@@ -407,7 +407,8 @@ export function ModelMenu({
                         key={p.value}
                         value={p.value}
                         aria-label={p.label}
-                        title={p.label}
+                        title={p.off || p.label}
+                        disabled={!!p.off}
                         className="h-7 rounded-md border-0 px-2 text-muted-foreground data-[pressed]:bg-accent data-[pressed]:text-foreground"
                       >
                         <Icon className="size-3.5" />

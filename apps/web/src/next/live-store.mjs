@@ -473,8 +473,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     // The Permission control: the agent's modes, each said by its tier (the catalog's words), a loosened one by its warning.
     const perms = [...(s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] || '' })),
-      ...(plan && modes[a]?.length ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: 'Plans with you first: changes nothing until you go on.' }] : [])];
-    const note = !s ? '' : [status, gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said(lost),
+      ...(plan && modes[a]?.length ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: 'Plans with you first: changes nothing until you go on.' }] : []),
+      // An agent with no Plan mode of its own (Codex) whose running chat has not offered its collaboration picker yet: Plan is
+      // shown off, with why (the old Mode menu's noPlan).
+      ...(!plan && s?.pickers && modes[a]?.length && !modes[a].includes('Plan') ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: '', off: `${name} has not offered its plan mode in this chat yet` }] : [])];
+    const note = !s ? '' : [status, s.profile?.gone && 'This profile was removed in Settings, so this chat can be read but not continued.', gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said(lost),
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.

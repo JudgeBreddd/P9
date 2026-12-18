@@ -4370,6 +4370,20 @@ test('live store: Unrestricted mode moves the open chats to the loosest mode and
 
 // A chat that has reported no mode starts as a new chat does (startMode: here the catalog's first); Codex's Plan is its
 // collaboration picker's plan option, entered and left through that picker; a changed mode list reads GET /agents again.
+test('live store: an agent with no Plan of its own shows Plan off, with why, until its chat offers the plan pick; a chat whose provider profile was removed says it can be read, not continued', async (t) => {
+  const A = 'chat-m14', P = 'chat-m15';
+  const list = [{ id: A, provider: 'codex', title: 'No plan yet', folder: '/w', created: T0, used: T0 + 9600, state: 'idle' },
+    { id: P, provider: 'claude', title: 'On a profile', folder: '/w', created: T0, used: T0 + 9500, state: 'idle', profile: { id: 'pr1', name: 'GLM', model: 'glm-5.3', gone: true } }];
+  const b = bridge({ list, history: [ev(1, A, 'config', { pickers: [] })], act: a => a === 'agents' && { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }] }] } } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  assert.deepEqual(store.getState().modelMenu.permissions.map(p => [p.value, p.off ?? '']), [['Read only', ''], ['Workspace', ''], ['Plan', 'Codex has not offered its plan mode in this chat yet']]);
+  store.selectChat(P);
+  await until(store, s => s.activeChatId === P && /removed in Settings/.test(s.modelMenu.note));
+  assert.match(store.getState().modelMenu.note, /^This profile was removed in Settings, so this chat can be read but not continued\.$/);
+});
+
 test('live store: a chat with no mode report starts as a new chat does, Codex\'s Plan is its collaboration pick, and a changed mode list is read again', async (t) => {
   const A = 'chat-m13';
   const list = [{ id: A, provider: 'codex', title: 'Thirteenth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
