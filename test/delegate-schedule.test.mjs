@@ -285,7 +285,10 @@ test('the person\'s scheduled prompt declines an approval the chat is waiting on
   const done = await until(instance, (e) => e.conversation === id && e.type === 'update' && e.data.content?.text?.startsWith('permission:cancelled'), cursor)
     .catch(() => null);
   assert.ok(done, 'the scheduled prompt left the approval waiting');
-  console.log('PASS: the scheduled prompt declined the open approval');
+  const went = await until(instance, (e) => e.conversation === id && e.type === 'update' && /(got|echo):still there\?/.test(e.data.content?.text ?? ''), cursor)
+    .catch(() => null);
+  assert.ok(went, 'the scheduled prompt declined the approval but never reached the agent');
+  console.log('PASS: the scheduled prompt declined the open approval and reached the agent');
 });
 
 // The agent sees the person's schedules on its chat and may pause them when asked to stop one; resuming, changing and

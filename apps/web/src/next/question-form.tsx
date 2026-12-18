@@ -68,12 +68,14 @@ function QuestionForm({
   unsupported,
   draft,
   sending,
+  queued,
   onAnswer,
 }: {
   fields: QuestionField[]
   unsupported?: boolean
   draft: string
   sending?: boolean
+  queued?: boolean
   onAnswer: (vals: Record<string, string> | null, touched?: Set<string>) => void
 }) {
   const [kept] = useState(() => {
@@ -174,7 +176,7 @@ function QuestionForm({
       {long && (
         <p className="text-[11.5px] text-destructive">This answer is too long to send. Shorten the longest field and try again.</p>
       )}
-      <p className="text-xs text-muted-foreground">Sending a message declines this question and sends the message instead.</p>
+      <p className="text-xs text-muted-foreground">{queued ? QUEUED_HINT : "Sending a message declines this question and sends the message instead."}</p>
       <div className="flex gap-1.5">
         {!unsupported && (
           <Button type="submit" size="sm" disabled={sending}>
@@ -189,4 +191,7 @@ function QuestionForm({
   )
 }
 
-export { QuestionForm }
+// A message waiting on this phone (live-store phoneQueue) goes only once the ask is answered, so a new one waits behind it.
+const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
+
+export { QuestionForm, QUEUED_HINT }
