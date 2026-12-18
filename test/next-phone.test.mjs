@@ -1574,7 +1574,7 @@ test('a phone\'s /next shows the black hole until it mounts, says Offline and ho
   assert.deepEqual(errors, []);
 });
 
-test('a phone\'s /next keeps a message typed offline or while an approval waits on this phone, through a reload, and sends it once', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next keeps a message typed offline on this phone, through a reload, and sends it once; one sent past an approval declines it', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal(created.status, 201, created.text);
@@ -1645,37 +1645,24 @@ test('a phone\'s /next keeps a message typed offline or while an approval waits 
   assert.equal(await queued.count(), 0);
   await page.unroute('**/chat/*/prompt');
 
-  // An approval is open: a message now would decline it, so it waits on this phone and goes after the answer.
+  // An approval is open: a message sent now declines it and goes, as on the desktop (it unsticks a chat waiting on the
+  // person, which their scheduled messages rely on).
   await box.fill('permission');
   await box.press('Enter');
   const allow = page.getByRole('button', { name: 'Allow', exact: true });
   await allow.waitFor({ timeout: 30000 });
-  await page.getByText('A message sent now waits on this phone until you answer.', { exact: true }).waitFor();
-  await box.fill('after the approval');
+  await page.getByText('Sending a message declines this and sends the message instead.', { exact: true }).waitFor();
+  await shot(page, 'phone-next-ask-declines');
+  await box.fill('past the approval');
   await box.press('Enter');
-  await page.getByText('Queued until you answer', { exact: true }).waitFor({ timeout: 10000 });
-  assert.deepEqual((await stored()).map((q) => q.text), ['after the approval']);
-  assert.equal(await users('after the approval'), 0, 'not sent while the approval is open');
-  assert.equal(await allow.count(), 1, 'the approval is still open');
-  await shot(page, 'phone-next-queued-ask');
-  // A message with a file cannot wait on the phone: it is refused and stays in the box, and the approval stays open.
-  await box.fill('with a file');
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
-  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
-  await page.locator('[data-slot="attach-chip"]').waitFor();
-  await box.press('Enter');
-  await page.getByText('Not sent: attachments go only with a message sent now. Send again when the agent is free.', { exact: true }).waitFor({ timeout: 10000 });
-  assert.equal(await box.inputValue(), 'with a file');
-  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 1, 'the file stays too');
-  assert.equal(await users('with a file'), 0);
-  assert.equal(await allow.count(), 1, 'the approval is still open');
-  await page.locator('[data-slot="attach-chip"]').getByRole('button').first().click();
-  await box.fill('');
-  await allow.click();
-  await page.getByText('permission:allow', { exact: true }).waitFor({ timeout: 30000 }); // allowed, not declined
-  await page.getByText('echo:after the approval', { exact: true }).waitFor({ timeout: 30000 });
-  await page.waitForFunction((key) => !localStorage.getItem(key), key, { timeout: 15000 });
-  assert.equal(await users('after the approval'), 1);
+  // The daemon's record: the agent saw the approval cancelled and the message reached it (into the turn or after it).
+  const said = async (start) => (await server.desk('/chat/events?after=0&only=' + id)).body.events.some((e) => e.type === 'update' && e.data?.content?.text?.includes(start));
+  for (let i = 0; i < 300 && !(await said('permission:cancelled') && (await said('got:past the approval') || await said('echo:past the approval'))); i++) await page.waitForTimeout(100);
+  assert.ok(await said('permission:cancelled'), 'the agent saw the approval cancelled');
+  assert.ok(await said('got:past the approval') || await said('echo:past the approval'), 'the message reached the agent');
+  await allow.waitFor({ state: 'detached', timeout: 15000 });
+  assert.deepEqual(await stored(), [], 'nothing waited on the phone');
+  assert.equal(await users('past the approval'), 1);
   assert.deepEqual(errors, []);
 });
 

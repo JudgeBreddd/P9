@@ -1119,9 +1119,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The page clears the box on a truthy answer: here a promise of null (taken) or the reason the text goes back.
     // files: what readAttachment (attach.mjs) read, sent beside the text as the old screen sends them; files alone send too.
     sendMessage(chatId, text, role = 'user', opts = {}) { const files = opts.files ?? []; const c = chats.get(chatId); if (!(role === 'user' && c?.loaded && !c.leaving && c.state !== 'moving' && c.state !== 'moved' && (text.trim() || files.length) && !swaps.has(chatId))) return null;
-      // On the phone offline or with an ask open, or behind one already waiting, a message waits on this phone (phoneQueue);
+      // On the phone offline, or behind one already waiting, a message waits on this phone (phoneQueue); with an ask open
+      // it declines it and goes, as on the desktop.
       // a full store sends it as ever. One with files is refused there, and stays in the box, as the old phone page.
-      if ((opts.phone && (offline() || c.pending) || localQ(chatId).length) && opts.when !== 'idle') {
+      if ((opts.phone && offline() || localQ(chatId).length) && opts.when !== 'idle') {
         if (files.length) { refused.set(chatId, `Not sent: attachments go only with a message sent now. Send again when ${offline() ? 'this phone is online' : 'the agent is free'}.`); emit(); return null; }
         settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c) }])) { c.earlierError = null; refused.delete(chatId); emit(); void drainQ(chatId); return Promise.resolve(null); }
       }
