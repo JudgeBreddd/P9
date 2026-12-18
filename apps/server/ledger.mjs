@@ -190,13 +190,13 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // The chat list's "renamed?" check reads only these rows. Without the index, its EXISTS walks every event of each chat
   // never renamed, a full-ledger scan on the daemon's one thread every time anything lists the chats.
   db.exec("CREATE INDEX IF NOT EXISTS events_renamed ON events (conversation) WHERE type = 'renamed'");
-  // #1250 R2: opening a chat (tail() below) read four things by walking every event of the chat: 300 ms of a 140k-event
+  // opening a chat (tail() below) read four things by walking every event of the chat: 300 ms of a 140k-event
   // chat's open. Each has its own small index now; each query keeps its WHERE terms word for word so SQLite uses it.
   db.exec("CREATE INDEX IF NOT EXISTS events_kept ON events (conversation, cursor) WHERE type IN ('card', 'unpin', 'config')");
   db.exec("CREATE INDEX IF NOT EXISTS events_held_all ON events (conversation, cursor) WHERE type IN ('held', 'held-text')");
   db.exec("CREATE INDEX IF NOT EXISTS events_asks ON events (conversation, cursor) WHERE type IN ('approval', 'question')");
   db.exec(`CREATE INDEX IF NOT EXISTS events_plan ON events (conversation, cursor) WHERE type = 'update' AND instr(data, '"sessionUpdate":"plan"') > 0`);
-  // #1250 item 6: chat search's index (chat.mjs), one row per prompt or reply with its text in a trigram FTS table. Outside
+  // chat search's index (chat.mjs), one row per prompt or reply with its text in a trigram FTS table. Outside
   // MIGRATIONS like the indexes above: an older build leaves it alone and chat.mjs catches it up from search_state's cursor.
   // contentless: the text is not stored twice, only its trigrams; a delete takes those (forgetSearch below).
   db.exec(`CREATE TABLE IF NOT EXISTS search_sayings (id INTEGER PRIMARY KEY, conversation TEXT NOT NULL, lo INTEGER NOT NULL, hi INTEGER);
@@ -278,7 +278,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     return into.profiles.get(p.id);
   };
   let fold = fresh();
-  // #1250 item 11: a start picks the usage fold up where the last run saved it (checkpoint.mjs: same code, same ledger),
+  // a start picks the usage fold up where the last run saved it (checkpoint.mjs: same code, same ledger),
   // so the first usage() reads only the rows after it instead of every event (6.6 s on the main thread, 4.2M events).
   // Saved at most once a minute from usage() and after each remove(). A read-only ledger (scripts) keeps no checkpoint.
   let saved = null, savedAt = 0;

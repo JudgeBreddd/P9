@@ -120,7 +120,7 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
     unit = `${prefix}-${instance}-${randomUUID()}`;
     // shared: an OOM kill of one chat's command leaves the scope (and every other chat in it) running instead of stopping it.
     // MemoryHigh at 3/4 of the cap: a chat whose file reads fill its cache is slowed while the kernel drops that cache, in
-    // its own scope; the slice has no throttle of its own, so the daemon is not (#1250, teh.mjs sliceLimits).
+    // its own scope; the slice has no throttle of its own, so the daemon is not (teh.mjs sliceLimits).
     const limits = shared ? ['-p', 'MemoryMax=60%', '-p', 'MemoryHigh=45%', '-p', 'OOMPolicy=continue'] : ['-p', `MemoryMax=${agentCap()}`, '-p', `MemoryHigh=${Math.floor(agentCap() * 0.75)}`];
     full = ['systemd-run', '--user', '--scope', '--quiet', ...(watch ? [] : ['--collect']), '--slice=' + SLICE, '--unit', unit, ...limits,
       '-p', 'TimeoutStopSec=2', '--', ...(hold ? hold(unit, argv) : argv)];

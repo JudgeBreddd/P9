@@ -449,7 +449,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const lead = text.slice(from, i).replace(/^\s+/, ''), head = from > 0 ? '…' : '';
     return { text: head + lead + text.slice(i, to).replace(/\s+$/, '') + (to < text.length ? '…' : ''), at: head.length + lead.length };
   };
-  // #1250 item 6: the search index (tables in ledger.mjs). Each prompt is a row (lo = hi = its cursor); each reply is a row
+  // the search index (tables in ledger.mjs). Each prompt is a row (lo = hi = its cursor); each reply is a row
   // from its first chunk (lo) to the event that ends it (hi; null while it is still open), its chunks joined as search
   // joins them. Built in pages of 1000 events after search_state's cursor, yielding between pages: at the first start
   // after an update that is the whole ledger, in the background; after that only the events since the last search.
@@ -557,7 +557,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       }
     };
     let before = Number.MAX_SAFE_INTEGER, partial = false;
-    // #1250 item 6: with the index built, only the sayings whose trigrams hold the words (and the replies still open) are
+    // with the index built, only the sayings whose trigrams hold the words (and the replies still open) are
     // read back from the ledger and matched as below, so the index can narrow what is read but never change a result.
     // Under 3 characters a trigram cannot say, so those still read the whole ledger; so does every search while a new
     // index is first built (in the background, from the start).

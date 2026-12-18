@@ -113,8 +113,8 @@ export function missingLibrary(text) {
 // p9.slice's cap (install-service.mjs): MemoryMax a third of RAM, with a floor so a small machine's P9 holds its daemon and
 // three running chats (about 1.9 GB measured: anon plus kernel memory) with room for their cache: 4 GiB, but never past 50%
 // of RAM. The floor is written in megabytes; above it the share stays a share, so systemd follows a change of RAM. No
-// MemoryHigh on the slice (#1250): its throttle slowed the daemon whenever any chat's file cache filled the slice (a 9.4 s
-// stall, 2026-12-17); each chat's scope carries its own MemoryHigh instead (process-tree.mjs).
+// MemoryHigh on the slice: its throttle slowed the daemon whenever any chat's file cache filled the slice (a 9.4 s
+// stall); each chat's scope carries its own MemoryHigh instead (process-tree.mjs).
 export function sliceLimits(total = os.totalmem()) {
   const least = Math.min(4 * 2 ** 30, 0.5 * total);
   return { max: 0.33 * total >= least ? '33%' : Math.floor(least / 2 ** 20) + 'M' };

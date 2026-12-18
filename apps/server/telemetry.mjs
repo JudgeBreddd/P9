@@ -606,7 +606,7 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
     since = { start: at, cpu, main: 0 };
   };
 
-  // #1250 item 11: the replay's state saved in the turns file (checkpoint.mjs), so a start replays only the events after
+  // the replay's state saved in the turns file (checkpoint.mjs), so a start replays only the events after
   // it instead of the whole ledger (13-15 s and ~1.4 GB of file cache on 4.2M events). Used only on a turns file already
   // marked whole. Never saved once any row was dropped this run: the saved state then predates the drop, so the next
   // start replays from before it and writes the dropped rows (INSERT OR IGNORE keeps the rest single). Kept per turns

@@ -361,7 +361,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!own.length && !k.loaded) load(k);
     return own.map(m => ({ ...m, ask: { ...m.ask, from: k.title || 'New chat' } }));
   });
-  // #1250 R3: a message equal to the one drawn last time is that same object, so the screen skips redrawing it (NextApp.tsx
+  // a message equal to the one drawn last time is that same object, so the screen skips redrawing it (NextApp.tsx
   // keeps each drawn row by its message); one streamed batch then redraws only the reply that grew.
   let shownMsgs = new Map();
   const keep = list => { const was = shownMsgs; shownMsgs = new Map(); return list.map(m => { const old = was.get(m.id), out = old && same(old, m) ? old : m; shownMsgs.set(m.id, out); return out; }); };

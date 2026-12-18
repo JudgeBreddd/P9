@@ -641,7 +641,7 @@ function runWorker({ ledgerFile, file, workspace, always }) {
     stats.passMs = Date.now() - began;
     return true;
   };
-  // #1250 item 11: capture()'s state saved in memory.db (checkpoint.mjs) at the end of a pass that read to the ledger's end,
+  // capture()'s state saved in memory.db (checkpoint.mjs) at the end of a pass that read to the ledger's end,
   // so a start reads only the events after it instead of the whole ledger (16 s on 4.2M events). The key holds what
   // capture() depends on besides its code (scanner rules, workspace, always). No memory.db yet: nothing saved, none made.
   let saver = null, savedAt = 0;

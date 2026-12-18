@@ -1,4 +1,4 @@
-// #1250 item 11: a fold over the ledger saved where it got to, so a start reads only the events after it instead of all
+// a fold over the ledger saved where it got to, so a start reads only the events after it instead of all
 // of them (usage totals on the main thread, the memory and telemetry workers' replays). The saved state is the fold's
 // own object, written whole with v8.serialize (Maps and Sets included), next to the ledger cursor it reached and the
 // `at` of that event. It is used only when all of these still hold, else the start replays from event 0 as before:

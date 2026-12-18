@@ -340,7 +340,7 @@ let pathsSeen = 0
 const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 function Markdown({ text, chat }: { text: string; chat?: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
-  // #1250 item 10: a found path only re-marks links; the parse waits for a new text or a late code colour.
+  // a found path only re-marks links; the parse waits for a new text or a late code colour.
   const colours = v.slice(0, v.lastIndexOf("/"))
   const parsed = React.useMemo(() => copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), [text, colours])
   const html = React.useMemo(() => pathAsk.links(parsed, chat), [parsed, chat, v])
@@ -1203,7 +1203,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     window.getSelection()?.removeAllRanges()
     return true
   }
-  // #1250 R3: a row drawn for a message is drawn again only when the store hands a new message object (live-store.mjs keep)
+  // a row drawn for a message is drawn again only when the store hands a new message object (live-store.mjs keep)
   // or Hide steps or the chat changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
   // more than its message (an ask, a held message, pictures still loading). Its Quote reads the box as it is now.
   const quoteNow = React.useRef(addQuote)
