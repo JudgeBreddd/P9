@@ -205,6 +205,44 @@ test('Bento refresh: a waiting item whose age text moved on is not a change, so 
   assert.equal(await until(page, () => !document.querySelector('.grid-stack-item[data-mark]')), true, 'a new day draws the board again');
 });
 
+// Only what changed is drawn again (as P9's panes are): an answered waiting item repaints the Waiting tile alone, so a tile
+// you are reading or a card you are in keeps its place; a tile added or gone still draws the whole board.
+test('Bento refresh: a waiting item that changed repaints only the Waiting tile; a new tile draws the board again', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  const item = (name, title) => ({ name, project: '', title, age: '1 h', updated: 1, hash: name, content: '# ' + title, answerable: true });
+  const wait = { id: 'w', title: 'Waiting on you', text: '', widget: 'waiting', logs: [], folders: [], refs: [] };
+  const at = (queue, more = []) => ({ ...overview(layout(12)), queue, space: [section, wait, ...more] });
+  const extra = { ...section, id: 'ops2', title: 'Ops 2' };
+  const linked = { ...section, links: [{ title: 'Docs', url: 'https://example.com/' }] };
+  const two = [item('alpha-one.md', 'Pick one'), item('beta-two.md', 'Second ask')];
+  await mount(page, url, { overviews: [at([item('alpha-one.md', 'Pick one')]), at(two), at(two, [extra]), { ...at(two, [extra]), space: [linked, wait, extra] }],
+    answers: [{ status: 200, body: { action: 'board' } }] });
+  const tile = (id) => `[...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === '${id}')`;
+  const marks = () => page.evaluate(`[${tile('section:ops')}?.dataset.mark ?? null, ${tile('p9:waiting')}?.querySelector('.grid-stack-item-content [data-mark]') ? 'inner' : null, ${tile('p9:waiting')}?.dataset.mark ?? null]`);
+  await page.evaluate(`${tile('section:ops')}.dataset.mark = 'ops'; ${tile('p9:waiting')}.dataset.mark = 'w'; ${tile('p9:waiting')}.querySelector('.grid-stack-item-content').firstElementChild.dataset.mark = '1'`);
+  assert.deepEqual(await marks(), ['ops', 'inner', 'w'], 'both tiles marked');
+  const refresh = async (n) => {
+    await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+    assert.equal(await until(page, (n) => window.reads >= n, n), true, 'the overview was read again');
+    await page.waitForTimeout(300);
+  };
+  await page.locator('.grid-stack-item [data-k9w="open"][data-p="alpha"]').focus();
+  await refresh(2);
+  assert.equal(await until(page, () => document.body.innerText.includes('beta')), true, 'the new waiting item is shown (its project row)');
+  assert.deepEqual(await marks(), ['ops', null, 'w'], 'the Ops tile and the Waiting tile itself are kept; only its content is new');
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.p ?? null), 'alpha', 'focus stays on the row it was on');
+  await refresh(3);
+  assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'the new tile is drawn');
+  assert.deepEqual(await marks(), [null, null, null], 'by drawing the board again');
+  // A section that gains a link needs a taller starting size: the board is drawn again, so the new row is not cut off.
+  await page.evaluate(`${tile('section:ops')}.dataset.mark = 'ops'`);
+  await refresh(4);
+  assert.equal(await until(page, () => document.body.innerText.includes('Docs')), true, 'the link is drawn');
+  assert.equal((await marks())[0], null, 'by drawing the board again');
+});
+
 test('#667 split round 1: no browser write once the file keeps boards; a held layout survives a redraw; another file is drawn as such; old browser layouts are offered', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
@@ -539,7 +577,7 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
       const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
       const bridge = { mission: async (action, body) => {
         window.asked.push(action);
-        if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), board: structuredClone(window.board) } };
+        if (action === 'overview') return { status: 200, body: { ...structuredClone(overview), ...structuredClone(window.more ?? {}), board: structuredClone(window.board) } };
         if (action === 'board') { window.board = structuredClone(body.board); return { status: 200, body: { action: 'board' } }; }
         if (action === 'community') return structuredClone(window.cat);
         return { status: 404, body: {} };
@@ -590,6 +628,17 @@ test('Community catalog: listed when the Add panel opens, installed pinned to th
   assert.equal((await pinned()).commit, two, 'Update keeps main\'s newer copy, at its commit');
   assert.equal(await update.count(), 0, 'and the Update goes away');
   await until(page, () => window.board?.layouts?.[0]?.items?.['folder:ekiben:tide']);
+  // A later change elsewhere (a waiting item) repaints only what it touches, and keeps the updated copy on the board.
+  await page.locator('.k9-bar [data-k9="done"]').click();
+  await page.waitForTimeout(500);
+  await page.evaluate((key) => { [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key).dataset.mark = '1'; }, KEY);
+  const reads = await page.evaluate(() => window.asked.filter((a) => a === 'overview').length);
+  await page.evaluate(() => { window.more = { queue: [{ name: 'a-b.md', project: '', title: 'New', age: '1 h', updated: 1, hash: 'n', content: '# New', answerable: true }] }; document.getElementById('o').dispatchEvent(new Event('k9:refresh')); });
+  await until(page, (n) => window.asked.filter((a) => a === 'overview').length > n, reads);
+  await page.waitForTimeout(500);
+  assert.match(await page.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === key).textContent, KEY), /High and low tide, with times/, 'the updated copy stays drawn');
+  assert.equal(await page.evaluate((key) => !!document.querySelector('.grid-stack-item[data-mark]'), KEY), true, 'by a repaint of what changed, not the whole board');
+  await page.locator('.k9-bar [data-k9="edit"]').click(); await page.locator('.k9-bar [data-k9="add"]').click(); // back where the rest of the test was
 
   // A failed read (here GitHub's rate limit) is one line; the installed copy still draws, on a fresh load too.
   const limited = { status: 503, body: { error: 'rate-limit', reset: 1900000000 } };
