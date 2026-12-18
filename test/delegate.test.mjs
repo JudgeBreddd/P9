@@ -38,7 +38,7 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'ask', max: 5, workers: five() })).status, 200);
 
   // Allow: one chat, started by this one, working in Plan (narrower than the parent's Manual).
-  pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan' });
+  pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan', budget: 12.5 });
   asked = await approval(asked.cursor);
   await answer(asked.hit.data.request, 'allow');
   const made = await pending;
@@ -51,6 +51,8 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   const kid = (await rows(instance)).find((c) => c.id === made.chat);
   assert.equal(kid.parent, a.conversation);
   assert.equal(kid.title, 'Kid');
+  // Budget: the dollars open_chat gave it come back on its list_chats row.
+  assert.deepEqual((await a.tool('list_chats', {})).chats.filter((c) => c.id === made.chat).map((c) => c.budget), [12.5]);
   const sent = (await events(instance, made.chat)).find((e) => e.type === 'user');
   assert.equal(sent.data.from, a.conversation, 'the message says which chat sent it');
   assert.equal((await events(instance, made.chat)).find((e) => e.type === 'created').data.parent, a.conversation);
@@ -66,6 +68,7 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   assert.equal((await a.tool('open_chat', { text: 'x', mode: 'nope' })).error, 'request-refused');
   assert.equal((await a.tool('open_chat', { text: 'x', key: 'Not A Key' })).error, 'request-refused');
   assert.equal((await a.tool('open_chat', { text: '' })).error, 'request-refused');
+  for (const budget of [0, -1, '5', Infinity, 100_001]) assert.equal((await a.tool('open_chat', { text: 'x', budget })).error, 'request-refused', String(budget));
   // F7: an item without its done_means and checks is refused with words that name the three fields.
   const half = await a.tool('open_chat', { text: 'x', item: 'One item' });
   assert.equal(half.error, 'request-refused');

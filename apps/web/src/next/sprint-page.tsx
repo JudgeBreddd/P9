@@ -91,7 +91,7 @@ function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boo
           {q?.total ? <Ring done={q.done} total={q.total} label={`${q.done} of ${q.total} of its items ${doneWord}`} /> : <span aria-hidden="true" className="size-10 shrink-0" />}
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm text-foreground">{w.key ?? w.title ?? ""}</span>
-            <span className="truncate text-xs text-muted-foreground">{[[w.model, w.effort].filter(Boolean).join(" · "), pct !== null && `context ${pct}%`, w.spent && usedText(w.spent)].filter(Boolean).join(" · ")}</span>
+            <span className="truncate text-xs text-muted-foreground">{[[w.model, w.effort].filter(Boolean).join(" · "), pct !== null && `context ${pct}%`, w.spent && usedText(w.spent, w.budget)].filter(Boolean).join(" · ")}</span>
             <span className="truncate text-xs">{w.task?.item ?? (q?.total ? (q.next ? "Next: " + q.next : q.next === null ? "All its items passed review" : "No item taken yet") : "No items in the plan for this role")}</span>
           </span>
           {pill(word)}

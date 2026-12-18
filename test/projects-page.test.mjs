@@ -1239,7 +1239,7 @@ test('projects: Sprint View shows a started sprint\'s items, time and chats from
   const first = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'config' }); await ended(instance, first);
   const run = await call(instance, '/projects/' + p.id + '/sprints', 'POST', { title: 'Watched one' });
-  const plan = (two) => `# Plan\n\n- [x] A1: draw the page; role lead\n- [${two ? 'x' : ' '}] A2: test the page; role lead\n- [ ] B1: write it up; role docs\n`;
+  const plan = (two) => `# Plan\n\nBudget: $40\n\n- [x] A1: draw the page; role lead\n- [${two ? 'x' : ' '}] A2: test the page; role lead\n- [ ] B1: write it up; role docs\n`;
   await writeFile(path.join(run.folder, 'sprint.md'), plan(false));
   await writeFile(path.join(run.folder, 'roles.json'), JSON.stringify({ folder: 'plain', roles: [{ key: 'lead', provider: 'claude', model: 'opus', effort: 'high' }] }));
   await writeFile(path.join(run.folder, 'roles', 'lead.work.md'), 'config');
@@ -1267,7 +1267,10 @@ test('projects: Sprint View shows a started sprint\'s items, time and chats from
   assert.equal(await page.locator('[data-sv-done]').textContent(), `${st.done.merged} of ${st.done.total} items merged`);
   assert.deepEqual([await fact('ticked'), await fact('chats'), await fact('scripts')], [`${st.done.ticked} of ${st.done.total}`, String(st.workers.length), '1']);
   assert.equal(await fact('rate'), String(st.prs_per_hour), 'PRs an hour, from the status answer'); // O162
-  assert.equal(await fact('spent'), usedText(st.spent), 'Used, the sum of the chats\' spent, from the status answer'); // O162 usage
+  assert.equal(st.budget, 40, 'the plan\'s Budget line');
+  assert.equal(await fact('spent'), usedText(st.spent, st.budget), 'Used, the sum of the chats\' spent against the plan\'s budget, from the status answer');
+  assert.match(await fact('spent'), /\$40 budget( \(\d+%\))?$/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-budget ' + (await view.screenshot({ type: 'png' })).toString('base64'));
   await writeFile(path.join(run.folder, 'hooks.json'), JSON.stringify({ scripts: [script('base'), script('later'), script('unseen')] }));
   assert.match(await fact('time'), /^(under a minute|\d+ min)$/);
   assert.equal(await page.locator('.sv-ring.big b').textContent(), '0/3');

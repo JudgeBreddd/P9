@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHooks } from '../apps/server/sprint-hooks.mjs';
+import { budgetOf } from '../apps/server/sprint-files.mjs';
 import { statusHtml, usedText } from '../apps/web/src/sprint-view.mjs';
 
 const id = '55555555-5555-4555-8555-555555555555', w = '66666666-6666-4666-8666-666666666666';
@@ -36,11 +37,11 @@ test('Sprint View PRs an hour: merged items over hours since Start, from the sta
 });
 
 // O162 (usage): the status answer's spent is the sum of every chat's spent (list_chats' fold), and the page draws it.
-function hooksWith(spent) {
+function hooksWith(spent, text = plan) {
   const chat = { lock: () => ({ on: false }), allowScripts: () => true, mergedNow: async () => undefined, gauge: (c) => ({ model: null, context: null, spent: spent[c] ?? null }), startFolder: async () => '.',
     info: (c) => (c === id ? { title: 'S', provider: 'fake', project: 'p' } : c === w ? { title: 'w1', provider: 'fake', project: 'p', parent: id } : null),
     family: () => [{ id, project: 'p', title: 'S' }, { id: w, parent: id, key: 'w1' }], list: () => [], sprint: () => ({}),
-    sprintFiles: { exists: (c) => c === id, read: (_s, f) => (f === 'sprint.md' ? plan : null), folderOf: () => '.', log: () => {} },
+    sprintFiles: { exists: (c) => c === id, read: (_s, f) => (f === 'sprint.md' ? text : null), folderOf: () => '.', log: () => {} },
     projects: { merge: () => true, started: () => ({ at: Date.now() - 60_000, by: 'owner', plan: null, scripts: [] }), closed: () => null, prepOf: () => null, record: async () => ({ name: 'P' }) } };
   return createHooks({ chat, usage: () => null, stateOf: () => 'running', rolesOf: () => ({ error: 'none' }), allowed: async () => true });
 }
@@ -65,4 +66,22 @@ test('Sprint View usage: the sum of the sprint\'s chats\' spent, from the status
   const { spent: _gone, ...old } = got;
   assert.doesNotMatch(statusHtml({ ...old, closed: { at: '2026-11-01T10:00:00.000Z', by: 'owner' } }, esc), /<dt>Used<|data-sv-fact="spent"|undefined/);
   console.log('PASS O162 usage: two chats sum to 1.5M in, 45K out, 1M cached, $3.25 on the page; a silent chat adds nothing; none reported says so; an older record draws no row');
+});
+
+// Budget: the plan's "Budget: $N" line (US dollars) is the sprint's budget; Used shows the cost against it.
+test('Sprint View budget: the plan\'s Budget line reaches the status answer, and Used reads the cost of the budget', async () => {
+  assert.deepEqual(['Budget: $40', 'budget: 12.5', 'Budget:$7', 'Budget: $1,000 USD', 'Budget: 40 dollars', 'x\r\nBudget: $40\r\n', 'Budget: $', 'Budget: $0', 'Budget: forty', 'Goal: x'].map(budgetOf),
+    [40, 12.5, 7, 1000, 40, 40, null, null, null, null]);
+  const budgeted = plan.replace('# Plan\n', '# Plan\n\nGoal: x\nBudget: $40\n');
+  const lead = { inputTokens: 1_200_000, outputTokens: 30_000, cachedTokens: 900_000, costUsd: 11.65, turns: 4 };
+  const got = await hooksWith({ [id]: lead }, budgeted).status(id, id);
+  assert.equal(got.budget, 40);
+  assert.match(statusHtml(got, esc), /data-sv-fact="spent">1\.2M in · 30K out · 900K cached · \$11\.65 of \$40 budget \(29%\)</);
+  assert.equal(usedText(null, 40), 'Nothing reported yet · $40 budget');
+  assert.equal(usedText({ inputTokens: 10, outputTokens: 5, cachedTokens: 0 }, 12.5), '10 in · 5 out · 0 cached · no cost reported of $12.50 budget', 'tokens but no cost: never a $0.00 reading');
+  // No Budget line: null, and Used reads as before.
+  const plain = await hooksWith({ [id]: lead }).status(id, id);
+  assert.equal(plain.budget, null);
+  assert.equal(usedText(plain.spent, plain.budget), '1.2M in · 30K out · 900K cached · $11.65');
+  console.log('PASS budget: "Budget: $40" gives budget 40 and Used "$11.65 of $40 budget (29%)"; no line gives null and the old text');
 });

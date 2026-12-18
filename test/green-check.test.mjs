@@ -138,6 +138,10 @@ test('green check: the plan template written before the Tests clause still reads
   const before = '# Plan\n\nGoal:\n\n## Items\n<!-- one per line: - [ ] <item>: done means ...; checks ...; role ...; depends on ... -->\n\n## What I will need from you\n<!-- every action only the owner can take, listed before work starts -->\n';
   assert.equal(isPlan(before), true);
   assert.equal(isPlan(before.replace('Goal:', 'Goal: ship')), false);
+  const tests = before.replace(' -->', '; Tests: <file>::<title words> | <file>::<title words> (last clause; each title matches exactly one passed test in CI) -->');
+  assert.equal(isPlan(tests), true, 'the template with Tests, before the Budget line');
+  assert.equal(isPlan(tests.replace('Goal:\n', 'Goal:\nBudget: $\n')), true, 'the template with the Budget line');
+  assert.equal(isPlan(tests.replace('Goal:\n', 'Goal:\nBudget: $40\n')), false);
 });
 
 // C1 (O286), #573 round 1 blocker 1: the `linux (quarantine)` job reruns shell-bundle and the quarantined tests and never
