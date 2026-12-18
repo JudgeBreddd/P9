@@ -699,7 +699,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const tmpRoot = ownership && path.join(ownership, 'tmp');
   const tmpName = (id) => id.replace(/-/g, '').slice(0, 12);
   // The chat's own temp and attachments folders, real paths, those that are there (nothing is made): its links into them open.
-  const mineOf = (id) => Promise.all([tmpRoot && path.join(tmpRoot, tmpName(id)), attachDir && path.join(attachDir, id)].map((d) => d ? realpath(d).catch(() => null) : null)).then((a) => a.filter(Boolean));
+  // A folder or root swapped for a link is not the chat's own (the agent can write there), as in tmpOf and rootOk.
+  const mineOf = (id) => Promise.all([[tmpRoot, tmpName(id)], [attachDir, id]].map(([root, name]) => {
+    const dir = root && path.join(root, name);
+    return dir && lstatSync(root, { throwIfNoEntry: false })?.isDirectory() && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? realpath(dir).catch(() => null) : null;
+  })).then((a) => a.filter(Boolean));
   const tmpOf = (id) => {
     mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
     if (!lstatSync(tmpRoot).isDirectory()) throw new Error('tmp-not-a-folder');

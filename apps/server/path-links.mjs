@@ -27,12 +27,12 @@ export async function resolvePath(text, o) {
     : path.isAbsolute(file) ? [file] : o.bases.filter(Boolean).map((base) => path.resolve(base, file));
   for (const full of tries) {
     const real = await realpath(full).catch(() => null);
-    const mine = !!real && (o.mine ?? []).some((root) => within(root, real));
+    const mine = real ? (o.mine ?? []).find((root) => within(root, real)) : undefined;
     if (!real || !mine && isGuarded(real) && !(o.own && within(o.own, real))) continue;
     const info = await stat(real).catch(() => null);
     if (!info || !(info.isFile() || info.isDirectory())) continue;
     const found = { text, real, ...parsed.line && { line: parsed.line }, ...parsed.col && { col: parsed.col }, type: kindOf(real, info.isDirectory()) };
-    if (mine) { if (info.isFile()) return { ...found, chat: true }; continue; }
+    if (mine) { if (info.isFile() && pathAllowed(path.relative(mine, real).split(path.sep).join('/'))) return { ...found, chat: true }; continue; }
     if (o.own && within(o.own, real)) {
       const rel = path.relative(o.own, real).split(path.sep).join('/');
       if (!rel || pathAllowed(rel)) return { ...found, rel, project: true };

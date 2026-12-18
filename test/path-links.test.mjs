@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, realpath, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, realpath, rename, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -92,6 +92,12 @@ test('path links: a link into the chat\'s own temp folder opens its contents, re
   assert.equal((await call('/files?' + new URLSearchParams({ chat: other, path: draft }))).status, 404, 'another chat cannot read it by its own id');
   assert.equal((await call('/files?' + new URLSearchParams({ chat: id, path: path.join(tmp, 'leak.md') }))).status, 404, 'nor through a link out');
   assert.equal((await call('/files?' + new URLSearchParams({ chat: id, path: path.join(base, 'ledger.db') }))).status, 404, 'nor anything else of P9\'s');
+  await writeFile(path.join(tmp, '.env'), 'KEY=1');
+  assert.deepEqual((await call(`/chat/${id}/paths`, 'POST', { paths: [path.join(tmp, '.env')] })).body.found, [], 'a locked name in its own folder is no link');
+  // The temp folder swapped for a link to somewhere else is not the chat's own any more.
+  await rename(tmp, tmp + '-aside'); await symlink(theirs, tmp);
+  assert.deepEqual((await call(`/chat/${id}/paths`, 'POST', { paths: [path.join(tmp, 'secret.md')] })).body.found, [], 'not through its folder swapped for a link');
+  assert.equal((await call('/files?' + new URLSearchParams({ chat: id, path: path.join(theirs, 'secret.md') }))).status, 404, 'nor read through it');
   console.log('PASS path links: the chat\'s own temp file is found and read, nothing beside it');
 });
 
