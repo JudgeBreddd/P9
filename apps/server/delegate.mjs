@@ -1077,7 +1077,9 @@ export function createDelegate({ chat, allowed, usage }) {
     if (s.owner.startsWith(USER)) {
       const stop = asleep(s.chat) ?? (shelved(s.chat) ? SHELVED : null);
       if (stop) return stop;
-      const sent = await chat.prompt(s.chat, { text: s.text, when: 'queue' });
+      // The person's own words: with an approval or question open in the chat, it declines it as their typed message does
+      // (their scheduled backstop unsticks a chat waiting on them while they are away); else it waits for the turn's end.
+      const sent = await chat.prompt(s.chat, { text: s.text, ...(!chat.info(s.chat)?.asks?.length && { when: 'queue' }) });
       return sent.status === 202 || sent.status === 200 ? { sent: true } : { error: sent.error ?? 'refused' };
     }
     const shut = asleep(s.owner) ?? asleep(s.chat); // the owner, or a chat elsewhere whose schedule names a sprint's worker

@@ -273,6 +273,21 @@ test('O140: the card schedules the person\'s own prompt, which reaches the chat 
   console.log('PASS O140 UI: the person\'s prompt went as their own message; the agent\'s was listed, paused and removed, not edited');
 });
 
+test('the person\'s scheduled prompt declines an approval the chat is waiting on, as their typed message does', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance);
+  const id = a.conversation;
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'permission' });
+  const { cursor } = await until(instance, (e) => e.type === 'approval' && e.conversation === id);
+  const mine = await call(instance, `/chat/${id}/schedules`, 'POST', { text: 'still there?', at: new Date(Date.now() + 2000).toISOString() });
+  assert.equal(mine.status, 200, JSON.stringify(mine.body));
+  const done = await until(instance, (e) => e.conversation === id && e.type === 'update' && e.data.content?.text?.startsWith('permission:cancelled'), cursor)
+    .catch(() => null);
+  assert.ok(done, 'the scheduled prompt left the approval waiting');
+  console.log('PASS: the scheduled prompt declined the open approval');
+});
+
 // The agent sees the person's schedules on its chat and may pause them when asked to stop one; resuming, changing and
 // removing them stay the person's.
 test('pause_schedule: the agent lists the person\'s schedule on its chat and pauses it, never removes it', { timeout: 120000 }, async (t) => {
