@@ -192,6 +192,6 @@ function QuestionForm({
 }
 
 // A message waiting on this phone (live-store phoneQueue) goes only once the ask is answered, so a new one waits behind it.
-const QUEUED_HINT = "Your messages waiting on this phone go once you answer this."
+const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 
 export { QuestionForm, QUEUED_HINT }

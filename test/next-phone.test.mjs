@@ -1685,7 +1685,7 @@ test('a phone\'s /next keeps a message typed offline on this phone, through a re
   await box.press('Enter');
   await setOnline(true);
   await page.getByText('Queued until you answer', { exact: true }).waitFor({ timeout: 15000 });
-  await page.getByText('Your messages waiting on this phone go once you answer this.', { exact: true }).waitFor();
+  await page.getByText('A message sent now waits on this phone and goes once you answer this.', { exact: true }).waitFor();
   assert.equal(await page.getByText('Sending a message declines this and sends the message instead.', { exact: true }).count(), 0);
   await shot(page, 'phone-next-ask-queued');
   await allow.click();

@@ -1019,7 +1019,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     handleSelectThread(id)
   } : undefined
   const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
-  const queuedHere = !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
+  // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
+  const queuedHere = liveAway || !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
   shownChat.id = activeChat?.id ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
@@ -3214,7 +3215,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
-                                queued={queuedHere}
+                                queued={queuedHere && !msg.ask.from}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}
                                 onAnswer={(vals, touched) =>
