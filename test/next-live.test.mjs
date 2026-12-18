@@ -1691,7 +1691,10 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   assert.equal(await page.locator('[data-slot="chat-main"]').isHidden(), true);
   await page.waitForTimeout(800);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-desk ' + (await page.screenshot({ type: 'png' })).toString('base64'));
-  // A sidebar footer page opened from Bento shows: it leaves the board for Chat, where the page draws.
+  // A sidebar footer page opened from Bento shows: it leaves the board for Chat, where the page draws. Bento opens with the
+  // chats sidebar closed; Ctrl B opens it there.
+  assert.equal(await page.locator('[data-slot="sidebar-footer"]').isVisible(), false, 'Bento closes the chats sidebar');
+  await page.keyboard.press('Control+b');
   await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
   await page.locator('[data-slot="footer-page"]').waitFor({ state: 'visible', timeout: 10000 });
   assert.equal(await modes.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -1704,11 +1707,14 @@ test('/next: the desktop Bento focus draws the editable widget board across the 
   assert.equal(await modes.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.locator('[data-slot="files-panel"]').waitFor({ timeout: 10000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l145-bento-folder ' + (await page.screenshot({ type: 'png' })).toString('base64'));
-  // A window 1400 px or wider starts with the cards open: the board keeps clear of them, as the chat column does.
+  // Bento starts with the cards closed, even on a window 1400 px or wider; opened by their button, the board keeps clear
+  // of them, as the chat column does.
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.reload();
   await modes.getByRole('button', { name: 'Bento', exact: true }).click();
   await board.getByText('The desk board note.').waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('[data-slot="right-panel-column"] [data-slot="right-panel-stack"]').count(), 0, 'Bento closes the cards');
+  await page.getByRole('button', { name: 'Toggle side cards' }).click();
   const card = await page.locator('[data-slot="right-panel-column"] [data-slot="right-panel-stack"]').boundingBox();
   const edge = await board.locator('[data-k9="edit"]').first().boundingBox();
   assert.ok(card && edge && edge.x + edge.width <= card.x, `Edit layout (right edge ${edge && edge.x + edge.width}) is left of the cards (${card && card.x})`);

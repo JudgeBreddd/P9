@@ -625,6 +625,39 @@ test('review #683 r1b #4: a dragged sidebar width survives a trip below phone wi
   assert.ok(Math.abs(back - dragged) <= 2, `dragged ${dragged}, came back at ${back}`);
 });
 
+test('L174: Dev and Bento open with the chats sidebar and the cards closed, Chat with both open', { timeout: 30000 }, async (t) => {
+  const { page } = await openNext(t, { width: 1440, height: 900 });
+  const side = page.locator('[data-slot="next-sidebar-surface"]'), cards = page.locator('[data-slot="workspace-panel"]');
+  const shows = async (on, why) => { for (const l of [side, cards]) await l.waitFor({ state: on ? 'visible' : 'hidden', timeout: 5000 }).catch(() => assert.fail(why)); };
+  await shows(true, 'Chat starts with both open');
+  for (const [key, focus] of [['Control+Digit2', 'Dev'], ['Control+Digit1', 'Chat'], ['Control+Digit3', 'Bento'], ['Control+Digit1', 'Chat']]) {
+    await page.keyboard.press(key);
+    await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: focus }).waitFor({ timeout: 5000 });
+    await shows(focus === 'Chat', `${focus}: both ${focus === 'Chat' ? 'open' : 'closed'}`);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT l174-${focus.toLowerCase()} ` + (await page.screenshot()).toString('base64'));
+  }
+  // Closed in Chat, both come back the next time Chat is picked; opened in Dev by its button, it opens there.
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.keyboard.press('Control+Digit2');
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'visible', timeout: 5000 });
+  await page.keyboard.press('Control+Digit1');
+  await shows(true, 'Chat again: both open');
+  // A move to Dev is not the user's choice: P9 starts again in Chat with the sidebar as they left it (open).
+  await page.keyboard.press('Control+Digit2');
+  await side.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.reload();
+  await side.waitFor({ state: 'visible', timeout: 10000 }).catch(() => assert.fail('after a Dev visit and a reload, Chat has its sidebar'));
+  // Bento's sidebar opens and closes by its key, as Dev's does.
+  await page.keyboard.press('Control+Digit3');
+  await side.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'visible', timeout: 5000 }).catch(() => assert.fail('Bento: Ctrl B opens the sidebar'));
+  await page.keyboard.press('Control+b');
+  await side.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => assert.fail('Bento: Ctrl B closes it again'));
+});
+
 test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; macros advertise no key they do not have', { timeout: 30000 }, async (t) => {
   const { page } = await openNext(t, { width: 1440, height: 900 });
   for (const [key, focus] of [['Control+Digit2', 'Dev'], ['Alt+Digit3', 'Bento'], ['Control+Digit3', 'Bento'], ['Control+Digit1', 'Chat']]) {
@@ -718,8 +751,8 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   const item = name => menu.getByRole('menuitemcheckbox', { name });
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 11, 'every section is listed');
-  assert.equal(await menu.locator('[aria-checked="true"]').count(), 11, 'all on by default');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 12, 'every section is listed');
+  assert.equal(await menu.locator('[aria-checked="true"]').count(), 12, 'all on by default');
   await item('Macros').click();
   await item('Context').click();
   await item('Background tasks').click();
@@ -772,7 +805,7 @@ test('Workspace card: its text stays selectable, and the header button opens the
   await page.keyboard.press('Enter');
   const menu = page.locator('[data-slot="card-sections-menu"]');
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 11, 'every section is listed');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 12, 'every section is listed');
   await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).focus();
   await page.keyboard.press('Space');
   assert.equal(await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).getAttribute('aria-checked'), 'false', 'Space unticks Macros');
