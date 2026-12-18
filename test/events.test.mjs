@@ -146,3 +146,15 @@ test('black box open: a run that wrote stop is not carried into a new file, so a
   events.open(file, { proc: 'main', version: '1.0.0' });
   assert.deepEqual((await lines(file)).filter((event) => event.proc === 'main').map((event) => event.kind), ['start']);
 });
+
+// A heartbeat keeps an agent tree's cap, so a missed agent-mem pressure line can be told from a cap never read.
+test('events: a heartbeat line keeps the agent tree\'s memory cap; a field not listed is left out', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-events-cap-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'p9-events.jsonl');
+  events.record(file, { proc: 'agent', kind: 'heartbeat', chat: 'c1', mem: 201261056, cap: 201326592, tree: 'p9-chat-a', cpu: 1 });
+  const [line] = (await readFile(file, 'utf8')).trim().split('\n').map((text) => JSON.parse(text));
+  assert.equal(line.cap, 201326592);
+  assert.equal(line.mem, 201261056);
+  assert.equal(line.tree, undefined);
+});
