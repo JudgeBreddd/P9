@@ -1187,8 +1187,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
   }, [keptIds, liveReady, liveError, chats])
+  const keptWas = React.useRef<Record<string, Draft>>({})
   React.useEffect(() => {
     if (!keepDrafts) return
+    // A box just emptied (a send) is written at once, so a reload right after Send cannot bring the words back.
+    const was = keptWas.current
+    keptWas.current = drafts
+    if (Object.keys(was).some((id) => !empty(was[id]) && (!drafts[id] || empty(drafts[id])))) return void writeKept(drafts)
     const t = window.setTimeout(() => void writeKept(drafts), 400)
     return () => clearTimeout(t)
   }, [drafts, keepDrafts])

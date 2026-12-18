@@ -5,8 +5,8 @@
 // without storage keeps the box in memory only.
 const DB = 'p9-next-drafts', STORE = 'chats', FILES = 'files';
 
-// Resolves true once the transaction completed, false when it failed or there is no storage.
-function store(mode, use) {
+// Resolves true once the transaction on one store completed, false when it failed or there is no storage.
+function store(name, mode, use) {
   return new Promise((resolve) => {
     let open;
     try { open = indexedDB.open(DB, 2); } catch { return resolve(false); }
@@ -15,8 +15,8 @@ function store(mode, use) {
     open.onsuccess = () => {
       const db = open.result;
       try {
-        const tx = db.transaction([STORE, FILES], mode);
-        use(tx.objectStore(STORE), tx.objectStore(FILES));
+        const tx = db.transaction(name, mode);
+        use(...[].concat(name).map((n) => tx.objectStore(n)));
         tx.oncomplete = () => { db.close(); resolve(true); };
         tx.onerror = tx.onabort = () => { db.close(); resolve(false); };
       } catch { db.close(); resolve(false); }
@@ -37,7 +37,7 @@ const sigOf = (d) => {
 const last = new Map();
 export async function readKept() {
   const all = {};
-  await store('readonly', (s, f) => {
+  await store([STORE, FILES], 'readonly', (s, f) => {
     const req = s.openCursor();
     req.onsuccess = () => { const c = req.result; if (!c) return; if (c.value && typeof c.value.text === 'string') all[c.key] = { ...c.value }; c.continue(); };
     const fr = f.openCursor();
@@ -55,25 +55,28 @@ export async function readKept() {
   return out;
 }
 
-// Writes only what changed since storage last took it; what was written counts once its transaction completed, so a
-// failed write (a full disk) is tried again on the next change instead of being counted as done. One write at a time, each
-// against what the one before it stored; each chat in its own transaction, so one chat's file over the quota never keeps
-// another chat's change (a send's delete) from being stored.
-let queue = Promise.resolve();
+// Writes only what changed since the last write was started, so a write never waits behind another (a page being
+// left gets its write in at once, even while a big photo is still being stored). Transactions on a store run in the order
+// they were made, so a later write lands after an earlier one. Words and files are written apart: a file over the quota
+// never loses the words beside it. Failed words are written again with the next change; a failed files list is not tried
+// again until the box's files change (each try would copy every photo again).
+// ponytail: a files list that failed for another reason (the page closing mid-write) also waits for the next files change.
 export function writeKept(drafts) {
-  return (queue = queue.then(() => writeNow(drafts)).catch(() => {}));
-}
-function writeNow(drafts) {
-  const changes = [];
+  const writes = [];
   for (const id of new Set([...Object.keys(drafts), ...last.keys()])) {
     const sig = sigOf(drafts[id]), was = last.get(id);
-    if (!sig) { if (was) changes.push([id, null, true, true]); continue; }
+    if (!sig) {
+      if (!was) continue;
+      last.delete(id);
+      writes.push(store([STORE, FILES], 'readwrite', (s, f) => { s.delete(id); f.delete(id); }).then((ok) => { if (!ok && !last.has(id)) last.set(id, { words: null, files: false }); }));
+      continue;
+    }
     const words = was?.words !== sig.words, files = (was?.files ?? null) !== sig.files;
-    if (words || files || !was) changes.push([id, sig, words || !was, files]);
+    if (!words && !files) continue;
+    last.set(id, { words: sig.words, files: sig.files });
+    if (words) writes.push(store(STORE, 'readwrite', (s) => s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }) }, id))
+      .then((ok) => { const now = last.get(id); if (!ok && now?.words === sig.words) now.words = null; }));
+    if (files) writes.push(store(FILES, 'readwrite', (f) => (sig.files ? f.put(strip(sig.files), id) : f.delete(id))));
   }
-  return Promise.all(changes.map(([id, sig, words, files]) => store('readwrite', (s, f) => {
-    if (!sig) { s.delete(id); f.delete(id); return; }
-    if (words) s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }) }, id);
-    if (files) sig.files ? f.put(strip(sig.files), id) : f.delete(id);
-  }).then((ok) => { if (ok) sig ? last.set(id, { words: sig.words, files: sig.files }) : last.delete(id); })));
+  return Promise.all(writes);
 }
