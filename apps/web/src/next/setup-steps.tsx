@@ -243,12 +243,13 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
               <p className="text-xs text-muted-foreground">P9 runs the command above as admin with it. It goes once to sudo on this computer; never saved, never shown in any log.</p>
             </> : there && ours(x.id) ? null : x.command ? <>
               <div className="flex items-center gap-2">
+                {/* The desktop types only ssh's command into a P9 terminal; any other is copied. */}
                 <code className="flex-1 font-mono text-xs" data-slot="wiz-command">{x.command}</code>
-                {desk && x.id !== "tmux" ? <Button size="sm" variant="outline" aria-label={"Run the " + n + " command in a terminal"} disabled={busy}
+                {desk && x.id === "ssh" ? <Button size="sm" variant="outline" aria-label={"Run the " + n + " command in a terminal"} disabled={busy}
                   onClick={() => inTerminal(x.id, () => p9().chat("adminTerminal", { id: x.id }), "Install " + n, "Read it, press Enter, then type your password there:")}>Run in a terminal</Button>
                   : <Button size="sm" variant="outline" aria-label={"Copy the " + n + " command"} onClick={() => navigator.clipboard?.writeText(x.command).then(() => note(x.id, { info: "Copied." }), () => {})}>Copy</Button>}
               </div>
-              <p className="text-xs text-muted-foreground">{x.id === "tmux" ? "P9's terminals need tmux, so run it in your own terminal app, then Retry." : desk ? "Types it into a P9 terminal. Read it, press Enter, then type your password there." : "Run it in your own terminal app and type your password there, then Retry."}</p>
+              <p className="text-xs text-muted-foreground">{x.id === "tmux" ? "P9's terminals need tmux, so run it in your own terminal app, then Retry." : desk && x.id === "ssh" ? "Types it into a P9 terminal. Read it, press Enter, then type your password there." : "Run it in your own terminal app and type your password there, then Retry."}</p>
             </> : <p className="text-xs text-muted-foreground">Install it with your system's package manager, then Retry.</p>}
             {info?.info && <p className="text-xs text-success">{info.info}</p>}
             {info?.error && fail(info.error, info.detail, false)}

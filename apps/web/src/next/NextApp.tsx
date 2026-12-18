@@ -103,7 +103,7 @@ import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
-import { machineLine, type Machine } from "./machine"
+import { machineLine, machineName, type Machine } from "./machine"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
@@ -2605,7 +2605,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       </Button>
                     )}
                     {/* The old card menu's last line: where its macros run (the server P9 is connected to, else this computer). */}
-                    {!isPhone && <p data-slot="macro-host" className="text-xs text-muted-foreground">Runs on {daemon?.remote || "this computer"}</p>}
+                    {!isPhone && <p data-slot="macro-host" className="text-xs text-muted-foreground">Runs on {daemon?.remote ? machineName(machine, daemon.remote) : "this computer"}</p>}
                   </div>
                 )}
                 {live && activeChat && !activeChat.archived && (

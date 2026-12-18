@@ -8003,11 +8003,11 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
   assert.match(await wiz.innerText(), /Step 5 of 7/);
   const tmux = wiz.locator('[data-admin="tmux"]'), sandbox = wiz.locator('[data-admin="sandbox"]');
   assert.match(await tmux.innerText(), /^tmux\nP9's terminals run in tmux\.\nNot installed\n[\s\S]*so your computer asks for your password\.\s+sudo apt-get install -y tmux\nAdmin password for your account on this computer\n[\s\S]*P9 runs the command above as admin with it\./);
-  // A command P9 cannot run with a password here is typed into a P9 terminal; one that does not open says so, with the command.
-  assert.match(await sandbox.innerText(), /sudo apparmor_parser -r \/etc\/apparmor\.d\/p9-electron[\s\S]*Types it into a P9 terminal\. Read it, press Enter, then type your password there\./);
-  await sandbox.getByRole('button', { name: 'Run the sandbox command in a terminal' }).click();
-  await sandbox.locator('[data-slot="wiz-fail"]').filter({ hasText: 'The terminal did not open.' }).filter({ hasText: 'Run it yourself in a terminal: sudo apparmor_parser' }).waitFor();
-  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a.startsWith('terminal')), ['terminal sandbox']);
+  // A command the desktop will not type into a P9 terminal (only ssh's) is copied, and the desktop is never asked.
+  assert.match(await sandbox.innerText(), /sudo apparmor_parser -r \/etc\/apparmor\.d\/p9-electron[\s\S]*Run it in your own terminal app and type your password there, then Retry\./);
+  assert.equal(await sandbox.getByRole('button', { name: 'Run the sandbox command in a terminal' }).count(), 0);
+  await sandbox.getByRole('button', { name: 'Copy the sandbox command' }).waitFor();
+  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a.startsWith('terminal')), []);
   // No password, then a wrong one: each says so, with no Retry beside it (Install again fixes it).
   await tmux.getByRole('button', { name: 'Install tmux' }).click();
   await tmux.locator('[data-slot="wiz-fail"]').filter({ hasText: 'Type your admin password first.' }).waitFor();
