@@ -21,6 +21,7 @@ type Project = {
   about?: string
   work: { kind: string; folder: string | null }
   found: boolean
+  agentFiles?: string[] // the folder's own agent instruction files (AGENTS.md, CLAUDE.md…), read by the agents themselves
   instructions?: string
   files?: { name: string; size: number }[]
   sprints?: { lead: string; title: string; prep: boolean; paused?: boolean; started?: { at: number }; closed?: { at: number } }[]
@@ -99,7 +100,7 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, chats, onOpenChat, onNewChat, onClose, onArchive }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -121,11 +122,17 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
   onClose: () => void
   // Archive project (live): the old page's; NextApp archives it, closes the page and offers Undo.
   onArchive?: (p: { id: string; name: string }) => void
+  // Locate… on a missing folder: the folder picker, then POST /projects/:id/locate. undefined: Cancel; null: the picker's
+  // folder rules refused the pick.
+  locate?: (id: string) => Promise<Read | null | undefined>
+  // Open: the work folder in the Files pane, for a folder inside the workspace (the pane walks the workspace only).
+  onOpenFolder?: (dir: string) => void
 }) {
   const [got, setGot] = React.useState<{ id: string; project?: Project; gone?: boolean; failed?: boolean; deleted?: { name: string; moved: number } } | null>(null)
   const [all, setAll] = React.useState(false)
   const [tries, setTries] = React.useState(0)
   const [note, setNote] = React.useState("")
+  const [found, setFound] = React.useState("") // Locate…'s answer, under the folder line it fixed
   const [editing, setEditing] = React.useState(false)
   const [text, setText] = React.useState("")
   const [saved, setSaved] = React.useState(false)
@@ -319,13 +326,24 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
       ) : p && (
         <>
           {p.found ? (
+            <>
             <div data-slot="project-folder" className="flex items-center gap-2 text-sm text-muted-foreground">
               <FolderIcon className="size-4 shrink-0" />
               <span>Work folder</span>
               {p.work.kind === "p9"
                 ? <span className="text-foreground">P9's folder for this project</span>
                 : <span className="min-w-0 truncate font-mono text-xs text-foreground" title="Chats in this project start here">{p.work.folder}</span>}
+              {onOpenFolder && p.work.kind !== "p9" && p.work.folder && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p.work.folder) && (
+                <Button type="button" variant="ghost" size="xs" title="Show it in the Files pane" onClick={() => onOpenFolder(p.work.folder!)}>Open</Button>
+              )}
             </div>
+              {found && <p role="status" className="-mt-2 text-xs text-muted-foreground">{found}</p>}
+              {p.work.kind !== "p9" && !!p.agentFiles?.length && (
+                <p data-slot="project-own-instructions" className="-mt-2 text-xs text-muted-foreground">
+                  This folder has its own instructions ({p.agentFiles.join(", ")}). Agents read them on their own.
+                </p>
+              )}
+            </>
           ) : (
             <div data-slot="project-folder" role="status" className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm">
               <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -333,6 +351,15 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, onO
                 <div className="font-medium text-foreground">Folder not found</div>
                 <div className="text-muted-foreground">{p.work.folder ?? "Its folder"} was moved or deleted. New chats in this project can't start until P9 knows where it is.</div>
               </div>
+              {locate && p.work.kind !== "p9" && (
+                <Button type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={async () => {
+                  const r = await locate(id)
+                  if (r === undefined) return
+                  if (r === null) return setNote("Choose a folder inside the workspace, or turn off both restrictions to choose another folder.")
+                  if (r.status !== 200 || !r.body?.project) return setNote(said(r))
+                  setNote(""); adopt(r.body.project); setFound("Found it: " + (r.body.project.work.folder ?? ""))
+                }}>Locate…</Button>
+              )}
             </div>
           )}
 

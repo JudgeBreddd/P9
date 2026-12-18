@@ -2413,6 +2413,52 @@ test('/next: the breadcrumb opens the project page, with its folder, instruction
   assert.deepEqual(errors, []);
 });
 
+test('/next: a project whose folder moved offers Locate…; the found folder shows with its own instructions note and opens in Files', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const project = { id: 'p1', name: 'P9 · Event Horizon', about: '', archived: false, work: { kind: 'folder', folder: 'apps/old' }, found: false, agentFiles: [], instructions: '', files: [], sprints: [] };
+  await page.addInitScript(({ list, project, HISTORY }) => {
+    window.calls = [];
+    window.p9 = { pickFolder: async () => 'apps/new', chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+      if (action === 'project') return body.id === 'p1' ? { status: 200, body: { project } } : { status: 404, body: {} };
+      if (action === 'locateProject') return { status: 200, body: { project: { ...project, work: { kind: 'folder', folder: body.folder }, found: true, agentFiles: ['AGENTS.md', 'CLAUDE.md'] } } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { list: LIST, project, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('textbox', { name: 'Message composer' }).waitFor({ timeout: 15000 });
+  await page.getByTitle("Open this project's page").click();
+  const pj = page.locator('[data-slot="project-page"]');
+  await pj.getByText('Folder not found').waitFor();
+  assert.equal(await pj.getByRole('button', { name: 'Open' }).count(), 0, 'no Open for a folder that is not there');
+  await pj.getByRole('button', { name: 'Locate…' }).click();
+  await pj.getByText('Found it: apps/new', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'locateProject').map(([, b]) => [b.id, b.folder])), [['p1', 'apps/new']]);
+  assert.match(await pj.locator('[data-slot="project-folder"]').innerText(), /Work folder\s*apps\/new/);
+  assert.equal(await pj.locator('[data-slot="project-own-instructions"]').innerText(), 'This folder has its own instructions (AGENTS.md, CLAUDE.md). Agents read them on their own.');
+  const png = await page.screenshot();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-located ' + png.toString('base64'));
+  await pj.getByRole('button', { name: 'Open' }).click();
+  await page.locator('[data-slot="files-panel"]').waitFor();
+  assert.equal(await pj.count(), 1, 'the page stays beside the Files pane');
+  assert.deepEqual(errors, []);
+});
+
 test('/next: the project page renames, edits its line and instructions (kept while refused), and deletes after asking', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
