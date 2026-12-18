@@ -280,8 +280,8 @@ test('board: once the user chose, a file whose board is gone draws the default, 
   await page.close();
 });
 
-// Bento's names a user reads are plain English: the Add panel's groups are Built in, Yours and Community, one of your
-// widgets has Share to Community, and the agent button is Build with an agent.
+// Bento's own names: the Add panel's groups are Makunouchi, Tezukuri and Ekiben, one of your widgets has Share to Ekiben, and
+// the agent button is Omakase. Each says in English what it is when hovered.
 const namesOverview = overview(null);
 // One of yours, one an agent made before the rename (its stored author is the old name), and the real community clock.
 const community = path.join(root, 'community/widgets');
@@ -291,12 +291,12 @@ const widgets = [
   { from: 'clock', json: await readFile(path.join(community, 'clock/widget.json'), 'utf8'), html: await readFile(path.join(community, 'clock/card.html'), 'utf8'), group: 'ekiben' },
 ];
 
-test('Bento names: the Add panel says Built in, Yours and Community; Share to Community; Build with an agent', { timeout: 120000 }, async (t) => {
-  // Every quoted string under the board's source, so states the screen check never draws are covered too.
-  // Comments and ids stay as they are; the one literal allowed is the stored author the Add panel maps to "an agent".
-  const OLD = /Mission Control|Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b/;
-  // Outside the board (its loader and the Settings page) Mission Control is still a focus's own name: only Bento's old names count.
-  const BENTO_OLD = /Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b/;
+test('Bento names: Makunouchi, Tezukuri and Ekiben in the Add panel, Share to Ekiben, Omakase, each with its English words on hover', { timeout: 120000 }, async (t) => {
+  // Every quoted string under the board's source, so states the screen check never draws are covered too. The four Japanese
+  // names are the board's own words again; the English ones they replaced must not come back on screen.
+  const OLD = /Mission Control|^['`]Build with an agent|Share to Community|\bK9\b/;
+  // Outside the board (its loader and the Settings page) Mission Control is still a focus's own name.
+  const BENTO_OLD = /Share to Community|\bK9\b/;
   const dir = path.join(root, 'apps/web/src/k9'), web = path.join(root, 'apps/web/src');
   const files = [...(await readdir(dir, { recursive: true })).filter((n) => n.endsWith('.mjs')).map((n) => [path.join(dir, n), OLD]),
     ...['k9-mount.mjs', 'k9-board.mjs', 'settings-view.mjs'].map((n) => [path.join(web, n), BENTO_OLD])];
@@ -304,15 +304,13 @@ test('Bento names: the Add panel says Built in, Yours and Community; Share to Co
   for (const [file, old] of files) {
     const code = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
     for (const lit of code.match(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g) ?? []) {
-      if (old.test(lit) && lit !== "'Omakase'") found.push(path.relative(web, file) + ': ' + lit.slice(0, 80));
+      if (old.test(lit)) found.push(path.relative(web, file) + ': ' + lit.slice(0, 80));
     }
   }
   assert.deepEqual(found, []);
   // The chat Waiting's Send starts says where the answers were given.
   assert.match(claudePrompt(null, []), /^I just answered waiting items from several projects in P9's Bento board\./);
   assert.match(claudePrompt('Trip', []), /^I just answered waiting items for the project "Trip" in P9's Bento board\./);
-  const readme = await readFile(path.join(root, 'community/widgets/README.md'), 'utf8');
-  assert.doesNotMatch(readme, OLD);
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage();
@@ -327,31 +325,38 @@ test('Bento names: the Add panel says Built in, Yours and Community; Share to Co
 
   assert.equal(await page.locator('.k9-bar .k9-title').innerText(), 'Bento', 'the board is Bento\'s');
   const agentButton = page.locator('.k9-bar [data-k9="omakase"]');
-  assert.equal((await agentButton.innerText()).trim(), 'Build with an agent');
+  assert.equal((await agentButton.innerText()).trim(), 'Omakase');
+  assert.match(await agentButton.getAttribute('title'), /^Build with an agent/, 'English on hover');
   await agentButton.click();
-  assert.match(await page.locator('#k9-omk-title').innerText(), /^Build with an agent/);
+  assert.match(await page.locator('#k9-omk-title').innerText(), /^Omakase/);
+  assert.equal(await page.locator('#k9-omk-title').getAttribute('title'), 'Build with an agent');
   await page.locator('[data-k9="omakase-close"]').click();
 
   await page.locator('.k9-bar [data-k9="edit"]').click();
-  assert.match(await page.locator('.k9-agent').innerText(), /^Build with an agent/);
+  assert.match(await page.locator('.k9-agent').innerText(), /^Omakase agent/);
   await page.locator('.k9-bar [data-k9="add"]').click();
   const heads = await page.locator('.k9-add-group h3').evaluateAll((hs) => hs.map((h) => h.firstChild.textContent.trim()));
-  assert.deepEqual(heads, ['Built in', 'Yours', 'Community']);
+  assert.deepEqual(heads, ['Makunouchi', 'Tezukuri', 'Ekiben']);
+  assert.deepEqual(await page.locator('.k9-add-group h3').evaluateAll((hs) => hs.map((h) => h.title.split(':')[0])), ['Built in', 'Custom', 'Community'], 'English on hover');
+  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  await page.locator('.k9-add-group h3').first().hover();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT names-add ' + (await page.locator('#o').screenshot({ type: 'png' })).toString('base64'));
   const by = (key) => page.locator(`.k9-add-item[data-key="${key}"] .k9-add-by`).innerText();
   assert.equal(await by('folder:tezukuri:older'), 'by an agent', 'an agent-made widget from before the rename');
   assert.equal(await by('folder:ekiben:clock'), 'by P9', 'a widget that comes with P9');
   const share = page.locator('.k9-add-item[data-key="folder:tezukuri:mine"] [data-k9="share"]');
-  assert.equal((await share.innerText()).trim(), 'Share to Community');
-  assert.equal(await share.getAttribute('aria-label'), 'Share Mine to Community');
+  assert.equal((await share.innerText()).trim(), 'Share to Ekiben');
+  assert.equal(await share.getAttribute('title'), 'Share to the community catalog');
+  assert.equal(await share.getAttribute('aria-label'), 'Share Mine to Ekiben, the community catalog');
   const panel = await page.locator('#o').innerText();
-  assert.doesNotMatch(panel, /Ekiben|Omakase|Makunouchi|Tezukuri|\bK9\b|Mission Control/, 'no old name on screen');
+  assert.doesNotMatch(panel, /Built in|Yours|Share to Community|Build with an agent|\bK9\b|Mission Control/, 'no English stand-in on screen');
 
   // The same names off the board: the tile menu, the draft's PR text and the agent's chat title.
   const labels = tileMenu({ own: true, wide: true }).map((i) => i.label);
-  assert.ok(labels.includes('Share to Community'), labels.join(', '));
+  assert.ok(labels.includes('Share to Ekiben'), labels.join(', '));
   const d = shareDraft({ title: 'Mine', text: 'One of my widgets.', html: '<p>mine</p>' });
-  assert.doesNotMatch(d.title + d.body, /Ekiben/);
-  assert.match(chatTitle('show the moon'), /^Build with an agent: /);
+  assert.match(d.title, /^Ekiben: add the Mine widget/);
+  assert.match(chatTitle('show the moon'), /^Omakase: /);
 
   // The real app's status bar: with Bento on it says "Bento live"; turned off, it keeps "Mission Control live".
   const instance = await daemon(t);
@@ -742,15 +747,15 @@ test('Bento community widget that comes with P9: the panel says where it came fr
   await page.locator('.k9-bar [data-k9="edit"]').click();
   await page.locator('.k9-bar [data-k9="add"]').click();
   const item = page.locator(`.k9-add-item[data-key="${KEY}"]`);
-  const install = item.getByRole('button', { name: 'Install Tide from Community' });
+  const install = item.getByRole('button', { name: 'Install Tide from Ekiben' });
   await install.waitFor({ timeout: 5000 });
   assert.equal(await item.locator('.k9-add-from').innerText(), 'Comes with P9.');
   await install.click();
   await until(page, () => window.board?.pins?.tide);
   assert.equal(await page.evaluate(() => window.board.pins.tide.commit), one, 'pinned to the commit GitHub gave');
-  await item.locator('.k9-add-from').filter({ hasText: 'Installed from Community at aaaaaaa.' }).waitFor({ timeout: 5000 });
+  await item.locator('.k9-add-from').filter({ hasText: 'Installed from Ekiben at aaaaaaa.' }).waitFor({ timeout: 5000 });
   assert.equal(await install.count(), 0, 'installed: no second Install');
-  assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /now uses the copy installed from Community/);
+  assert.match(await page.evaluate(() => document.querySelector('.k9-sr').textContent), /now uses the copy installed from Ekiben/);
 });
 
 // A narrow tile in Edit layout keeps its title readable: the edit buttons take the right of its head, so the icon and the
@@ -1048,7 +1053,7 @@ test('Bento community widget that comes with P9: Remove after Install keeps its 
   await page.locator('.k9-bar [data-k9="edit"]').click();
   await page.locator('.k9-bar [data-k9="add"]').click();
   const item = page.locator(`.k9-add-item[data-key="${KEY}"]`);
-  await item.getByRole('button', { name: 'Install Tide from Community' }).click({ timeout: 5000 });
+  await item.getByRole('button', { name: 'Install Tide from Ekiben' }).click({ timeout: 5000 });
   await until(page, () => window.board?.pins?.tide);
   await item.getByRole('button', { name: 'Remove Tide' }).click({ timeout: 5000 });
   await until(page, () => !window.board?.pins?.tide);
@@ -1113,7 +1118,7 @@ test('Bento: a tile whose widget left the built-in list keeps its spot and offer
   }, { overview: overview(null), board });
   const lost = page.locator('.k9-bar [data-k9-lost]');
   await lost.waitFor({ timeout: 10000 });
-  assert.match(await lost.innerText(), /moon, sun are not installed\. Install from Community/);
+  assert.match(await lost.innerText(), /moon, sun are not installed\. Install from Ekiben/);
   await page.locator('.k9-bar [data-k9="lost"]').click();
   await page.locator('#k9-add-title').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('.k9-bar [data-k9="done"]').count(), 1, 'it opened Edit layout with + Add');
@@ -1121,7 +1126,7 @@ test('Bento: a tile whose widget left the built-in list keeps its spot and offer
   // Community has no moon: + Add says so and offers Remove tile, and the catalog's redraw keeps focus in the panel.
   const stray = page.locator(`.k9-add-item[data-key="${KEY}"]`);
   await stray.waitFor({ timeout: 5000 });
-  assert.match(await stray.innerText(), /Community has no copy of this widget to install/);
+  assert.match(await stray.innerText(), /Ekiben has no copy of this widget to install/);
   assert.equal(await page.locator(`.k9-add-item[data-key="${SUN}"]`).count(), 0, 'sun is listed, so it is not offered for removal');
   for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-stray ' + (await stray.screenshot()).toString('base64'));
@@ -1177,9 +1182,9 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   await item.getByRole('button', { name: 'Add Tide' }).click();
   // File protection is on by default: added, the copy is not in the space file until the user saves by hand.
   const from = item.locator('.k9-add-from');
-  await from.filter({ hasText: 'Installed from Community at aaaaaaa. Not saved yet.' }).waitFor({ timeout: 10000 });
+  await from.filter({ hasText: 'Installed from Ekiben at aaaaaaa. Not saved yet.' }).waitFor({ timeout: 10000 });
   await win.locator('.k9-board-note').getByRole('button', { name: 'Save to space file' }).click({ timeout: 10000 });
-  const pinned = from.filter({ hasText: /^Installed from Community at aaaaaaa\.$/ });
+  const pinned = from.filter({ hasText: /^Installed from Ekiben at aaaaaaa\.$/ });
   await pinned.waitFor({ timeout: 10000 });
   assert.equal(await item.getByRole('button', { name: 'Remove Tide' }).count(), 1, 'installed: Remove');
   let kept = null;

@@ -48,7 +48,7 @@ export const askProblem = (s) => (typeof s !== 'string' || s.trim().length < 3 ?
 
 const clean = (ask) => String(ask).trim().replace(/\s+/g, ' ');
 // The chat's name in P9's list (P9 allows 120 characters).
-export const chatTitle = (ask) => { const t = 'Build with an agent: ' + clean(ask); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
+export const chatTitle = (ask) => { const t = 'Omakase: ' + clean(ask); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
 
 export function omakasePrompt(ask, { spaceName = '' } = {}) {
   const want = clean(ask);
@@ -85,7 +85,7 @@ const ok = (r) => Number(r?.status) >= 200 && Number(r?.status) < 300;
 // start: the host's own new-chat path (P9's shell: k9-board.mjs startChat), which starts the chat the way New chat does
 // and sends the prompt the way the chat box does, in the mode the user set for that agent. Without one (K9 on its own),
 // the chat is made and the prompt sent with P9's chat calls directly.
-export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Build with an agent', start = null } = {}) {
+export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title = 'Omakase', start = null } = {}) {
   if (!provider) return { how: 'copy' };
   if (typeof start === 'function') {
     const r = await Promise.resolve().then(() => start({ agent: provider, title, text })).catch(() => null);

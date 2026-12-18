@@ -3,7 +3,7 @@
 Widgets anyone can add to Bento's widget board. Each one is a folder here, reviewed in a pull request like
 any other change. Once it is merged into main, every P9 can add it: no release needed.
 
-The board shows them in its **Add widget** panel under **Community**, with their name, author, what they show, the
+The board shows them in its **Add widget** panel under **Ekiben** (community), with their name, author, what they show, the
 settings they ask for and a live preview. P9 reads this folder from GitHub's main branch when the panel opens (never
 at startup or on a timer). **Add** keeps a copy of the widget as it was at that commit, so it never changes by itself;
 when main has a newer copy, the panel offers **Update**. Offline or past GitHub's hourly limit, the panel says so in one
@@ -17,9 +17,9 @@ into the next release, and **Add** installs it at main's commit, kept in the spa
 changes. Putting a widget on the built-in list is a separate choice by P9's owner, one line in `built-in.json`; a pull
 request that adds a widget leaves that file alone.
 
-Taking a widget off the list loses no board's tile. A board that installed it from Community keeps that copy. A board that
+Taking a widget off the list loses no board's tile. A board that installed it from Ekiben keeps that copy. A board that
 used the built-in copy keeps the tile's spot, and Bento's bar says the widget is not installed, with an **Install
-from Community** button that opens **Add**; adding it from there brings the tile back.
+from Ekiben** button that opens **Add**; adding it from there brings the tile back.
 
 ## A widget is a folder with two files
 
@@ -137,7 +137,7 @@ for it before it is added. Such a widget cannot also name `data`.
 
 ## Adding one
 
-1. Make the folder and its two files (Bento's **Share to Community** on a widget you made writes them for you,
+1. Make the folder and its two files (Bento's **Share to Ekiben** on a widget you made writes them for you,
    with this pull request's text).
 2. Open a pull request that adds only that folder (not `built-in.json`).
 
