@@ -4841,10 +4841,14 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   // A Claude chat stopped for idle time, a Codex one for memory, an archived one (done with: nothing said), and the memory notice.
   const MEM = { at: Date.now(), kind: 'memory', level: 'warn', txt: 'P9 is near its memory limit: it uses 6.6 GB of its 8.0 GB memory cap.' };
   await page.evaluate(([e, x]) => window.push(e, x), [[ev(9, A, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 }),
-    ev(10, B, 'stopped', { result: 'stopped', by: 'memory' }), ev(11, C, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 })], { health: { working: MEM } }]);
+    ev(10, B, 'stopped', { result: 'stopped', by: 'memory' }), ev(11, C, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 }),
+    // A macro's end: finished and failed, each said once and kept.
+    ev(12, A, 'macro', { run: { id: 'r1', macro: 'm1', name: 'Build', state: 'failed', code: 2 } }), ev(13, A, 'macro', { run: { id: 'r2', macro: 'm2', name: 'Lint', state: 'exited' } })], { health: { working: MEM } }]);
   await toast('Claude chat “Deploy check” stopped after 61 minutes unused');
   await toast('Codex chat “Old chat” stopped to free memory');
   await toast('P9 is near its memory limit');
+  await toast('Build failed with exit code 2');
+  await toast('Lint finished');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT notices-stopped ' + (await page.screenshot()).toString('base64')); }
   // Going down: said once, and the failed polls after it say nothing more; the new daemon's first reply says it is back.
   await page.evaluate(() => window.push([], { closing: true }));
@@ -4864,6 +4868,8 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
     'Claude chat “Deploy check” stopped after 61 minutes unused, to free its agent. A message resumes it.\nchat stopped · just now',
     'Codex chat “Old chat” stopped to free memory: P9 is near its memory limit. A message resumes it.\nchat stopped · just now',
     MEM.txt + '\nmemory · just now',
+    'Build failed with exit code 2\nmacro · just now',
+    'Lint finished\nmacro · just now',
     'P9 is answering again.\nP9 · just now'].sort(), 'each said once and kept in the bell, P9\'s own state only as it is now; the archived chat says nothing');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(600); console.log('P9_SHOT notices-center ' + (await page.screenshot()).toString('base64')); }
   assert.deepEqual(errors, []);

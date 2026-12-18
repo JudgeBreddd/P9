@@ -618,6 +618,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (by === 'idle') tell({ kind: 'chat stopped', txt: `${name} stopped after ${ev.data.minutes} minutes unused, to free its agent. A message resumes it.` });
     if (by === 'memory') tell({ kind: 'chat stopped', level: 'warn', txt: `${name} stopped to free memory: P9 is near its memory limit. A message resumes it.` });
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
+    // A macro's end, once, as it happens (the old screen's carry): finished is a quiet toast, failed a red one, lost a warning;
+    // all stay in the bell. A Stop the user pressed says nothing.
+    const run = ev.type === 'macro' && ev.data?.run, end = run && { exited: [undefined, ' finished'], failed: ['bad', run.why === 'launch' ? ' could not start' : ' failed with exit code ' + run.code], lost: ['warn', ': P9 lost track of it'] }[run.state];
+    if (end) tell({ kind: 'macro', txt: run.name + end[1], ...(end[0] && { level: end[0] }) });
     settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     // An open edit against the event, in stream order (the old screen's editSeen): its own save's held-text (its op) closes it,
