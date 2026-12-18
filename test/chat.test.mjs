@@ -1439,7 +1439,7 @@ test('a failed scope query makes Stop report cleanup-failed, never stopped', asy
   const id = await create(instance);
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
   const { cursor } = await until(instance, (event) => event.type === 'turn-end');
-  // #1250: the chat's scope carries its own throttle at 3/4 of its hard cap, so its file cache is dropped there, not in the
+  // The chat's scope carries its own throttle at 3/4 of its hard cap, so its file cache is dropped there, not in the
   // daemon's slice.
   const scope = (await readFile(path.join(instance.directory, 'bin', 'systemd-run.args'), 'utf8')).split('\n').find((l) => l.includes('--scope'));
   assert.match(scope, /-p MemoryMax=4294967296 -p MemoryHigh=3221225472 /);

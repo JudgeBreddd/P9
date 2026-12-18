@@ -8562,7 +8562,7 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   assert.deepEqual(f.errors, []);
 });
 
-// #1250 R3: a streamed piece hands the screen the same object for every message it did not change, so only the reply
+// A streamed piece hands the screen the same object for every message it did not change, so only the reply
 // that grew is drawn again (NextApp.tsx keepRow).
 test('live store: a streamed piece keeps every unchanged message the same object; only the growing reply is new', async (t) => {
   const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();

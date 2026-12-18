@@ -232,7 +232,7 @@ test('#1250 item 6: ledger remove() takes a chat out of the search index', async
   }
   ledger.db.exec('COMMIT');
   ledger.remove('c');
-  // O73 FIX1 found it: a tombstone's rowid (above 2^53) was left as the last insert rowid, and the next run() threw.
+  // A tombstone's rowid (above 2^53) was left as the last insert rowid, and the next run() threw.
   assert.doesNotThrow(() => ledger.db.prepare("UPDATE conversations SET title = title WHERE id = 'none'").run());
   assert.equal(ledger.db.prepare("SELECT count(*) AS n FROM search_text WHERE search_text MATCH '\"wombat\"'").get().n, 0);
   assert.equal(ledger.db.prepare("SELECT count(*) AS n FROM search_text WHERE search_text MATCH '\"quoll\"'").get().n, 2, 'the other chat keeps its words');

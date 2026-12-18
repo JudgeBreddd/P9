@@ -1,4 +1,4 @@
-// #1250 item 11: usage totals picked up where the last run saved them (ledger.mjs + checkpoint.mjs).
+// Usage totals picked up where the last run saved them (ledger.mjs + checkpoint.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';

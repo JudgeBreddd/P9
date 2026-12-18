@@ -262,7 +262,7 @@ test('chat isolation: locked, read-only or corrupt telemetry.db never delays a t
   for (const [name, result] of Object.entries({ locked, readOnly, corrupt })) {
     assert.ok(median(result.times) <= base + 50, name + ': turns took ' + JSON.stringify(result.times) + ' ms against ' + JSON.stringify(off.times) + ' with the watcher off');
   }
-  // The start resumes after the 3 turns already in the file (#1250 item 11), so only the 6 new turns are dropped.
+  // The start resumes after the 3 turns already in the file (the saved checkpoint), so only the 6 new turns are dropped.
   assert.equal(locked.stats.droppedRows, 6, 'locked drops: ' + JSON.stringify(locked.stats));
   assert.equal(rows(locked.file).length, 3);
   assert.equal(readOnly.stats.droppedRows, 6, 'read-only drops: ' + JSON.stringify(readOnly.stats));

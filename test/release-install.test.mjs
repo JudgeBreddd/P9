@@ -64,7 +64,7 @@ test('Phase 13: a unit that starts but whose daemon never answers is removed too
   // The daemon runs in p9.slice, capped so P9 can only take itself down (a share of RAM with a floor when unset).
   assert.ok(readFileSync(path.join(home, 'unit.copy'), 'utf8').includes('\nSlice=p9.slice\n'));
   assert.ok(readFileSync(path.join(home, '.config', 'systemd', 'user', 'p9.slice'), 'utf8').includes(`\nMemoryHigh=5G\nMemoryMax=${sliceLimits().max}\n`));
-  // Unset, the slice has no throttle of its own (#1250: each chat's scope has one), only the hard cap.
+  // Unset, the slice has no throttle of its own (each chat's scope has one), only the hard cap.
   spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env, encoding: 'utf8' });
   assert.ok(readFileSync(path.join(home, '.config', 'systemd', 'user', 'p9.slice'), 'utf8').includes(`\nMemoryHigh=infinity\nMemoryMax=${sliceLimits().max}\n`));
   const bad = spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env: { ...env, P9_MEMORY_MAX: '10G\nExecStart=/bin/sh' }, encoding: 'utf8' });

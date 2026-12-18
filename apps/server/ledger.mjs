@@ -190,8 +190,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // The chat list's "renamed?" check reads only these rows. Without the index, its EXISTS walks every event of each chat
   // never renamed, a full-ledger scan on the daemon's one thread every time anything lists the chats.
   db.exec("CREATE INDEX IF NOT EXISTS events_renamed ON events (conversation) WHERE type = 'renamed'");
-  // opening a chat (tail() below) read four things by walking every event of the chat: 300 ms of a 140k-event
-  // chat's open. Each has its own small index now; each query keeps its WHERE terms word for word so SQLite uses it.
+  // opening a chat (tail() below) read four things by walking every event of the chat, slow on a long chat. Each has its own small index now; each query keeps its WHERE terms word for word so SQLite uses it.
   db.exec("CREATE INDEX IF NOT EXISTS events_kept ON events (conversation, cursor) WHERE type IN ('card', 'unpin', 'config')");
   db.exec("CREATE INDEX IF NOT EXISTS events_held_all ON events (conversation, cursor) WHERE type IN ('held', 'held-text')");
   db.exec("CREATE INDEX IF NOT EXISTS events_asks ON events (conversation, cursor) WHERE type IN ('approval', 'question')");
