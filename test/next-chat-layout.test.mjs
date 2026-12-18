@@ -739,8 +739,8 @@ test('Workspace card: right-click picks its sections, the pick is kept, Reset br
   const item = name => menu.getByRole('menuitemcheckbox', { name });
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 11, 'every section is listed');
-  assert.equal(await menu.locator('[aria-checked="true"]').count(), 11, 'all on by default');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 12, 'every section is listed');
+  assert.equal(await menu.locator('[aria-checked="true"]').count(), 12, 'all on by default');
   await item('Macros').click();
   await item('Context').click();
   await item('Background tasks').click();
@@ -793,7 +793,7 @@ test('Workspace card: its text stays selectable, and the header button opens the
   await page.keyboard.press('Enter');
   const menu = page.locator('[data-slot="card-sections-menu"]');
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 11, 'every section is listed');
+  assert.equal(await menu.getByRole('menuitemcheckbox').count(), 12, 'every section is listed');
   await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).focus();
   await page.keyboard.press('Space');
   assert.equal(await menu.getByRole('menuitemcheckbox', { name: 'Macros' }).getAttribute('aria-checked'), 'false', 'Space unticks Macros');

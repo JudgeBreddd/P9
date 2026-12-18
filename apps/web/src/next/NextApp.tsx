@@ -2662,8 +2662,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const dev = snap.focus === "dev" && !isPhone && !pane
   // Bento replaces Mission (MIGRATION-PLAN Phase 6): a Mission focus left from before shows Bento too.
   const deskBento = (snap.focus === "bento" || snap.focus === "mission") && !isPhone && !pane
-  // Whether Chat or Dev on a desktop-width window has its chats sidebar closed; null where it cannot close (Mission, the phone).
-  const sidebarShut = isDesktop && (dev || snap.focus === "chat") ? !sidebarOn : null
+  // Whether Chat, Dev or Bento on a desktop-width window has its chats sidebar closed; null where it cannot close (the phone).
+  const sidebarShut = isDesktop && (dev || deskBento || snap.focus === "chat") ? !sidebarOn : null
   // Pets: off until turned on in Settings; a window without pets (a phone) never loads the chunk.
   const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
   const petFocus = (saved?.pet as Record<string, { on?: boolean }> | undefined)?.[dev ? "dev" : "chat"]

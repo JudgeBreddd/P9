@@ -4176,6 +4176,10 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
     return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
   });
   await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
+  // Dev opens with the chats sidebar closed; its button opens it there (the menu below is on a sidebar row).
+  await page.getByRole('button', { name: 'Chats sidebar', pressed: false }).click();
+  await page.locator('[data-slot="next-sidebar-surface"]').waitFor();
+  await page.getByRole('button', { name: 'Toggle side cards' }).click(); // the cards too, closed in Dev at first
   await pane.waitFor();
   await page.waitForFunction(() => window.asks.some(a => a.visible));
   // The side cards float beside the editor, as in Chat, and the view keeps clear of their column.
@@ -4461,6 +4465,9 @@ test('/next: Dev closes and opens the chats sidebar (button and Ctrl B), drags t
   const widths = async () => ({ editor: Math.round((await pane.boundingBox()).width), chat: Math.round((await chat.boundingBox()).width) });
   const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   const toggle = page.getByRole('button', { name: 'Chats sidebar' });
+  // Moving to Dev closes the sidebar; its button opens it there.
+  await page.getByRole('button', { name: 'Chats sidebar', pressed: false }).waitFor();
+  await toggle.click();
   await bar.waitFor();
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
   const start = await widths();
