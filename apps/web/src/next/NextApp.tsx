@@ -2154,6 +2154,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const body = quoted(going, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
+    followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(isPhone && { phone: true }) })
     if (!sent) return
     sentAt.current = Date.now()

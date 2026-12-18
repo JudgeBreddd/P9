@@ -1850,6 +1850,15 @@ test('/next: on a phone, a scroll up during a running answer stays where the rea
   const now = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
   await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 3, now);
   assert.ok(await bottomGap() < 2, 'back at the bottom, it follows again');
+  // Scrolled up a little, the reader sends: the thread goes down to their message and follows again.
+  await page.mouse.wheel(0, -20);
+  await page.waitForTimeout(200);
+  assert.ok(await bottomGap() >= 10, 'scrolled up before the send');
+  await page.getByRole('textbox', { name: 'Message composer' }).fill('Keep going');
+  await page.keyboard.press('Enter');
+  const sentAt = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
+  await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 3, sentAt);
+  assert.ok(await bottomGap() < 2, 'a send follows the thread down again');
   await page.evaluate(() => { window.streaming = false; });
   assert.deepEqual(errors, []);
 });
