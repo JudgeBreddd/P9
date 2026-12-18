@@ -614,6 +614,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const s = chats.get(ev.conversation); if (!s) return;
     // A sprint's close comes as its lead's sprint-state (server delegate.mjs closeSprint): its card then offers Clear this chat.
     if (ev.type === 'sprint-state' && ev.data?.sprintClosed) s.sprintClosed = true;
+    if (ev.type === 'repo') { s.repo = ev.data?.folder ?? null; card.gitMoved(s); } // only /next shows it: kept out of the shared applyEvent
     if (s.reading) s.buf.push(ev);
     const was = picks(s), mode0 = s.mode;
     try { apply(s, ev, null, on); } catch {}
@@ -1399,7 +1400,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const picked = clear ? null : await this.pickDir('Git repository folder', 'Use for git');
       if (picked === undefined || !clear && picked === s.repo) return;
       const why = picked === null && !clear ? 'folder-unavailable' : await this.chatAction(id, 'repo', picked);
-      if (why) { s.swapNote = why === 'folder-unavailable' ? 'P9 cannot use that folder for git: choose one inside the workspace, or turn off both restrictions to choose another.' : 'The git repository folder was not changed (' + why + ').'; return emit(); }
+      if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose one inside the workspace, or turn off both restrictions to choose another.' : ' (' + why + ').'); return emit(); }
       card.gitMoved(s);
     },
     // L167: the Project line on an empty chat. The chat is made again in the picked project (or none) with no folder, so it
