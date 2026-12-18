@@ -8,6 +8,7 @@ import { NOTICES, CHATS, hoursText, minutesText } from "../delegation.mjs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
+import { phoneRequest } from "./phone-chat.mjs"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
 const p9 = () => (window as any).p9
@@ -63,6 +64,25 @@ function Notices() {
   )
 }
 
+// The Asks switch, also on a phone's Settings: a phone has no window bridge, so it asks the daemon's routes itself.
+const asksCall = (on?: boolean): Promise<any> => p9()?.chat ? p9().chat(on === undefined ? "asks" : "asksSetting", on === undefined ? {} : { on })
+  : phoneRequest(on === undefined ? "GET" : "POST", on === undefined ? "/asks" : "/asks/setting", on === undefined ? undefined : { on })
+export function Asks() {
+  const [asks, setAsks] = React.useState<boolean | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    asksCall().then((r: any) => { if (r?.status === 200) setAsks(r.body.on === true); else setNote(r?.status === 404 ? CHATS.asksNone : CHATS.asksFailed) }, () => setNote(CHATS.asksFailed))
+  }, [])
+  const asking = async (on: boolean) => {
+    const r = await asksCall(on).catch(() => null)
+    if (r?.status === 200) { setAsks(r.body.on); setNote(""); dispatchEvent(new Event("p9:asks")) } else setNote(CHATS.notSaved)
+  }
+  return <>
+    <Box title="Agents can ask without stopping" note={CHATS.asks} on={asks === true} busy={asks === null} change={asking} />
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </>
+}
+
 type Archive = { hours: number; choices: number[]; days?: number; dayChoices?: number[]; archived?: number }
 type Idle = { minutes: number; choices: number[]; stopped?: number }
 function Chats() {
@@ -71,12 +91,9 @@ function Chats() {
   const [archiveNote, setArchiveNote] = React.useState("")
   const [idle, setIdle] = React.useState<Idle | null>(null)
   const [idleNote, setIdleNote] = React.useState("")
-  const [asks, setAsks] = React.useState<boolean | null>(null)
-  const [asksNote, setAsksNote] = React.useState("")
   // Read once per opening of Settings: a P9 without the routes, or one that failed, is not asked again in a loop.
   React.useEffect(() => {
     p9().chat("autoArchive", {}).then((r: any) => { if (r?.status === 200) setArchive(r.body); else setNone(r?.status === 404 ? "none" : "failed") }, () => setNone("failed"))
-    p9().chat("asks", {}).then((r: any) => { if (r?.status === 200) setAsks(r.body.on === true); else setAsksNote(r?.status === 404 ? CHATS.asksNone : CHATS.asksFailed) }, () => setAsksNote(CHATS.asksFailed))
     p9().chat("idleStop", {}).then((r: any) => { if (r?.status === 200) setIdle(r.body); else setIdleNote(r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed) }, () => setIdleNote(CHATS.idleFailed))
   }, [])
   const hours = async (h: number) => {
@@ -90,10 +107,6 @@ function Chats() {
   const minutes = async (m: number) => {
     const r = await p9().chat("idleStop", { minutes: m }).catch(() => null)
     if (r?.status === 200) { setIdle(r.body); setIdleNote(r.body.stopped ? CHATS.stopped(r.body.stopped) : "") } else setIdleNote(CHATS.notSaved)
-  }
-  const asking = async (on: boolean) => {
-    const r = await p9().chat("asksSetting", { on }).catch(() => null)
-    if (r?.status === 200) { setAsks(r.body.on); setAsksNote(""); dispatchEvent(new Event("p9:asks")) } else setAsksNote(CHATS.notSaved)
   }
   return (
     <div data-slot="settings-chats" className="flex flex-col divide-y divide-border">
@@ -110,11 +123,10 @@ function Chats() {
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
-      <Box title="Agents can ask without stopping" note={CHATS.asks} on={asks === true} busy={asks === null} change={asking} />
+      <Asks />
       {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
       {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}
       {idleNote && <Note alert={idleNote === CHATS.notSaved}>{idleNote}</Note>}
-      {asksNote && <Note alert={asksNote === CHATS.notSaved}>{asksNote}</Note>}
     </div>
   )
 }

@@ -288,6 +288,18 @@ test('a phone\'s Settings shows only General, with what a phone can use (Delegat
   assert.equal((await server.desk('/delegation')).body.max, 3, 'the phone\'s change reached the daemon');
   assert.equal(await deleg.getByText('Worker 3', { exact: true }).count(), 1);
   assert.equal(await win.getByText('Pets', { exact: true }).count(), 0);
+  // Asks: the phone reads the daemon's switch and turns it on and off, as the desktop's Chat Focus page does.
+  const asks = win.getByRole('checkbox', { name: 'Agents can ask without stopping' });
+  const was = (await server.desk('/asks')).body.on;
+  const reaches = async (want) => { for (let i = 0; i < 50 && (await server.desk('/asks')).body.on !== want; i++) await new Promise((r) => setTimeout(r, 200)); };
+  await asks.scrollIntoViewIfNeeded();
+  await asks.click();
+  await reaches(!was);
+  assert.equal((await server.desk('/asks')).body.on, !was, 'the phone turned Asks ' + (was ? 'off' : 'on'));
+  await shot(page, 'phone-next-settings-asks');
+  await asks.click();
+  await reaches(was);
+  assert.equal((await server.desk('/asks')).body.on, was, 'and back');
   assert.deepEqual(refused, [], 'Settings asked nothing the daemon refuses a phone');
   assert.deepEqual(errors, []);
 });
