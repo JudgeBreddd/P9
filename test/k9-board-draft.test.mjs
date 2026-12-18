@@ -59,7 +59,7 @@ async function mount(page, url, { overviews, store = {}, answers, setup = false,
     const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
     let read = 0;
     const bridge = { mission: async (action, body) => {
-      if (action === 'overview') return { status: 200, body: structuredClone(overviews[Math.min(read++, overviews.length - 1)]) };
+      if (action === 'overview') { window.reads = read + 1; return { status: 200, body: structuredClone(overviews[Math.min(read++, overviews.length - 1)]) }; }
       if (action !== 'board') return { status: 404, body: {} };
       sent.push(structuredClone(body));
       const a = answers[Math.min(sent.length - 1, answers.length - 1)];
@@ -175,6 +175,34 @@ test('#667 Bento save: one save at a time, one choice per save, a read during a 
   assert.equal(await until(page, () => document.body.innerText.includes('Ops 2')), true, 'the rename is drawn');
   assert.equal(await width(page), 18, 'with the saved layout');
   await page.close();
+});
+
+// A waiting item's age ("5 min", then "6 min") is the server's clock moving, not a change: Bento works out its own ages, so a
+// read that differs only there must not draw the board again (it did, about once a minute, and lost what you were doing).
+// A new day still draws it once, so the Waiting tile's own day counts move on.
+test('Bento refresh: a waiting item whose age text moved on is not a change, so the board is not drawn again', { timeout: 60000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  const day = new Date(2026, 0, 5, 23, 0).getTime();
+  await page.clock.setFixedTime(day);
+  const item = { name: 'a.md', project: '', title: 'Pick one', age: '5 min', updated: 1, hash: 'h', content: '# Pick one', answerable: true };
+  const at = (age) => ({ ...overview(layout(12)), queue: [{ ...item, age }] });
+  await mount(page, url, { overviews: [at('5 min'), at('6 min')], answers: [{ status: 200, body: { action: 'board' } }] });
+  const mark = () => page.evaluate(() => { document.querySelector('.grid-stack-item').dataset.mark = '1'; });
+  const marked = () => page.evaluate(() => !!document.querySelector('.grid-stack-item[data-mark]'));
+  const refresh = async (n) => {
+    await page.evaluate(() => document.getElementById('o').dispatchEvent(new Event('k9:refresh')));
+    assert.equal(await until(page, (n) => window.reads >= n, n), true, 'the overview was read again');
+    await page.waitForTimeout(300);
+  };
+  await mark();
+  await refresh(2);
+  assert.equal(await marked(), true, 'an age that moved on does not draw the board again');
+  // Past midnight the same read draws the board once more (the check is not blind).
+  await page.clock.setFixedTime(day + 2 * 3600000);
+  await refresh(3);
+  assert.equal(await until(page, () => !document.querySelector('.grid-stack-item[data-mark]')), true, 'a new day draws the board again');
 });
 
 test('#667 split round 1: no browser write once the file keeps boards; a held layout survives a redraw; another file is drawn as such; old browser layouts are offered', { timeout: 60000 }, async (t) => {
