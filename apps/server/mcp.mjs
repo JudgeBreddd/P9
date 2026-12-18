@@ -5,7 +5,7 @@
 // needs-you item asks the user in the chat first.
 // ponytail: MCP by hand (JSON-RPC, tools and resources only, no SDK in the daemon); the SDK if P9 needs more of the protocol.
 import { DELEGATE_TOOLS, createDelegate } from './delegate.mjs';
-import { MACRO_TOOLS, createMacroTools, quote } from './macro-tools.mjs';
+import { MACRO_TOOLS, TOO_LONG, createMacroTools, quote } from './macro-tools.mjs';
 import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename, readdir, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -41,7 +41,7 @@ const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mission b
   + 'and dry-run a whole file with validate_registry or validate_space. Every write tool says what changed and returns the file\'s new '
   + 'hash; pass it back as hash so a file changed meanwhile is reported instead of overwritten. Writes are refused while the agent lock '
   + 'is on, and the registry and space are read-only while File protection is on. run_script, run_macro, answer_needs_you and allow_folder ask the user in this '
-  + 'chat first, except in Unrestricted mode (agent lock and File protection both off), where they run without asking. request_restart only asks the user; nothing restarts. To show the user an artifact beside the chat, put it in a fenced '
+  + 'chat first, except in Unrestricted mode (agent lock and File protection both off), where they run without asking; add_skill always asks. request_restart only asks the user; nothing restarts. To show the user an artifact beside the chat, put it in a fenced '
   + 'block whose info string is "<type> artifact [panel|pinned|full] [title]" (type: html, svg, mermaid, jsx, markdown, or any code '
   + 'language); it runs sandboxed with no network, React may import only react and react-dom, and the user\'s comments come back as one message.';
 
@@ -158,6 +158,14 @@ export const TOOLS = [
     + 'Markdown). The same id replaces that card in place. Text only, at most 8 KB; HTML shows as text, a link as its text, an image as its alt text.',
     input({ id: cardIdField, kind: { type: 'string', enum: KINDS }, text: { type: 'string', description: 'Markdown, at most ' + MAX_TEXT + ' bytes of UTF-8.' } }, ['id', 'kind', 'text'])],
   ['unpin_card', 'Remove a card pinned in this chat.', input({ id: cardIdField }, ['id'])],
+  // Skills (SECURITY.md § Skills).
+  ['read_skill', 'Read one of the skills this chat\'s project note lists under Skills: its SKILL.md, or with file one of its files, and its folder (run its scripts from there under the chat\'s normal approvals). '
+    + 'Read a skill when the work calls for it, then follow it. Do not read skills the work does not need.',
+    input({ name: { type: 'string', description: 'A skill name from the Skills list.' }, file: { type: 'string', description: 'A path inside the skill, as its files list gives it, like scripts/run.sh. Without it, SKILL.md.' } }, ['name'])],
+  ['add_skill', 'Add a skill to this chat\'s project and switch it on, after the user reads it and allows it in this chat (asked every time, Unrestricted too). '
+    + 'folder: a folder you prepared holding SKILL.md (front matter with name: and description:, then the instructions) and any files it needs, or one .md file. P9 copies it; later changes to your folder do not reach the copy. '
+    + 'Do not add a skill the user did not ask for or agree to when you offered it.',
+    input({ folder: { type: 'string', description: 'An absolute path: a folder holding SKILL.md, or one .md file.' } }, ['folder'])],
   ...DELEGATE_TOOLS(input),
   ...MACRO_TOOLS(input),
 ].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
@@ -183,7 +191,7 @@ const spaceWords = (subject, error) => (error === 'empty'
     : { error: 'invalid-space', detail: subject + ' is JSON but not a space: it must be an object with a "sections" list, such as {"sections": []}.' });
 
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
-const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros']);
+const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros', 'read_skill']);
 
 export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage, macros, community }) {
   const inflight = new Map(); // conversation + request ID -> AbortController, for notifications/cancelled
@@ -818,6 +826,30 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (saved.error) return saved;
     return { name, folder: real, detail: 'Added to settings.notes_roots. Name it as root in a space folders item.' };
   }
+  // read_skill works under the agent lock (it reads); add_skill does not, and asks the user every time, Unrestricted
+  // too (the user's yes each time), showing the copy's SKILL.md and file list in full or not at all.
+  async function readSkill(conversation, { name, file }) {
+    if (!string(name, 64) || (file !== undefined && !string(file, 4096))) return { error: 'request-refused' };
+    const info = chat.info(conversation);
+    return info ? chat.projects.readSkill(info, name, file) : { error: 'unknown-chat' };
+  }
+  async function addSkill(conversation, { folder }, signal) {
+    if (chat.lock().on) return { error: 'agent-lock-on' };
+    if (!string(folder, 4096) || folder.includes('\0') || !path.isAbsolute(folder)) return { error: 'request-refused', reason: 'folder: an absolute path to a folder holding SKILL.md, or to one .md file' };
+    const id = chat.info(conversation)?.project, project = id && await chat.projects.record(id);
+    if (!project) return { error: 'no-project', detail: 'This chat is not in a project. Skills are added to a project; ask the user to move this chat into one.' };
+    const staged = await chat.projects.stageSkill(id, folder);
+    if (staged.error) return staged;
+    try {
+      const title = 'P9: add the skill ' + quote(staged.name) + ' to the project ' + quote(project.name) + ' and switch it on, so its chats are told about it. '
+        + 'Its files: ' + staged.files.map((f) => f.path + ' (' + f.size + ' bytes)').join(', ') + '. Its SKILL.md:\n\n' + staged.text;
+      if (title.length > TOO_LONG) return { error: 'request-refused', reason: 'SKILL.md and its file list are too long to show the user in full; ask the user to add it on the project page (Skills).' };
+      if (!await chat.approve(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'edit' }, signal) || signal?.aborted) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      if (chat.lock().on) return { error: 'agent-lock-on' };
+      const done = await chat.projects.publishSkill(id, staged);
+      return done.error ? done : { name: done.name, detail: 'Added and switched on. This chat\'s next message lists it; read it with read_skill.' };
+    } finally { await chat.projects.dropStaged(staged); } // gone already once published
+  }
   async function answerItem(conversation, { name, hash, answer }, signal) {
     if (chat.lock().on) return { error: 'agent-lock-on' };
     if (!string(name, 120) || !string(hash, 64) || !string(answer)) return { error: 'request-refused' };
@@ -905,6 +937,8 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     show_layout: (args) => showLayout(args),
     run_script: (args, conversation, signal) => runScript(conversation, args, signal),
     allow_folder: (args, conversation, signal) => allowFolder(conversation, args, signal),
+    read_skill: (args, conversation) => readSkill(conversation, args),
+    add_skill: (args, conversation, signal) => addSkill(conversation, args, signal),
     list_needs_you: async () => { need(); return { items: (await currentMission().overview()).queue.map(({ name, title, age, hash, answerable, content }) => ({ name, title, age, hash, answerable, content })) }; },
     answer_needs_you: (args, conversation, signal) => answerItem(conversation, args, signal),
     status: (args) => {

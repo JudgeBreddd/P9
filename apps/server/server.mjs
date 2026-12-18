@@ -920,6 +920,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/projects/:id/files', async (c) => reply(c, await chat.projects.addFile(c.req.param('id'), await json(c))));
   api.post('/projects/:id/files/remove', async (c) => { const body = await json(c);
     return reply(c, body && typeof body === 'object' && Object.keys(body).join() === 'name' ? await chat.projects.removeFile(c.req.param('id'), body.name) : { status: 400, error: 'request-refused' }); });
+  // Skills (SECURITY.md § Skills): a project's (:id) and the all-chats ones (/skills). Adding names a path on this
+  // computer, so only the desktop adds; reading SKILL.md, switching and removing are on both listeners like Files.
+  const skillScope = (c) => (c.req.param('id') === undefined ? null : c.req.param('id'));
+  const desktopAdd = async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await chat.projects.addSkill(skillScope(c), await json(c))));
+  for (const base of ['/projects/:id/skills', '/skills']) {
+    api.get(base, async (c) => reply(c, await chat.projects.skills(skillScope(c))));
+    api.post(base, desktopAdd);
+    api.get(base + '/:name', async (c) => reply(c, await chat.projects.skillText(skillScope(c), c.req.param('name'))));
+    api.post(base + '/:name', async (c) => reply(c, await chat.projects.setSkill(skillScope(c), c.req.param('name'), await json(c))));
+    api.post(base + '/:name/remove', async (c) => reply(c, await chat.projects.removeSkill(skillScope(c), c.req.param('name'))));
+  }
   api.get('/chat/search', async (c) => reply(c, await chat.search(c.req.query('q'), { warm: c.req.query('warm') === '1', quick: c.req.query('quick') === '1' }))); // chats by what was said in them
   api.get('/chat/started-in', (c) => reply(c, chat.projects.chats.startedIn(c.req.query('folder'))));
   api.post('/chat/:id/project', async (c) => reply(c, await chat.projects.chats.move(c.req.param('id'), await json(c))));
