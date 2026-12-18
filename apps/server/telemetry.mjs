@@ -628,13 +628,14 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
     if (stats.droppedRows) return;
     if (isWhole() && state.cursor > 0 && cp.save(state, state.cursor)) savedAt = now;
   };
+  tick(clockMs ?? Date.now()); // before the replay: a restart's gap is found from the last sample, and the replay's cost lands in the next self row;
+  // also before the turns file is opened, so a first start's sample finds no file
   try {
     const cp = saverOf(), stamped = cp && turns.db.prepare('PRAGMA user_version').get().user_version === SCHEMA;
     const loaded = stamped ? cp.load() : null;
     if (loaded) { state = loaded; whole = stats.droppedRows; stats.resumedAt = state.cursor; }
   } catch {}
 
-  tick(clockMs ?? Date.now()); // before the replay: a restart's gap is found from the last sample, and the replay's cost lands in the next self row
   catchUp();
   keep(true);
   // Each sample also retries what a lock held back (a deleted chat's rows, the mark), so an idle app still catches up.
