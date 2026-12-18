@@ -3263,7 +3263,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 if (!isPhone || activeChat?.state !== "running") return null
                 const last = activeChat.messages.findLast((m) => m.role === "steps")?.steps?.at(-1)
                 return last?.status === "running" ? (
-                  <div data-slot="now-step" role="status" className="truncate px-1 text-[12.5px] text-muted-foreground">
+                  <div data-slot="now-step" role="status" className="truncate px-1 text-xs text-muted-foreground">
                     <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />{last.label}
                   </div>
                 ) : null
