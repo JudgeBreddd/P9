@@ -804,7 +804,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       // Ctrl B in Chat and Dev, as the old screen's panel; the terminal keeps its own Ctrl B (tmux's prefix). The message
       // box has no Ctrl B of its own, so the key works from it too. The phone keeps its drawer, so neither the key nor the row is there.
       ["Chats sidebar", flipSidebar, { hint: "Ctrl B", key: (e: KeyboardEvent) => e.ctrlKey && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "b",
-        when: (e?: KeyboardEvent) => ["chat", "dev"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
+        when: (e?: KeyboardEvent) => ["chat", "dev", "bento"].includes(store.getState().focus) && matchMedia("(min-width: 48rem)").matches && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"], [contenteditable]') }],
       ["Toggle terminal", toggleTerm, { hint: "Ctrl `", key: (e: KeyboardEvent) => e.ctrlKey && e.code === "Backquote", when: () => termHere }],
       // Ctrl or Alt 1-3 switch focus from anywhere (Alt for a browser, where Chrome keeps Ctrl 1-8 for its tabs), each while
       // its mode is on. Ctrl Tab goes back to the chat shown before this one, in Chat. Ctrl =, - and 0 zoom: the window has
