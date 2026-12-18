@@ -50,8 +50,7 @@ export function stepSize({ x, w, h }, dir, cols) {
   return { x: Math.min(x, cols - nw), w: nw, h: nh };
 }
 
-// Where "Move to bottom" puts a tile: under the lowest other tile, starting at its column, so float-up can't lift it
-// above that tile (the grid floats tiles up into empty rows).
+// Where "Move to bottom" puts a tile: under the lowest other tile, starting at its column.
 export function bottomSpot(me, others, cols) {
   if (!others.length) return { x: me.x, y: 0 };
   const low = others.reduce((a, b) => (b.y + b.h > a.y + a.h ? b : a));
