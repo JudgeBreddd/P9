@@ -822,6 +822,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // The chat shown now and the one before it, for Ctrl Tab.
   const chatsSeen = React.useRef<string[]>([])
   React.useEffect(() => { const id = snap.activeChatId; if (id && id !== chatsSeen.current[0]) chatsSeen.current = [id, chatsSeen.current[0]] }, [snap.activeChatId])
+  // Split view's toggle, set once it is made below (the commands are made once).
+  const splitRef = React.useRef<() => void>(() => {})
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
@@ -850,6 +852,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         if (filesShown.current) return setShowFiles(false)
         setShowFiles(true); setCardsPref(true)
       }],
+      // Files open with its search box ready to type in (the old screen's Browse files).
+      ["Browse files", () => {
+        if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
+        requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLInputElement>('input[aria-label="Search files"]')?.focus()))
+      }],
+      ["Toggle chat split", () => splitRef.current(), { when: () => store.getState().focus === "chat" && matchMedia("(min-width: 48rem)").matches }],
       // Settings > Maintenance's fixes, each where this window offers it (Refresh Mission: /next has no Mission).
       ...MAINTENANCE.filter((m) => MAINTAIN[m.id] && m.when()).map((m) => [m.label, () => void MAINTAIN[m.id]()] as const))
     return c
@@ -2155,7 +2163,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   }
   const openInRef = React.useRef(openIn)
   openInRef.current = openIn
-  const toggleSplit = () => {
+  const toggleSplit = splitRef.current = () => {
     if (splitShown) return setSplit({ ...split, on: false })
     const id = split.id && split.id !== activeId && chats.some((c) => c.id === split.id && !c.archived) ? split.id : newestBut(activeId)
     if (id) openIn("right", id)

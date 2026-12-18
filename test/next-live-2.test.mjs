@@ -5099,9 +5099,9 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await page.keyboard.press('Control+KeyK');
   await box.waitFor();
   const all = await labels();
-  assert.deepEqual(all.slice(0, 10), ['Notification Center', 'Chats sidebar', 'Chat Focus', 'Dev Focus', 'Bento', 'Settings', 'Usage', 'Stop all sessions', 'Toggle files pane', 'Reload window'],
+  assert.deepEqual(all.slice(0, 12), ['Notification Center', 'Chats sidebar', 'Chat Focus', 'Dev Focus', 'Bento', 'Settings', 'Usage', 'Stop all sessions', 'Toggle files pane', 'Browse files', 'Toggle chat split', 'Reload window'],
     'the commands first (each focus mode, as none is switched off); of Maintenance only Reload window, as the page has no desktop calls');
-  assert.deepEqual(all.slice(10).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, no Anymouse and no New chat rows before the agents answer');
+  assert.deepEqual(all.slice(12).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, no Anymouse and no New chat rows before the agents answer');
   assert.equal(await rows.first().locator('[data-slot="command-shortcut"]').innerText(), 'Ctrl Shift N', 'a command shows its key');
   assert.ok(!all.includes('Command list'), 'Ctrl+K itself is not a row');
   await box.fill('old');
@@ -5138,6 +5138,17 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await files.waitFor({ timeout: 5000 });
   await filesRow();
   await files.waitFor({ state: 'hidden' });
+  // Browse files: Files opens with its search box ready to type in.
+  await page.keyboard.press('Control+KeyK'); await box.fill('browse files'); await page.keyboard.press('Enter');
+  await files.waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search files', null, { timeout: 5000 });
+  // Toggle chat split: the other chat opens in a right pane, and the row closes it again.
+  const right = page.locator('[data-slot="split-pane"] [data-slot="chat-main"]'), splitRow = async () => { await page.keyboard.press('Control+KeyK'); await box.fill('chat split'); await page.keyboard.press('Enter'); await box.waitFor({ state: 'detached' }); };
+  await splitRow();
+  await right.waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT commands-split ' + (await page.screenshot()).toString('base64')); }
+  await splitRow();
+  await right.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 
