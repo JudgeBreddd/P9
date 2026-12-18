@@ -42,7 +42,7 @@ export const projectRoutes = (uuid) => {
     standingMerge: ({ sprint, on, ...rest }) => uuid(sprint) && typeof on === 'boolean' && !Object.keys(rest).length && ['POST', '/sprints/' + sprint + '/merge', { on }],
     sprintSettings: ({ id, source, setup, ...rest }) => uuid(id) && typeof source === 'string' && typeof setup === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/sprint-settings', { source, setup }],
     // Skills (SECURITY.md § Skills): a project's (id) or the all-chats ones (id null). Adding names a path on this computer,
-    // so the phone's list (NEXT_ACTIONS) leaves addSkill out and the daemon refuses it from a device too.
+    // so the daemon refuses it from a device (403) and the phone's screen does not offer it.
     skills: ({ id, ...rest }) => scope(id) && !Object.keys(rest).length && ['GET', scope(id)],
     addSkill: ({ id, folder, ...rest }) => scope(id) && typeof folder === 'string' && !Object.keys(rest).length && ['POST', scope(id), { folder }],
     skillText: ({ id, name, ...rest }) => scope(id) && skill(name) && !Object.keys(rest).length && ['GET', scope(id) + '/' + name],

@@ -37,6 +37,7 @@ export const NEXT_ACTIONS = [
   'addProjectFile',
   'removeProjectFile',
   'skills',
+  'addSkill',
   'skillText',
   'setSkill',
   'removeSkill',

@@ -2,13 +2,13 @@
 // settings come from main (p9:settings); a save sends the whole object back, so the fields this window does not draw
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
-import type { SkillsApi } from "./project-skills"
 import { ChevronDownIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import type { SkillsApi } from "./project-skills"
 import { say } from "./say"
 import { openSetup } from "./setup-open"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
@@ -427,7 +427,7 @@ function Maintenance({ show }: { show?: boolean }) {
   )
 }
 
-export function SettingsWindow({ open, close, back, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void ; skills?: SkillsApi}) {
+export function SettingsWindow({ open, close, back, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   return (

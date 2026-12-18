@@ -96,7 +96,7 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
           <Button type="submit" variant="ghost" size="xs" className="text-muted-foreground" disabled={!folder.trim() || busy}><PlusIcon /> Add skill</Button>
         </form>
       )}
-      {note && <p role="status" className="px-2 text-xs text-destructive">{note}</p>}
+      {note && !open && <p role="status" className="px-2 text-xs text-destructive">{note}</p>}
 
       <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null) }}>
         {open && (
@@ -116,6 +116,7 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
                 {open.changed?.filter((f) => !open.files?.includes(f)).map((f) => <span key={f} className="text-destructive">, {f} (removed)</span>)}
               </p>
             )}
+            {note && <p role="status" className="text-xs text-destructive">{note}</p>}
             <DialogFooter>
               <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={busy} onClick={() => void act(open.skill.name, "remove")}>Remove</Button>
               {open.skill.on && !open.skill.changed
