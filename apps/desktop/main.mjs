@@ -1069,7 +1069,7 @@ export async function createDesktop({ state, open } = {}) {
   const probes = new Map();
   ipcMain.handle('p9:remote-state', async (event, ...args) => {
     const [host] = args;
-    if (!fromApp(event) || args.length !== 1 || typeof host !== 'string' || !HOST.test(host) || !(remotes.includes(host) || host === serverLast)) throw new Error('ipc-sender-refused');
+    if (!(fromApp(event) || fromPage(event)) || args.length !== 1 || typeof host !== 'string' || !HOST.test(host) || !(remotes.includes(host) || host === serverLast)) throw new Error('ipc-sender-refused');
     const hit = probes.get(host);
     if (hit && Date.now() - hit.at < 30000) return hit.state;
     const state = probeServer(host, sshCommand);

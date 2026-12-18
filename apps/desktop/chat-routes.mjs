@@ -48,6 +48,8 @@ export const NEXT_ACTIONS = [
   'shot',
   'agents',
   'setup',
+  'agentTerminal',
+  'adminTerminal',
   'missionFiles',
   'saveMissionFiles',
   'installAgents',

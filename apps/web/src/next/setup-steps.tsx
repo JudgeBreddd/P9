@@ -12,6 +12,9 @@ import { PING_NOTE } from "../helpers.mjs"
 import { loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
 import { Remote } from "./settings-remote"
 import { AgentSignIn, Row, Yes, type Login, type SignInAgent } from "./agent-sign-in"
+import type { MacroOut } from "./macro-form"
+
+const MacroOutput = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
 
 const p9 = () => (window as any).p9
 // The terminal step only where P9 uses tmux (null: not on this system).
@@ -110,6 +113,17 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     if (act === "start" && r.status < 400) for (const ms of [1500, 4000]) setTimeout(refresh, ms) // the page and code come a moment after
     void refresh()
   }
+  // A command typed into a new P9 terminal (the agent's own sign-in, or an install that asks for the password there); nothing
+  // runs before Enter. The terminal shows over the wizard, and closing it checks again.
+  const [term, setTerm] = React.useState<MacroOut | null>(null)
+  const inTerminal = async (k: string, ask: () => Promise<any>, name: string, say: string) => {
+    setBusy(true)
+    const r = await ask().catch(() => refused)
+    setBusy(false)
+    if (r.body?.terminal) { note(k, null); return setTerm({ name, terminal: r.body.terminal, say }) }
+    note(k, { error: r.body?.error || String(r.status), detail: r.body?.command ? "Run it yourself in a terminal: " + r.body.command : "" })
+  }
+  const desk = !!p9()?.adminInstall // the desktop app: a phone's daemon routes have no terminal ones
   const notInstalled = (name: string) => <p className="text-sm text-status-interrupted" data-slot="wiz-not-installed">{name} is not installed. It does not come with P9: install it, then sign in once in a terminal.</p>
   // tmux or ssh on this computer: the password goes to desktop main once, and the field is emptied first.
   const adminInstall = async (id: string) => {
@@ -200,6 +214,11 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
           <AgentSignIn key={a} slot="wiz-agent" agent={agent} signedIn={!!s![a]} login={login[a]} busy={busy} code={code} setCode={setCode}
             onSignIn={(what) => signIn(what, a)} info={info?.info}>
             {agent.signIn === "external" && !s![a + "Cli"] && notInstalled(agent.short)}
+            {desk && s![a + "Cli"] && !s![a] && !login[a]?.running && agent.signIn !== "external" && <div className="flex items-center gap-2">
+              <span className="flex-1 text-xs text-muted-foreground">Or sign in with {agent.short}'s own command in a P9 terminal.</span>
+              <Button size="sm" variant="outline" aria-label={"Run " + agent.short + "'s sign-in in a terminal"} disabled={busy}
+                onClick={() => inTerminal(a, () => p9().chat("agentTerminal", { agent: a, action: "login" }), "Sign in to " + agent.short, "Follow what " + agent.short + " prints, then close this and Retry:")}>Sign in in a terminal</Button>
+            </div>}
             {info?.error && fail(info.error, info.detail)}
           </AgentSignIn>
         )
@@ -224,10 +243,13 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
               <p className="text-xs text-muted-foreground">P9 runs the command above as admin with it. It goes once to sudo on this computer; never saved, never shown in any log.</p>
             </> : there && ours(x.id) ? null : x.command ? <>
               <div className="flex items-center gap-2">
+                {/* The desktop types only ssh's command into a P9 terminal; any other is copied. */}
                 <code className="flex-1 font-mono text-xs" data-slot="wiz-command">{x.command}</code>
-                <Button size="sm" variant="outline" aria-label={"Copy the " + n + " command"} onClick={() => navigator.clipboard?.writeText(x.command).then(() => note(x.id, { info: "Copied." }), () => {})}>Copy</Button>
+                {desk && x.id === "ssh" ? <Button size="sm" variant="outline" aria-label={"Run the " + n + " command in a terminal"} disabled={busy}
+                  onClick={() => inTerminal(x.id, () => p9().chat("adminTerminal", { id: x.id }), "Install " + n, "Read it, press Enter, then type your password there:")}>Run in a terminal</Button>
+                  : <Button size="sm" variant="outline" aria-label={"Copy the " + n + " command"} onClick={() => navigator.clipboard?.writeText(x.command).then(() => note(x.id, { info: "Copied." }), () => {})}>Copy</Button>}
               </div>
-              <p className="text-xs text-muted-foreground">{x.id === "tmux" ? "P9's terminals need tmux, so run it in your own terminal app, then Retry." : "Run it in your own terminal app and type your password there, then Retry."}</p>
+              <p className="text-xs text-muted-foreground">{x.id === "tmux" ? "P9's terminals need tmux, so run it in your own terminal app, then Retry." : desk && x.id === "ssh" ? "Types it into a P9 terminal. Read it, press Enter, then type your password there." : "Run it in your own terminal app and type your password there, then Retry."}</p>
             </> : <p className="text-xs text-muted-foreground">Install it with your system's package manager, then Retry.</p>}
             {info?.info && <p className="text-xs text-success">{info.info}</p>}
             {info?.error && fail(info.error, info.detail, false)}
@@ -288,6 +310,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
           </> : !last && <Button onClick={() => { keepName(); setI(i + 1) }}>{key !== "welcome" ? "Next" : p9()?.server ? "Set up this computer" : "Start"}</Button>}
         </DialogFooter>
       </DialogContent>
+      {term && <React.Suspense fallback={null}><MacroOutput out={term} phone={false} close={() => { setTerm(null); void refresh() }} /></React.Suspense>}
     </Dialog>
   )
 }

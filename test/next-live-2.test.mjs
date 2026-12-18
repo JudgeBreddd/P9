@@ -222,7 +222,7 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   // call("x") and act("x", …): a page's own liveCall over the bridge (sprint-scripts.tsx); p9().chat("x") and
   // (window as any).p9.chat("x"): the bridge itself.
   const fromPages = [...new Set([...pages.matchAll(/\b(?:p9(?:\(\))?\??\.chat\??\.?|call|act)\(\s*["']([a-z][a-zA-Z]*)["']/g)].map(m => m[1]))];
-  assert.ok(['notices', 'delegation', 'saveScript', 'notes', 'sprintFile', 'startSprint', 'pauseSprint', 'resumeSprint', 'standingMerge'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
+  assert.ok(['notices', 'delegation', 'saveScript', 'notes', 'sprintFile', 'startSprint', 'pauseSprint', 'resumeSprint', 'standingMerge', 'agentTerminal', 'adminTerminal'].every(a => fromPages.includes(a)), 'the pages\' actions were found: ' + fromPages);
   assert.deepEqual(fromPages.filter(a => !allowed.includes(a)), [], 'the desktop refuses these from /next pages');
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
@@ -237,8 +237,8 @@ test('every desktop call a /next page makes reaches a handler that takes /next, 
   const preload = await readFile(new URL('../apps/desktop/preload.cjs', import.meta.url), 'utf8');
   const dir = new URL('../apps/web/src/next/', import.meta.url);
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
-  const used = [...new Set([...pages.matchAll(/\bp9\(\)\??\.([a-zA-Z]+)\??\.?\(/g)].map(m => m[1]))];
-  assert.ok(['remotes', 'remoteKeepSetting', 'sshKeySetting', 'chat'].every(f => used.includes(f)), 'the pages\' calls were found: ' + used);
+  const used = [...new Set([...pages.matchAll(/\bp9(?:\(\))?\??\.([a-zA-Z]+)\??\.?\(/g)].map(m => m[1]))]; // p9().x( and a kept p9.x(
+  assert.ok(['remotes', 'remoteKeepSetting', 'sshKeySetting', 'chat', 'remoteState'].every(f => used.includes(f)), 'the pages\' calls were found: ' + used);
   const refused = used.filter(fn => {
     const ch = new RegExp('\\b' + fn + ':[^\\n]*?ipcRenderer\\.invoke\\(\'(p9:[a-z-]+)\'').exec(preload)?.[1];
     const at = ch ? main.indexOf(`ipcMain.handle('${ch}'`) : -1;
@@ -1871,7 +1871,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'row100'; i.hidden = true; document.body.append(i); });
   await page.setInputFiles('#row100', path.join(dropDir, 'a.txt'));
   assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(document.getElementById('row100').files[0])), { error: 'not-folder' }, 'the real path reached main');
-  assert.equal(await page.evaluate(() => window.p9.chat('adminTerminal', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire is refused');
+  assert.equal(await page.evaluate(() => window.p9.chat('starter', {}).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'refused', 'what /next does not wire is refused');
   assert.equal(await page.evaluate(() => window.p9.chat('macros', { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s macro read goes through');
   for (const act of ['saveMacro', 'deleteMacro']) assert.equal(await page.evaluate(a => window.p9.chat(a, { id: 'none' }).then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), act), 'answered', `the macro form's ${act} goes through`);
   assert.equal(await page.evaluate(() => window.p9.usage().then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message)), 'answered', 'the card\'s plan windows read goes through');
@@ -6102,6 +6102,10 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
         setSettings: async s => s,
         server: keep('server', (...a) => a.length ? { ok: true } : { host, last: null, connected: window.up, error: null, hosts: ['devbox', 'constructor'], remotes: ['box'], keep: {}, noKey: [], openOn: null, self: 'stub-host', names: names() }),
         serverOff: keep('serverOff', () => ({ ok: true })),
+        // A saved remote is asked whether P9 runs there; the one in use, whether this window reaches it (a slim Temporary P9).
+        remoteState: h => new Promise(r => setTimeout(r, 400, h === 'box' ? 'no-p9' : 'unreachable')),
+        ...(host && { getStatus: async () => ({ status: 'ok', mode: 'server', host, slim: true }) }),
+        remoteAgents: keep('remoteAgents', () => ({ ok: true })),
         remotes: keep('remotes', (action, h, v) => {
           if (action !== 'name') return { remotes: ['box'] };
           const n = names(); if (v) n[h] = v; else delete n[h];
@@ -6143,7 +6147,10 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
   });
   assert.equal(box.alpha, 1, 'menu background ' + box.bg);
   assert.ok(box.right <= box.width && box.right <= box.card, JSON.stringify(box));
-  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['This computer (stub-host)\nIn use', 'box', 'devbox', 'constructor', 'Add a machine…'], 'a host named as an object key is still its own name');
+  // Each saved or last-used machine is checked as the menu opens (the old menu's dots); the others are not asked about.
+  await menu.getByRole('menuitem', { name: /^box\s*P9 not running$/ }).waitFor();
+  assert.equal(await menu.locator('[data-slot="server-dot"][data-s="warn"]').count(), 1);
+  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['This computer (stub-host)\nIn use', 'box\nP9 not running', 'devbox', 'constructor', 'Add a machine…'], 'a host named as an object key is still its own name');
   await menu.getByRole('menuitem', { name: 'devbox' }).click();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1)), [['server', 'devbox']]);
   // Settings → Remote Connect: a name for this computer and one for box; after a reload the card and the menu use them.
@@ -6167,14 +6174,18 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
   await shot(page, 'card-remote');
   // On a remote: its row is in use, This computer goes back, and Disconnect turns P9 there off.
   await line(page).click();
-  await page.getByRole('menu').getByRole('menuitem', { name: 'Disconnect and turn off P9 on Garage server' }).waitFor();
+  await page.getByRole('menu').getByRole('menuitem', { name: /^Garage server\s*Connected$/ }).waitFor();
   await shot(page, 'server-menu-remote');
   assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allInnerTexts(),
-    ['This computer (Desk)', 'Garage server\nIn use', 'devbox', 'constructor', 'Disconnect and turn off P9 on Garage server', 'Add a machine…']);
+    ['This computer (Desk)', 'Garage server\nConnected', 'devbox', 'constructor', 'AI agents on Garage server…', 'Disconnect and turn off P9 on Garage server', 'Add a machine…']);
+  // Which agents to download there, asked again (the after-connect window opens on main's next status).
+  await page.getByRole('menu').getByRole('menuitem', { name: 'AI agents on Garage server…' }).click();
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'remoteAgents' && c[1] === null));
+  await line(page).click();
   await page.getByRole('menu').getByRole('menuitem', { name: 'This computer (Desk)' }).click();
   await line(page).click();
   await page.getByRole('menu').getByRole('menuitem', { name: 'Disconnect and turn off P9 on Garage server' }).click();
-  assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1 || c[0] === 'serverOff')), [['server', null], ['serverOff']]);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.length > 1 || c[0] === 'serverOff')), [['remoteAgents', null], ['server', null], ['serverOff']]);
   assert.deepEqual(errors, []);
 });
 
@@ -7797,10 +7808,13 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
         if (action === 'code') { f.login[agent] = { running: false, exit: 0 }; f.claude = true; }
         if (action === 'stop') f.login[agent] = { running: false, exit: 1 };
         put(f); return action === 'state' ? { status: 200, body: f.login } : action === 'open' ? { status: 200, body: { opened: true } } : { status: 200, body: {} }; },
+      // The desktop app (its admin install), where the sign-in can also run in a P9 terminal.
+      adminInstall: async () => ({ ok: true }),
       workspaceChange: async () => { const f = st(); f.changes++; if (f.changes === 1) { put(f); return { error: 'workspace-refused' }; } f.writable = true; put(f); return { changed: true, workspace: '/work/mine' }; },
       chat: async function (action) {
         if (action === 'setup') { const f = st(); if (f.down > 0) { f.down--; put(f); return { status: 503, body: { error: 'daemon-unavailable' } }; }
           return { status: 200, body: { workspace: f.writable ? '/work/mine' : '/work/app', writable: f.writable, claude: f.claude, codex: false, agy: false, claudeCli: f.cli, codexCli: f.cli, agyCli: false, tmux: null, settingsPresent: false, found: {} } }; }
+        if (action === 'agentTerminal') { const f = st(); f.asked.push('terminal ' + JSON.stringify(arguments[1])); put(f); return { status: 503, body: { error: 'terminal-unavailable', command: 'claude /login' } }; }
         if (action === 'agents') return { status: 200, body: { agents: [
           { id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' },
           { id: 'codex', name: 'Codex', short: 'Codex', pick: 'Codex, by OpenAI.', account: 'A ChatGPT account.', signIn: 'device-code' },
@@ -7863,6 +7877,13 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   assert.deepEqual(await wiz.locator('[data-slot="wiz-agent"]').evaluateAll(n => n.map(x => x.dataset.agent)), ['claude', 'codex']);
   assert.match(await wiz.innerText(), /Sign in to one to go on, or Skip\./);
   assert.equal(await wiz.getByRole('button', { name: 'Next' }).isDisabled(), true);
+  // Or the agent's own sign-in in a P9 terminal: one that does not open says so, with the command to run by hand.
+  assert.match(await wiz.locator('[data-agent="claude"]').innerText(), /Or sign in with Claude's own command in a P9 terminal\./);
+  await wiz.getByRole('button', { name: "Run Claude's sign-in in a terminal" }).click();
+  const noTerm = wiz.locator('[data-agent="claude"] [data-slot="wiz-fail"]');
+  await noTerm.waitFor();
+  assert.match(await noTerm.innerText(), /The terminal did not open\.[\s\S]*Run it yourself in a terminal: claude \/login/);
+  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a.startsWith('terminal')), ['terminal {"agent":"claude","action":"login"}']);
   // Skip here: the bell keeps the Set up row, which opens the wizard again on the sign-in.
   await wiz.getByRole('button', { name: 'Skip' }).click();
   await wiz.waitFor({ state: 'hidden' });
@@ -7890,7 +7911,7 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   await claude.getByLabel('Sign-in code').fill('  pasted-code ');
   await claude.getByRole('button', { name: 'Send' }).click();
   await claude.getByText('✓ Signed in').waitFor();
-  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a !== 'state'), ['start codex', 'open codex', 'stop codex', 'start claude', 'code claude pasted-code']);
+  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a !== 'state' && !a.startsWith('terminal')), ['start codex', 'open codex', 'stop codex', 'start claude', 'code claude pasted-code']);
   await claude.getByRole('button', { name: 'Sign in again to Claude' }).waitFor();
   // Your name, saved as it is left; then done lists each check.
   await wiz.getByRole('button', { name: 'Next' }).click();
@@ -7966,6 +7987,7 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
         if (action === 'setup') { const f = st();
           return { status: 200, body: { workspace: '/work/mine', writable: true, claude: true, codex: false, agy: false, claudeCli: true, codexCli: true, agyCli: false,
             tmux: f.tmux, dependencies: f.tmux ? [] : f.mode === 'server' ? [TMUX] : [TMUX, SANDBOX], settingsPresent: false, found: {} } }; }
+        if (action === 'adminTerminal') { const f = st(); f.asked.push('terminal ' + arguments[1].id); put(f); return { status: 503, body: { error: 'terminal-unavailable', command: SANDBOX.command } }; }
         if (action === 'agents') return { status: 200, body: { agents: [
           { id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code, by Anthropic.', account: 'A Claude account.', signIn: 'browser' },
           { id: 'codex', name: 'Codex', short: 'Codex', pick: 'Codex, by OpenAI.', account: 'A ChatGPT account.', signIn: 'device-code' }] } };
@@ -7981,8 +8003,11 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
   assert.match(await wiz.innerText(), /Step 5 of 7/);
   const tmux = wiz.locator('[data-admin="tmux"]'), sandbox = wiz.locator('[data-admin="sandbox"]');
   assert.match(await tmux.innerText(), /^tmux\nP9's terminals run in tmux\.\nNot installed\n[\s\S]*so your computer asks for your password\.\s+sudo apt-get install -y tmux\nAdmin password for your account on this computer\n[\s\S]*P9 runs the command above as admin with it\./);
-  // A command P9 cannot run with a password here is copied and run in your own terminal app.
+  // A command the desktop will not type into a P9 terminal (only ssh's) is copied, and the desktop is never asked.
   assert.match(await sandbox.innerText(), /sudo apparmor_parser -r \/etc\/apparmor\.d\/p9-electron[\s\S]*Run it in your own terminal app and type your password there, then Retry\./);
+  assert.equal(await sandbox.getByRole('button', { name: 'Run the sandbox command in a terminal' }).count(), 0);
+  await sandbox.getByRole('button', { name: 'Copy the sandbox command' }).waitFor();
+  assert.deepEqual((await page.evaluate(() => window.fake.get().asked)).filter(a => a.startsWith('terminal')), []);
   // No password, then a wrong one: each says so, with no Retry beside it (Install again fixes it).
   await tmux.getByRole('button', { name: 'Install tmux' }).click();
   await tmux.locator('[data-slot="wiz-fail"]').filter({ hasText: 'Type your admin password first.' }).waitFor();
@@ -7997,7 +8022,7 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
   // Installed: the screen re-reads /setup and shows tmux found.
   await wiz.getByText('✓ Found').waitFor();
   assert.equal(await wiz.locator('h2').innerText(), 'Terminal');
-  assert.deepEqual(await page.evaluate(() => window.fake.get().asked), ['install tmux wrong', 'install tmux right']);
+  assert.deepEqual(await page.evaluate(() => window.fake.get().asked.filter(a => !a.startsWith('terminal'))), ['install tmux wrong', 'install tmux right']);
   await wiz.getByRole('button', { name: 'Next' }).click();
   await wiz.and(page.locator('[data-step="you"]')).waitFor();
   await wiz.getByRole('button', { name: 'Next' }).click();
@@ -8543,6 +8568,7 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   await page.getByText('Archived 3 chats').waitFor({ timeout: 10000 });
   assert.deepEqual((await calls('archiveChat')).map(b => [b.id, b.archived]), W.map(id => [id, true]));
   await wk.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('[data-slot="macro-host"]').innerText(), 'Runs on this computer', 'no server: the macros run here');
   // Sprint Setup: the sprint this chat leads, its scripts.
   await page.locator('[data-slot="macro-sprint-setup"]').click();
   await page.locator('[data-slot="sprint-scripts"]').waitFor({ timeout: 10000 });
