@@ -1379,9 +1379,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the
     // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx), titled title and its foot naming the folder as verb when given; Cancel is undefined.
-    async pickDir(title, verb) {
+    async pickDir(title, verb, kind) {
       // No window picker (a phone): its folders are the server's, so the page's server folder walk picks.
-      const picked = pickFolder ? await pickFolder().catch(() => undefined) : { remote: true };
+      const picked = pickFolder ? await (kind ? pickFolder(kind) : pickFolder()).catch(() => undefined) : { remote: true };
       return picked?.remote ? remotePick ? await remotePick(title, verb).catch(() => undefined) : undefined : picked;
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
@@ -1399,7 +1399,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     async pickRepo(id, clear) {
       const s = chats.get(id); if (!s) return;
       if (s.swapNote) { s.swapNote = null; emit(); }
-      const picked = clear ? null : await this.pickDir('Git repository folder', 'Use for git');
+      const picked = clear ? null : await this.pickDir('Git repository folder', 'Use for git', 'repo');
       if (picked === undefined || !clear && picked === s.repo) return;
       const why = picked === null && !clear ? 'folder-unavailable' : await this.chatAction(id, 'repo', picked);
       if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose one inside the workspace, or turn off both restrictions to choose another.' : ' (' + why + ').'); return emit(); }
