@@ -1,4 +1,5 @@
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { lazy } from "./lazy"
 import {
   ArchiveIcon,
@@ -2176,8 +2177,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     e.preventDefault(); e.stopPropagation()
     recall.current = to < sent.length ? { chat: activeChat.id, ev: sent[to] } : null
     const text = sent[to]?.text ?? "", c = up ? 0 : text.length
-    setDraft(text)
-    requestAnimationFrame(() => composerBox()?.setSelectionRange(c, c))
+    // Drawn now and the caret placed now: placed a frame later, a key pressed inside that frame (End, Up again) lands
+    // on the caret the draw left and is then undone.
+    flushSync(() => setDraft(text))
+    composerBox()?.setSelectionRange(c, c)
   }
   // Esc in the box stops a running turn. Pressed with nobody acting in this window lately (a key sent from elsewhere), it
   // first asks for a second press. With the slash list showing, Esc is left to it.
