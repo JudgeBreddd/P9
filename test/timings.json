@@ -132,7 +132,6 @@
   "mission-app-repo.test.mjs": 1,
   "mission-board.test.mjs": 1,
   "mission-cards.test.mjs": 258,
-  "mission-checklist-refresh.test.mjs": 30,
   "mission-checklist.test.mjs": 4,
   "mission-data-look.test.mjs": 41,
   "mission-data.test.mjs": 42,
