@@ -3583,7 +3583,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 onSubmit={(text) => handleSend(text, midTurn ? "steer" : undefined)}
                 canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
                 running={isLive ? !!activeChat?.canStop && !activeChat?.stopping : activeChat?.state === "running"}
-                onStop={guarded(() => activeChat && store.toggleThreadState(activeChat.id))}
+                // Text the box holds without an input event (a phone keyboard's late commit) still says Stop: the tap
+                // sends it rather than ending the turn, as the old phone's Send does.
+                onStop={() => {
+                  const typed = composerBox()?.value ?? ""
+                  if (typed.trim() && !draft.trim()) { setDraft(typed); handleSend(typed, "steer"); return } // Stop shows only mid-turn
+                  guarded(() => activeChat && store.toggleThreadState(activeChat.id))()
+                }}
                 disabled={!!awayLine}
                 placeholder={
                   away?.state === "moved" ? "This chat carries on at " + (away.movedTo || "the remote") + ": open it there (the title-bar badge switches to it)"
