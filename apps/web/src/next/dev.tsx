@@ -31,18 +31,16 @@ const SPLIT_KEY = "eh-dev-split"
 const keptSplit = () => { try { const v = Number(localStorage.getItem(SPLIT_KEY)); return v > 0 && v < 1 ? v : null } catch { return null } }
 
 // The preload's listeners have no off: each is added once, and hands on to the pane while it is open.
-let shows: Shows = null, onShows: (s: Shows) => void = () => {}, onFocusKey: (f: string) => void = () => {}, wired = false
+let shows: Shows = null, onShows: (s: Shows) => void = () => {}, wired = false
 function wire() {
   if (wired || !p9()) return
   wired = true
   p9().onDevFiles?.((s: Shows) => { shows = s; onShows(s) })
-  // Ctrl or Alt 1 to 4 pressed inside the editor: main hands the key to the page.
-  p9().onFocus?.((f: string) => onFocusKey(f))
 }
 
 // clear: how far the floating cards reach in from the stage's right edge. They float only with the chat off (beside the chat
 // they are the drawer), and the pane (its header, the view and the terminal) keeps that clear, as the chat's own header does.
-export function DevFocus({ chat, setChat, left, setLeft, setFocus, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; left: boolean; setLeft: (left: boolean) => void; setFocus: (f: string) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
+export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }: { chat: boolean; setChat: (on: boolean) => void; left: boolean; setLeft: (left: boolean) => void; clear: number; term: boolean; setTerm: (on: boolean) => void }) {
   const root = React.useRef<HTMLDivElement>(null), area = React.useRef<HTMLDivElement>(null), grip = React.useRef<HTMLDivElement>(null)
   const ask = p9()?.devView as ((a: Ask) => Promise<{ files?: Shows } | undefined>) | undefined
   const [files, setFiles] = React.useState<Shows>(shows)
@@ -70,9 +68,9 @@ export function DevFocus({ chat, setChat, left, setLeft, setFocus, clear, term, 
   }, [])
   React.useEffect(() => {
     wire()
-    onShows = said; onFocusKey = (f) => { if (["chat", "dev", "mission", "bento"].includes(f)) setFocus(f === "mission" ? "bento" : f) } // Bento replaces Mission
-    return () => { onShows = () => {}; onFocusKey = () => {} }
-  }, [said, setFocus])
+    onShows = said
+    return () => { onShows = () => {} }
+  }, [said])
 
   // The stage's width, for the widths beside the chat.
   React.useLayoutEffect(() => {

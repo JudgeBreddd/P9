@@ -4481,6 +4481,10 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await dock.waitFor({ state: 'detached' });
   await bar2.locator('button', { hasText: /^Chat$/ }).click();
   await dock.waitFor();
+  // On Chat the Dev pane is not mounted; main naming Dev (p9 edit, p9 diff) still opens it.
+  await page.evaluate(() => window.focusKey('dev'));
+  await pane.waitFor();
+  await bar2.locator('button[aria-pressed="true"]', { hasText: /^Dev$/ }).waitFor();
   assert.deepEqual(errors, []);
 });
 

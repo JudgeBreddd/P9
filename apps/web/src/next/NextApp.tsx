@@ -128,7 +128,7 @@ import type { MoveBus, MoveEvent, MoveStore } from "./move"
 // Remote mode's connecting layer and asks: loaded the first time getStatus says mode: 'server'.
 // Send to chat from the editor: main's listener is added once for the page's life, and always calls the newest handler.
 type ToChat = { path: string; lines?: string; text?: string }
-let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false
+let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired = false
 const RemoteConnect = React.lazy(() => import("./remote-connect"))
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
 const ServerMenu = React.lazy(() => import("./server-menu"))
@@ -1428,6 +1428,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     toChatWired = true
     ;(window as { p9?: { onToChat?: (cb: (x: ToChat) => void) => void } }).p9?.onToChat?.((x) => toChatNow(x))
   }, [])
+  // Main names the focus to show: Dev for p9 edit and p9 diff, or Ctrl or Alt 1 to 4 pressed inside the editor. Heard on every
+  // focus: on Chat the Dev pane is not mounted, so a listener there missed p9 edit. Bento replaces Mission.
+  React.useEffect(() => {
+    if (focusWired) return
+    focusWired = true
+    ;(window as { p9?: { onFocus?: (cb: (f: string) => void) => void } }).p9?.onFocus?.((f) => {
+      if (["chat", "dev", "mission", "bento"].includes(f)) store.setFocus((f === "mission" ? "bento" : f) as FocusMode)
+    })
+  }, [store])
   const editQuote = (key: number, comment: string) => {
     const next = quotes.map((q) => (q.key === key ? { ...q, comment } : q))
     if (overCap(next, draft.trim())) {
@@ -2848,7 +2857,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", dev && devChat && devLeft && "flex-row-reverse")}>
       {dev && (
         <React.Suspense fallback={null}>
-          <DevFocus chat={devChat} setChat={setDevChat} left={devLeft} setLeft={setDevLeft} setFocus={(f) => store.setFocus(f as FocusMode)} clear={floatStack && hasRightPanel ? 300 : 0}
+          <DevFocus chat={devChat} setChat={setDevChat} left={devLeft} setLeft={setDevLeft} clear={floatStack && hasRightPanel ? 300 : 0}
             term={!!term.dev} setTerm={(on) => setTerm((t) => ({ ...t, dev: on }))} />
         </React.Suspense>
       )}
