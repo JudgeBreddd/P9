@@ -4,7 +4,7 @@
 // macro preview".
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,11 +17,11 @@ test('the preview view denies permissions, popups and other origins, opens only 
   t.after(() => site.close());
   const port = site.address().port, origin = 'http://127.0.0.1:' + port;
   const instance = await daemon(t);
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-macro-preview-')), 'profile');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-macro-preview-')), profile = path.join(dir, 'profile');
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, timeout: 20000 });
   const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); await rm(dir, { recursive: true, force: true }); });
   const page = await app.firstWindow();
   const ready = () => page.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: 30000 });
   await ready();
@@ -43,6 +43,13 @@ test('the preview view denies permissions, popups and other origins, opens only 
     await until(async () => (await view())?.visible === false, 'the view did not hide');
     await ask(at);
     await until(async () => (await view())?.visible, 'the view did not show again');
+    // A move or resize of the panel only places the view: the same page, not loaded again.
+    await inView('window.__k = 1; 1');
+    assert.equal((await ask({ ...at, x: 10, y: 20, width: 500, height: 250 })).ok, true);
+    const moved = await until(async () => { const v = await view(); return v?.bounds.width === Math.round(500 * v.zoom) && v; }, 'the view did not move');
+    assert.deepEqual([moved.bounds.x, moved.bounds.y, moved.bounds.width, moved.bounds.height], [10, 20, 500, 250].map(n => Math.round(n * moved.zoom)));
+    assert.equal(await inView('window.__k'), 1, 'a move loaded the page again');
+    await ask(at);
   });
 
   await t.test('the view denies permissions and popups and stays on its origin', async () => {

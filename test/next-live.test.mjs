@@ -43,6 +43,35 @@ test('live store: the list comes in newest first, the newest open chat loads, it
   assert.equal(b.calls.find(([act, body]) => act === 'events' && body.only?.[0] === A)[1].tail, 200, 'loads the newest 200 events');
 });
 
+// The goal line (live-store saveGoal): one save at a time per chat. An edit back to the saved text while another save is
+// on its way still goes after it, so the box and the daemon end on the last edit; a refused draft saved again with the
+// same text is sent again, not taken as already saved.
+test('live store: the goal line\'s last edit wins over a save on its way, and a refused draft is sent again', async (t) => {
+  const held = [];
+  const b = bridge({ act: (action, body) => action === 'macroRuns' ? { status: 200, body: { runs: [], goal: 'Saved' } }
+    : action === 'goalLine' ? new Promise(r => held.push(() => r(body.text.includes('\t') ? { status: 400, body: { error: 'goal-refused' } } : { status: 200, body: { goal: body.text } })))
+    : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.goal === 'Saved');
+  const sent = () => b.calls.filter(([a]) => a === 'goalLine').map(([, x]) => x.text);
+  store.saveGoal(A, 'Draft one');
+  await waitFor(() => held.length === 1, 'the first save');
+  store.saveGoal(A, 'Draft two'); store.saveGoal(A, 'Saved');
+  held.shift()();
+  await waitFor(() => held.length === 1, 'the second save');
+  assert.deepEqual(sent(), ['Draft one', 'Saved'], 'one save at a time, and the edit back to the saved text goes after the one on its way');
+  held.shift()();
+  let s = await until(store, s => s.goal === 'Saved' && !held.length);
+  store.saveGoal(A, 'Bad\tline');
+  await waitFor(() => held.length === 1, 'the refused save'); held.shift()();
+  s = await until(store, s => s.chats.find(c => c.id === A).sendError?.startsWith('The goal line was not saved'));
+  assert.equal(s.goal, 'Saved', 'a refused save keeps the saved text');
+  store.saveGoal(A, 'Bad\tline');
+  await waitFor(() => held.length === 1, 'the same draft saved again'); held.shift()();
+  assert.deepEqual(sent().slice(-2), ['Bad\tline', 'Bad\tline'], 'Enter on an unchanged refused draft sends it again');
+});
+
 test('live store: the card shows the open chat\'s macros, plan windows, context, folder, git and artifacts, and runs its macros', async (t) => {
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
   let runAnswer = { status: 201, body: { run: { id: 'r1', macro: 'm1', state: 'running', started: Date.now() } } }, promptAnswer = { status: 202, body: {} };
@@ -89,8 +118,11 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   promptAnswer = { status: 409, body: { error: 'odd-refusal' } };
   const apart = () => new Promise(r => setTimeout(r, 550)); // a later click, not a double click's second half
   await apart();
+  const listed = b.calls.filter(([a]) => a === 'macros').length;
   assert.ok(store.toggleMacro('m2'));
   s = await until(store, s => s.chats.find(c => c.id === A).sendError);
+  // A refused prompt macro (removed or changed outside P9) reads the list again, so the card stops offering it.
+  await waitFor(() => b.calls.filter(([a]) => a === 'macros').length > listed, 'the list read again after a refused prompt macro');
   assert.equal(s.chats.find(c => c.id === A).sendError, 'Not sent (odd-refusal).', 'a refused prompt macro does not say its text went back in the box');
   runAnswer = { status: 409, body: { error: 'macros-need-tmux' } };
   b.push(ev(11, A, 'macro', { run: { id: 'r1', macro: 'm1', state: 'failed', code: 1, started: Date.now(), ended: Date.now() } }));
