@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { root } from './helpers.mjs';
@@ -21,6 +21,8 @@ export const editorFor = () => preparedEditor ??= (async () => {
   if (existsSync(host) && bus) return { host, path: process.env.PATH };
   if (!existsSync(path.join(fixtures, 'reh.tar.gz'))) return null;
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-reh-')), unpacked = path.join(dir, 'codium-server'), shims = path.join(dir, 'shims');
+  // Removed when this test process ends: the dev space's /tmp is a 1 GB tmpfs, and the unpacked server fills it in three runs.
+  process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   await mkdir(unpacked); await mkdir(shims);
   assert.equal(spawnSync('tar', ['-xzf', path.join(fixtures, 'reh.tar.gz'), '-C', unpacked]).status, 0);
   // Stand-ins for the user manager: systemd-run records which process is the scope's, and systemctl stop/kill ends it and its children.
