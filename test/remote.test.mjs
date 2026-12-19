@@ -21,6 +21,7 @@ import { daemonRequest } from '../scripts/teh.mjs';
 import { failureWords } from '../apps/desktop/server-update.mjs';
 import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { editorFor } from './editor-fixture.mjs';
+const reEsc = (x) => x.replace(/[\\^$.*+?()[\]{}|-]/g, '\\$&');
 
 // Every window here is the new screen (/next): main opens it in a source checkout when P9_NEXT is 1.
 process.env.P9_NEXT = '1';
@@ -137,7 +138,7 @@ test('Server mode macro preview: pv.sock is 0600 and joins only a saved host and
   let pageCut;
   const cut = new Promise(resolve => { pageCut = resolve; });
   const big = 8 << 20;
-  const page = createServer((req, res) => { if (req.url === '/big') return res.end(Buffer.alloc(big, 97)); if (req.url !== '/hold') return res.end('page ' + req.url + ' ' + req.headers.host); req.socket.once('close', pageCut); res.write('held'); });
+  const page = createServer((req, res) => { if (req.url === '/big') return res.end(Buffer.alloc(big, 97)); if (req.url !== '/hold') { res.setHeader('content-type', 'text/plain'); return res.end('page ' + req.url + ' ' + req.headers.host); } req.socket.once('close', pageCut); res.write('held'); });
   await new Promise(resolve => page.listen(0, '127.0.0.1', resolve));
   t.after(() => { page.closeAllConnections(); page.close(); });
   const port = page.address().port, call = macroCall(instance);
@@ -272,7 +273,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   const site = createServer((req, res) => {
     hosts.push(req.headers.host);
     if (req.url === '/go') { res.writeHead(302, { location: url + 'landed' }); return res.end(); }
-    res.setHeader('content-type', 'text/html'); res.end('<title>Shop</title><h1>Shop ' + req.url + '</h1>');
+    res.setHeader('content-type', 'text/html'); res.end('<title>Shop</title><h1>Shop ' + req.url.replace(/[<>&"']/g, (c) => '&#' + c.charCodeAt(0) + ';') + '</h1>');
   });
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
   t.after(() => { site.closeAllConnections(); site.close(); });
@@ -1842,7 +1843,7 @@ test('What is new: after an update the window lists the changes and links the fu
   const news = page.locator('[data-slot="whats-new"]');
   await news.waitFor({ timeout: 20000 });
   assert.equal(await news.locator('[data-slot="dialog-title"]').innerText(), 'Updated to ' + version);
-  assert.match(await news.innerText(), new RegExp('P9 went from 0\\.1\\.5 to ' + version.replace(/\./g, '\\.') + '\\. What changed:'));
+  assert.match(await news.innerText(), new RegExp('P9 went from 0\\.1\\.5 to ' + reEsc(version) + '\\. What changed:'));
   const { WHATS_NEW } = await import('../apps/web/src/whats-new.mjs');
   assert.deepEqual(await news.locator('li').allTextContents(), WHATS_NEW.changes);
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
@@ -1877,7 +1878,7 @@ test('Machine menu probes: saved remotes read P9 running, P9 not running or Unre
   const want = { 'no-p9-box': 'P9 not running', 'test-host': 'P9 running', 'unreachable-box': 'Unreachable' };
   // A config-only host is never checked, so it says nothing (not "Not connected", which read as P9 down there).
   const settled = async () => {
-    const row = (h) => page.getByRole('menuitem').filter({ has: page.locator('span.truncate', { hasText: new RegExp('^' + h.replace(/[-.]/g, '\\$&') + '$') }) });
+    const row = (h) => page.getByRole('menuitem').filter({ has: page.locator('span.truncate', { hasText: new RegExp('^' + reEsc(h) + '$') }) });
     for (const [h, say] of Object.entries(want)) await row(h).locator('span.text-xs', { hasText: say }).waitFor({ timeout: 15000 });
     assert.equal(await row('from-config').locator('span.text-xs').count(), 0);
   };
