@@ -2,6 +2,7 @@
 // route and passes the body on; the daemon checks every field again (apps/server/projects.mjs). uuid: main.mjs's check.
 export const projectRoutes = (uuid) => {
   const body = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+  const scope = (id) => (id === null ? '/skills' : uuid(id) && '/projects/' + id + '/skills'), skill = (name) => typeof name === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(name);
   return {
     projects: (rest) => !Object.keys(rest).length && ['GET', '/projects'],
     project: ({ id, ...rest }) => uuid(id) && !Object.keys(rest).length && ['GET', '/projects/' + id],
@@ -40,6 +41,13 @@ export const projectRoutes = (uuid) => {
     // SECURITY.md § Standing merge: the owner's switch on Sprint Setup.
     standingMerge: ({ sprint, on, ...rest }) => uuid(sprint) && typeof on === 'boolean' && !Object.keys(rest).length && ['POST', '/sprints/' + sprint + '/merge', { on }],
     sprintSettings: ({ id, source, setup, ...rest }) => uuid(id) && typeof source === 'string' && typeof setup === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/sprint-settings', { source, setup }],
+    // Skills (SECURITY.md § Skills): a project's (id) or the all-chats ones (id null). Adding names a path on this computer,
+    // so the daemon refuses it from a device (403) and the phone's screen does not offer it.
+    skills: ({ id, ...rest }) => scope(id) && !Object.keys(rest).length && ['GET', scope(id)],
+    addSkill: ({ id, folder, ...rest }) => scope(id) && typeof folder === 'string' && !Object.keys(rest).length && ['POST', scope(id), { folder }],
+    skillText: ({ id, name, ...rest }) => scope(id) && skill(name) && !Object.keys(rest).length && ['GET', scope(id) + '/' + name],
+    setSkill: ({ id, name, on, digest, ...rest }) => scope(id) && skill(name) && typeof on === 'boolean' && (digest === undefined || (on && typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest))) && !Object.keys(rest).length && ['POST', scope(id) + '/' + name, digest ? { on, digest } : { on }],
+    removeSkill: ({ id, name, ...rest }) => scope(id) && skill(name) && !Object.keys(rest).length && ['POST', scope(id) + '/' + name + '/remove', {}],
     removeProjectFile: ({ id, name, ...rest }) => uuid(id) && typeof name === 'string' && !Object.keys(rest).length && ['POST', '/projects/' + id + '/files/remove', { name }],
     startedIn: ({ folder, ...rest }) => typeof folder === 'string' && folder.length <= 4096 && !Object.keys(rest).length && ['GET', '/chat/started-in?' + new URLSearchParams({ folder })],
     search: ({ q, warm, quick, ...rest }) => typeof q === 'string' && q.length <= 200 && [warm, quick].every((f) => f === undefined || f === true) && !Object.keys(rest).length

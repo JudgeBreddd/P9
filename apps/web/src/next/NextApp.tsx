@@ -999,6 +999,13 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const updateProject = React.useCallback((id: string, body: Record<string, string>) => (store as unknown as { updateProject: (id: string, body: Record<string, string>) => Promise<{ status?: number; body?: { project?: never } }> }).updateProject(id, body), [store])
   const addProjectFile = React.useCallback((id: string, name: string, data: string) => (store as unknown as { addProjectFile: (id: string, name: string, data: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).addProjectFile(id, name, data), [store])
   const removeProjectFile = React.useCallback((id: string, name: string) => (store as unknown as { removeProjectFile: (id: string, name: string) => Promise<{ status?: number; body?: { files?: { name: string; size: number }[] } }> }).removeProjectFile(id, name), [store])
+  // The Skills block (project-skills.tsx): a project's on its page, the all-chats ones in Settings. Adding is the desktop's.
+  const skillsApi = React.useMemo(() => {
+    const st = store as unknown as Record<string, (...a: unknown[]) => Promise<any>>
+    if (!st.skills) return undefined
+    return { list: (id: string | null) => st.skills(id), text: (id: string | null, n: string) => st.skillText(id, n), set: (id: string | null, n: string, on: boolean, digest?: string) => st.setSkill(id, n, on, digest),
+      remove: (id: string | null, n: string) => st.removeSkill(id, n), ...(!isPhone && { add: (id: string | null, f: string) => st.addSkill(id, f) }) }
+  }, [store, isPhone])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   // A sprint on the old screen, for the project page where it has no Sprint page here: P9 starts again there and opens that sprint (panel.mjs reads
   // p9-open-sprint once its projects are in). Only in the app, where the switch is.
@@ -2989,6 +2996,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 remove={deleteProject}
                 addFile={addProjectFile}
                 removeFile={removeProjectFile}
+                skills={skillsApi}
                 onOpenSprint={openSprint}
                 onSprint={isPhone ? undefined : (lead, prep) => setSprintOpen({ lead, prep })}
                 onAskSprint={askSprint}
@@ -3684,7 +3692,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <Bell chats={snap.chats} cmds={cmds} open={(id) => { store.setFocus("chat"); store.selectChat(id); setPage(null); setProjectPage(null) }} />
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
-        <SettingsWindow open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
+        <SettingsWindow skills={skillsApi} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} back={<OldScreen />} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
