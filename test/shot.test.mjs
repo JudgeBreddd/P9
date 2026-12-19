@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { remoteDaemon } from './helpers.mjs';
-import { phone } from './phone-c16-helpers.mjs';
+import { phoneNext } from './phone-c16-helpers.mjs';
 
 // O146: scripts/shot.mjs only looks. Every request it lets out is a GET or a HEAD, a WebSocket connects but none of the page's
 // frames reach the server (the server's frames reach the page), a terminal socket never reaches the server at all, and the
@@ -33,7 +33,7 @@ function run(args, env) {
 
 test('O146: the screenshot script sends only GET and HEAD and never shows the token', { timeout: 240000 }, async (t) => {
   const server = await remoteDaemon(t, {});
-  const { session } = await phone(t, server);
+  const { session } = await phoneNext(t, server);
   assert.ok(session.token && session.token.length > 8, 'no session token to sign in with');
 
   // The proxy: every method and upgrade it sees is kept; /probe is its own page, the rest goes to the daemon with the daemon's own

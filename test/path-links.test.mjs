@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron, chromium } from '@playwright/test';
 import { daemon, http, remoteDaemon, enrollDevice, passkeyDevice, root, authenticated } from './helpers.mjs';
-import { phone, CHAT, seedChat } from './phone-c16-helpers.mjs';
+import { CHAT, seedChat } from './phone-c16-helpers.mjs';
 import { guardFolders, readImage } from '../packages/files/index.mjs';
 import { copyName, kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
 import { mdReply, pathAsk } from '../apps/web/src/helpers.mjs';
