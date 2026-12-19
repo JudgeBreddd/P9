@@ -1922,7 +1922,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits). Each artifact
   // opens once: every other time the chat is looked at (opened, its history read, a turn ending off screen) its artifacts
   // count as seen, but those of a turn still going (running or waiting on an answer). An open artifact view is left as it
-  // is (its comments not sent yet stay); the new one waits as a chip.
+  // is (its comments not sent yet stay); the new one waits as a chip. A new version of the open one (a checklist re-sent each
+  // turn) takes its place in the same mode, the user's Pin kept, unless comments wait to be sent.
   const turnSeen = React.useRef<{ id?: string; going?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
   React.useEffect(() => {
     const c = activeChat, was = turnSeen.current, going = !!c && !["idle", "stopped"].includes(c.state)
@@ -1935,7 +1936,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (!chatShown || was.id !== c.id || !was.going || going) return void arts(going ? msgs.slice(0, from) : msgs).forEach((a) => seen.add(artSig(a)))
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
-    if (found.length && !artifact?.open) openArtifact(found.at(-1)!)
+    const last = found.at(-1), mine = artifact?.open && artifact.chat === c.id
+    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length))) openArtifact(last)
   }, [activeChat?.id, activeChat?.state, activeChat?.loading]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {
@@ -2812,7 +2814,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           <span className="truncate text-sm font-medium">{c.name}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
-                          {(c.add > 0 || c.del > 0) && <span title={`${c.add} added, ${c.del} removed`}><span className="text-success">+{c.add}</span> <span className="text-destructive">-{c.del}</span></span>}
+                          {(c.add > 0 || c.del > 0) && <span title={`${c.add} line${c.add === 1 ? "" : "s"} added, ${c.del} removed, over ${c.diffs.length} write${c.diffs.length === 1 ? "" : "s"} in this chat`}><span className="text-success">+{c.add}</span> <span className="text-destructive">-{c.del}</span></span>}
                           <Tag>{c.kind}</Tag>
                         </span>
                       </PanelRow>
@@ -2835,7 +2837,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 </div>
               ) : (
               <div role="tabpanel" className="flex flex-col gap-1 px-3 pt-1 pb-3">
-                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string; open?: Artifact }) => (
+                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string; open?: Artifact; versions?: Artifact[] }) => (
                   // A live chat's row opens its artifact, as its chip in the reply does; a sample row attaches a chip.
                   <PanelRow
                     key={art.id}
@@ -2845,6 +2847,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                     <span className="flex min-w-0 items-center gap-2">
                       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
                       <span className="truncate text-[12.5px] font-medium">{art.title}</span>
+                      {(art.versions?.length ?? 0) > 1 && <span className="shrink-0 text-xs text-muted-foreground">· {art.versions!.length} versions</span>}
                     </span>
                     <span className="flex shrink-0 items-center gap-1">
                       <Tag className="text-[10.5px]">{art.kind}</Tag>

@@ -24,7 +24,7 @@ const GIT_LINE = { 'not-a-repo': 'No git repository', 'git-missing': 'Git is not
 // call: the store's bridge call; usage: window.p9.usage; chat: id -> the chat now (a read replaces the object);
 // emit: draw again; later: setTimeout.
 export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
-  const lists = new Map(), git = new Map(), runsRead = new Set(), arts = new WeakMap();
+  const lists = new Map(), git = new Map(), runsRead = new Set(), arts = new WeakMap(), kept = new Map();
   const reading = new Set(), timers = new Set();
   // gitStale (chat ids) and listStale (project ids): git and macros read again at the next draw (a turn's end, the window's
   // focus). One that goes stale while its read is out stays stale, so a read follows it; a failed read leaves it stale.
@@ -150,12 +150,24 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     return [{ id: label, label, usedPercent: st ? Math.round(st.used) : 0, pacePercent: pace ? Math.round(pace.elapsed * 100) : 0, status: pace ? PACE[pace.state] : 'under' }];
   });
   // Every artifact the chat's replies carry, newest last; a reply is parsed again only when its text grew.
+  // An artifact whose reply a compact and a reload left out of the loaded events stays listed: each chat's newest 30 are
+  // kept in this window's storage (the old screen's key, so its kept ones carry over) and listed before the loaded ones.
+  // ponytail: this window's storage only; one this window never loaded shows once Show earlier reaches it.
+  const keptOf = s => kept.get(s.id) ?? kept.set(s.id, (() => { try { const a = JSON.parse(globalThis.localStorage?.getItem('p9-artifacts:' + s.id));
+    return Array.isArray(a) ? a.filter(x => typeof x?.src === 'string' && KIND_NAMES[x.kind]) : []; } catch { return []; } })()).get(s.id);
   const artifactsOf = s => {
-    const rows = new Map();
-    for (const a of s.events.filter(e => e.t === 'agent').flatMap(e => {
+    const rows = new Map(), loaded = s.events.filter(e => e.t === 'agent').flatMap(e => {
       const c = arts.get(e); if (c?.n === e.text?.length) return c.list;
       const list = artifactsIn(e.text); arts.set(e, { n: e.text?.length, list }); return list;
-    })) {
+    });
+    const keep = keptOf(s), known = new Set(keep.map(artSig)), sigs = new Set(loaded.map(artSig));
+    const fresh = loaded.filter(a => !known.has(artSig(a)));
+    if (fresh.length) {
+      keep.push(...fresh.map(({ kind, lang, mode, title, src }) => ({ kind, lang, mode, title, src })));
+      keep.splice(0, Math.max(0, keep.length - 30));
+      try { globalThis.localStorage?.setItem('p9-artifacts:' + s.id, JSON.stringify(keep)); } catch {} // full storage: listed while loaded
+    }
+    for (const a of [...keep.filter(a => !sigs.has(artSig(a))), ...loaded]) {
       // One row per title, at its newest send; its versions oldest first, and a version sent again moves to newest.
       const sig = artSig(a), was = rows.get(a.title) ?? [];
       rows.delete(a.title); rows.set(a.title, [...was.filter(v => artSig(v) !== sig), a]);
