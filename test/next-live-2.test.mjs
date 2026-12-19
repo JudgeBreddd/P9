@@ -8161,13 +8161,14 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
       limits: { signedOut: ['grok'], claude: { fiveHour: { usedPercent: 90, resetsAt: now + 2 * H }, sevenDay: { usedPercent: 20, resetsAt: now + 100 * H }, asOf: now },
         codex: { fiveHour: { usedPercent: 10, resetsAt: now - H }, sevenDay: { usedPercent: 5, resetsAt: now + 160 * H }, asOf: now - 2 * H },
         gemini: { notReported: true, asOf: now }, grok: null } };
-    window.calls = []; window.fail = false;
+    window.calls = []; window.fail = false; window.usageBody = body;
     window.p9 = {
-      usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body }; },
+      usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body: { ...body } }; }, // a fresh copy, as the bridge sends
       usageTurns: async days => { window.calls.push('turns ' + days); return { status: 200, body: { state: 'ok', days, since: now - days * 86400000, from: day(1 - days), to: day(0), chats: { claude: 1 },
         rows: [{ day: day(0), provider: 'claude', model: 'm', profile: false, turns: 3, measured: 3, known: { input: 3, output: 3, cacheRead: 3, cacheWrite: 3, total: 3 },
           priced: 0, estimated: 0, input: 4000, output: 600, cacheRead: 9000, cacheWrite: 100, total: 13700, cost: null, usd: null }],
-        keySpend: { from: day(1 - days), to: day(0), gaps: [], rows: [{ day: day(0), usd: 0.42, keys: 1, partial: false, today: true, name: 'OpenRouter' }] } } }; },
+        keySpend: { from: day(1 - days), to: day(0), gaps: [], rows: [{ day: day(0), usd: 0.42, keys: 1, partial: false, today: true, name: 'OpenRouter' },
+          { day: day(-1), usd: 1.1, keys: 1, partial: true, today: false, name: 'OpenRouter' }] } } }; },
       getSettings: async () => ({}),
       mission: async () => new Promise(() => {}),
       chat: async (action, b) => {
@@ -8213,7 +8214,21 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   const spend = usage.locator('[data-uh-spend]');
   await spend.waitFor();
   assert.match(await spend.innerText(), /\$0\.42\s*so far/);
-  assert.doesNotMatch(await usage.locator('.next-usage').innerText(), /\$0\.00/, 'no price is not $0');
+  // A day read before it ended is "at least", and so is the total it is in.
+  assert.match(await spend.innerText(), /\$1\.10\s*at least/);
+  assert.match(await spend.innerText(), /Recorded total[^$]*\$1\.52\s*at least/);
+  const cost = await usage.locator('.next-usage').innerText();
+  assert.match(cost, /0 of 3 turns have a price/);
+  assert.doesNotMatch(cost, /\$0\.00/, 'no price is not $0');
+  // The switch off (Settings > Usage telemetry) hides Tokens and Cost at the next read; on again, they come back.
+  await usage.getByRole('tab', { name: 'Limits' }).click();
+  await page.evaluate(() => { window.usageBody.telemetryTab = false; });
+  await usage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await usage.getByRole('tab', { name: 'Cost' }).waitFor({ state: 'detached' });
+  assert.equal(await usage.getByRole('tab', { name: 'Tokens' }).count(), 0);
+  await page.evaluate(() => { window.usageBody.telemetryTab = true; });
+  await usage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await usage.getByRole('tab', { name: 'Cost' }).waitFor();
 
   // A failed read says so instead of drawing the last numbers as if current.
   await usage.getByRole('tab', { name: 'Limits' }).click();
