@@ -1,16 +1,13 @@
-// What the window lists after an update, one short line per change. Each change that a user sees appends its line here,
-// with version left at package.json's (test/whats-new.test.mjs). A nightly build carries only the lines added since the
-// last published nightly, under its own version (scripts/nightly.mjs); the popup links to the release page for the rest.
+// Written by the nightly for this build only (scripts/nightly.mjs); the repo's copy lists what is coming.
 export const WHATS_NEW = {
-  version: '0.1.9-beta.22',
-  changes: [
-    "Antigravity (agy) is a chat agent: install agy and sign in once in a terminal; P9 shows its models, modes and usage.",
-    "Antigravity's default mode is Default (asks before editing) for your chats, and Accept edits for sprint workers.",
-    "Bento: a fourth focus mode (Ctrl 4), off by default: tiles you drag, resize, hide and group into layouts.",
-    "Bento's layouts are kept in the space file, so they follow the space and agents can arrange them.",
-    "Bento's names are back, English on hover. Add widget > Ekiben: Clock, Focus timer, Moon, This month, Time left.",
-    "Mission and Bento: archive a listed file, attach a file (up to 8 MiB) to a Quick note, link an app's repo and folder.",
-    "Linux: a chat that runs without its memory cap (no session bus) says so once, with the fix; install.sh can warn too.",
-    "Agents that support it reach P9's tools over loopback HTTP, with no helper process per chat (less memory).",
-  ],
+  "version": "0.1.9-beta.50",
+  "changes": [
+    "Phone chats stay put when pinned cards open or fold",
+    "Setup wizard opens on the right step more reliably after the setup check finishes",
+    "A sprint row now saves your typed instructions before opening Setup",
+    "A refused save on the project page keeps your text instead of losing it",
+    "A card's Allow button and its error message stay visible on the Bento board",
+    "Phone sign-in links land on the linked chat"
+  ]
 };
+
