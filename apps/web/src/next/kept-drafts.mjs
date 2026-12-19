@@ -35,6 +35,13 @@ const sigOf = (d) => {
 
 // last: what storage holds, by chat (files: the list written, or null for none).
 const last = new Map();
+// A box emptied by a send is marked here at once (localStorage writes before the call returns), and the mark goes
+// when storage has deleted it. A page killed before that delete lands reads the box back on load: one still the same as
+// its mark is the one sent, so it is dropped and not offered again. A box changed since then is kept.
+const CLEARED = 'p9-next-drafts-cleared';
+const marks = () => { try { return JSON.parse(localStorage.getItem(CLEARED)) || {}; } catch { return {}; } };
+const mark = (id, sig) => { try { const m = marks(); if (sig) m[id] = sig; else delete m[id]; localStorage.setItem(CLEARED, JSON.stringify(m)); } catch { /* no storage: as before */ } };
+const markOf = (words, files) => words + JSON.stringify((files || []).map((f) => f.name));
 export async function readKept() {
   const all = {};
   await store([STORE, FILES], 'readonly', (s, f) => {
@@ -43,15 +50,19 @@ export async function readKept() {
     const fr = f.openCursor();
     fr.onsuccess = () => { const c = fr.result; if (!c) return; if (Array.isArray(c.value)) (all[`\0${c.key}`] = c.value); c.continue(); };
   });
-  const out = {};
+  const out = {}, cleared = marks();
   for (const [id, { files: _, ...d }] of Object.entries(all)) {
     if (id.startsWith('\0')) continue;
     const own = all[`\0${id}`];
     if (own) d.files = own;
-    out[id] = d;
     const sig = sigOf(d);
+    if (sig && cleared[id] === markOf(sig.words, sig.files)) { last.set(id, { words: sig.words, files: sig.files }); continue; }
+    if (cleared[id]) mark(id, null);
+    out[id] = d;
     if (sig) last.set(id, { words: sig.words, files: sig.files });
   }
+  // A sent box read back is deleted again (writeKept sees it in last and not in the drafts).
+  if (Object.keys(cleared).some((id) => !out[id] && last.has(id))) void writeKept(out);
   return out;
 }
 
@@ -68,9 +79,10 @@ export function writeKept(drafts) {
     if (!sig) {
       if (!was) continue;
       last.delete(id);
+      mark(id, markOf(was.words, was.files));
       // one store each, so the words' delete never waits behind a big photo still being stored
       writes.push(Promise.all([store(STORE, 'readwrite', (s) => s.delete(id)), store(FILES, 'readwrite', (f) => f.delete(id))])
-        .then(([w, f]) => { if (!(w && f) && !last.has(id)) last.set(id, { words: null, files: false }); }));
+        .then(([w, f]) => { if (w && f) mark(id, null); else if (!last.has(id)) last.set(id, { words: null, files: false }); }));
       continue;
     }
     const words = was?.words !== sig.words, files = (was?.files ?? null) !== sig.files;

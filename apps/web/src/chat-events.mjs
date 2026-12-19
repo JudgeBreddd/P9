@@ -128,7 +128,10 @@ export function applyEvent(s, ev, into, on = {}) {
   if (!NOT_USE.includes(ev.type)) s.used = Math.max(s.used || 0, ev.at);
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
-  const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
+  // O65: a tool call still going when its turn ends (a Stop writes no closing update for it) is over too, so it stops
+  // running; one that does go on (a background task) says so with its next update.
+  const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question');
+    for (const e of s.events) if (e.t === 'tool' && e.status !== 'completed' && e.status !== 'failed') e.status = 'ended'; };
   switch (ev.type) {
     case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run

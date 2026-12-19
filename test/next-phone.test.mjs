@@ -1755,6 +1755,35 @@ test('a phone\'s /next keeps the unsent box and its file through a reload; a sen
   assert.deepEqual(errors, []);
 });
 
+// O264, from the old phone's test: a page killed after a send, before storage deleted the sent box, must not bring the
+// sent words and file back (Send would send them again). Here storage never answers after the send, as on a page killed then.
+test('a phone\'s /next does not bring a sent box back when the page died before storage deleted it', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-kept-sent');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('sent once');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('[data-slot="attach-chip"]', { hasText: 'notes.txt' }).waitFor();
+  await page.waitForTimeout(800); // kept (400 ms after the last change)
+  await page.evaluate(() => { indexedDB.open = () => ({}); });
+  await box.press('Enter');
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.reload();
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  assert.equal(await box.inputValue(), '', 'the sent words came back');
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0, 'the sent file came back');
+  const keys = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const r = o.result.transaction('chats').objectStore('chats').getAllKeys(); r.onsuccess = () => { o.result.close(); resolve(r.result); }; }; }));
+  assert.deepEqual(keys, [], 'the sent box is deleted from storage on load');
+  // A box typed after that is kept as before.
+  await box.fill('a new thought');
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.waitForFunction((el) => el.value === 'a new thought', await box.elementHandle(), { timeout: 10000 });
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next keeps the words when the file cannot be stored, and does not try the file again until it changes', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-kept-full');
   const box = page.locator('[data-slot="chat-dock"] textarea').first();

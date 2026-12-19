@@ -40,7 +40,7 @@ const labels = options => {
     seen.add(`${o[1]} (${n})`); return `${o[1]} (${n})`;
   });
 };
-const stepStatus = s => s === 'completed' ? 'done' : s === 'failed' ? 'error' : 'running';
+const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'failed' ? 'error' : 'running';
 // An Ask (asks.mjs) as a block, applied here and not in chat-events.mjs: only /next draws one, and that file is the old
 // shell's startup JS too (test/shell-bundle.test.mjs). The block stays where it was first asked, each later change
 // (answered, withdrawn) updating it there; the event also comes on a chat an answer opened in the asker's place, which
