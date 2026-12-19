@@ -23,7 +23,7 @@ const ALLOW = {
   'test/mission-checklist.test.mjs': 1, 'test/model-lists.test.mjs': 28, 'test/o214-v2-delivered.test.mjs': 2,
   'test/o274-small-fixes.test.mjs': 2, 'test/phone-parity.test.mjs': 65, 'test/phone-projects.test.mjs': 3,
   'test/phone.test.mjs': 4, 'test/profiles.test.mjs': 5, 'test/projects-page.test.mjs': 8,
-  'test/queued-messages.test.mjs': 2, 'test/ready-row.test.mjs': 1, 'test/sample-data.mjs': 4,
+  'test/ready-row.test.mjs': 1, 'test/sample-data.mjs': 4,
   'test/script-say.test.mjs': 3, 'test/settings-chats.test.mjs': 12, 'test/sprint-card.test.mjs': 3,
   'test/sprint-done-merged.test.mjs': 1, 'test/sprint-hooks.test.mjs': 45, 'test/sprint-lead-start.test.mjs': 2,
   'test/sprint-owner-v.test.mjs': 3, 'test/sprint-pause.test.mjs': 10, 'test/sprint-role-title-window.test.mjs': 1,
