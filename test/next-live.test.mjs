@@ -3786,10 +3786,12 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup ' + (await page.screenshot({ fullPage: true })).toString('base64'));
   // A role: the builder runs Codex in its auto mode; roles.json keeps its other fields and the role its owns.
   await su.getByRole('button', { name: 'builder provider' }).click();
+  await page.getByRole('menuitemradio').first().waitFor();
   assert.deepEqual(await page.getByRole('menuitemradio').allInnerTexts(), ['Not set', 'Claude', 'Codex', 'GPT five'], 'the agents, then the saved profiles');
   await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).click();
   await page.waitForFunction(() => window.calls.filter(([a]) => a === 'sprintFile').length === 1);
   await su.getByRole('button', { name: 'builder mode', exact: true }).click();
+  await page.getByRole('menuitemradio').first().waitFor();
   assert.deepEqual(await page.getByRole('menuitemradio').allInnerTexts(), ['Not set', 'read-only', 'auto'], "Codex's modes");
   await page.getByRole('menuitemradio', { name: 'auto', exact: true }).click();
   await page.waitForFunction(() => window.calls.filter(([a]) => a === 'sprintFile').length === 2);
