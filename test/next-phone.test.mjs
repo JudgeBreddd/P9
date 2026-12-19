@@ -1285,6 +1285,29 @@ test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its vie
   assert.deepEqual(errors, []);
 });
 
+// The terminal's code (xterm, a third of the page's JS) is its own file, loaded when Terminal opens. When that load fails,
+// Terminal says so, and opening it again loads it.
+test('a phone\'s /next Terminal whose code did not load says so, and loads it when opened again', { timeout: 120000 }, async (t) => {
+  const astro = path.join(root, 'apps/web/dist/_astro');
+  const termFiles = [];
+  for (const file of await readdir(astro)) if (file.endsWith('.js') && (await readFile(path.join(astro, file), 'utf8')).includes('xterm-helper-textarea')) termFiles.push(file);
+  assert.ok(termFiles.length, 'the built terminal file');
+  // The page's service worker would serve the file past the test's route.
+  const { page } = await phoneWithChat(t, 'next-terminal-retry', { serviceWorkers: 'block' });
+  let failed = 0;
+  await page.route((url) => termFiles.some((file) => url.pathname.endsWith('/_astro/' + file)), (route) => { failed++; return route.abort(); });
+  const tab = (name) => page.locator('[data-slot="phone-nav"]').getByRole('button', { name, exact: true });
+  await tab('Terminal').click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Terminal did not load. Open it again to retry' }).waitFor({ timeout: 20000 });
+  assert.ok(failed >= 1, 'the terminal file was asked for and failed');
+  assert.equal(await page.locator('[data-slot="dev-terminal-screen"] .xterm').count(), 0);
+  await page.unrouteAll();
+  await tab('Chat').click();
+  await tab('Terminal').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-note"]') || document.querySelector('[data-slot="dev-terminal-screen"] .xterm'), null, { timeout: 20000 });
+  assert.notEqual(await page.locator('[data-slot="dev-terminal-state"]').innerText(), 'Terminal did not load. Open it again to retry');
+});
+
 test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops terminals, at 360 and 390 px', { timeout: 120000 }, async (t) => {
   const { server, page, errors } = await phoneWithChat(t, 'next-terminal-picker');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.origin });

@@ -1,5 +1,6 @@
 // The Shell's text starts on the terminal's first row when the same shell was last sized by another client (a phone,
-// another window) at a different size: 0.1.6 in Remote mode showed it starting in the middle of the terminal.
+// another window) at a different size: 0.1.6 in Remote mode showed it starting in the middle of the terminal. The window is
+// /next's: Chat's own terminal, from the sidebar footer, hidden and shown again with Ctrl `.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -21,20 +22,21 @@ test('Shell: text starts on the first row after another client sized the same sh
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--tmux-socket', socket] }));
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-resized-')), 'profile');
   await mkdir(profile); await versionSeen(profile);
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor();
-  await page.click('#rTerm');
-  await page.locator('#dState', { hasText: /^Connected$/ }).waitFor({ timeout: 15000 });
+  await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 20000 });
+  const connected = () => page.locator('[data-slot="dev-terminal-state"]', { hasText: /^Connected$/ }).waitFor({ timeout: 15000 });
+  await page.locator('[data-sidebar="footer"], [data-slot="sidebar-footer"]').getByRole('button', { name: 'Terminal' }).click();
+  await connected();
   const tmux = (...args) => execFileSync('tmux', ['-L', socket, ...args], { encoding: 'utf8' });
   const session = tmux('list-sessions', '-F', '#{session_name}').trim().split('\n')[0];
-  const shows = (w) => page.waitForFunction((want) => document.querySelector('#termView .xterm-rows')?.textContent.includes(want), w, { timeout: 10000 });
-  const type = async (line) => { await page.click('#termView'); await page.keyboard.type(line); await page.keyboard.press('Enter'); };
+  const shows = (w) => page.waitForFunction((want) => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes(want), w, { timeout: 10000 });
+  const type = async (line) => { await page.click('[data-slot="dev-terminal-screen"]'); await page.keyboard.type(line); await page.keyboard.press('Enter'); };
   const layout = () => page.evaluate(() => {
-    const rows = [...document.querySelectorAll('#termView .xterm-rows > div')];
+    const rows = [...document.querySelectorAll('[data-slot="dev-terminal-screen"] .xterm-rows > div')];
     return { first: rows.findIndex((row) => row.textContent.trim()), rows: rows.length, text: rows.map((row) => row.textContent.trimEnd()).filter(Boolean).slice(0, 4) };
   });
   // The other client attaches as the phone does (tmux control mode, then its size), runs a command and leaves.
@@ -52,10 +54,11 @@ test('Shell: text starts on the first row after another client sized the same sh
   const seen = {};
   for (const n of [1, 2, 3]) { await type('echo LINE""' + n); await shows('LINE' + n); }
   for (const [size, tag] of [['45,40', 'TALL'], ['45,8', 'SHORT'], ['200,60', 'BIG'], ['45,8', 'CLEARSHORT'], ['239,13', 'CLEARWIDE'], ['45,40', 'STAYTALL'], ['45,8', 'STAYSHORT'], ['45,8', 'CLEARSTAYSHORT']]) {
-    await page.click('#dHide');
+    await page.keyboard.press('Control+Backquote');
+    await page.locator('[data-slot="dev-terminal"]').waitFor({ state: 'detached' });
     const { pane, client } = await other(size, 'PHONE' + tag);
-    await page.click('#rTerm');
-    await page.locator('#dState', { hasText: /^Connected$/ }).waitFor({ timeout: 15000 });
+    await page.keyboard.press('Control+Backquote');
+    await connected();
     // Still attached, the phone sizes the shell again after the window did (the window's size crossing a slow link last
     // has the same effect), then leaves.
     if (client) { client.stdin.write('refresh-client -C ' + size + '\n'); await page.waitForTimeout(500); client.kill(); }
