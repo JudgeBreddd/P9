@@ -357,10 +357,12 @@ export async function openFiles(page, timeout = 20000) {
   const cards = page.getByRole('button', { name: 'Toggle side cards' });
   await cards.waitFor({ timeout });
   if (await cards.getAttribute('aria-pressed') !== 'true') await cards.click();
+  const tree = page.locator('[data-slot="files-panel"] [data-slot="file-tree"]');
+  if (await tree.isVisible()) return; // the palette item toggles: open already, it would close it
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Search commands and chats' }).fill('Toggle files pane');
   await page.locator('[data-slot="command-item"]', { hasText: 'Toggle files pane' }).first().click();
-  await page.locator('[data-slot="files-panel"] [data-slot="file-tree"]').waitFor({ state: 'visible', timeout });
+  await tree.waitFor({ state: 'visible', timeout });
 }
 // O58 (l) / O71: the desktop window's startup waits (the live chat row, 'Chat live') timed out on CI and never in the dev space.
 // watchStartup(page) right after firstWindow() keeps the page's console errors and warnings; waitStartup() then waits as before

@@ -1467,7 +1467,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (focusWired) return
     focusWired = true
     ;(window as { p9?: { onFocus?: (cb: (f: string) => void) => void } }).p9?.onFocus?.((f) => {
-      if (["chat", "dev", "mission", "bento"].includes(f)) store.setFocus((f === "mission" ? "bento" : f) as FocusMode)
+      const to = (f === "mission" ? "bento" : f) as Focus
+      // The same check as the switcher and Ctrl K: Ctrl 3 inside the editor opens no Bento where it is hidden.
+      if (["chat", "dev", "bento"].includes(to) && focusHere(settings.get(), to)) store.setFocus(to as FocusMode)
     })
   }, [store])
   const editQuote = (key: number, comment: string) => {

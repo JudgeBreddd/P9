@@ -471,8 +471,10 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   assert.equal(await page.locator('[data-slot="files-send"]').count(), 0, 'no Send files to remote in Remote mode');
   // This computer's service is not touched from Server mode, and the IPC takes only a host name ssh cannot read as an option.
   assert.deepEqual(await page.evaluate(async () => [await window.p9.repairService(), await window.p9.workspaceChange(), await window.p9.pickFolder(),
-    await window.p9.server('-oProxyCommand=x').then(() => 'taken', e => e.message.includes('ipc-sender-refused'))]),
-  [{ error: 'server-mode-local-only' }, { error: 'server-mode-local-only' }, { remote: true }, true]);
+    await window.p9.server('-oProxyCommand=x').then(() => 'taken', e => e.message.includes('ipc-sender-refused')),
+    await window.p9.pickVault()]),
+  [{ error: 'server-mode-local-only' }, { error: 'server-mode-local-only' }, { remote: true }, true,
+    { status: 409, body: { error: 'server-mode-local-only' } }]);
   // U4: New chat's Choose folder... opens a folder dialog over the remote's own folders (before, no
   // window opened; a plain file picker beats clicking ".."). With File protection on it walks the workspace
   // and says why it cannot go higher; a click selects, a double click opens, a breadcrumb goes back.
@@ -653,11 +655,12 @@ test('F10 B on a remote: Open in Dev opens a file of the remote workspace; a mis
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   const open = (p, line) => page.evaluate(([p, line]) => window.p9.openInDev(p, line), [p, line]);
-  // The desktop's answer is what is checked here; /next switches to Dev on ok itself (next-live-2's Changes test).
+  // The desktop's answer, and on ok main's p9:focus puts the window on Dev.
   const ws = remote.workspace;
   for (const [p, line] of [[path.join(ws, 'proj', 'gone.md'), 1], [path.join(ws, 'proj'), 1], [path.join(ws, 'proj', 'link.md'), 1], ['/etc/hostname', 1], [path.join(ws, 'proj', 'kept.md'), 0], [ws + '/proj/../../x', 1], ['proj/kept.md', 1]])
     assert.deepEqual(await open(p, line), { ok: false }, JSON.stringify([p, line]));
   assert.deepEqual(await open(path.join(ws, 'proj', 'kept.md'), 3), { ok: true, name: 'proj/kept.md', line: 3 });
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Dev' }).waitFor({ timeout: 10000 });
   // Round 2: a chat in proj reporting ./kept.md; the page joins it as it was written.
   assert.deepEqual(await open(ws + '/proj/./kept.md', 2), { ok: true, name: 'proj/kept.md', line: 2 });
 });
@@ -1028,6 +1031,11 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
   // Ctrl K does not offer it there either.
   await page.locator('[data-slot="chat-feed"]', { hasText: 'Chat live' }).waitFor({ timeout: 10000 });
   assert.deepEqual(await missionCmds(), [], 'Ctrl K offers no Bento on the slim P9');
+  // Ctrl 3 pressed inside the editor comes from main as p9:focus mission: no Bento there either.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:focus', 'mission'));
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).count(), 1, 'Ctrl 3 from the editor opens no Bento on the slim P9');
+  assert.equal(await bento.count(), 0);
   await evidence(page, 'u8-slim-no-mission');
   // The agents question, in the same window after connecting, when main says it is due (agentsAsk);
   // the boxes go to p9:remote-agents, and the download's phase shows on the status line, Try again when it failed.
@@ -1170,6 +1178,7 @@ test('Send to server in the window: the button, then Moved to the server', { ski
   await button.click();
   await page.locator('[data-slot="away-label"]', { hasText: 'Moved to test-host' }).waitFor({ timeout: 30000 });
   assert.equal(await box.isDisabled(), true);
+  assert.equal(await page.locator('[data-slot="composer"] button[aria-label="Send"]').isDisabled(), true);
   assert.equal(await button.count(), 0);
   await shot('send-to-server-moved');
   // #610 round 1 finding 2: a moved chat takes no messages here, so its Changes rows offer no Send to chat (Copy path stays).
