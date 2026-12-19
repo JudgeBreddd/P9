@@ -14,7 +14,7 @@ const PROFILE_AGENT = 'claude';
 import { ownPrompts } from './prompt-recall.mjs';
 import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
-import { lastModels, lastPickers, listState, listsAt, takeLists, newLists, pickerKind } from '../model-lists.mjs';
+import { lastModels, lastPickers, listState, listsAt, listDef, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
 // Names until GET /agents answers; loadAgents adds every catalog agent's short name.
 const NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -291,6 +291,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let wake = null, era = 0;
   const WOKE = {}, onWake = () => { if (!globalThis.document?.hidden) wake?.(WOKE); };
   globalThis.document?.addEventListener?.('visibilitychange', onWake); globalThis.addEventListener?.('online', onWake);
+  // Settings' New chats save says what it kept, so the menus' "(Default)" marks follow at once, as on the old screen.
+  const onStarts = e => { if (e?.detail && typeof e.detail === 'object') { starts = e.detail; emit(); } };
+  globalThis.addEventListener?.('p9-new-chat-defaults', onStarts);
   const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); emit(); };
   globalThis.addEventListener?.('focus', onFocus);
   // Pinned first, then the last message the user sent (or when the chat was made): a send moves a row; output, a turn
@@ -345,7 +348,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -475,7 +478,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const menu = s => {
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick, planP, plan, modeNow } = s ? live(s) : {};
     const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), val = p => pick[p.id] ?? (s.pickers ? p.current : '');
-    const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: o.name })) : [];
+    // "(Default)" marks what a new chat starts on (the old screen's isDefault): the saved New chats default while the agent
+    // still offers it, else the agent's own start value. Not on a profile chat, nor on a row the agent already calls default.
+    const startOn = (g, p) => { const mine = p ? pickerKind(p) === 'effort' && starts?.[g]?.effort : starts?.[g]?.model;
+      return mine && (p ? p.options : lastModels[g]?.options)?.some(o => o.value === mine) ? mine : p ? listDef[g]?.pickers?.[p.id] : listDef[g]?.model; };
+    const dflt = (g, p, o) => !s?.profile && !String(g).startsWith('profile:') && !/default/i.test(o.name) && o.value === startOn(g, p) ? o.name + ' (Default)' : o.name;
+    const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), modePick, ...[eff, fast, planP].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
@@ -499,7 +507,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
       models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
         ...(s && !s.profile && fresh(s) && agentList ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
-        .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: o.name, agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' }))
+        .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: dflt(g, null, o), agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' }))
         // The menu tells rows apart by name for the keyboard (model-menu's cmdk value, which it trims), so no two rows share
         // one once trimmed: a name an earlier row has gets its agent's name, then a number, until none has it.
         .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
@@ -1484,8 +1492,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       try { localStorage.setItem('p9-next-favorite-models', JSON.stringify([...favs])); } catch {}
       emit();
     },
-    start() { run(); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
+    start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

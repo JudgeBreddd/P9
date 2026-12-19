@@ -67,7 +67,7 @@ test('a Plan shares its comments with its Markdown copy', async () => {
 test('kept artifacts: the newest 30 loaded are written once, not again on every draw', async () => {
   const { liveCard } = await import('../apps/web/src/next/live-card.mjs');
   const store = new Map(); let writes = 0;
-  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { writes++; store.set(k, v); } };
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { writes++; store.set(k, v); }, removeItem: (k) => store.delete(k) };
   try {
     const F = '`'.repeat(3);
     const a = { id: 'a', loaded: true, project: null, agent: 'x', folder: '/w', events: Array.from({ length: 31 }, (_, i) => ({ t: 'agent', text: `Here:\n${F}markdown artifact T${i}\n# ${i}\n${F}` })) };
@@ -75,5 +75,13 @@ test('kept artifacts: the newest 30 loaded are written once, not again on every 
     card.view(a); card.view(a); card.view(a);
     assert.equal(writes, 1, 'written once');
     assert.deepEqual(JSON.parse(store.get('p9-artifacts:a')).map((x) => x.title), Array.from({ length: 30 }, (_, i) => 'T' + (i + 1)), 'the newest 30');
+    // T1 sent again, then a new one: T1 moves to newest and T2, now the oldest, is the one pushed out.
+    a.events.push({ t: 'agent', text: `Again:\n${F}markdown artifact T1\n# 1\n${F}` }, { t: 'agent', text: `New:\n${F}markdown artifact T31\n# 31\n${F}` });
+    card.view(a);
+    const titles = JSON.parse(store.get('p9-artifacts:a')).map((x) => x.title);
+    assert.deepEqual([titles.length, titles.at(-2), titles.at(-1), titles.includes('T2')], [30, 'T1', 'T31', false]);
+    // A deleted chat's kept ones go from storage.
+    card.forget('a');
+    assert.equal(store.has('p9-artifacts:a'), false);
   } finally { delete globalThis.localStorage; }
 });

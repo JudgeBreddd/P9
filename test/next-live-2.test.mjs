@@ -1392,6 +1392,43 @@ test('/next live: a sent picture opens full size, and Esc, a click on it or a cl
   assert.deepEqual(errors, []);
 });
 
+test('/next live: a sent picture far above the view is read only when scrolled near it', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  // The picture, then 80 messages after it: thousands of pixels above the view, which opens at the newest.
+  const EVS = [...HISTORY, ev(9, A, 'user', { text: 'Look at this', images: [{ hash: 'far', mimeType: 'image/png' }] }),
+    ...Array.from({ length: 80 }, (_, i) => ev(10 + i, A, 'user', { text: 'Filler ' + i }))];
+  await page.addInitScript(({ LIST, EVS, PNG }) => {
+    window.reads = [];
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 90 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: EVS.filter(e => body.only.includes(e.conversation)), cursor: 90 } };
+      if (action === 'image') { window.reads.push(body.hash); return { status: 200, body: { data: PNG, mimeType: 'image/png' } }; }
+      return new Promise(() => {});
+    } };
+  }, { LIST, EVS, PNG });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Filler 79', { exact: true }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1000);
+  assert.deepEqual(await page.evaluate(() => window.reads), [], 'not read while far from the view');
+  assert.equal(await page.locator('[data-picture-far]').count(), 1, 'a picture tag holds its place');
+  await page.getByText('Look at this', { exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Show the picture full size' }).waitFor({ timeout: 10000 });
+  assert.deepEqual(await page.evaluate(() => window.reads), ['far'], 'read once, when near');
+  assert.deepEqual(errors, []);
+});
+
 test('/next live: a picture opens centred on desktop and phone; arrows and swipes step through the chat\'s pictures, and a pinched one pans instead', { timeout: 90000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -8348,7 +8385,7 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
     window.calls = []; window.fail = false; window.usageBody = body;
     window.p9 = {
       usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body: { ...body } }; }, // a fresh copy, as the bridge sends
-      usageTurns: async days => { window.calls.push('turns ' + days); return { status: 200, body: { state: 'ok', days, since: now - days * 86400000, from: day(1 - days), to: day(0), chats: { claude: 1 },
+      usageTurns: async days => { window.calls.push('turns ' + days); if (window.holdTurns === days) { window.holdTurns = 0; await new Promise(r => { window.release = r; }); } return { status: 200, body: { state: 'ok', days, since: now - days * 86400000, from: day(1 - days), to: day(0), chats: { claude: 1 },
         rows: [{ day: day(0), provider: 'claude', model: 'm', profile: false, turns: 3, measured: 3, known: { input: 3, output: 3, cacheRead: 3, cacheWrite: 3, total: 3 },
           priced: 0, estimated: 0, input: 4000, output: 600, cacheRead: 9000, cacheWrite: 100, total: 13700, cost: null, usd: null }],
         keySpend: { from: day(1 - days), to: day(0), gaps: [], rows: [{ day: day(0), usd: 0.42, keys: 1, partial: false, today: true, name: 'OpenRouter' },
@@ -8413,6 +8450,27 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   assert.ok(await page.evaluate(() => window.calls.includes('turns 7')));
   await usage.locator('[data-uh-days="30"]').click();
   await page.waitForFunction(() => window.calls.includes('turns 30'));
+  assert.equal(await usage.locator('[data-uh-days="30"]').getAttribute('aria-pressed'), 'true');
+  // A slow 7-day read answered after the 30-day one is dropped: the page stays on 30 days (turnsSeq).
+  const n = d => page.evaluate(d => window.calls.filter(c => c === 'turns ' + d).length, d), n30 = await n(30);
+  await page.evaluate(() => { window.holdTurns = 7; });
+  await usage.locator('[data-uh-days="7"]').click();
+  await page.waitForFunction(() => typeof window.release === 'function');
+  await usage.locator('[data-uh-days="30"]').click();
+  await page.waitForFunction(n => window.calls.filter(c => c === 'turns 30').length > n, n30);
+  await usage.locator('.next-usage .uh-chart').waitFor();
+  await page.evaluate(() => window.release());
+  await page.waitForTimeout(500);
+  assert.equal(await usage.locator('[data-uh-days="30"]').getAttribute('aria-pressed'), 'true');
+  assert.ok(await usage.locator('.next-usage .uh-chart').isVisible(), 'the 30-day chart stays drawn');
+  assert.doesNotMatch(await usage.locator('.next-usage').innerText(), /Loading…/, 'the late 7-day answer drew nothing');
+  // Closed and opened again, the page keeps the picked range (the old usage window's rule).
+  await usage.getByRole('button', { name: 'Done', exact: true }).click();
+  await usage.waitFor({ state: 'detached' });
+  const before = await n(30);
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  await usage.getByRole('tab', { name: 'Tokens' }).click();
+  await page.waitForFunction(n => window.calls.filter(c => c === 'turns 30').length > n, before);
   assert.equal(await usage.locator('[data-uh-days="30"]').getAttribute('aria-pressed'), 'true');
   // Cost: the turn with no price is a dash, never $0, and the OpenRouter key spend the daemon stored shows below it.
   await usage.getByRole('tab', { name: 'Cost' }).click();

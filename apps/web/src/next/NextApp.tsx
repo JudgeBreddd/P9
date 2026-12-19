@@ -400,6 +400,22 @@ type HeldEdits = {
   editText?: (held: string, text: string) => void
   saveHeld?: (held: string) => Promise<void>
 }
+// A picture the daemon holds is read only when it comes within 1000 px of its scroller's view, so a long chat over a slow
+// remote link does not fetch every picture at once; until then it is the "picture" tag.
+function NearView({ children }: { children: () => React.ReactNode }) {
+  const [near, setNear] = React.useState(false)
+  const ref = React.useRef<HTMLSpanElement>(null)
+  React.useEffect(() => {
+    const el = ref.current
+    if (near || !el) return
+    if (typeof IntersectionObserver === "undefined") return void setNear(true)
+    const o = new IntersectionObserver((hits) => { if (hits.some((h) => h.isIntersecting)) setNear(true) }, { root: el.closest(".next-scroll"), rootMargin: "1000px 0px" })
+    o.observe(el)
+    return () => o.disconnect()
+  }, [near])
+  return near ? <>{children()}</> : <span ref={ref} data-picture-far><Tag className="text-xs">picture</Tag></span>
+}
+
 function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
   const [text, setText] = React.useState(edit.text)
   const saving = edit.saving != null
@@ -1964,18 +1980,22 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const pictures = (keys: string[] | undefined, alt: string) => keys && keys.length > 0 && (
     <div className="mt-2 flex flex-wrap gap-1.5">
       {keys.map((key, k) => {
-        const src = store.imageOf?.(activeId, key)
-        const open = () => {
-          const all = (activeChat?.messages ?? []).flatMap((m) => (m.images ?? []).map((i, j) => ({ key: i, isClicked: m.images === keys && j === k })))
-          setPicture({ keys: all.map((p) => p.key), at: Math.max(0, all.findIndex((p) => p.isClicked)), open: true })
+        const id = `${key.slice(0, 80)}-${k}`
+        const one = () => {
+          const src = store.imageOf?.(activeId, key)
+          const open = () => {
+            const all = (activeChat?.messages ?? []).flatMap((m) => (m.images ?? []).map((i, j) => ({ key: i, isClicked: m.images === keys && j === k })))
+            setPicture({ keys: all.map((p) => p.key), at: Math.max(0, all.findIndex((p) => p.isClicked)), open: true })
+          }
+          return src ? (
+            <Button key={id} type="button" variant="ghost" aria-label="Show the picture full size" onClick={open} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
+              <img src={src} alt={alt} className="max-h-40 max-w-60 rounded-md border border-border object-contain" />
+            </Button>
+          ) : (
+            <Tag key={id} className="text-xs">picture</Tag>
+          )
         }
-        return src ? (
-          <Button key={`${key.slice(0, 80)}-${k}`} type="button" variant="ghost" aria-label="Show the picture full size" onClick={open} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
-            <img src={src} alt={alt} className="max-h-40 max-w-[240px] rounded-md border border-border object-contain" />
-          </Button>
-        ) : (
-          <Tag key={`${key.slice(0, 80)}-${k}`} className="text-[11px]">picture</Tag>
-        )
+        return key.startsWith("data:") ? one() : <NearView key={id}>{one}</NearView>
       })}
     </div>
   )

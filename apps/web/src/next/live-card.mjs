@@ -43,7 +43,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // viewed: the open chat, whose PR is read again every 30 s while its checks run.
   const prs = new Map(), prOne = id => prs.get(id) ?? prs.set(id, {}).get(id);
   let viewed = null;
-  let plan = null, planAt = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
+  let capped = new Map(), plan = null, planAt = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
   // Nothing is scheduled after stop, even by a read that ends after it.
   const wait = (fn, ms) => { if (off) return null; const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
   // One read per key at a time. A failed read holds its key for RETRY, then the next draw reads again; a done one is kept
@@ -138,6 +138,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // A failed read keeps the last limits: they carry their own reset times (the old screen's rule). Kept before any
     // follow-up read, so a failed follow-up cannot lose it.
     if (r?.status === 200) plan = r.body?.limits ?? null;
+    // Each chat's context size as the daemon counts it: Claude's capped at its auto-compact window (server.mjs usageNow).
+    if (r?.status === 200) capped = new Map((r.body?.contexts ?? []).map(c => [c.conversation, Number(c.size) || 0]));
     emit();
     if (planAgain) return readPlan();
     planNext(USAGE_EVERY);
@@ -168,7 +170,10 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // Only the newest 30 loaded can be new: an older one pushed out stays out (no rewrite on every draw), each once.
     const fresh = loaded.slice(-30).filter(a => !known.has(artSig(a)) && known.add(artSig(a)));
     if (fresh.length) {
-      keep.push(...fresh.map(({ kind, lang, mode, title, src }) => ({ kind, lang, mode, title, src })));
+      // Kept in the order last sent: one sent again moves to newest, so it is not pushed out before newer ones.
+      const recent = new Map();
+      for (const a of loaded.slice(-30)) { recent.delete(artSig(a)); recent.set(artSig(a), a); }
+      keep.splice(0, keep.length, ...keep.filter(k => !recent.has(artSig(k))), ...[...recent.values()].map(({ kind, lang, mode, title, src }) => ({ kind, lang, mode, title, src })));
       keep.splice(0, Math.max(0, keep.length - 30));
       try { globalThis.localStorage?.setItem('p9-artifacts:' + s.id, JSON.stringify(keep)); } catch {} // full storage: listed while loaded
     }
@@ -231,7 +236,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
         // The git actions' input (next/git-actions.tsx): the status as the daemon gave it, and the action out.
         git: { st: st ?? null, run: gitRun.get(s.id) ?? null, pr: prShown(s.id) },
         // cacheFrom: the cache clock's start (helpers.mjs cacheFrom, shared with the old screen); absent = no clock.
-        usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / s.context.size * 100) }), ...(cacheFrom(s) !== undefined && { cacheFrom: cacheFrom(s) }), windows: windows(s.agent) },
+        usage: { ...(s.context?.size > 0 && { contextPercent: Math.round(s.context.used / Math.min(s.context.size, capped.get(s.id) || Infinity) * 100) }), ...(cacheFrom(s) !== undefined && { cacheFrom: cacheFrom(s) }), windows: s.profile ? [] : windows(s.agent) }, // a profile chat runs on another provider's plan: Context only
         artifacts: artifactsOf(s),
         changes: changesOf(s),
         workspace: {
@@ -266,6 +271,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       for (const id of gitSeen) gitStale.add(id);
       for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
     },
+    // A deleted chat's kept artifacts go from memory and this window's storage (else storage fills and other saves fail).
+    forget(id) { kept.delete(id); try { globalThis.localStorage?.removeItem('p9-artifacts:' + id); } catch {} },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
     // A git action on a chat's folder (git-card.mjs send): one at a time; the answer's status replaces the shown one and the
     // folder is read again. Resolves with the daemon's answer, or null when one is already out.

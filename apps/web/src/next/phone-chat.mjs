@@ -54,6 +54,8 @@ export function phoneChat(net = {}) {
     if (!NEXT_ACTIONS.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return refused;
     const { op, ...rest } = payload;
     if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set')) return refused;
+    // The daemon refuses a phone the defaults read, so it is not asked: the phone's menus mark the agent's own start values.
+    if (action === 'newChatDefaults' && !('set' in rest)) return refused;
     const route = (op === undefined || uuid(op)) && routes[action](rest);
     if (!route) return refused;
     // A phone reads only its profiles' names and models (no address, no key): enough for New chat on a profile.
