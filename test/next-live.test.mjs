@@ -1,5 +1,7 @@
 // /next's live chats (apps/web/src/next/live-store.mjs): the daemon's list, an opened chat's newest events rebuilt by
 // the shared applyEvent, live events on top, and the page drawing them when the window's bridge is there.
+import { MERGE_TITLE } from '../apps/web/src/sprint-view-rules.mjs';
+import { startTitle } from '../apps/web/src/sprint-scripts-rules.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -3873,6 +3875,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.deepEqual(await Promise.all(['lead', 'review', 'builder'].map(k => su.getByRole('button', { name: 'Remove the role ' + k }).count())), [0, 0, 1], 'lead and review stay, a worker can go');
   assert.match(await su.locator('[data-slot="setup-scripts"]').innerText(), /Start sprint approves this script\.[\s\S]*lint \(before-merge, blocking\): pnpm lint/);
   assert.equal(await su.locator('[data-slot="sprint-start"]').textContent(), 'Start sprint');
+  assert.equal(await su.locator('[data-slot="sprint-start"]').getAttribute('title'), startTitle({ prep: true }));
   assert.equal(await su.locator('[data-slot="sprint-pause"]').count(), 0, 'nothing to pause before Start');
   assert.equal(await su.getByRole('button', { name: 'Clean up worker folders' }).count(), 0, 'nothing to clean before Start');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup ' + (await page.screenshot({ fullPage: true })).toString('base64'));
@@ -4076,6 +4079,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await page.waitForTimeout(300);
   assert.equal(await box.inputValue(), planWas + 'typed', 'the editor and its typed text stay');
   assert.equal(await sp.count(), 0, 'the Sprint page waits for the editor');
+  assert.equal(await su.locator('[data-slot="sprint-start"]').getAttribute('title'), startTitle({ prep: false }), 'not prep and not started (a chat made a sprint): Start keeps the chat as the lead');
   await box.press('Control+s');
   await ed.getByText('saved', { exact: true }).waitFor();
   assert.equal((await sent('sprintFile')).at(-1).text, planWas + 'typed');
@@ -4099,6 +4103,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.equal(await startBtn.textContent(), 'Start sprint');
   assert.equal((await sent('startSprint')).length, 2, 'the press while one was out sent nothing');
   // The owner's merge switch, then Start: the press carries the hooks.json it showed, and the Sprint page takes its place.
+  assert.equal(await su.locator('[data-slot="sprint-merge"]').getAttribute('title'), MERGE_TITLE, 'what the switch does, on hover');
   await su.locator('[data-slot="sprint-merge"]').getByRole('checkbox').click();
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'standingMerge'));
   assert.deepEqual(await sent('standingMerge'), [{ sprint: 's-prep', on: true }]);
