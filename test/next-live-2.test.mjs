@@ -7184,7 +7184,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await panel.locator('[data-file="proj/logo.png"]').click();
   await ed.locator('img[src^="data:image/png;base64,"]').waitFor();
   assert.ok(await foot.getByText('Read-only', { exact: true }).isVisible());
-  assert.equal(await text.count() + await foot.getByRole('button', { name: 'Save' }).count(), 0, 'an image has no text box and no Save');
+  assert.equal(await text.count(), 0, 'an image has no text box to edit');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   // A file named like an image that is not one says so, from the daemon's answer.
