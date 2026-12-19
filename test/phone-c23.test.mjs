@@ -102,10 +102,10 @@ test('P4, P6, P7, P17: boot black hole, refresh turns while it loads, Usage relo
   const mark = await page.locator('[data-bar="chat"] img.mark').evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width), new URL(el.src).pathname, el.naturalWidth]; });
   assert.deepEqual(mark, [16, 20, '/p9-mark.png', 64]);
   await shot(page, 'c23-phone-mark', { clip: { x: 0, y: 0, width: 390, height: 60 } });
-  // The home-screen icon: the manifest and the apple-touch icon name only the brand PNG (docs/brand/icon-dark-512.png).
+  // The home-screen icon: the manifest names the rounded PNG (apps/web/public/p9-icon.png); iOS gets the square copy it rounds itself.
   const home = await page.evaluate(async () => ({ manifest: (await (await fetch('/manifest.webmanifest')).json()).icons.map((i) => i.src),
     touch: document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href'), bytes: (await (await fetch('/p9-icon.png')).arrayBuffer()).byteLength }));
-  assert.deepEqual(home, { manifest: ['/p9-icon.png'], touch: '/p9-icon.png', bytes: fs.statSync(new URL('../docs/brand/icon-dark-512.png', import.meta.url)).size });
+  assert.deepEqual(home, { manifest: ['/p9-icon.png'], touch: '/p9-touch-icon.png', bytes: fs.statSync(new URL('../apps/web/public/p9-icon.png', import.meta.url)).size });
   // P6: Refresh says it is loading, then when it last loaded.
   let loads = 0; page.on('request', (request) => { if (new URL(request.url()).pathname === '/usage') loads++; });
   await page.click('[data-nav="usage"]');
