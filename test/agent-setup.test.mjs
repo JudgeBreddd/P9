@@ -264,6 +264,12 @@ test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in
   assert.ok(under && soft.includes(under), 'the pointer still rests on the link: ' + JSON.stringify(under));
   await page.keyboard.down('Control'); await page.mouse.down(); await page.mouse.up(); await page.keyboard.up('Control');
   assert.deepEqual(await lines(3), [soft, hard, soft], 'a Ctrl+click right after a resize opens the link under the pointer');
+  // Signed in there and closed, as the view says: the row no longer reads expired (the daemon's login record never changed).
+  await view.getByRole('button', { name: 'Hide the terminal' }).click();
+  await view.waitFor({ state: 'detached', timeout: 10000 });
+  await claude.getByText('✓ Signed in').waitFor({ timeout: 10000 });
+  assert.doesNotMatch(await claude.innerText(), /Sign-in expired/);
+  assert.equal(await claude.getByRole('button', { name: "Run Claude's sign-in in a terminal" }).count(), 0, 'no terminal row once signed in');
   assert.deepEqual(errors, []);
 });
 

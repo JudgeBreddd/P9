@@ -39,11 +39,13 @@ export const setupStore = {
   // The step an opener asked for (Sign in under a not-signed-in error: agents), else null: the first that fails.
   startAt: () => startAt,
   // The agent a chat said is not signed in: its login file may still be there (an expired login reads as signed in), so
-  // the wizard shows it as Sign-in expired, with Sign in and the terminal row, until a sign-in there ends well.
+  // the wizard shows it as Sign-in expired, with Sign in and the terminal row, until a sign-in there ends well (clearExpired).
   expired: () => expired,
   subscribe,
 }
 export const openSetup = (step?: string, agent?: string) => { startAt = typeof step === "string" ? step : null; expired = typeof agent === "string" ? agent : null; open = true; tell() }
+// A sign-in started in the wizard ended well, or its terminal sign-in closed: the agent no longer reads as expired.
+export const clearExpired = () => { expired = null; tell() }
 export const closeSetup = () => { open = false; tell(); void checkSetup() }
 export const checkSetup = async () => setupStore.set(await loadSetup())
 
