@@ -1075,10 +1075,10 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await pinned.getByRole('button', { name: 'Pin' }).click();
   await pinned.waitFor({ state: 'detached' });
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
-  // A turn ending with the view open leaves it as it is (comments not sent yet stay): the new version waits as a chip.
+  // A turn ending with the view open on the same title, nothing typed: the new version takes the view.
   await ends(40, 'Here:\n\n```html artifact Demo page\n<p>three</p>\n```\n');
-  await view.getByRole('heading', { name: 'Demo page · version 2 of 3' }).waitFor({ timeout: 10000 });
-  await frame.getByText('two', { exact: true }).waitFor();
+  await view.getByRole('heading', { name: 'Demo page · version 3 of 3' }).waitFor({ timeout: 10000 });
+  await frame.getByText('three', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
   // A turn with no user message and no new artifact (one the agent started) opens nothing again.
