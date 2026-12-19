@@ -27,39 +27,42 @@ test('the built app carries no sample data', async () => {
   console.log('PASS ' + shipped.length + ' built files hold none of ' + MARKERS.length + ' sample markers; only main.mjs names the sample file');
 });
 
+// The app's window (/next) on a fresh profile.
 async function open(t, state) {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-nosample-'));
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; delete env.P9_SAMPLE_DATA;
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE; delete env.P9_SAMPLE_DATA;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rMission').waitFor(); await page.click('#rMission');
+  await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
   return page;
 }
+const status = page => page.locator('[data-slot="daemon-status"]');
 const noSamples = async page => {
   assert.equal(await page.evaluate(() => window.p9.sample), null);
-  assert.equal(await page.locator('#nav [data-chat]').count(), 0, 'no sample chats in the left panel');
+  assert.equal(await page.locator('[data-slot="sidebar-thread"]').count(), 0, 'no sample chats in the sidebar');
+  assert.notEqual(await page.locator('[data-slot="chat-feed"]').textContent(), 'Sample data');
   const text = await page.locator('body').innerText();
   for (const m of MARKERS) assert.ok(!text.includes(m), 'page shows sample text: ' + m);
-  // Waiting on you is a section widget (faed908): with no space it is not drawn at all; the sample view always drew it.
-  assert.equal(await page.locator('#fMission .needs').count(), 0, 'no Waiting on you panel, so no sample items in it');
 };
 
-test('a daemon with no settings file shows empty lists and Mission Control\'s onboarding card', { timeout: 60000 }, async t => {
+test('a daemon with no settings file shows empty lists, and Bento says the space is empty', { timeout: 60000 }, async t => {
   const instance = await daemon(t); // the test home has no settings.json: the fresh Windows install of issue #4
   const page = await open(t, instance.state);
-  // Mission M4a (4d468c3): a fresh profile draws only the onboarding card, which says Mission Control is empty for now.
-  await page.locator('#fMission [data-onboard]', { hasText: /It is empty for now/ }).waitFor({ timeout: 15000 });
+  await status(page).filter({ hasText: 'Daemon connected' }).waitFor({ timeout: 15000 });
   await noSamples(page);
-  console.log('PASS settings-missing: no sample tabs, text or waiting items; Mission shows its onboarding card');
+  await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Bento', exact: true }).click();
+  await page.locator('.k9-empty-note', { hasText: /This space is empty/ }).waitFor({ timeout: 15000 });
+  await noSamples(page);
+  console.log('PASS settings-missing: no sample chats or text; Bento says the space is empty');
 });
 
-test('no daemon at all shows empty lists and says the background service is not answering', { timeout: 60000 }, async t => {
+test('no daemon at all shows empty lists and says the daemon is unavailable', { timeout: 60000 }, async t => {
   const page = await open(t, await mkdtemp(path.join(os.tmpdir(), 'p9-nodaemon-')));
-  await page.locator('[data-mission-note]', { hasText: /not answering/ }).waitFor({ timeout: 15000 });
+  await status(page).filter({ hasText: /^Daemon (unavailable|not answering)/ }).waitFor({ timeout: 15000 });
   await noSamples(page);
-  console.log('PASS no daemon: no sample tabs, text or waiting items; the note says not answering and retries');
+  console.log('PASS no daemon: no sample chats or text; the status bar says the daemon is unavailable');
 });
 
 // GitHub issue #6 B3: the status bar asked once at launch, so a daemon that came up later still read unavailable.
@@ -67,8 +70,8 @@ test('the status bar asks again until a daemon that starts after the app answers
   const instance = await daemon(t);
   instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
   const page = await open(t, instance.state);
-  await page.locator('#daemonStatus', { hasText: 'Daemon unavailable' }).waitFor({ timeout: 15000 });
+  await status(page).filter({ hasText: 'Daemon unavailable' }).waitFor({ timeout: 15000 });
   await restart(t, instance, 'state');
-  await page.locator('#daemonStatus', { hasText: 'Daemon connected' }).waitFor({ timeout: 15000 });
+  await status(page).filter({ hasText: 'Daemon connected' }).waitFor({ timeout: 15000 });
   console.log('PASS B3: unavailable at launch, connected once the daemon came up, with no relaunch');
 });
