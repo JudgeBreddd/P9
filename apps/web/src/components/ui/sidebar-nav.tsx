@@ -182,9 +182,16 @@ export function SidebarNav({
     scrollTimer.current = window.setTimeout(() => setScrolling(false), 600)
   }
 
-  // An open worker group is never split by the cut: a worker under a row that shows, shows too (the old sidebar's rule).
-  let kept = false
-  const shown = showAll ? threads : threads.filter((t, i) => (kept = i < 10 || t.state === "running" || t.state === "needs-review" || (!!t.depth && kept)))
+  // The cut takes whole families (a top-level row and the workers listed under it), as the old sidebar did: a family shows when
+  // its first row is in the first 10, or a row in it is running, waits on you, is pinned or is on screen. A group is never split
+  // and a worker never shows without its lead.
+  const keep = new Set<number>()
+  if (!showAll) for (let i = 0, j = 1; i < threads.length; i = j++) {
+    while (j < threads.length && threads[j].depth) j++
+    if (i < 10 || threads.slice(i, j).some((t) => t.state === "running" || t.state === "needs-review" || t.pinned || t.id === activeId))
+      for (let k = i; k < j; k++) keep.add(k)
+  }
+  const shown = showAll ? threads : threads.filter((_, i) => keep.has(i))
   const hiddenCount = threads.length - shown.length
 
   return (

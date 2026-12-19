@@ -1529,14 +1529,18 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   await statusIs(0, 'working'); // the list dropped ready and verdict: the row clears them
   // An archived lead keeps its workers while one is left (as the old sprint card did); an archived worker leaves the card
   // and comes back when it is unarchived.
+  // Landed: the page asks for the next events only once it has applied these, and two frames later they are drawn.
+  const landed = async () => { await page.waitForFunction(() => typeof window.__wake === 'function', undefined, { timeout: 5000 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); };
   await push(null, [{ type: 'archived', conversation: A, data: { archived: true } }]);
-  await page.waitForTimeout(300);
+  await landed();
   assert.equal(await rows.count(), 2, 'an archived lead keeps its workers');
   await push(null, [{ type: 'archived', conversation: W1, data: { archived: true } }]);
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="workspace-worker-row"]').length === 1, undefined, { timeout: 5000 });
   await push(null, [{ type: 'archived', conversation: W1, data: { archived: false } }]);
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="workspace-worker-row"]').length === 2, undefined, { timeout: 5000 });
   await push(null, [{ type: 'archived', conversation: A, data: { archived: false } }]);
+  await landed();
   const menu = page.locator('[data-slot="card-sections-menu"]'), repoCalls = () => page.evaluate(() => window.__calls.filter(([a]) => a === 'repoChat').map(([, b]) => b.folder));
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
   assert.equal(await menu.getByText('Use the chat\'s folder for git').count(), 0, 'nothing to clear while none is set');

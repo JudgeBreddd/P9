@@ -4082,7 +4082,11 @@ test('/next: rows show unread and failed marks and a Stop, big worker families f
     { id: '55555550-5555-4555-8555-555555555555', provider: 'claude', title: 'Pinned lead', folder: '/w', project: 'p1', created: T0, used: T0 - 50, state: 'stopped' },
     ...[1, 2, 3, 4].map(n => ({ id: `5555555${n}-5555-4555-8555-555555555555`, provider: 'codex', title: `Runner ${n}`, folder: '/w', project: 'p1', created: T0, used: T0 - 50 - n, state: 'stopped', parent: '55555550-5555-4555-8555-555555555555', ...(n === 3 && { pinned: true }) })),
     // Old chat's four workers, one waiting on you: that group stays open.
-    ...[1, 2, 3, 4].map(n => ({ id: `6666666${n}-6666-4666-8666-666666666666`, provider: 'codex', title: `Helper ${n}`, folder: '/w', project: 'p1', created: T0, used: T0 - 9 - n, state: 'stopped', parent: LIST[1].id, ...(n === 1 && { state: 'idle', waiting: true }) }))];
+    ...[1, 2, 3, 4].map(n => ({ id: `6666666${n}-6666-4666-8666-666666666666`, provider: 'codex', title: `Helper ${n}`, folder: '/w', project: 'p1', created: T0, used: T0 - 9 - n, state: 'stopped', parent: LIST[1].id, ...(n === 1 && { state: 'idle', waiting: true }) })),
+    // Past the cut: a lead whose first worker is running (the whole family shows, lead first), then a plain chat (cut).
+    { id: '44444440-4444-4444-8444-444444444444', provider: 'claude', title: 'Late lead', folder: '/w', project: null, created: T0 - 9.1e6, used: T0 - 9.1e6, state: 'stopped' },
+    ...[1, 2].map(n => ({ id: `4444444${n}-4444-4444-8444-444444444444`, provider: 'codex', title: `Late ${n}`, folder: '/w', project: null, created: T0 - 9.1e6, used: T0 - 9.1e6 - n, state: n === 1 ? 'turn' : 'stopped', turnAt: T0, parent: '44444440-4444-4444-8444-444444444444' })),
+    { id: '33333330-3333-4333-8333-333333333333', provider: 'claude', title: 'Plain old chat', folder: '/w', project: null, created: T0 - 9.2e6, used: T0 - 9.2e6, state: 'stopped' }];
   await page.addInitScript(({ LIST, HISTORY, unseen }) => {
     localStorage.setItem('p9-unseen', JSON.stringify(unseen));
     window.acts = [];
@@ -4111,8 +4115,8 @@ test('/next: rows show unread and failed marks and a Stop, big worker families f
   // The list shows 10 rows, then Show N more; a group the cut falls in shows whole, the cut comes after it.
   assert.equal(await row('Helper 4').count(), 1, 'still open');
   const titles0 = await page.locator('[data-slot="sidebar-thread"] [data-slot="thread-title"]').allInnerTexts();
-  assert.deepEqual(titles0.slice(-5), ['Old chat', 'Helper 1', 'Helper 2', 'Helper 3', 'Helper 4'], titles0.join(' | '));
-  assert.equal(await page.locator('[data-slot="sidebar-show-more"]').count(), 0, 'nothing left under the cut');
+  assert.deepEqual(titles0.slice(-8), ['Old chat', 'Helper 1', 'Helper 2', 'Helper 3', 'Helper 4', 'Late lead', 'Late 1', 'Late 2'], titles0.join(' | '));
+  assert.match(await page.locator('[data-slot="sidebar-show-more"]').innerText(), /\b1\b/, 'the plain chat past the cut is not the one left under it');
   assert.equal(await row('Helper 1').locator('[data-slot="thread-unseen"]').count(), 0, 'no mark while it waits on you');
   // A pinned worker holds its group open the same way, and is listed first in its group under its lead, not on its own at the top.
   const pinnedFold = row('Pinned lead').locator('[data-slot="thread-workers"]');
