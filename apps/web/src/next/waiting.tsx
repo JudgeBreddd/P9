@@ -28,7 +28,7 @@ async function load() {
   if (r?.status !== 200) return
   const queue: Item[] = r.body.queue ?? []
   const quiet = state.seen ? state.quiet : new Set(queue.map((q) => q.name))
-  // An item new since the last read gets one notice (the old screen's 733), its row staying in the bell.
+  // An item new since the last read gets one notice (as the old screen's notice for a new item), its row staying in the bell.
   const had = new Set(state.queue.map((q) => q.name)), fresh = state.seen ? queue.filter((q) => !had.has(q.name)).length : 0
   set({ queue, dir: r.body.waiting?.split("/").pop() ?? null, quiet, seen: true })
   if (fresh) say({ kind: "waiting", txt: fresh === 1 ? "1 item needs you" : fresh + " items need you" }, true)

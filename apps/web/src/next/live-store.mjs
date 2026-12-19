@@ -654,6 +654,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (c) { parked.set(h, { chat: ev.conversation, text, files: c.files, keep: c.keep }); flush(ev.conversation, false); }
       else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text, []); }
     }
+    if (ev.type === 'user') s.quiet = false; // a message reached it (sent from elsewhere too): listed again, as the old panel's sent rule
     if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
     if (ev.type === 'unheld' || ev.type === 'user') { for (const h of ev.data?.held || [ev.data?.id]) ours.get(ev.conversation)?.delete(h); behind(ev.conversation); }

@@ -3,7 +3,7 @@
 // bar, an agent reply's Markdown and links (the question first, main's own checks), attachments, and chat rows across a restart.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { deflateSync, crc32 } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +33,7 @@ function sheet(filled) {
 test('/next desktop: pets refused, picked, shown per chat and kept; the top bar words; a hostile reply and its links; attachments; rows after a restart (threat model rows 16, 18, 20)', { timeout: 300000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-next-pets-')), profile = path.join(home, 'profile'), pets = path.join(profile, 'pets'), src = path.join(home, 'src');
+  t.after(() => rm(home, { recursive: true, force: true }));
   const pet = async (dir, name, meta, files = {}) => {
     await mkdir(path.join(dir, name), { recursive: true });
     await writeFile(path.join(dir, name, 'pet.json'), JSON.stringify({ id: name, displayName: name, description: 'x', spritesheetPath: 'spritesheet.png', ...meta }));
@@ -287,6 +288,10 @@ test('/next desktop: pets refused, picked, shown per chat and kept; the top bar 
   await row('Hostile').waitFor({ timeout: 15000 });
   const titles = await page.locator('[data-slot="sidebar-thread-card"] [data-slot="thread-title"]').allTextContents();
   assert.deepEqual(titles.sort(), ['Claude one', 'Codex one', 'Hostile'], 'the sent chats are listed, the stopped unsent one is not');
+  // A message reaching it from elsewhere (another window, an agent's send) lists it again, live.
+  await call(instance, `/chat/${stopped}/prompt`, 'POST', { text: 'hello' });
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="sidebar-thread-card"]').length === 4, null, { timeout: 15000 })
+    .catch(async () => assert.fail('the chat a message reached is listed: ' + JSON.stringify(await page.locator('[data-slot="sidebar-thread-card"] [data-slot="thread-title"]').allTextContents())));
 
   // Pets off in Chat: no chat pet, the words stay. No agent active: the words go.
   await row('Codex one').click();

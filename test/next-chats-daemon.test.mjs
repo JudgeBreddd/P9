@@ -3,7 +3,7 @@
 // the folder picker is open, and a turn that ends with the window in the background (one notice, none on a replay).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +17,8 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function open(t, instance) {
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-next-chats-')), 'profile');
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-next-chats-')), profile = path.join(home, 'profile');
+  t.after(() => rm(home, { recursive: true, force: true }));
   await mkdir(profile, { recursive: true }); await versionSeen(profile);
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
