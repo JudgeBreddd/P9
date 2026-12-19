@@ -45,7 +45,12 @@ const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'fai
 // shell's startup JS too (test/shell-bundle.test.mjs). The block stays where it was first asked, each later change
 // (answered, withdrawn) updating it there; the event also comes on a chat an answer opened in the asker's place, which
 // draws no block for it. 'ask' is in NOT_USE; an open one raises its chat in the list, as the daemon's list (raises).
-const apply = (s, ev, into, on) => { const d = ev.data; if (ev.type !== 'ask') return applyEvent(s, ev, into, on);
+// A tool call still going when its turn ends (a Stop writes no closing update for it) is over too, so it stops running;
+// one that does go on (a background task) says so with its next update. Here and not in chat-events.mjs, as the Ask below.
+const SETTLES = ['turn-end', 'moving', 'exited', 'stopped', 'interrupted'];
+const endTools = (s) => { for (const e of s.events) if (e.t === 'tool' && e.status !== 'completed' && e.status !== 'failed') e.status = 'ended'; };
+export const apply = (s, ev, into, on) => { const d = ev.data;
+  if (ev.type !== 'ask') { const r = applyEvent(s, ev, into, on); if (SETTLES.includes(ev.type) || (ev.type === 'error' && d?.ends)) endTools(s); return r; }
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   if (d?.chat === s.id && typeof d.id === 'string') { const e = s.events.find(x => x.t === 'userAsk' && x.ask.id === d.id); if (e) e.ask = d; else s.events.push({ t: 'userAsk', ask: d, at: ev.at }); } };
 // A tool's diff rows (chat-events.mjs toolDiff) as the unified patch a step draws as a diff: a file's name and a mark
