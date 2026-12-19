@@ -84,70 +84,72 @@ test('usage ping: the release address is checked at package time; a bad or non-h
   }
 });
 
-test('usage ping: Settings → Privacy shows the switch only where the build has an address, off at first; on saves an ID, off forgets it', { timeout: 120000 }, async (t) => {
+// Both on /next (the window's only page now): one launcher for the two tests below.
+const launcher = (t, instance, profile, base) => async (more) => {
+  const env = { ...process.env, P9_NEXT: '1', ...base, ...more }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('[data-slot="daemon-status"]', { hasText: /^Daemon connected$/ }).waitFor({ timeout: 30000 });
+  return { app, page };
+};
+const until = async (check, what) => {
+  for (let i = 0; i < 150; i++) { const value = await check(); if (value) return value; await new Promise((r) => setTimeout(r, 100)); }
+  throw new Error('timed out: ' + what);
+};
+const settings = async (page) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.locator('[data-slot="settings-name"]').waitFor({ timeout: 15000 });
+};
+
+test('usage ping: /next Settings shows the switch only where the build has an address, off at first; on saves an ID, off forgets it', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t);
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-ping-ui-')), profile = path.join(home, 'profile'), resources = await withUrl('https://127.0.0.1:9/\n');
   const saved = () => readFile(path.join(profile, 'p9-ping.json'), 'utf8').then(JSON.parse, () => null);
-  const launch = async (more) => {
-    const env = { ...process.env, ...more }; delete env.ELECTRON_RUN_AS_NODE;
-    const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-    const proc = app.process();
-    t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
-    const page = await app.firstWindow();
-    await page.locator('#rChat').waitFor();
-    await page.click('#setBtn'); await page.locator('#setDlg[open] #setBody').waitFor();
-    return { app, page };
-  };
-  const until = async (check, what) => {
-    for (let i = 0; i < 100; i++) { const value = await check(); if (value) return value; await new Promise((r) => setTimeout(r, 100)); }
-    throw new Error('timed out: ' + what);
-  };
+  const launch = launcher(t, instance, profile, {});
   let { app, page } = await launch({ P9_PING_RESOURCES: '' });
-  assert.equal(await page.locator('#setPrivacy, #setPing').count(), 0, 'no address: no switch');
+  await settings(page);
+  // Main's answer to the page's own read came first (one channel, in order), so Privacy has drawn whatever it will.
+  assert.deepEqual(await page.evaluate(() => window.p9.ping()), { address: false, on: false });
+  assert.equal(await page.locator('[data-slot="settings-privacy"]').count(), 0, 'no address: no switch');
   await app.close();
   ({ app, page } = await launch({ P9_PING_RESOURCES: resources }));
-  assert.equal(await page.locator('#setPrivacy legend').innerText(), 'Privacy');
-  assert.equal(await page.locator('#setPing').isChecked(), false, 'off at first');
-  assert.match(await page.locator('#setPrivacy').innerText(), /random ID for this install, the P9 version and the system/);
-  await page.check('#setPing');
+  await settings(page);
+  const privacy = page.locator('[data-slot="settings-privacy"]'), box = privacy.getByRole('checkbox', { name: 'Send a usage ping' });
+  await box.waitFor({ timeout: 15000 });
+  assert.match(await privacy.innerText(), /^Privacy\n/);
+  assert.equal(await box.getAttribute('aria-checked'), 'false', 'off at first');
+  assert.match(await privacy.innerText(), /random ID for this install, the P9 version and the system/);
+  await box.click();
   const yes = await until(async () => { const p = await saved(); return p?.on && p; }, 'switched on');
   assert.match(yes.id, ID);
-  assert.equal(await page.locator('#setPing').isChecked(), true, 'still on after the redraw');
-  await page.uncheck('#setPing');
+  await until(async () => await box.getAttribute('aria-checked') === 'true', 'shown on');
+  await box.click();
   await until(async () => (await saved())?.on === false, 'switched off');
   assert.deepEqual(await saved(), { on: false }, 'off forgets the ID');
-  assert.equal(await page.locator('#setPing').isChecked(), false);
+  await until(async () => await box.getAttribute('aria-checked') === 'false', 'shown off');
 });
 
-test("usage ping: an updated install is asked once in What's new, saved as off as it is asked; /next Settings has the same switch", { timeout: 180000 }, async (t) => {
+test("usage ping: an updated install is asked once in /next's What's new, saved as off as it is asked; Settings has the same switch", { timeout: 180000 }, async (t) => {
   const instance = await daemon(t);
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-ping-new-')), profile = path.join(home, 'profile'), resources = await withUrl('https://127.0.0.1:9/p9-ping\n');
   await mkdir(profile, { recursive: true });
   await writeFile(path.join(profile, 'p9-version.txt'), '0.0.1'); // an install from before this version
   const saved = () => readFile(path.join(profile, 'p9-ping.json'), 'utf8').then(JSON.parse, () => null);
-  const until = async (check, what) => {
-    for (let i = 0; i < 150; i++) { const value = await check(); if (value) return value; await new Promise((r) => setTimeout(r, 100)); }
-    throw new Error('timed out: ' + what);
-  };
-  const launch = async (more) => {
-    const env = { ...process.env, P9_PING_RESOURCES: resources, ...more }; delete env.ELECTRON_RUN_AS_NODE;
-    const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-    const proc = app.process();
-    t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
-    return { app, page: await app.firstWindow() };
-  };
+  const launch = launcher(t, instance, profile, { P9_PING_RESOURCES: resources });
   let { app, page } = await launch({});
-  await page.locator('#mdl[open] #mdlPing').waitFor({ timeout: 20000 });
-  assert.equal(await page.locator('#mdlPing').isChecked(), false, 'unticked');
+  const ask = page.locator('[data-slot="whats-new"]').getByRole('checkbox', { name: 'Send a usage ping' });
+  await ask.waitFor({ timeout: 20000 });
+  assert.equal(await ask.getAttribute('aria-checked'), 'false', 'unticked');
   assert.deepEqual(await saved(), { on: false }, 'asked: saved as off at once, so closing is No');
-  await page.check('#mdlPing');
+  await ask.click();
   assert.match((await until(async () => { const p = await saved(); return p?.on && p; }, 'ticked')).id, ID);
   await app.close();
-  ({ app, page } = await launch({ P9_NEXT: '1' }));
-  await page.locator('[data-slot="daemon-status"]', { hasText: /^Daemon connected$/ }).waitFor({ timeout: 30000 });
+  ({ app, page } = await launch({}));
+  await settings(page);
   assert.equal(await page.locator('[data-slot="whats-new"]').count(), 0, 'asked once: no second What\'s new');
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  const box = page.locator('[data-slot="settings-privacy"] [aria-label="Send a usage ping"]');
+  const box = page.locator('[data-slot="settings-privacy"]').getByRole('checkbox', { name: 'Send a usage ping' });
   await box.waitFor({ timeout: 15000 });
   assert.equal(await box.getAttribute('aria-checked'), 'true', 'the yes from What\'s new');
   await box.click();

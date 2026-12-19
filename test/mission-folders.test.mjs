@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, symlink, utimes, realpath, access } from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
-import { daemon, http, authenticated, root, remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { daemon, http, authenticated, root, remoteDaemon } from './helpers.mjs';
+import { phoneNext } from './phone-c16-helpers.mjs';
 import os from 'node:os';
 import { rootRefused } from '../apps/server/mission.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
@@ -13,14 +13,14 @@ import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelc
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
 const SPACE = { sections: [
-  { title: 'Plans', refs: ['hello', 'editor', 'dash', 'gone'], quick_note: { root: 'vault', path: 'plans' },
+  { id: 'plans', title: 'Plans', refs: ['hello', 'editor', 'dash', 'gone'], quick_note: { root: 'vault', path: 'plans' },
     logs: [{ id: 'vault-log', title: 'Vault log', root: 'vault', path: 'plans/a.md' }, { id: 'no-root-log', title: 'No root', root: 'nope', path: 'x.log' }], folders: [
     { id: 'open-plans', title: 'Open plans', root: 'vault', path: 'plans', pattern: '*.md', recursive: true, match: 'Status: open' },
     { id: 'all-plans', title: 'All plans', root: 'vault', path: 'plans', pattern: '*.md' },
     { id: 'run-logs', title: 'Run logs', path: 'logs', pattern: 'run-??.log' },
     { id: 'wide', title: 'Wide', root: 'wide' }] },
-  { title: 'Bad', folders: [{ id: 'slash', title: 'Slash', pattern: 'a/b' }, { id: 'extra', title: 'Extra', where: 'x' }] },
-  { title: 'Private', folders: [{ id: 'solo', title: 'Solo runs', path: '_' + 'private/solo-runs', pattern: '*.md', fix: 'Tidy this run.' }] }] };
+  { id: 'bad', title: 'Bad', folders: [{ id: 'slash', title: 'Slash', pattern: 'a/b' }, { id: 'extra', title: 'Extra', where: 'x' }] },
+  { id: 'private', title: 'Private', folders: [{ id: 'solo', title: 'Solo runs', path: '_' + 'private/solo-runs', pattern: '*.md', fix: 'Tidy this run.' }] }] };
 
 async function seed({ directory, workspace }) {
   for (const folder of ['projects', 'hub', '_waiting', 'logs']) await mkdir(path.join(workspace, folder));
@@ -201,62 +201,36 @@ test('allow_folder: nothing is added without the user\'s yes; P9\'s own folders 
   console.log('PASS allow_folder: reject and cancel write nothing; refused folders never ask; allow adds only that key');
 });
 
-// The phone (plan: one look for every focus mode): the section's window shows folder lists with their counts and the
-// references; a folder row lists its files newest first, and a file opens read-only; a missing reference says not found.
-test('folder lists and references on the phone at 390x844', { timeout: 90000, skip: process.platform === 'win32' && 'Windows CI has no Playwright Chromium' }, async (t) => {
+// A phone's /next: the Bento tab's Plans tile lists its folders with their counts; a folder row lists its files newest
+// first, and a file opens read-only; a quick note saves one new file in the section's folder.
+test('folder lists on a phone\'s /next Bento board at 390x844', { timeout: 90000, skip: process.platform === 'win32' && 'Windows CI has no Playwright Chromium' }, async (t) => {
   const server = await remoteDaemon(t, { setup: seed });
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'phone-folders');
-  const session = await enrollDevice(server, device);
-  const page = device.page;
-  // The dev space has no network, so Chromium says offline and the phone sends no write: say online, as the other phone tests do.
-  await device.context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { get: () => true }));
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await page.goto(server.origin + '/phone/');
-  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
-  await page.reload();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.click('[data-nav="mission"]');
-  const tile = page.locator('#mission [data-open]', { has: page.locator('span', { hasText: /^Plans$/ }) });
-  await tile.waitFor({ timeout: 15000 });
-  await tile.click();
-  const box = page.locator('#mission dialog[open]');
-  // Counts fill when the window opens: 3 open plans, 3 top-level .md plans, 2 run logs; the root holding the workspace is refused.
-  await box.locator('[data-folder-count="open-plans"]', { hasText: '3' }).waitFor({ timeout: 10000 });
-  assert.deepEqual(await box.locator('[data-folder-count]').evaluateAll((all) => all.map((n) => n.textContent.trim())), ['3', '3', '2', 'refused']);
-  assert.deepEqual(await box.locator('[data-ref]').evaluateAll((all) => all.map((n) => n.dataset.ref)), ['hello', 'editor', 'dash']);
-  assert.match(await box.locator('[data-ref-missing]').innerText(), /gone\s*not found/);
-  await shot(page, 'phone-space-event-horizon-prime');
-  // The phone's own theme menu (it does not follow the browser's scheme), then the same window again in Daylight.
-  await page.keyboard.press('Escape');
-  await page.click('[data-nav="chat"]');
-  await page.click('[data-bar="chat"] #themeBtn');
-  await page.click('#themeMenu [data-theme-pick="daylight"]');
-  await page.keyboard.press('Escape');
-  await page.click('[data-nav="mission"]');
-  await tile.click();
-  await box.locator('[data-folder-count="open-plans"]', { hasText: '3' }).waitFor({ timeout: 10000 });
-  await shot(page, 'phone-space-daylight');
-  await box.locator('summary', { hasText: 'Open plans' }).click();
-  const files = box.locator('[data-folder="open-plans"] summary');
+  const { page, session } = await phoneNext(t, server);
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Bento', exact: true }).click();
+  const tile = page.locator('[data-slot="phone-bento"] .grid-stack-item', { has: page.locator('h2', { hasText: /^Plans$/ }) });
+  await tile.waitFor({ timeout: 20000 });
+  // Counts fill when the tile draws: 3 open plans, 3 top-level .md plans, 2 run logs; the root holding the workspace is refused.
+  const counts = tile.locator('[data-k9s="folder"] [data-k9s-count]');
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-slot="phone-bento"] [data-k9s-count]')].some((n) => n.textContent === '…'), null, { timeout: 15000 });
+  assert.deepEqual(await counts.allTextContents(), ['3 files', '3 files', '2 files', 'could not list it']);
+  await shot(page, 'phone-next-plans');
+  await tile.locator('[data-k9s="folder"]', { hasText: 'Open plans' }).click();
+  const files = tile.locator('[data-k9s="files"]:not([hidden]) [data-k9s="file-open"]');
   await files.first().waitFor({ timeout: 10000 });
-  assert.deepEqual(await files.evaluateAll((all) => all.map((n) => n.firstChild.textContent.trim())), ['c.md', 'sub/b.md', 'a.md']);
+  assert.equal(await files.count(), 3, 'three files hold the line');
+  const names = await tile.locator('[data-k9s="files"]:not([hidden])').evaluate((n) => JSON.parse(n.dataset.files));
+  assert.deepEqual(names, ['plans/c.md', 'plans/sub/b.md', 'plans/a.md'], 'newest first');
   await files.nth(1).click();
-  // O67: a Markdown file reads rendered, in a div; other files stay in a pre.
-  await box.locator('[data-folder="open-plans"] .md[data-text]', { hasText: 'Status: open' }).waitFor({ timeout: 10000 });
-  // Read-only lists: the Quick note form is the one writable field (create-only, row 76).
-  assert.equal(await box.locator(':is(textarea, [contenteditable="true"]):not([data-quicknote] *)').count(), 0, 'read-only');
-  await shot(page, 'phone-space-folder');
-  // Quick note from the phone (threat model row 76): one new file in the section's folder, through the phone's own form.
-  await page.keyboard.press('Escape');
-  await tile.click();
-  const quick = box.locator('[data-quicknote]');
+  await tile.locator('.k9-fold-text', { hasText: 'Status: open' }).waitFor({ timeout: 10000 });
+  // Read-only: the Quick note form is the one writable field (create-only, row 76).
+  assert.equal(await tile.locator(':is(textarea, input:not([type="file"]), [contenteditable="true"]):not(.k9-qn *)').count(), 0, 'read-only');
+  await shot(page, 'phone-next-folder');
+  // Quick note from the phone (threat model row 76): one new file in the section's folder, through the tile's form.
+  const quick = tile.locator('[data-k9s="form"]');
   await quick.locator('[name="title"]').fill('Phone idea');
   await quick.locator('[name="body"]').fill('from the phone');
   await quick.locator('button[type="submit"]').click();
-  await quick.locator('[data-qn-status]', { hasText: 'Saved plans/Phone idea.md.' }).waitFor({ timeout: 10000 });
-  await shot(page, 'phone-quick-note');
+  await page.getByText('Phone idea.md').first().waitFor({ timeout: 10000 });
   const vaultDir = path.join(server.directory, 'vault');
   assert.equal(await readFile(path.join(vaultDir, 'plans', 'Phone idea.md'), 'utf8'), 'from the phone\n');
   const create = (body) => page.evaluate(async ([csrf, body]) => { const r = await fetch('/mission/notes/create', { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify(body) });
