@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyEvent, prependPage, answerContent } from '../apps/web/src/chat-events.mjs';
-import { toMessages } from '../apps/web/src/next/live-store.mjs';
+import { toMessages, apply } from '../apps/web/src/next/live-store.mjs';
 import { cutText, grow, inputText } from '../apps/web/src/helpers.mjs';
 import { inputKept } from '../apps/server/chat.mjs';
 
@@ -52,6 +52,19 @@ test('chat-events: on next an open approval is drawn last, under later work, unt
   assert.deepEqual(ids(toMessages(s)), ['steps', 'assistant', 'ask']);
   applyEvent(s, { conversation: 'c1', type: 'answered', data: { request: 'r1', answer: { outcome: { outcome: 'cancelled' } } }, at: 2 });
   assert.deepEqual(toMessages(s).map((m) => m.ask ? 'ask' : m.divider ?? m.role), ['steps', 'assistant', 'Approval cancelled'], 'answered: gone, its note line in its place');
+});
+
+// A Stop writes no closing update for a tool still going, so its turn-end ends it (/next's apply, live-store.mjs).
+test('chat-events: a tool still running when its turn ends stops running; a later update starts it again', () => {
+  const s = chat();
+  apply(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run the tests', kind: 'execute', status: 'in_progress' }));
+  apply(s, up({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Plan', status: 'pending' }));
+  assert.deepEqual(toMessages(s)[0].steps.map((x) => x.status), ['running', 'running']);
+  apply(s, { conversation: 'c1', type: 'turn-end', data: { stopReason: 'cancelled' }, at: 2 });
+  assert.deepEqual(toMessages(s)[0].steps.map((x) => x.status), ['done', 'done'], 'no step runs after a cancelled turn');
+  // One that does go on (a background task) says so with its next update.
+  apply(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'in_progress' }, 3));
+  assert.equal(toMessages(s)[0].steps[0].status, 'running');
 });
 
 test('chat-events: on next the steps before and after an open ask stay one group while it is drawn last', () => {

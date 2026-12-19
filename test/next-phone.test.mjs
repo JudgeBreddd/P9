@@ -1756,6 +1756,49 @@ test('a phone\'s /next keeps the unsent box and its file through a reload; a sen
   assert.deepEqual(errors, []);
 });
 
+// A page killed after a send, before storage deleted the sent box, must not bring the
+// sent words and file back (Send would send them again). Here storage never answers after the send, as on a page killed then.
+test('a phone\'s /next does not bring a sent box back when the page died before storage deleted it', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-kept-sent');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('sent once');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('[data-slot="attach-chip"]', { hasText: 'notes.txt' }).waitFor();
+  await page.waitForTimeout(800); // kept (400 ms after the last change)
+  await page.evaluate(() => { indexedDB.open = () => ({}); });
+  await box.press('Enter');
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.reload();
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  assert.equal(await box.inputValue(), '', 'the sent words came back');
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0, 'the sent file came back');
+  const keys = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const r = o.result.transaction('chats').objectStore('chats').getAllKeys(); r.onsuccess = () => { o.result.close(); resolve(r.result); }; }; }));
+  assert.deepEqual(keys, [], 'the sent box is deleted from storage on load');
+  // A box typed after that is kept as before.
+  await box.fill('a new thought');
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.waitForFunction((el) => el.value === 'a new thought', await box.elementHandle(), { timeout: 10000 });
+  // A mark left when the page died after storage deleted the box, before the mark was cleared, is dropped on load:
+  // the same words typed later are kept.
+  await box.fill('');
+  await page.waitForTimeout(800);
+  await page.evaluate(() => { const id = document.querySelector('[data-thread-chat]').getAttribute('data-thread-chat');
+    localStorage.setItem('p9-next-drafts-cleared', JSON.stringify({ [id]: JSON.stringify(['repeat me', []]) + '[]' })); });
+  await page.reload();
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  await box.fill('repeat me');
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.waitForFunction((el) => el.value === 'repeat me', await box.elementHandle(), { timeout: 10000 }).catch(() => assert.fail('the box equal to a spent mark was dropped'));
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next keeps the words when the file cannot be stored, and does not try the file again until it changes', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-kept-full');
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
@@ -1947,5 +1990,23 @@ test('a phone\'s /next opens the Chats list on a swipe right from the left half,
   await drag(page, { x: 150, y }, { x: 300, y: y + 10 });
   await chats.waitFor({ timeout: 5000 });
   await shot(page, 'phone-next-edge-swipe');
+  assert.deepEqual(errors, []);
+});
+
+// The bar: nobody is sent to a terminal (ported from phone-no-terminal.test.mjs, the old phone page). tmux missing where P9
+// runs: the phone cannot carry the admin password, so its Terminal says in words that this step is finished in the P9
+// desktop app on a computer: no command, no terminal button, no Copy. The daemon's /terminals answers tmux-not-found (routed).
+test('tmux missing: a phone\'s /next Terminal says to finish setup in the P9 desktop app, with no command, terminal button or Copy', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-no-tmux');
+  await page.route(/\/terminals(\?.*)?$/, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'tmux-not-found' }) }));
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
+  const note = page.locator('[data-slot="dev-terminal-note"]');
+  await note.waitFor({ timeout: 20000 });
+  assert.equal(await note.innerText(), 'Terminals need tmux, and the computer P9 runs on does not have it. Installing it needs an admin password, so finish this step in the P9 desktop app on a computer: Settings → Setup → Terminal. Then press Refresh.');
+  assert.equal(await page.locator('[data-slot="dev-terminal-state"]').innerText(), 'tmux not found', 'the bar is one short line');
+  const shown = await page.locator('body').innerText();
+  assert.doesNotMatch(shown, /sudo|apt|dnf|pacman|zypper|install tmux/, 'no command on the page');
+  assert.doesNotMatch(shown, /Run in a terminal|\bCopy\b/, 'no terminal button, no Copy');
+  await shot(page, 'phone-next-no-tmux');
   assert.deepEqual(errors, []);
 });
