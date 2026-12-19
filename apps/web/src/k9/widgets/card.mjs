@@ -59,6 +59,7 @@ export const MIN_FRAME_PX = 48;
 // click or key in it. Any other card's p9answer is ignored and logged. Asks off in Settings: the card gets no Asks.
 export const askOf = (x) => ({ id: x.id, question: x.question, ...(x.recommended && { recommended: x.recommended }), ...(Array.isArray(x.options) && { options: x.options }),
   ...(x.why && { why: x.why }), title: x.title ?? '', folder: x.folder ?? '', at: x.at, age: x.age });
+const SLOW = 'This card has not drawn yet.';
 export function frameWithData(el, box, { page, title, html, dataId, bridge, view, onHeight, onKeep, fileId, openFile, asks }) {
   const note = el.querySelector('[data-k9-cardnote]');
   const tell = (t) => { if (note) { note.textContent = t; note.hidden = !t; } };
@@ -110,8 +111,8 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
     if (kind === 'height') { if (view === 'min') box.classList.toggle('k9-min-on', text <= MIN_FRAME_PX); onHeight?.(text); }
     else if (kind === 'error') tell('The card stopped with an error: ' + text);
     else if (kind === 'open') { if (openFile && fileId && text) onOpen(text); else tell('Open this card in P9 to see its files.'); }
-    else if (kind === 'slow') tell('This card has not drawn yet.');
-    else if (kind === 'rendered') tell(standing);
+    else if (kind === 'slow') tell(SLOW);
+    else if (kind === 'rendered') { if (note?.textContent === SLOW) tell(standing); } // only the slow note: a card that throws as it draws says error then rendered, and an Allow asked first must stay
     else if (kind === 'keep' && onKeep) keepSoon(text);
     else if (kind === 'answer') onAnswer(text);
   } });
