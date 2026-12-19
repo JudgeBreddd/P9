@@ -47,6 +47,17 @@ test('live store: the list comes in newest first, the newest open chat loads, it
 // The goal line (live-store saveGoal): one save at a time per chat. An edit back to the saved text while another save is
 // on its way still goes after it, so the box and the daemon end on the last edit; a refused draft saved again with the
 // same text is sent again, not taken as already saved.
+test('live store: Files opens on a chat\'s project, or on the chat\'s own folder when it is in no project', async (t) => {
+  const list = LIST.map(c => c.id === B ? { ...c, folder: '/w/side', state: 'idle' } : c);
+  const b = bridge({ list, projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w/app', work: { kind: 'linked', folder: 'app' } }] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.activeChatId === A && s.projects.length);
+  assert.deepEqual(s.fileRoot, { root: 'app', label: 'app' }, 'its project\'s folder');
+  store.selectChat(B);
+  s = await until(store, s => s.activeChatId === B);
+  assert.deepEqual(s.fileRoot, { root: '/w/side', label: '/w/side' }, 'no project: the chat\'s own folder');
+});
+
 test('live store: the goal line\'s last edit wins over a save on its way, and a refused draft is sent again', async (t) => {
   const held = [];
   const b = bridge({ act: (action, body) => action === 'macroRuns' ? { status: 200, body: { runs: [], goal: 'Saved' } }
@@ -2973,12 +2984,14 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     const page = await browser.newPage({ viewport: { width, height: width > 400 ? 900 : 844 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(({ LIST, HISTORY, B }) => {
-      window.calls = []; let refuse = 1, nopick = 1, gone = 1; const made = [];
+      window.calls = []; let refuse = 1, gone = 1; const made = [];
       // The first pick is refused by the folder rules (null); the first move answers that the chat is gone.
-      window.p9 = { pickFolder: async () => nopick-- > 0 ? null : '/code/app', chat: async (action, body) => {
+      // Change parent… picks /code; the first Browse is refused by the folder rules (null), the next picks /code/app.
+      const picks = ['/code', null, '/code/app'];
+      window.p9 = { pickFolder: async () => picks.length ? picks.shift() : '/code/app', chat: async (action, body) => {
         window.calls.push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
-        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, ...made.map(p => ({ id: p.id, name: p.name, folder: '/code/app' }))] } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Card shop', folder: '/code/app', work: { kind: 'linked', folder: '/code/app' } }, ...made.map(p => ({ id: p.id, name: p.name, folder: '/code/app' }))] } };
         // The first create (a new folder) is refused as the daemon refuses a folder already there.
         if (action === 'createProject') { if (refuse-- > 0) return { status: 409, body: { error: 'folder-exists' } }; const p = { id: 'p3', name: body.name, about: body.about, work: { kind: body.work.kind, folder: body.work.folder ?? null }, found: true, instructions: '', files: [], sprints: [] }; made.push(p); return { status: 201, body: { project: p } }; }
         if (action === 'project') { const p = made.find(x => x.id === body.id); return p ? { status: 200, body: { project: p } } : { status: 404, body: {} }; }
@@ -3000,6 +3013,7 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     const dlg = page.getByRole('dialog', { name: 'New project' });
     await dlg.waitFor();
     const create = dlg.getByRole('button', { name: 'Create project' });
+    assert.equal(await dlg.getByRole('radio', { name: 'In P9' }).getAttribute('aria-checked'), 'true', 'In P9 is picked to start');
     await create.click();
     await dlg.getByText('Give the project a name.').waitFor();
     await dlg.getByLabel('Name').fill('Holiday cards');
@@ -3008,6 +3022,8 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     await dlg.getByText('Pick the folder first.').waitFor();
     await dlg.getByRole('radio', { name: 'In a new folder somewhere else' }).click();
     assert.match(await dlg.locator('[data-show="new"]').innerText(), /^holiday-cards$/, 'the new folder named from the name');
+    await dlg.getByRole('button', { name: 'Change parent…' }).click();
+    await page.waitForFunction(() => document.querySelector('[data-show="new"]')?.textContent === '/code/holiday-cards');
     await create.click();
     await dlg.getByText('A folder with that name is already there. Change the name or the parent.').waitFor();
     await dlg.getByRole('radio', { name: 'In a folder I already have' }).click();
@@ -3016,6 +3032,7 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     await dlg.getByRole('button', { name: 'Browse…' }).click();
     const adopt = dlg.getByRole('checkbox', { name: '1 chat was started in this folder: “Old chat”. Add it to the project?' });
     await adopt.waitFor();
+    await dlg.getByText('Card shop already uses this folder. Two projects can share one.', { exact: true }).waitFor();
     assert.equal(await adopt.isChecked(), false, 'never ticked for you');
     await adopt.check();
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
@@ -3029,7 +3046,7 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     assert.equal(await dlg.count(), 0, 'the dialog closes');
     const sent = await page.evaluate(() => window.calls.filter(([a]) => a === 'createProject' || a === 'moveChat').map(([a, { op, ...b }]) => [a, b]));
     assert.deepEqual(sent, [
-      ['createProject', { name: 'Holiday cards', about: '', work: { kind: 'new', parent: '', name: 'holiday-cards' } }],
+      ['createProject', { name: 'Holiday cards', about: '', work: { kind: 'new', parent: '/code', name: 'holiday-cards' } }],
       ['createProject', { name: 'Holiday cards', about: '', work: { kind: 'linked', folder: '/code/app' } }],
       ['moveChat', { id: B, project: 'p3' }],
     ]);
