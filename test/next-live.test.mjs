@@ -4186,9 +4186,9 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   await dlg.locator('[data-where="waiting"]', { hasText: 'r1' }).waitFor({ timeout: 10000 });
   await dlg.locator('[data-where="waiting"]', { hasText: 'r1' }).getByRole('button', { name: 'Approve' }).click();
   await said.filter({ hasText: 'Not done: The list changed since you read it' }).waitFor();
-  assert.deepEqual(await rows('waiting'), ['r1 (before-close): pnpm r1', 'r2 (before-close): pnpm r2']);
+  assert.deepEqual(await rows('waiting'), ['smoke (repeats every 30 minutes): pnpm smoke', 'r1 (before-close): pnpm r1', 'r2 (before-close): pnpm r2']);
   await dlg.getByRole('button', { name: 'Approve all' }).click();
-  await said.filter({ hasText: 'Approved: r1, r2. They run at their points from now on.' }).waitFor();
+  await said.filter({ hasText: 'Approved: smoke, r1, r2. They run at their points from now on.' }).waitFor();
   assert.deepEqual((await sent('approveScripts')).at(-1), { sprint: 's-run', hash: 'h9' }, 'all: no names, the hash it read');
   // Allow additional scripts: Turn on after the warning; an agent's row then runs with no Approve. Its name is text, not markup.
   await dlg.getByRole('checkbox', { name: 'Allow additional scripts' }).click();
