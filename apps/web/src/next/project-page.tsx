@@ -218,8 +218,10 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     if (q) track(q.pid, sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) }))
   }, [])
   // Instructions still waiting to be sent go first (the old screen's restart, or Setup here); a refused save stays here with its note.
+  // Text typed while that save was out is no refusal: the sprint opens, and the newer text's own timer saves it.
   const openSprint = async (lead: string, prep?: boolean) => {
-    if (pending.current && !(await saveText(pending.current.v))) return
+    const v = pending.current?.v
+    if (v !== undefined && p && !(await saveText(v)) && drafts.get(p.id) === v) return
     if (onSprint) onSprint(lead, !!prep); else onOpenSprint?.(lead)
   }
   // New sprint: a title, then the new sprint's Setup opens (nothing starts until Start sprint there). Instructions still
