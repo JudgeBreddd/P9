@@ -3023,6 +3023,10 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await page.getByText(/^Moving this chat to box\. This takes about 30 seconds/).waitFor();
   assert.equal(await btn.isDisabled(), true);
   assert.match(await btn.getAttribute('title'), /^Moving this chat to the remote$/);
+  const composer = page.getByRole('textbox', { name: 'Message composer' });
+  assert.equal(await composer.isDisabled(), true, 'the message box is off from the press');
+  await btn.click({ force: true });
+  assert.equal((await calls(page, 'xferPlan')).length, 1, 'a second press asks for no second plan');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT move-files-ask ' + (await page.screenshot()).toString('base64'));
   await ask.getByRole('checkbox', { name: /Delete on the remote too/ }).click();
   await ask.getByRole('button', { name: 'Keep the remote\'s' }).click();
@@ -3032,6 +3036,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   // main answered: the notice goes and the button is back.
   await page.getByText(/^Moving this chat to box\./).waitFor({ state: 'detached' });
   assert.equal(await btn.isDisabled(), false);
+  assert.equal(await composer.isDisabled(), false, 'and the message box');
 
   // main's events: the chat falls into the hole with the bar; Cancel only while it can still stop.
   await move(page, { id: A, phase: 'uploading', host: 'box', percent: 40, bytes: { sent: 1048576, total: 2621440 } });
