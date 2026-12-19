@@ -8323,6 +8323,27 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   assert.match(await grok.innerText(), /grok not logged in/, 'a signed-out tool says so, not its old windows');
   assert.equal(await grok.locator('.prow').count(), 0);
   assert.match(await usage.locator('[data-slot="usage-totals"]').innerText(), /12,345 in · 678 out · \$1\.50/);
+  // A provider profile's spend is its own line, outside the Claude totals, named an estimate; the totals say what they count.
+  const FAR = { id: 'p1', name: 'Far <b>Cloud</b>', inputTokens: 1000, outputTokens: 500, cachedTokens: 200, costUsd: 47.42, turns: 1 };
+  const PROFILE_LINE = 'Far <b>Cloud</b> (profile): 1,000 input · 500 output tokens · 1 turn · $47.42 estimated at Claude prices, not billed by Claude';
+  const refresh = () => usage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.evaluate(f => Object.assign(window.usageBody, { profiles: [f], tokens: 'prompted turns and Claude Code\'s own runs' }), FAR);
+  await refresh();
+  await usage.locator('[data-profile]').waitFor();
+  assert.equal(await usage.locator('[data-profile]').innerText(), PROFILE_LINE);
+  assert.equal(await usage.locator('[data-tokens]').innerText(), 'Tokens counted: prompted turns and Claude Code\'s own runs');
+  assert.match(await usage.locator('[data-slot="usage-totals"]').innerText(), /12,345 in · 678 out · \$1\.50/, 'the totals leave the profile out');
+  // With no Claude records (state counts Claude records only) the profile line still shows.
+  await page.evaluate(() => { window.usageBody.state = 'unavailable'; });
+  await refresh();
+  await usage.getByText(/No chat token records yet/).waitFor();
+  assert.deepEqual([await usage.locator('[data-profile]').count(), await usage.locator('[data-tokens]').count()], [1, 0]);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT usage-profile-only ' + (await page.screenshot()).toString('base64'));
+  // An answer with neither (an older daemon after a reconnect) takes both lines away, without a reload.
+  await page.evaluate(() => { Object.assign(window.usageBody, { state: 'ok' }); delete window.usageBody.profiles; delete window.usageBody.tokens; });
+  await refresh();
+  await usage.locator('[data-profile]').waitFor({ state: 'detached' });
+  assert.equal(await usage.locator('[data-tokens]').count(), 0);
 
   // Tokens: the history loads, its range buttons read again for the picked days; arrow keys move along the tabs.
   await usage.getByRole('tab', { name: 'Limits' }).focus();

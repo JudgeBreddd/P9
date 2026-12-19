@@ -256,6 +256,23 @@ test('live card: a PR re-read for the same commit keeps the last answer on the c
   assert.equal(card.view(a).git.pr, err, 'the same failure again keeps the old object');
 });
 
+// The old desktop's hidden-window rule (claude-usage-screens): a hidden window reads no plan limits, so the daemon's poll can
+// stop, and nothing waits to read later; shown again (the window's focus) it reads at once.
+test('live card: a hidden window reads no usage and waits for none; shown again it reads at once', async (t) => {
+  const had = Object.hasOwn(globalThis, 'document'), was = globalThis.document;
+  globalThis.document = { hidden: true };
+  t.after(() => { if (had) globalThis.document = was; else delete globalThis.document; });
+  const timers = [], later = (fn, ms) => { timers.push([fn, ms]); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
+  let reads = 0;
+  const card = liveCard({ call: async () => ({ status: 503, body: {} }), usage: async () => { reads++; return { status: 200, body: { limits: {} } }; }, chat: () => null, emit() {}, later });
+  card.watch(); await tick();
+  assert.deepEqual([reads, timers.length], [0, 0], 'no usage read while the window is hidden, and none waiting');
+  globalThis.document.hidden = false;
+  card.refresh(); await tick();
+  assert.equal(reads, 1, 'shown again, it reads at once');
+  assert.ok(timers.some(([, ms]) => ms === 60000), 'and each minute after');
+});
+
 test('live card: a failed re-read stays due until one lands, a turn\'s end re-reads every chat\'s git, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {
   const timers = [], later = fn => { timers.push(fn); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
   let up = true; const calls = [];
