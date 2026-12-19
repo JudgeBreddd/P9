@@ -1940,7 +1940,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
     const last = found.at(-1), mine = artifact?.open && artifact.chat === c.id
-    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length))) openArtifact(last)
+    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) openArtifact(last)
   }, [activeChat?.id, activeChat?.state, activeChat?.loading]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {

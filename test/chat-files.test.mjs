@@ -63,3 +63,17 @@ test('a Plan shares its comments with its Markdown copy', async () => {
   assert.equal(noteKind('plan'), noteKind('markdown'));
   assert.notEqual(noteKind('html'), noteKind('markdown'));
 });
+
+test('kept artifacts: the newest 30 loaded are written once, not again on every draw', async () => {
+  const { liveCard } = await import('../apps/web/src/next/live-card.mjs');
+  const store = new Map(); let writes = 0;
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { writes++; store.set(k, v); } };
+  try {
+    const F = '`'.repeat(3);
+    const a = { id: 'a', loaded: true, project: null, agent: 'x', folder: '/w', events: Array.from({ length: 31 }, (_, i) => ({ t: 'agent', text: `Here:\n${F}markdown artifact T${i}\n# ${i}\n${F}` })) };
+    const card = liveCard({ call: async () => ({ status: 503, body: {} }), usage: null, chat: () => a, emit() {}, later: () => 0 });
+    card.view(a); card.view(a); card.view(a);
+    assert.equal(writes, 1, 'written once');
+    assert.deepEqual(JSON.parse(store.get('p9-artifacts:a')).map((x) => x.title), Array.from({ length: 30 }, (_, i) => 'T' + (i + 1)), 'the newest 30');
+  } finally { delete globalThis.localStorage; }
+});

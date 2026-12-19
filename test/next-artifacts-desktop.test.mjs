@@ -232,7 +232,8 @@ test('/next desktop: the list shows one row per title with its versions; a re-se
   await view.getByRole('heading', { name: 'Same text · version 1 of 2' }).waitFor();
 });
 
-// An open artifact stays open through replies in its chat and another; the user's Pin keeps it pinned through a turn's end,
+// An open artifact stays open through replies in its chat and another, and through a new version while a comment is being
+// typed on it; the user's Pin keeps it pinned through a turn's end,
 // the agent sending it again unpinned, and a trip to another chat, where it is not shown.
 test('/next desktop: an open artifact stays through replies; the user\'s Pin holds and shows only in its own chat', { timeout: 150000 }, async (t) => {
   const { page, shot, send, view, turn, extra: other } = await open(t, [], async (instance) => {
@@ -245,6 +246,15 @@ test('/next desktop: an open artifact stays through replies; the user\'s Pin hol
   await turn('other chat words', 'echo:other chat words', other);
   await sleep(1500);
   assert.equal(await view.isVisible(), true, 'still open after replies here and in another chat');
+  // A comment being typed holds the open version: a new one of the same title waits, and the typed text stays.
+  const comment = view.getByRole('textbox', { name: 'Comment' });
+  await comment.fill('Half typed');
+  const typed = `Typed:\n${F}html artifact Box stays\n<h1>Panel, newer</h1>\n${F}`;
+  await turn(typed, 'echo:' + typed);
+  await sleep(1500);
+  assert.equal(await comment.inputValue(), 'Half typed', 'the typed comment is kept');
+  await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Panel', exact: true }).waitFor({ timeout: 5000 });
+  await comment.fill('');
   await view.getByRole('button', { name: 'Pin', exact: true }).click();
   const pinned = page.locator('[data-slot="artifact-pinned"]');
   await pinned.waitFor();

@@ -161,7 +161,8 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       const list = artifactsIn(e.text); arts.set(e, { n: e.text?.length, list }); return list;
     });
     const keep = keptOf(s), known = new Set(keep.map(artSig)), sigs = new Set(loaded.map(artSig));
-    const fresh = loaded.filter(a => !known.has(artSig(a)));
+    // Only the newest 30 loaded can be new: an older one pushed out stays out (no rewrite on every draw), each once.
+    const fresh = loaded.slice(-30).filter(a => !known.has(artSig(a)) && known.add(artSig(a)));
     if (fresh.length) {
       keep.push(...fresh.map(({ kind, lang, mode, title, src }) => ({ kind, lang, mode, title, src })));
       keep.splice(0, Math.max(0, keep.length - 30));
