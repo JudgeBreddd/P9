@@ -3,7 +3,7 @@
 // and the fake agent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
@@ -46,11 +46,12 @@ test('/next profile: main-thread time idle, with a question open, while a 2,100-
   await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
   const ends = async () => (await events(instance, id)).filter((e) => e.type === 'turn-end').length;
   await until(async () => await ends() === 1, 'hello answered');
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-profile-')), 'profile');
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'p9-profile-')), profile = path.join(scratch, 'profile');
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  t.after(() => rm(scratch, { recursive: true, force: true })); // after the app is closed: hooks run in the order added
   const page = await app.firstWindow();
   // /next opens the newest chat by itself: this one, the only one.
   await page.getByText('hello', { exact: true }).first().waitFor({ timeout: 30000 });
@@ -80,7 +81,8 @@ test('/next profile: main-thread time idle, with a question open, while a 2,100-
   out.unpromptedAtLength = await measure(page, 10000);
   console.log('PROFILE ' + JSON.stringify(out, null, 1));
   if (process.env.P9_EVIDENCE) { await mkdir(process.env.P9_EVIDENCE, { recursive: true }); await writeFile(path.join(process.env.P9_EVIDENCE, 'next-profile.json'), JSON.stringify(out, null, 1)); }
-  // The old window's limits (twice its worst, still under the 35% the frozen renderer used), kept for /next.
+  // The old window's limits (twice its worst, still under the 35% the frozen renderer used), carried over to /next; the
+  // unprompted limit is new. /next measured well under each in the dev space (unprompted work at length: 0.84 s).
   // ponytail: GitHub's runners have no GPU and their raster time swings 0.74 to 4.4 s on the same code, so the time limits
   // hold only in the dev space (one machine, run before every merge); CI still runs the flow and logs PROFILE.
   if (process.env.GITHUB_ACTIONS) return;
