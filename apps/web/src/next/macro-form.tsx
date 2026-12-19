@@ -1,6 +1,7 @@
 // The add/edit macro form on /next (the old screen's macro-form.mjs macroForm). NextApp loads it lazily, on the
 // first New or edit. The rules, words and fields are macro-rules.mjs's, shared with the old form; the daemon checks again.
 import * as React from "react"
+import { lazy } from "./lazy"
 import {
   BoltIcon, CheckIcon, CopyIcon, ExternalLinkIcon, FilesIcon, HistoryIcon, PencilIcon, PlayIcon, SearchIcon, SendIcon,
   SettingsIcon, TerminalIcon,
@@ -177,7 +178,7 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
 // A row's Output (live-store macroOutput): an ended run shows the end of its output the daemon kept (its last 40 lines);
 // a running one its own terminal, live; else why it cannot show. phone: the terminal in its phone form.
 export type MacroOut = { name: string; run?: { state: string; code?: number | null; why?: string; tail?: string | null }; terminal?: string; say?: string }
-const Terminal = React.lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
+const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
 export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boolean; close: () => void }) {
   const r = out.run
   const line = r && (RUN_LABEL[r.state as keyof typeof RUN_LABEL] ?? r.state) + (r.code != null ? " · exit " + r.code : "")
