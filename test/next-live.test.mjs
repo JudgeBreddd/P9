@@ -2990,6 +2990,14 @@ test('/next: the project page lists its skills; one is read before it is switche
   await dialog.getByRole('button', { name: 'Switch on', exact: true }).click();
   await page.getByText('Not switched on: deploy: its files changed while it was open; read it again.').waitFor();
   await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'skillText' && b.name === 'deploy').length === 2);
+  // That note stays with deploy: another skill's dialog opens without it, and deploy's opens clean too.
+  await page.keyboard.press('Escape');
+  await pj.locator('[data-slot="project-skill"]').nth(1).click();
+  await dialog.getByText('No tabs.').waitFor();
+  assert.equal(await page.getByText(/Not switched/).count(), 0, 'a note does not follow into another skill');
+  await page.keyboard.press('Escape');
+  await pj.locator('[data-slot="project-skill"]').first().click();
+  await dialog.getByText('Run scripts/ship.sh.').waitFor();
   await dialog.getByRole('button', { name: 'Switch on', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
   assert.deepEqual((await sent('setSkill')).map(b => [b.name, b.on, b.digest[0]]), [['deploy', true, 'a'], ['deploy', true, 'b']]);

@@ -76,7 +76,7 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
       </h2>
       {skills?.length ? skills.map((s) => (
         <Button key={s.name} type="button" variant="ghost" data-slot="project-skill" data-on={s.on || undefined}
-          className="h-auto justify-start gap-3 px-2 py-1 text-left font-normal" onClick={() => void show(s)}>
+          className="h-auto justify-start gap-3 px-2 py-1 text-left font-normal" onClick={() => { setNote(""); void show(s) }}>
           <SparklesIcon className={s.on ? "size-4 shrink-0 text-foreground" : "size-4 shrink-0 text-muted-foreground"} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm text-foreground">{s.name}</span>
