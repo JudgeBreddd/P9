@@ -1,6 +1,5 @@
 // O203: the walkthrough's steps load with the first walkthrough, not at startup. A load that fails says so in a toast and is
-// tried again on the next open. The chunk's request is cancelled through the window's session (CDP Fetch never sees p9://),
-// as in terminal-after-window.test.mjs.
+// tried again on the next open. The chunk's request is cancelled through the window's session (CDP Fetch never sees p9://).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
