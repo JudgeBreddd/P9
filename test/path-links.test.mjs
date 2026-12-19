@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron, chromium } from '@playwright/test';
-import { daemon, http, remoteDaemon, enrollDevice, passkeyDevice, root, watchStartup, waitStartup, authenticated } from './helpers.mjs';
+import { daemon, http, remoteDaemon, enrollDevice, passkeyDevice, root, authenticated } from './helpers.mjs';
 import { phone, CHAT, seedChat } from './phone-c16-helpers.mjs';
 import { guardFolders, readImage } from '../packages/files/index.mjs';
 import { copyName, kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
@@ -176,7 +176,7 @@ test('path links: a file outside the workspace is read and saved by its path onl
   console.log('PASS path links outside: read, picture and hash-guarded save by absolute path in Unrestricted only; locked and P9 paths refused');
 });
 
-test('path links: in the window a markdown link, an svg, a pdf, another kind and an outside file all open', { timeout: 150000 }, async (t) => {
+test('path links: on /next in the window a markdown link, an svg, a pdf, another kind and an outside file all open', { timeout: 150000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
     headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -194,36 +194,31 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
   for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
   const top = await mkdtemp(path.join(os.tmpdir(), 'p9-paths-')), profile = path.join(top, 'profile'), opener = path.join(top, 'open');
   await writeFile(opener, `#!/bin/sh\necho "$1" >> "${top}/opened"\n`); await chmod(opener, 0o755);
-  const env = { ...process.env, P9_OPEN_URL: opener }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1', P9_OPEN_URL: opener }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
-  const page = await app.firstWindow(), watch = watchStartup(page);
-  await waitStartup(page, watch, page.locator('#navList .row[data-chat="' + id + '"]'), { what: 'paths row', chat: id, timeout: 15000 });
-  await page.locator('#nav .row[data-chat="' + id + '"]').click();
-  const pane = page.locator('.pane[data-id="' + id + '"]'), link = (p) => pane.locator(`.msg.agent [data-path="${p}"][data-path-link]`).first();
-  for (const p of ['notes.txt', 'pic.svg', 'doc.pdf', 'pack.zip', 'payload.pyw', 'r.docx', farFile]) await link(p).waitFor({ timeout: 10000 });
+  const page = await app.firstWindow(), link = (p) => page.locator(`[data-reply] [data-path="${p}"][data-path-link]`).first();
+  for (const p of ['notes.txt', 'pic.svg', 'doc.pdf', 'pack.zip', 'payload.pyw', 'r.docx', farFile]) await link(p).waitFor({ timeout: 30000 });
+  const text = page.locator('[data-slot="file-text"]'), closed = () => page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached', timeout: 10000 });
   await link('notes.txt').click();
-  await page.locator('#mdlEd').waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('#mdlEd').inputValue(), 'the notes\n', 'a markdown link to a path opens the file');
-  await page.keyboard.press('Escape');
+  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, 'the notes\n', { timeout: 10000 }); // a markdown link to a path opens the file
+  await page.keyboard.press('Escape'); await closed();
   await link('pic.svg').click();
-  const img = page.locator('#mdl img[src^="data:image/svg+xml;base64,"]'); await img.waitFor({ timeout: 10000 });
+  const img = page.locator('[data-slot="file-editor"] img'); await img.waitFor({ timeout: 10000 });
   assert.ok(await img.evaluate((i) => i.complete && i.naturalWidth > 0), 'the svg draws as a picture');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10b-svg ' + (await page.screenshot({ type: 'png' })).toString('base64'));
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape'); await closed();
   await link(farFile).click();
-  await page.locator('#mdlEd').waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('#mdlEd').inputValue(), 'far away\n', 'a file outside the workspace opens by its path');
-  await page.locator('#mdlEd').fill('far edited\n'); await page.locator('#mdlEd').press('Control+s');
+  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, 'far away\n', { timeout: 10000 }); // a file outside the workspace opens by its path
+  await text.fill('far edited\n'); await text.press('Control+s');
   for (let i = 0; i < 100 && await readFile(farFile, 'utf8') !== 'far edited\n'; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(await readFile(farFile, 'utf8'), 'far edited\n', 'and saves there');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10b-outside ' + (await page.screenshot({ type: 'png' })).toString('base64'));
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape'); await closed();
   await link('payload.pyw').click();
-  await page.locator('#mdlEd').waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('#mdlEd').inputValue(), 'print(1)\n', 'a script type no list names opens as words, never runs');
-  await page.keyboard.press('Escape');
+  await page.waitForFunction((w) => document.querySelector('[data-slot="file-text"]')?.value === w, 'print(1)\n', { timeout: 10000 }); // a script type no list names opens as words, never runs
+  await page.keyboard.press('Escape'); await closed();
   await link('doc.pdf').click(); await link('pack.zip').click(); await link('r.docx').click();
   const opened = async () => readFile(path.join(top, 'opened'), 'utf8').catch(() => '');
   for (let i = 0; i < 100 && (await opened()).split('\n').filter(Boolean).length < 3; i++) await new Promise((r) => setTimeout(r, 100));
@@ -233,7 +228,7 @@ test('path links: in the window a markdown link, an svg, a pdf, another kind and
 
 // A chat on a remote daemon. The file is there, not here, so desktop main brings a pdf or a listed document over the
 // tunnel into its own folder and opens that copy; a file the server can run (its execute bit) is refused there, not copied.
-test('path links: in Server mode a pdf and a listed document come over the tunnel and open here, copied again only when changed; one the server can run does not', { skip: process.platform === 'win32' ? 'Unix sockets and sh' : false, timeout: 150000 }, async (t) => {
+test('path links: on /next in Server mode a pdf and a listed document come over the tunnel and open here, copied again only when changed; one the server can run does not', { skip: process.platform === 'win32' ? 'Unix sockets and sh' : false, timeout: 150000 }, async (t) => {
   const local = await daemon(t);
   const remote = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const call = (route, method = 'GET', body) => http({ socketPath: path.join(remote.state, 'daemon.sock'), route, method,
@@ -309,7 +304,8 @@ test('path links: in Server mode a pdf and a listed document come over the tunne
   assert.equal(await readFile(device.slice(4), 'utf8'), '%PDF device');
   await link('run.zip').click();
   await page.locator('[data-slot="toast-title"]', { hasText: 'run.zip did not open: P9 never runs a program from a link.' }).first().waitFor({ timeout: 10000 });
-  await page.waitForTimeout(400); // the toast's fade in, for the shot below
+  // It slides up from below the window: on screen once the whole toast is inside it.
+  await page.locator('[data-slot="toast-title"]', { hasText: 'run.zip did not open: P9 never runs a program from a link.' }).first().evaluate((e) => new Promise((ok) => { const box = e.closest('[data-slot="toast"]'), at = () => box.getBoundingClientRect().bottom <= innerHeight ? ok() : requestAnimationFrame(at); at(); }));
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o371-program ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   assert.equal((await opened()).length, 8, 'it does not reach an app here');
   assert.equal(await folders(), 6, 'nor is copied');

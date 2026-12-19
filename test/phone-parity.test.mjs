@@ -699,7 +699,7 @@ test('P4: the composer is one rounded box at the foot of the chat: the message, 
 
 // O55 (the message sent but its text stayed in the box, and each Send tap sent it again, mid-turn too): after a send the box is empty on every send path, a second tap on Send with nothing typed posts no prompt,
 // and (next test) a mid-turn send the agent cannot take waits for the turn's end. Queue (the P4 test above), Interrupt (the P18 one) and the offline
-// queue (phone-continue.test.mjs PH2) already assert their empty box; this one covers the default send as Steer, a held
+// queue (next-phone-continue.test.mjs) already assert their empty box; this one covers the default send as Steer, a held
 // steer (a tool call running), a send with an image attached, the idle send, and the empty taps.
 test('O55: a send empties the box on every path; an empty Send posts nothing', { timeout: 180000 }, async (t) => {
   const { page, server } = await phoneOn(t);

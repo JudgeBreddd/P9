@@ -6944,11 +6944,13 @@ test('live store: the newest worker report shows above the composer, its line le
   b.push(ev(10, A, 'card', { id: 'ready-' + C, kind: 'report', text: 'C is done' }));
   await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.author === 'Worker report' && m.text === 'C is done'));
   assert.equal(chat().report, null, 'an archived worker\'s report is not shown, and the closed one stays closed');
-  b.push(ev(11, A, 'card', { id: 'ready-' + B, kind: 'report', text: 'B again: done twice' }));
+  b.push(ev(11, A, 'card', { id: 'ready-' + B, kind: 'report', text: 'B is done' })); await b.polled(11);
+  assert.equal(chat().report, null, 'the closed report sent again unchanged is not new: it stays closed');
+  b.push(ev(13, A, 'card', { id: 'ready-' + B, kind: 'report', text: 'B again: done twice' }));
   await until(store, s => s.chats.find(c => c.id === A).report?.text === 'B again: done twice');
   assert.ok(!lines().includes('B again: done twice'), 'a new report from the same worker shows again');
   // Archived while its report shows: the report leaves, and its line is back in the chat.
-  b.push(ev(12, B, 'archived', { archived: true }));
+  b.push(ev(14, B, 'archived', { archived: true }));
   await until(store, s => s.chats.find(c => c.id === A).report === null);
   assert.ok(lines().includes('B again: done twice'), 'the archived worker\'s report is a line in the chat');
 });

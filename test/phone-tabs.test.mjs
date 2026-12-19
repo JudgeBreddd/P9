@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
 
 // The phone's other tabs (v0.1.6 chunk 7: T7 and phone spec section 6). The sandbox has no network, so navigator.onLine
-// reads false and the phone disables New terminal and Save; this file says online, as phone-continue does.
+// reads false and the phone disables New terminal and Save; this file says online, as next-phone-continue does.
 // The dev space keeps no files: pictures go out in the log as "P9_SHOT <name> <base64>" (not on GitHub).
 const shot = async (page, name) => { const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 async function setup(paths, space = true) {
