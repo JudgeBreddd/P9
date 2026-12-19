@@ -1,5 +1,5 @@
 // File protection (threat model row 4): on by default the guarded save refuses locked names and the
-// script list; the desktop turns it off only after a native warning, the choice survives a restart, and on means refused again.
+// script list; the desktop (on /next) turns it off only after a native warning, the choice survives a restart, and on means refused again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -43,16 +43,22 @@ test('File protection: refused while on, a native warning before off, kept acros
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-protect-')), opened = path.join(home, 'opened.txt'), browser = path.join(home, 'browser');
   await writeFile(browser, '#!/bin/sh\nprintf "%s\\n" "$1" >> ' + opened + '\n');
   await chmod(browser, 0o755);
-  const env = { ...process.env, P9_OPEN_URL: browser }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1', P9_OPEN_URL: browser }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor();
+  const settings = page.getByRole('button', { name: 'Settings', exact: true }).first();
+  await settings.waitFor({ timeout: 30000 });
+  // /next's Settings → General → Security switch: its state is what the daemon answered, settled once it is not busy.
+  const SWITCH = '[data-slot="settings-security"] [role="checkbox"][aria-label="File protection"]', protect = page.locator(SWITCH);
+  const settled = (want) => page.waitForFunction(([q, w]) => { const b = document.querySelector(q); return b && !b.hasAttribute('data-disabled') && b.getAttribute('aria-checked') === w; }, [SWITCH, want], { timeout: 10000 });
   const answers = (list) => app.evaluate(({ dialog }, list) => {
     globalThis.asked = [];
     dialog.showMessageBox = async (_window, options) => { globalThis.asked.push(options); return { response: list.shift() ?? 0 }; };
   }, list);
+  // Main's warning is shown after the click; the switch is already on before it, so wait for the warning itself.
+  const shown = async (n) => { for (const end = Date.now() + 10000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await app.evaluate(() => globalThis.asked.length) >= n) return; assert.fail('main showed no warning'); };
   const asked = () => app.evaluate(() => globalThis.asked.map(({ type, title, buttons, defaultId, cancelId, detail }) => ({ type, title, buttons, defaultId, cancelId, detail })));
   // Case: anything but one boolean from the shell's own frame is refused.
   const refused = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
@@ -64,12 +70,13 @@ test('File protection: refused while on, a native warning before off, kept acros
   });
   assert.deepEqual(refused, Array(5).fill('ipc-sender-refused'));
 
-  await page.click('#setBtn');
-  await page.locator('#setDlg[open] #setProtect:checked').waitFor();
+  await settings.click();
+  await settled('true');
   await answers([0]);
-  // click, not uncheck: uncheck also checks the box ended up unchecked, and Keep puts it back, so a fast re-render failed it (flaky since 0.1.0).
-  await page.click('#setProtect');
-  await page.locator('#setProtect:checked').waitFor();
+  // Keep answers leave the switch on: /next shows what main answered.
+  await protect.click();
+  await shown(1);
+  await settled('true');
   const [warning] = await asked();
   assert.deepEqual({ ...warning, detail: undefined }, { type: 'warning', title: 'Turn off file protection?',
     buttons: ['Keep protection on', 'Turn off protection', 'Read about the risk'], defaultId: 0, cancelId: 0, detail: undefined });
@@ -77,8 +84,8 @@ test('File protection: refused while on, a native warning before off, kept acros
   assert.deepEqual((await call(instance, '/file-protection')).body.on, true);
 
   await answers([2, 1]);
-  await page.click('#setProtect');
-  await page.locator('#setProtect:not(:checked)').waitFor();
+  await protect.click();
+  await settled('false');
   assert.equal((await asked()).length, 2);
   // main.mjs spawns the browser without waiting for it, so its log can land after the box flips: wait for it (CI 42437815307 ENOENT).
   let line = '';

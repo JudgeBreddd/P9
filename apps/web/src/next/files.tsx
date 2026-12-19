@@ -391,7 +391,8 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   })
   return (
     <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent data-slot="file-editor" className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-4 max-sm:h-[70dvh] max-sm:translate-y-0 sm:max-w-4xl">
+      {/* Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
+      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className="max-sm:z-[60] flex h-[min(85vh,48rem)] flex-col gap-3 max-sm:top-4 max-sm:h-[70dvh] max-sm:translate-y-0 sm:max-w-4xl">
         <DialogTitle className="truncate pr-8 font-mono text-sm">{shownName}</DialogTitle>
         <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : "Edit, then Ctrl S to save."}</DialogDescription>
         {conflict && (
@@ -438,7 +439,6 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
                 spellCheck={false}
                 onChange={(e) => { d.text = e.target.value; redraw() }}
                 onScroll={(e) => { if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop }}
-                onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void save() } }}
                 className="field-sizing-fixed min-h-0 min-w-0 flex-1 resize-none overflow-auto whitespace-pre-wrap wrap-anywhere rounded-none border-0 bg-transparent px-2 py-2 font-mono text-xs leading-5 text-foreground focus-visible:ring-0 md:text-xs dark:bg-transparent"
               />
             </>

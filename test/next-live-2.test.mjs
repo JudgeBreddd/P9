@@ -3337,6 +3337,10 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
       () => ({ status: 200, body: { merged: true, number: 7, repo: 'o/r' } }),
       () => ({ status: 409, body: { error: 'confirm-pr', source: 'o/r', branch: 'feat/x', base: 'o/r', baseBranch: 'main', subject: 'From the commit', text: 'Its body', token: 'p1' } }),
       () => ({ status: 200, body: { source: 'o/r', branch: 'feat/x', pr: { number: 8, repo: 'o/r', isDraft: true } } }),
+      () => ({ status: 409, body: { error: 'confirm-pr', source: 'o/r', branch: 'feat/x', base: 'o/r', baseBranch: 'main', subject: 'S'.repeat(300), text: 'Its body', token: 'p2' } }),
+      () => ({ status: 502, body: { error: 'gh-down' } }),
+      () => ({ status: 409, body: { error: 'confirm-pr', source: 'o/r', branch: 'feat/x', base: 'o/r', baseBranch: 'main', subject: 'From the commit', text: 'Its body', token: 'p3' } }),
+      () => ({ status: 409, body: { error: 'confirm-pr', source: 'o/r', branch: 'feat/y', base: 'o/r', baseBranch: 'main', subject: 'Other branch', text: 'Its body', token: 'p4' } }),
     ];
     window.p9 = { openLink: async (u) => { window.opened.push(u); return { opened: true }; }, chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -3402,6 +3406,27 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
   await said.filter({ hasText: 'Opened pull request #8 on o/r as a draft. View PR opens it.' }).waitFor();
   assert.deepEqual((await sent()).slice(3), [{ action: 'open-pr', root: '/w', branch: 'feat/x', head: 'abc1234' },
     { action: 'open-pr', root: '/w', branch: 'feat/x', head: 'abc1234', confirm: 'p1', title: 'The new PR', body: 'Its body', draft: true }]);
+  // A commit subject past GitHub's 256 is said in the dialog (the field's limit holds only typing), not sent.
+  const openPr = async () => { await menu(); await page.locator('[data-git-item="open-pr"]:not([data-disabled])').click(); await dlg.waitFor(); };
+  await openPr();
+  assert.equal((await dlg.locator('input[name="title"]').inputValue()).length, 300);
+  await dlg.locator('[data-slot="git-open-pr-ok"]').click();
+  await dlg.getByRole('alert').filter({ hasText: 'The title is 300 characters; shorten it to 256.' }).waitFor();
+  assert.equal((await sent()).length, 6, 'a long title is not sent');
+  // A failed open keeps what was typed, for its own branch only.
+  await dlg.locator('input[name="title"]').fill('Kept title');
+  await dlg.getByRole('checkbox').click();
+  await dlg.locator('[data-slot="git-open-pr-ok"]').click();
+  await said.filter({ hasText: 'Git action failed (gh-down).' }).waitFor();
+  await openPr();
+  assert.equal(await dlg.locator('input[name="title"]').inputValue(), 'Kept title', 'the same branch reopens with what was typed');
+  assert.equal(await dlg.getByRole('checkbox').getAttribute('aria-checked'), 'false', 'and with the draft box as it was left');
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  await openPr();
+  assert.equal(await dlg.locator('input[name="title"]').inputValue(), 'Other branch', 'another branch starts from its own commit');
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 
@@ -7046,7 +7071,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await page.addInitScript(({ list, history, P3 }) => {
     window.__saves = []; window.__answers = [];
     window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'top.md': { content: 'top', hash: 't1' } };
-    const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }],
+    const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }, { name: 'fake.png', dir: false }],
       'list:proj/src': [{ name: 'a.txt', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
     window.p9 = {
       chat: async (action, body) => {
@@ -7060,6 +7085,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
         if (action === 'list' || action === 'projectList') { const e = L[action + ':' + body.path]; return e ? { status: 200, body: { entries: e } } : { status: 404, body: { error: 'ENOENT' } }; }
         if (action === 'read') return window.__disk[body.path] ? { status: 200, body: window.__disk[body.path] } : { status: 404, body: { error: 'not-found' } };
         if (action === 'projectRead') return body.project === P3 && body.path === 'plan.md' ? { status: 200, body: { content: 'the plan', hash: 'p1' } } : { status: 404, body: { error: 'not-found' } };
+        if (action === 'image' && body.path === 'proj/fake.png') return { status: 415, body: { error: 'not-an-image' } };
         if (action === 'image') return { status: 200, body: { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' } };
         if (action === 'save') { window.__saves.push(body); const a = window.__answers.shift(); return a === 'hold' ? new Promise(r => { window.__release = r; }) : a; }
         return { status: 400, body: { error: 'request-refused' } };
@@ -7113,7 +7139,8 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await bar.waitFor({ state: 'detached' });
   // A refused save says why, in words, and keeps the text; Discard reads the file again.
   await text.fill('fourth');
-  await text.press('Control+s');
+  // Ctrl S saves from anywhere in the editor, here with a button focused, not only from the text.
+  await foot.getByRole('button', { name: 'Discard' }).press('Control+s');
   await toast('Could not save proj/README.md: no permission to write it (EACCES). Your text is still here.');
   assert.equal(await text.inputValue(), 'fourth');
   assert.deepEqual(await page.evaluate(() => window.__saves), [
@@ -7122,6 +7149,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
     { path: 'proj/README.md', hash: 'h5', content: 'fourth' }]);
   await foot.getByRole('button', { name: 'Discard' }).click();
   await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === '# Hi\nline two\n');
+  assert.equal(await page.evaluate(() => window.__saves.length), 5, 'Discard sends no save');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   // A clean file changed on disk meanwhile opens as it is now, not as it was first read.
@@ -7133,6 +7161,14 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await text.fill('late');
   await text.press('Control+s');
   await page.waitForFunction(() => window.__release);
+  // A save on its way cannot be called back, so Discard waits for it.
+  assert.equal(await foot.getByRole('button', { name: 'Discard' }).isDisabled(), true, 'Discard is disabled while a save is on its way');
+  // The same file opened again while its save is held still waits for it.
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  await panel.locator('[data-file="proj/README.md"]').click();
+  await ed.waitFor();
+  assert.equal(await foot.getByRole('button', { name: 'Discard' }).isDisabled(), true, 'reopened, Discard still waits for the held save');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   await panel.locator('[data-file="proj/src/a.txt"]').click();
@@ -7148,6 +7184,12 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await panel.locator('[data-file="proj/logo.png"]').click();
   await ed.locator('img[src^="data:image/png;base64,"]').waitFor();
   assert.ok(await foot.getByText('Read-only', { exact: true }).isVisible());
+  assert.equal(await text.count(), 0, 'an image has no text box to edit');
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  // A file named like an image that is not one says so, from the daemon's answer.
+  await panel.locator('[data-file="proj/fake.png"]').click();
+  await ed.getByText('Not a PNG, JPEG, GIF or WebP image. P9 checks the file\'s first bytes, not its name.').waitFor();
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   // The Workspace scope lists the workspace and is kept.
