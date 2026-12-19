@@ -150,8 +150,9 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
           {line[1] && !noteBusy && <Button type="button" variant="ghost" size="xs" onClick={noteClick}>{line[1]}</Button>}
         </span>
       )}
-      {/* The connecting layer: the black hole, one plain line and the progress; only Try again and the admin step need the person. */}
-      <Dialog open={layer && !ok} onOpenChange={() => {}}>
+      {/* The connecting layer: the black hole, one plain line and the progress; only Try again and the admin step need the person.
+          It steps aside while ssh asks for the password: a modal opened later hid the password window and its Connect. */}
+      <Dialog open={layer && !ok && !ssh} onOpenChange={() => {}}>
         <DialogContent data-slot="connecting" showCloseButton={false}
           className="inset-0 top-0 left-0 flex h-screen w-screen max-w-none translate-x-0 translate-y-0 flex-col items-center justify-center gap-3.5 rounded-none border-0 bg-[radial-gradient(90%_70%_at_50%_42%,oklch(0.18_0.06_275),#000_70%)] text-center text-[oklch(0.96_0.01_255)] ring-0 sm:max-w-none">
           <div className="mb-2.5" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hole }} />

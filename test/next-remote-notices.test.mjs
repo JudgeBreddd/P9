@@ -8,6 +8,15 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { LIST, MIME, distDir } from './next-live-shared.mjs';
+import { serverUpdateNotice } from '../apps/web/src/helpers.mjs';
+
+// A remote that did not start on the new version: went back, or could not, with both journal commands (the same hint
+// install.sh prints, release-install.test.mjs).
+test('the bell\'s words for a remote that did not start on its new version: went back, or could not and where to look', () => {
+  const rolled = (rolledBack) => serverUpdateNotice({ phase: 'rolled-back', host: 'box', version: '0.1.9-beta.23', reason: 'start-failed', rolledBack }).a.txt;
+  assert.equal(rolled(true), 'P9 on box did not start on 0.1.9-beta.23 and went back to its old copy (start-failed).');
+  assert.match(rolled(false), /^P9 on box did not start on 0\.1\.9-beta\.23 and could not go back by itself \(start-failed\): see journalctl --user -u p9-foundation on the remote \(or journalctl _SYSTEMD_USER_UNIT=p9-foundation\.service/);
+});
 
 test('/next: remote update steps, a dropped connection and a missing setup item reach the bell; a dismissed setup item stays dismissed', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
