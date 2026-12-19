@@ -4238,8 +4238,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   await page.locator('[data-slot="scripts-said"]', { hasText: "This sprint's scripts did not load: the sprint is gone." }).waitFor({ timeout: 10000 });
   // A sprint not started yet: nothing approved, so no Run now and no Added after Start.
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => document.querySelectorAll('[data-slot="project-page"] button').length && [...document.querySelectorAll('[data-slot="project-page"] button')].filter(b => b.textContent === 'Sprint scripts').length === 1, null, { timeout: 15000 });
-  await pj.getByRole('button', { name: 'Sprint scripts' }).click();
+  await pj.locator('[data-slot="project-sprint"]', { hasText: 'Phase 10' }).locator('..').getByRole('button', { name: 'Sprint scripts' }).click();
   const prep = page.getByRole('dialog', { name: 'Sprint scripts: Phase 10' });
   await prep.locator('[data-where="sprint"]').first().waitFor();
   assert.match(await prep.getByRole('region', { name: 'Approved at Start' }).innerText(), /None yet: nothing is approved before Start sprint\./);
