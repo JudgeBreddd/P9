@@ -3710,9 +3710,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       {!pane && <header className="next-topbar relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-primary-foreground">
-              P9
-            </span>
+            {/* The real P9 mark, as the old bar's (public/p9-mark.png: the brand file that reads at this size). */}
+            <img data-slot="brand-mark" src="/p9-mark.png" alt="" className="size-6 shrink-0 rounded-md" />
             <span className="hidden text-[13.5px] font-semibold tracking-tight text-foreground sm:inline">
               Event Horizon
             </span>

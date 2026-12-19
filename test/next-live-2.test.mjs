@@ -5804,6 +5804,23 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
   const [cv, box] = await Promise.all([pet.boundingBox(), page.locator('[data-slot="chat-main"] [data-slot="composer"]').boundingBox()]);
   assert.ok(cv.width > 0 && cv.height === 64 && cv.y < box.y + box.height, 'drawn at its size, by the message box: ' + JSON.stringify([cv, box]));
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT pets-claude-chat ' + (await page.screenshot()).toString('base64')); }
+  // Dragged, it keeps its place beside the message box when the box moves (here a narrower window), and the spot is saved.
+  const composer = page.locator('[data-slot="chat-main"] [data-slot="chat-dock"] [data-slot="composer"]');
+  const from = async () => { const p = await pet.boundingBox(), b = await composer.boundingBox(); return [p.x + p.width / 2 - b.x, p.y + p.height / 2 - b.y, b.x]; };
+  const [p0, b0] = [await pet.boundingBox(), await composer.boundingBox()];
+  await page.mouse.move(p0.x + p0.width / 2, p0.y + p0.height / 2); await page.mouse.down();
+  await page.mouse.move(b0.x + 60, b0.y - 40, { steps: 5 }); await page.mouse.up();
+  await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('p9-pet-spots') || '{}')).some(s => Array.isArray(s.box)));
+  await page.waitForTimeout(300);
+  const before = await from();
+  assert.ok(Math.abs(before[0] - 60) <= 2 && Math.abs(before[1] + 40) <= 2, 'dropped where let go: ' + JSON.stringify(before));
+  const vp = page.viewportSize();
+  await page.setViewportSize({ width: vp.width - 200, height: vp.height });
+  await page.waitForTimeout(400);
+  const after = await from();
+  assert.notEqual(after[2], before[2], 'the narrower window moved the message box');
+  assert.ok(Math.abs(after[0] - before[0]) <= 2 && Math.abs(after[1] - before[1]) <= 2, 'the pet moved with the box: ' + JSON.stringify({ before, after }));
+  await page.setViewportSize(vp);
   // The Codex chat shows Codex's own pet.
   await page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Codex chat' }).click();
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-main"] [data-slot="chat-pet"]')?.dataset.petName === 'boba');
