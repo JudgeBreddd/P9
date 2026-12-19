@@ -324,6 +324,7 @@ test('path links: in Server mode a pdf and a listed document come over the tunne
   // A name Windows cannot hold (saved with _), and a device name Windows keeps (saved with a _ in front).
   await writeFile(path.join(pl, 'what?.pdf'), '%PDF question'); await writeFile(path.join(pl, 'CON.pdf'), '%PDF device');
   const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'pl' })).body.conversation;
+  assert.equal((await call('/chat/' + id + '/rename', 'POST', { title: 'Server files' })).status, 200);
   await call('/chat/' + id + '/prompt', 'POST', { text: 'see doc.pdf, r.docx and run.zip, `what?.pdf` and `CON.pdf`' });
   for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
   const top = await mkdtemp(path.join(os.tmpdir(), 'p9-o371-')), server = path.join(top, 'server'), runtime = path.join(top, 'local');
@@ -333,14 +334,14 @@ test('path links: in Server mode a pdf and a listed document come over the tunne
   await writeFile(opener, `#!/bin/sh\necho "$1" >> "${top}/opened"\n`); await chmod(ssh, 0o755); await chmod(opener, 0o755);
   const profile = path.join(top, 'profile'); await mkdir(profile);
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
-  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: runtime, P9_OPEN_URL: opener }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1', P9_SSH: ssh, XDG_RUNTIME_DIR: runtime, P9_OPEN_URL: opener }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#serverBadge', { hasText: 'test-host' }).waitFor({ timeout: 20000 });
-  await page.locator('#nav .row[data-chat="' + id + '"]').click({ timeout: 15000 });
-  const pane = page.locator('.pane[data-id="' + id + '"]'), link = (p) => pane.locator(`.msg.agent [data-path="${p}"][data-path-link]`).first();
+  await page.getByText('Connected to test-host', { exact: true }).waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Server files' }).click({ timeout: 15000 });
+  const link = (p) => page.locator(`[data-reply] [data-path="${p}"][data-path-link]`).first();
   for (const p of ['doc.pdf', 'r.docx', 'run.zip', 'what?.pdf', 'CON.pdf']) await link(p).waitFor({ timeout: 10000 });
   const opened = async () => (await readFile(path.join(top, 'opened'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
   const until = async (n) => { for (let i = 0; i < 150 && (await opened()).length < n; i++) await new Promise((r) => setTimeout(r, 100)); return opened(); };
@@ -383,7 +384,8 @@ test('path links: in Server mode a pdf and a listed document come over the tunne
   assert.ok(device?.startsWith('pdf:' + copies + path.sep) && path.basename(device) === '_CON.pdf', 'a Windows device name opens, saved with a _ in front: ' + device);
   assert.equal(await readFile(device.slice(4), 'utf8'), '%PDF device');
   await link('run.zip').click();
-  await page.locator('#toasts .toast', { hasText: 'run.zip did not open: P9 never runs a program' }).first().waitFor({ timeout: 10000 });
+  await page.locator('[data-slot="toast-title"]', { hasText: 'run.zip did not open: P9 never runs a program from a link.' }).first().waitFor({ timeout: 10000 });
+  await page.waitForTimeout(400); // the toast's fade in, for the shot below
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o371-program ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   assert.equal((await opened()).length, 8, 'it does not reach an app here');
   assert.equal(await folders(), 6, 'nor is copied');

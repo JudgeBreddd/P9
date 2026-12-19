@@ -18,13 +18,13 @@ test('Dev Focus build: kept between opens, read again after a new build', { skip
   const instance = await daemon(t);
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-devfresh-')), 'profile');
   // No editor server: each show after a failed start opens Dev Focus again, which reads the build.
-  const env = { ...process.env, P9_EDITOR_HOST: path.join(profile, 'no-editor-server') }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1', P9_EDITOR_HOST: path.join(profile, 'no-editor-server') }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 30000 });
   const proc = app.process(), pid = proc.pid;
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow({ timeout: 30000 });
   await page.waitForURL(/^p9:\/\/app\//, { timeout: 30000 });
-  await page.locator('#rChat').waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: 30000 });
   await app.evaluate(({ app }) => { globalThis.p9Loads = 0; app.on('web-contents-created', (_event, contents) => contents.on('did-finish-load', () => { globalThis.p9Loads++; })); });
   const open = async () => {
     const loads = await app.evaluate(() => globalThis.p9Loads);

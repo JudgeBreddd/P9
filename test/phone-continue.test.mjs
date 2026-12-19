@@ -160,7 +160,7 @@ test('PH1: sign-in lands on /next at the linked chat, and drops any fragment tha
   }
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT next-linked-after-sign-in ' + (await page.screenshot()).toString('base64'));
   for (const hash of ['#chat=' + ids.claude + '&next=https://evil.example', '#https://evil.example/', '#chat=../../x']) {
-    await signIn('/phone' + hash, '/next/');
+    await signIn('/next/' + hash, '/next/');
     assert.equal(new URL(page.url()).hash, '');
   }
 });

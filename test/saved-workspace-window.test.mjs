@@ -1,5 +1,5 @@
 // Fable review finding 1, in the running app: the saved folder was not there when the daemon started (an unplugged drive),
-// so it runs on the default folder. The window's status line names both, from main's p9:get-status reply. Before F10 and
+// so it runs on the default folder. /next's status line names both, from main's p9:get-status reply. Before F10 and
 // O12: this replaces two text checks of main.mjs and shell-start.ts (release-install.test.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,14 +14,14 @@ test('a saved workspace not there at start: the window says so and names the fol
   const fallback = await realpath(path.join(instance.directory, process.platform === 'win32' ? 'P9' : 'work'));
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-saved-ws-'));
   await versionSeen(profile);
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  const label = page.locator('#daemonStatus');
+  const label = page.locator('[data-slot="daemon-status"]');
   const said = 'Workspace folder not found: ' + instance.workspace + '. Using ' + fallback + ' for now';
-  await page.waitForFunction((said) => document.getElementById('daemonStatus')?.textContent === said, said, { timeout: 30000 })
+  await page.waitForFunction((said) => document.querySelector('[data-slot="daemon-status"]')?.textContent === said, said, { timeout: 30000 })
     .catch(async () => assert.fail('status line: ' + JSON.stringify(await label.textContent())));
   assert.match(await label.getAttribute('title'), new RegExp('^P9 goes back to ' + instance.workspace.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') + ' the next time'));
   console.log('PASS saved workspace missing at start: the window names it and the default folder in use');

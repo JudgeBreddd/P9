@@ -65,10 +65,10 @@ test('O146: the screenshot script sends only GET and HEAD and never shows the to
 
   const probe = await run(['/probe', 'desktop'], env);
   assert.equal(probe.code, 0, 'the probe shot failed: ' + probe.stderr);
-  const phoneShot = await run(['/phone/', 'phone'], env);
+  const phoneShot = await run(['/next/', 'phone'], env);
   assert.equal(phoneShot.code, 0, 'the phone shot failed: ' + phoneShot.stderr);
   const list = path.join(out, 'list.json');
-  await writeFile(list, JSON.stringify([{ row: 'O146', claim: 'the chat list draws', path: '/phone/', size: 'phone' }, { row: 'O146', claim: 'the phone page at desktop size (/ redirects to /phone/)', path: '/', size: 'desktop' }]));
+  await writeFile(list, JSON.stringify([{ row: 'O146', claim: 'the chat list draws', path: '/next/', size: 'phone' }, { row: 'O146', claim: 'the phone page at desktop size (/ redirects to /phone/)', path: '/', size: 'desktop' }]));
   const many = await run(['--list', list], env);
   assert.equal(many.code, 0, 'the list run failed: ' + many.stderr);
 
@@ -82,7 +82,7 @@ test('O146: the screenshot script sends only GET and HEAD and never shows the to
   assert.equal(framesFromPage, 0, 'a WebSocket frame from the page reached the server');
   assert.ok(Number(probe.stderr.match(/dropped (\d+) WebSocket frame/)?.[1] ?? 0) >= 2, 'the script did not drop the probe page\'s two frames: ' + probe.stderr);
   assert.match(probe.stderr, /stopped \d+ request/, 'the probe page sent nothing for the script to stop');
-  assert.ok(seen.includes('GET /phone/'), 'the phone page was never asked for');
+  assert.ok(seen.includes('GET /next/'), 'the phone page (/next) was never asked for');
   // Signed in: the phone page's own chat list call was answered, not refused.
   assert.ok(answered.includes('200 GET /chat'), 'the phone was not signed in: ' + answered.join(', '));
 
