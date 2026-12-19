@@ -2,7 +2,7 @@
 // queued messages, Esc on a turn the daemon has no handle on, the box's growth and the edit diff. Real Electron.
 // Elsewhere (stubbed bridges): Steer, Queue and Interrupt each going as its kind, and their place and keys in the box
 // (next-live's mid-turn tests); Take back, Drop, Send now, the queued line and Esc asking again (next-live's waiting
-// message test). /next has no split pane, so the old chip-in-a-narrow-pane checks have nothing to check.
+// message test); the chip whole in the narrowest split pane (next-split-view).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';

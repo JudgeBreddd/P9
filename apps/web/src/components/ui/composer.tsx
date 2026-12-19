@@ -148,11 +148,13 @@ function Composer({
         )}
       />
       {/* Under the text: what goes before it on the left (`leading`, `tags`); the model pick and the send mark on the
-          right, on one line: a narrow box cuts the controls that can shrink (a long model name) rather than wrap. */}
-      <div className="flex min-w-0 items-center gap-1">
+          right. When the left side is too wide for the box (a split pane mid-turn), the right side wraps to a line of its
+          own. A narrow box cuts what can shrink (a long model name) before it wraps. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
         {leading}
         {tags}
-        <div className="ml-auto flex min-w-0 items-center gap-1">
+        {/* Wraps by its smallest useful width (min-w-28: the send mark and a cut model name), not its whole width. */}
+        <div className="flex min-w-28 grow basis-0 items-center justify-end gap-1">
           {trailing}
           <Button
             size="icon"

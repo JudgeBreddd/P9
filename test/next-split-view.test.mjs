@@ -30,8 +30,9 @@ test.after(async () => { await browser?.close(); server?.close(); });
 // Three chats: A (newest, opened first), B (the newest other), D (oldest). Each has one reply of its own.
 // swap: an empty fourth chat E, and a second agent with its own model, so E can change agent (replaced by a new chat).
 const E = '55555555-5555-4555-8555-555555555555', N = '66666666-6666-4666-8666-666666666666';
-async function open(t, swap = false) {
-  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+// running: A is mid-turn (a tool call running); width: the window's.
+async function open(t, swap = false, { running = false, width = 1600 } = {}) {
+  const page = await browser.newPage({ viewport: { width, height: 900 } });
   t.after(() => page.close());
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const now = Date.now();
@@ -39,8 +40,9 @@ async function open(t, swap = false) {
   const reply = (cursor, id, text) => ev(cursor, id, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId: 'm' + cursor });
   const HISTORY = [ev(1, A, 'user', { text: 'Check the deploy' }), reply(2, A, 'Alpha reply.'), ev(3, B, 'user', { text: 'Write the notes' }), reply(4, B, 'Bravo reply.'),
     ev(5, D, 'user', { text: 'Read the docs' }), reply(6, D, 'Delta reply.')];
+  if (running) HISTORY.push(ev(7, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Run the build', kind: 'execute', status: 'in_progress' }));
   const LIST = [
-    { id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: now - 9e5, used: now - 60000, state: 'idle' },
+    { id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: now - 9e5, used: now - 60000, state: running ? 'turn' : 'idle' },
     { id: B, provider: 'codex', title: 'Release notes', folder: '/w', project: 'p1', created: now - 9e6, used: now - 120000, state: 'idle' },
     { id: D, provider: 'claude', title: 'Docs pass', folder: '/w', project: 'p1', created: now - 9e7, used: now - 9e6, state: 'idle' },
   ];
@@ -153,6 +155,33 @@ test('/next split view: the sidebar foot\'s split button turns it on with the ne
   await shows(left, 'Alpha reply.');
   await button.click();
   await shows(right, 'Delta reply.');
+  assert.deepEqual(errors, []);
+});
+
+// The old chip clipped in a narrow pane, cutting off its right end. In the narrowest split (an 800 px window, the sidebar
+// open), mid-turn with text typed, Steer, Queue, Interrupt and the send mark are each whole inside the left pane and its
+// box, and each is what a click at its middle hits.
+test('/next split view: at the narrowest split, mid-turn, Steer, Queue, Interrupt and the send mark show whole and on top', { timeout: 60000 }, async (t) => {
+  const { page, errors, left, right, shows } = await open(t, false, { running: true, width: 800 });
+  await page.locator('[data-slot="sidebar-footer-split"]').click();
+  await shows(right, 'Bravo reply.');
+  const box = left.getByRole('textbox', { name: 'Message composer' });
+  await box.fill('a note for the turn');
+  const group = left.getByRole('group', { name: 'Send while the agent works' });
+  await group.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(300); // the pane's width animation
+  const seen = await left.evaluate((pane) => {
+    const dock = pane.querySelector('[data-slot="composer"]'), p = pane.getBoundingClientRect(), d = dock.getBoundingClientRect();
+    const buttons = [...pane.querySelectorAll('[aria-label="Send while the agent works"] button'), dock.querySelector('button[aria-label="Stop"], button[aria-label="Send"]')];
+    return buttons.map((b) => {
+      const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const inside = (o) => r.left >= o.left - 0.5 && r.right <= o.right + 0.5 && r.top >= o.top - 0.5 && r.bottom <= o.bottom + 0.5;
+      return { name: b.getAttribute('aria-label') || b.textContent, whole: b.scrollWidth <= b.clientWidth + 1, inPane: inside(p), inBox: inside(d), onTop: b.contains(hit) };
+    });
+  });
+  await shot(page, 'split-narrow-midturn');
+  assert.equal(seen.length, 4, JSON.stringify(seen));
+  for (const b of seen) assert.deepEqual([b.whole, b.inPane, b.inBox, b.onTop], [true, true, true, true], JSON.stringify(b));
   assert.deepEqual(errors, []);
 });
 

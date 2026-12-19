@@ -3659,7 +3659,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   {/* Sending while the agent works, the old screen's three ways, in the box's own row so nothing above it
                       moves when they come; each with its key (midTurnKey), the hint left off a phone. */}
                   {midTurn && (
-                    <div role="group" aria-label="Send while the agent works" data-slot="mid-turn" className="flex items-center gap-0.5">
+                    <div role="group" aria-label="Send while the agent works" data-slot="mid-turn" className="flex min-w-0 flex-wrap items-center gap-0.5">
                       {MID_TURN.map(([label, how, key, title]) => (
                         <Button key={label} type="button" variant="ghost" size="xs" title={`${title} (${key})`} onClick={() => handleSend(draft, how)} className="h-7 gap-1 px-1.5 text-muted-foreground hover:text-foreground">
                           {label}<Kbd aria-hidden className="max-md:hidden">{key}</Kbd>
