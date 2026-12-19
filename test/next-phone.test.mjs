@@ -2309,7 +2309,7 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   assert.equal((await server.remote('/profiles/names')).status, 401);
   assert.equal((await server.remote('/profiles', { session })).status, 404);
   const before = (await server.desk('/chat')).body.conversations.length;
-  assert.equal((await server.remote('/chat', { method: 'POST', session, body: { provider: 'claude', profile: id, model: 'opus' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 400);
+  assert.equal((await server.remote('/chat', { method: 'POST', session, body: { provider: 'claude', profile: id, model: 'not-a-listed-model' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 400);
   assert.equal((await server.desk('/chat')).body.conversations.length, before, 'a refused profile chat was made');
   await page.reload();
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
