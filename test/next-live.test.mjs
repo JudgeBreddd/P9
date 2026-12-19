@@ -3387,7 +3387,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   assert.deepEqual(await text(sp.locator('dt')), ['Running', 'Ticked in the plan', 'Chats', 'Scripts', 'PRs an hour', 'Used']);
   const fs = await text(sp.locator('[data-fact]'));
   assert.deepEqual(fs.slice(0, 5), ['1 h 2 min', '2 of 3', '2', '2 running, 1 waiting for you', '1.5']);
-  assert.match(fs[5], /^\$3\.00 of \$10(\.00)? budget \(30%\)/);
+  assert.equal(fs[5], '0 in · 0 out · 0 cached · $3.00 of $10 budget (30%)');
   // Each chat: its ring, its key, model · effort · context, what it is on, and the old view's state word; Claude and Codex alike.
   assert.deepEqual(await text(sp.locator('[data-slot="sprint-chat"]')),
     ['1/2 builder model-a · medium · context 25% A2: chats Fix asked', '0/1 reviewer model-b · medium · context 25% Next: B1 Idle']);
