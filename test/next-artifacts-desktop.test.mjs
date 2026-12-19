@@ -25,11 +25,14 @@ async function open(t, turns = [], before) {
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude', folder: 'proj' })).conversation;
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'title Artifacts' });
   // turn: a prompt sent to a chat (this one unless named) from the daemon, back once its reply came.
-  const said = async (chat, text) => {
+  // replies: the texts of a chat's updates, oldest first.
+  const replies = async (chat = id) => {
+    const out = [];
     for (let after = 0, pg; (pg = await call(instance, `/chat/events?after=${after}&only=${chat}`)).events.length; after = pg.cursor)
-      if (pg.events.some((e) => e.type === 'update' && e.data.content?.text?.startsWith(text))) return true;
-    return false;
+      for (const e of pg.events) if (e.type === 'update' && typeof e.data.content?.text === 'string') out.push(e.data.content.text);
+    return out;
   };
+  const said = async (chat, text) => (await replies(chat)).some((r) => r.startsWith(text));
   const turn = async (text, reply, chat = id) => {
     await call(instance, `/chat/${chat}/prompt`, 'POST', { text });
     for (const end = Date.now() + 20000; !await said(chat, reply); await sleep(200)) assert.ok(Date.now() < end, 'timed out: ' + reply);
@@ -60,7 +63,7 @@ async function open(t, turns = [], before) {
     if (!(await panel.isVisible())) await page.getByRole('button', { name: /^Artifacts \(\d+\)$/ }).click();
     return panel;
   };
-  return { app, page, shot, send, view, list, turn, extra };
+  return { app, page, shot, send, view, list, turn, extra, replies };
 }
 
 test('/next desktop: the six artifact types render in the sandboxed frame', { timeout: 120000 }, async (t) => {
@@ -259,4 +262,85 @@ test('/next desktop: an open artifact stays through replies; the user\'s Pin hol
   await pinned.waitFor();
   await shot('next-pinned-back');
   assert.match(await pinned.innerText(), /^Box stays/);
+});
+
+// Send to chat puts a changed file in the box as a chip of its name (its path on hover, no reply to jump to, the box
+// focused), once; × removes only that chip; the message carries the path and the typed text. Create PR asks the agent once
+// for a double click, and leaves the box's text and chip alone.
+test('/next desktop: Send to chat adds a file chip once; Create PR asks once and leaves the box alone', { timeout: 120000 }, async (t) => {
+  const { page, shot, list, replies } = await open(t, [['mc13 writes', 'mc13 done']]);
+  const panel = await list();
+  await panel.getByRole('tab', { name: /^Changes/ }).click();
+  const rows = panel.locator('[data-slot="changes-list"] > div');
+  const sendTo = (name) => rows.filter({ hasText: name }).getByRole('button', { name: 'Send to chat' });
+  const dock = page.locator('[data-slot="chat-main"] [data-slot="chat-dock"]'), box = dock.locator('textarea'), chips = dock.locator('[data-slot="quote-chip"]');
+  await sendTo('notes.md').click();
+  await chips.first().waitFor({ timeout: 5000 });
+  assert.equal((await chips.first().innerText()).trim(), 'notes.md', 'the chip shows the file name');
+  assert.match(await chips.first().locator('[title$="notes.md"]').getAttribute('title'), /notes\.md$/, 'its path on hover');
+  assert.equal(await chips.first().getByRole('button', { name: 'Show the quoted reply' }).count(), 0, 'a file chip has no reply to jump to');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-slot="chat-dock"]'), null, { timeout: 3000 }); // the box has focus
+  await sendTo('notes.md').click(); await sleep(300);
+  assert.equal(await chips.count(), 1, 'the same file is in the box once');
+  await sendTo('new.md').click();
+  await chips.nth(1).waitFor({ timeout: 5000 });
+  await chips.nth(1).getByRole('button', { name: 'Remove quote' }).click();
+  await chips.nth(1).waitFor({ state: 'detached' });
+  assert.deepEqual(await chips.allInnerTexts().then((l) => l.map((x) => x.trim())), ['notes.md'], '× removes only its chip');
+  await box.fill('my own words');
+  await shot('next-send-to-chat');
+  const asks = async () => (await replies()).filter((r) => r.startsWith('echo:Create a pull request')).length;
+  await panel.getByRole('button', { name: 'Create PR' }).dblclick();
+  for (const end = Date.now() + 15000; !(await asks()); await sleep(200)) assert.ok(Date.now() < end, 'Create PR reached the agent');
+  await sleep(1500);
+  assert.equal(await asks(), 1, 'two clicks: one request');
+  assert.equal(await box.inputValue(), 'my own words', 'the box keeps its text');
+  assert.equal(await chips.count(), 1, 'and its chip');
+  await box.press('Enter');
+  let sent;
+  for (const end = Date.now() + 15000; !(sent = (await replies()).find((r) => r.startsWith('echo:') && r.includes('my own words'))); await sleep(200)) assert.ok(Date.now() < end, 'sent');
+  assert.ok(sent.includes('notes.md'), sent);
+  assert.ok(!sent.includes('new.md'), 'the removed chip is not sent');
+  await chips.first().waitFor({ state: 'detached', timeout: 5000 }); // the chip went with the message
+});
+
+// Open in Dev on a changed file: offered only for an absolute path inside the workspace; it asks main for the file's absolute
+// path at its first changed line (from the hunk, a whole-file text, or the line the agent reported), a backslash in a Linux
+// name kept. Main refuses an outside path, a relative one, line 0 and a folder. Dev off in Settings: no button.
+test('/next desktop: Open in Dev asks for the first changed line; main refuses what p9 edit refuses; Dev off hides it', { timeout: 120000 }, async (t) => {
+  const { app, page, shot, list, extra: ws } = await open(t, [['v2 diff out', 'v2 edited']], async (instance) => instance.workspace);
+  const panel = await list();
+  await panel.getByRole('tab', { name: /^Changes/ }).click();
+  const rows = panel.locator('[data-slot="changes-list"] > div');
+  const dev = (name) => rows.filter({ hasText: name }).getByRole('button', { name: 'Open in Dev' });
+  await dev('kept.md').waitFor({ timeout: 15000 });
+  assert.equal(await rows.filter({ hasText: 'p9-outside.md' }).count(), 1);
+  assert.equal(await dev('p9-outside.md').count(), 0, 'a file outside the workspace has no Open in Dev');
+  assert.equal(await rows.filter({ hasText: 'rel.md' }).count(), 1);
+  assert.equal(await dev('rel.md').count(), 0, 'a relative path has no Open in Dev');
+  for (const [p, line] of [['/etc/hostname', 1], ['proj/kept.md', 1], [path.join(ws, 'proj', 'kept.md'), 0], [path.join(ws, 'proj'), 1]])
+    assert.deepEqual(await page.evaluate(([p, line]) => window.p9.openInDev(p, line), [p, line]), { ok: false }, JSON.stringify([p, line]));
+  await app.evaluate(({ ipcMain }) => { globalThis.asked = []; ipcMain.removeHandler('p9:open-in-dev'); ipcMain.handle('p9:open-in-dev', (_e, a) => { globalThis.asked.push(a); return { ok: false }; }); });
+  const ask = async (name) => {
+    const n = await app.evaluate(() => globalThis.asked.length);
+    await dev(name).click();
+    for (const end = Date.now() + 5000; (await app.evaluate(() => globalThis.asked.length)) === n; await sleep(100)) assert.ok(Date.now() < end, 'asked for ' + name);
+    return app.evaluate(() => globalThis.asked.at(-1));
+  };
+  assert.deepEqual(await ask('kept.md'), { path: path.join(ws, 'proj', 'kept.md'), line: 4 }, 'the hunk starts at 3 with one context row');
+  assert.equal((await ask('whole.md')).line, 5, 'whole-file text: the first changed line');
+  assert.equal((await ask('whole2.md')).line, 5, 'whole-file text with a reported line: that line');
+  assert.equal((await ask('frag.md')).line, 40, 'an edited piece: the reported line');
+  assert.equal((await ask('b.md')).path, path.join(ws, 'proj', 'a\\b.md'), 'the name as the agent wrote it');
+  await shot('next-open-in-dev');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Dev Focus' }).click();
+  await win.getByRole('checkbox', { name: 'Dev Focus' }).click();
+  await page.waitForFunction(() => document.querySelector('[role="checkbox"][aria-label="Dev Focus"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 10000 });
+  await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
+  const panel2 = await list();
+  if (!(await panel2.locator('[data-slot="changes-list"]').count())) await panel2.getByRole('tab', { name: /^Changes/ }).click();
+  await rows.filter({ hasText: 'kept.md' }).waitFor();
+  assert.equal(await panel2.getByRole('button', { name: 'Open in Dev' }).count(), 0, 'Dev off: no Open in Dev');
 });

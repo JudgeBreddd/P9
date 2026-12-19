@@ -75,7 +75,7 @@ const patchOf = rows => {
 const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, text], i) => ({ id: `${s.id}:plan:${i}`, label: text, done: st === 'completed' }));
 // The plan entries as Markdown for the Plan view (the old screen's openPlan): a ticked box per finished one, the artifact
 // view's kind plan strikes its label.
-const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
+export const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
 
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
 // reports are a divider line; an approval or a question is an ask (answered in PR 3). A thought is a Thinking row

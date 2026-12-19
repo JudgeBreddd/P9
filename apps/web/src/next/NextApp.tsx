@@ -114,7 +114,7 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { changeDiff } from "./live-card.mjs"
-import { wsPath, prText } from "../chat-files.mjs"
+import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
@@ -1390,6 +1390,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (overCap([...quotes, { text }], draft.trim())) return setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
     patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg: "", text, comment: "", file }] }))
     setAttachSay(null)
+    requestAnimationFrame(() => composerBox()?.focus())
   }
   // Open in Dev Focus: the chat's folder becomes Dev's folder (the desktop's Open Folder checks), then Dev shows. Without the
   // bridge (the browser, the samples) it only switches; a cancelled outside-folder ask stays put.
@@ -1417,14 +1418,16 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [prSay, setPrSay] = React.useState<string | null>(null)
   const prChat = React.useRef<string | null>(null)
   React.useEffect(() => { prChat.current = activeChat?.id ?? null; setPrSay(null) }, [activeChat?.id])
+  const prBusy = React.useRef(false) // a double click asks once
   const createPr = async (list: Change[]) => {
     const id = activeChat?.id
-    if (!id) return
+    if (!id || prBusy.current) return
     const t = prText(list)
     if (t.length > MAX_TEXT) return setPrSay(`Not sent: the list of ${list.length} files is ${t.length.toLocaleString()} characters, over the ${MAX_TEXT.toLocaleString()} one message can hold.`)
     setPrSay(null)
+    prBusy.current = true
     const r = store.sendMessage(id, t, "user", { when: "idle" }) as Promise<string | null> | null
-    const code = r ? await r : "no-messages"
+    const code = r ? await r.finally(() => { prBusy.current = false }) : (prBusy.current = false, "no-messages")
     if (!code || prChat.current !== id) return
     setPrSay(code === "no-messages" ? "Not sent: this chat takes no messages."
       : code === "turn-running" || code === "sprint-paused" ? "Not sent: the chat is working. Press Create PR when it is done."
@@ -2810,7 +2813,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       <PanelRow title={`Show the changes to ${c.name} (read-only)`} className="items-center justify-between gap-2 py-1.5"
                         onClick={() => openArtifact({ kind: "diff", lang: "diff", mode: "panel", title: c.name, src: changeDiff(c.diffs) })}>
                         <span className="flex min-w-0 items-center gap-2">
-                          <Tag>Diff</Tag>
+                          <Tag className="shrink-0">Diff</Tag>
                           <span className="truncate text-sm font-medium">{c.name}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
@@ -3624,9 +3627,14 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           className="max-w-72 rounded-md border-border bg-card text-[11.5px]"
                         >
                           <span className="flex min-w-0 items-center">
+                          {q.file ? (
+                            // A file from Send to chat: its name, its path on hover; there is no reply to show.
+                            <span title={q.file} className="min-w-0 truncate">{`${fwd(q.file, { ws }).split("/").pop()}${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}</span>
+                          ) : (
                           <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 shrink truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
                             {`“${q.text.replace(/\s+/g, " ").trim().slice(0, 60)}”${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}
                           </Button>
+                          )}
                           <QuoteBox box={composerBox}
                             start={q.comment}
                             onAdd={(c) => editQuote(q.key, c)}
