@@ -1893,9 +1893,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const openArtifact = (a: Artifact, list?: boolean) => {
     const chat = activeChat?.id ?? "", key = `${chat}\n${noteKind(a.kind)}\n${a.src}`
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
+    // Pinned shows in the side cards, so they open as Pin's button opens them.
+    if (a.mode === "pinned" && !(artifact?.open && artifact.chat === chat && artifact.a.title === a.title)) setCardsPref(true)
     setArtifact((v) => {
       const same = !!v?.open && v.chat === chat && v.a.title === a.title // still open: a version step, or its chip while pinned
-      return { a, chat, open: true, pinned: same && v.pinned, full: same && v.full, list: list ?? (same && v.list) }
+      // A new one opens in the mode its fence names (panel, pinned or full), as the old screen did; a version step keeps the view.
+      return { a, chat, open: true, pinned: same ? !!v.pinned : a.mode === "pinned", full: same ? !!v.full : a.mode === "full", list: list ?? (same && v.list) }
     })
   }
   // The Plan view: kind plan is Markdown whose finished entries are struck (artifact.mjs), sharing a Markdown copy's comments.
