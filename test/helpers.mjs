@@ -351,12 +351,16 @@ export function leased(ws) {
 // Files is a tool in a chat pane's header (N1: the rail that had it is gone). With no chat shown, a new Claude chat
 // gives the window a pane to open it from. It waits for the daemon first: a chat made before "Chat live" is the window's
 // own, and the window drops it when the daemon's chats arrive (chat-view.mjs, liveChat.on), so its Files is never there.
+// The Files card on /next: the side cards open (a window under 1400 px at start has them closed), then the palette's
+// Toggle files pane, until the tree shows.
 export async function openFiles(page, timeout = 20000) {
-  await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout });
-  if (!(await page.locator('#chats > .pane').count())) {
-    await page.click('#newBtn', { timeout });
-  }
-  await page.locator('#chats > .pane').first().locator('[data-tool=files]').click({ timeout });
+  const cards = page.getByRole('button', { name: 'Toggle side cards' });
+  await cards.waitFor({ timeout });
+  if (await cards.getAttribute('aria-pressed') !== 'true') await cards.click();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search commands and chats' }).fill('Toggle files pane');
+  await page.locator('[data-slot="command-item"]', { hasText: 'Toggle files pane' }).first().click();
+  await page.locator('[data-slot="files-panel"] [data-slot="file-tree"]').waitFor({ state: 'visible', timeout });
 }
 // O58 (l) / O71: the desktop window's startup waits (the live chat row, 'Chat live') timed out on CI and never in the dev space.
 // watchStartup(page) right after firstWindow() keeps the page's console errors and warnings; waitStartup() then waits as before
