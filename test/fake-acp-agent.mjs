@@ -892,7 +892,7 @@ const connection = acp.connectAgent(stream, {
       setTimeout(async () => {
         // 'background' asks on its 10th step; 'background ask' asks once, on the step after the one that took its first message,
         // so a slow runner cannot put the question ahead of that message.
-        for (let i = 1, tookAt = 0; !cancelled.has(sessionId); i++) { // O253: a Stop ends the unprompted run
+        for (let i = 1, tookAt = 0; !cancelled.has(sessionId); i++) { // a Stop ends the unprompted run
           await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'bg-' + i, title: 'Background task ' + i, kind: 'execute', status: 'completed' } });
           if (await take(sessionId, say) && !tookAt) tookAt = i;
           if (text === 'background' ? i === 10 : text === 'background ask' && tookAt && i === tookAt + 1) await say('bg-ask:' + JSON.stringify(await connection.createElicitation({ sessionId, mode: 'form', message: 'Keep going?',
