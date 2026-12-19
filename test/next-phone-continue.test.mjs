@@ -159,6 +159,16 @@ test('a phone\'s /next queue: Take back storage refuses keeps it queued; turn-ru
   assert.equal(await line.innerText(), '1 queued, oldest waiting <1 min');
   await page.clock.runFor(2 * 60000 + 1000);
   await page.waitForFunction(() => document.querySelector('[data-slot="queued-status"]')?.textContent === '1 queued, oldest waiting 2 min', null, { timeout: 5000 });
+  // Hidden, the clock is quiet; shown again, its next tick is current.
+  await page.evaluate(() => Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }));
+  await page.clock.runFor(3 * 60000);
+  assert.equal(await line.innerText(), '1 queued, oldest waiting 2 min', 'no tick while hidden');
+  await page.evaluate(() => Object.defineProperty(document, 'hidden', { get: () => false, configurable: true }));
+  await page.clock.runFor(1000);
+  await page.waitForFunction(() => document.querySelector('[data-slot="queued-status"]')?.textContent === '1 queued, oldest waiting 5 min', null, { timeout: 5000 });
+  // Taken back, the queue is empty: the line goes, and with it its clock.
+  await takeBack.click();
+  await line.waitFor({ state: 'detached', timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 
@@ -180,8 +190,13 @@ test('a phone\'s /next keeps each chat\'s attachments: another chat shows none o
   await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
   const chip = page.locator('[data-slot="attach-chip"]', { hasText: 'dot.png' });
   await chip.waitFor();
+  // The other chat's read fails (503): it still shows none of the first chat's files while it waits.
+  const failing = (url) => url.pathname.endsWith('/chat/events') && url.searchParams.get('only') === other;
+  await page.route(failing, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"daemon-unavailable"}' }));
   await open('Second chat', other);
   assert.equal(await shown(), other);
+  assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0, 'no chip from the other chat while its read fails');
+  await page.unroute(failing);
   assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0, 'no chip from the other chat');
   await shot(page, 'phone-next-other-chat-no-files');
   await open('First chat', chat);
@@ -230,6 +245,12 @@ test('a phone\'s /next keeps the last reply line in view when the pinned cards s
   await page.waitForTimeout(300); // every observer and frame after the line shows has run
   await atEnd('the last reply line is in view after the pinned line shows');
   await shot(page, 'phone-next-pinned-at-bottom');
+  // Turned to landscape and back (past 48rem wide, the chat is drawn anew): the new scroller is the one that follows.
+  await page.setViewportSize({ width: 900, height: 400 });
+  await page.waitForFunction(() => innerWidth === 900);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => innerWidth === 390);
+  await atEnd('at the bottom after turning the phone');
   // Opened, the cards take more room; folded again, the reader is still at the bottom.
   await fold.locator('summary').click();
   await page.locator('[data-slot="pinned-card"]').waitFor();

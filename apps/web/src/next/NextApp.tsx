@@ -976,6 +976,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const chatMainRef = React.useRef<HTMLElement>(null)
   const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
+  const [scrollEl, setScrollEl] = React.useState<HTMLDivElement | null>(null)
+  const scrollMount = React.useCallback((el: HTMLDivElement | null) => { threadScrollRef.current = el; setScrollEl(el) }, [])
   // Reading column geometry is written straight to the DOM (no React state) so a sidebar drag never lags a frame and snaps back.
   const threadColRef = React.useRef<HTMLDivElement>(null)
   const dockColRef = React.useRef<HTMLDivElement>(null)
@@ -1752,14 +1754,16 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // The scroller itself got shorter (a phone's pinned cards opened above the box, the box grew): no redraw runs the follow
   // above, so a reader at the end would sit short of the last line until the next event.
   React.useEffect(() => {
-    const el = threadScrollRef.current
+    const el = scrollEl
     if (!el || typeof ResizeObserver === "undefined") return
+    // A scroller drawn anew starts at its top: a reader who was following starts at the end (the old one's place means nothing here).
+    if (followRef.current && !page && !projectPage && chatShown) readTopRef.current = follow(el)
     const ro = new ResizeObserver(() => {
       if (followRef.current && !page && !projectPage && chatShown && !movedUp(el)) readTopRef.current = follow(el)
     })
     ro.observe(el, { box: "border-box" }) // its own size; its content is the follow above's
     return () => ro.disconnect()
-  }, [page, projectPage, chatShown, activeChat?.id]) // a phone draws the scroller once a chat opens
+  }, [page, projectPage, chatShown, scrollEl]) // the scroller mounted now: a phone's first chat, or a window crossing 48rem
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
@@ -2997,7 +3001,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             className="next-fade-edge-t pointer-events-none absolute inset-x-0 top-0 z-10 h-12"
           />
           <div
-            ref={threadScrollRef}
+            ref={scrollMount}
             data-slot="thread-scroll"
             data-thread-chat={activeChat?.id}
             onPointerDown={(e) => { touchRef.current = e.pointerType === "touch" }}

@@ -1,5 +1,5 @@
 // O125 (4), what #351 left: the "N queued" strip's oldest wait counts the desktop's local queue (an agent without
-// steering), not only held messages; the phone's strip shows it too (phone-o109, next-phone-continue).
+// steering), not only held messages; the phone's strip shows it too (next-phone-continue).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as composer from '../apps/web/src/composer.mjs';
