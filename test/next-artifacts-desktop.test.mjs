@@ -344,3 +344,38 @@ test('/next desktop: Open in Dev asks for the first changed line; main refuses w
   await rows.filter({ hasText: 'kept.md' }).waitFor();
   assert.equal(await panel2.getByRole('button', { name: 'Open in Dev' }).count(), 0, 'Dev off: no Open in Dev');
 });
+
+// Comments on the Plan view: picked text and a comment go back as one message under "Plan"; a comment is text, never HTML;
+// the comments and an unsent draft are kept when the plan is closed and opened again.
+test('/next desktop: the plan bar opens the Plan; its comments are text, kept on reopen with the draft, sent as one message', { timeout: 120000 }, async (t) => {
+  const { page, shot, view, replies } = await open(t);
+  const box = page.locator('[data-slot="chat-main"] [data-slot="chat-dock"] textarea');
+  await box.fill('plan'); await box.press('Enter');
+  await page.locator('[data-slot="goal-bar"]').waitFor({ timeout: 20000 });
+  const frame = page.frameLocator('[data-slot="artifact-view"] iframe'), notes = view.locator('[data-slot="artifact-notes"]');
+  const openPlan = async () => {
+    if (!(await page.locator('[data-slot="goal-bar-plan"]').isVisible())) await page.locator('[data-slot="goal-bar"]').getByRole('button').first().click();
+    await page.locator('[data-slot="goal-bar-plan"]').click();
+    await view.getByRole('heading', { name: 'Plan' }).waitFor({ timeout: 10000 });
+    await frame.locator('s', { hasText: 'Read the chat ledger' }).waitFor({ timeout: 15000 });
+  };
+  await openPlan();
+  await frame.locator('li', { hasText: 'Pin the plan' }).evaluate((li) => { const r = document.createRange(); r.selectNodeContents(li); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  await view.locator('[data-slot="artifact-pick"]').waitFor({ timeout: 5000 });
+  const comment = view.getByRole('textbox', { name: 'Comment' });
+  await comment.fill('Do <b>this</b> first.');
+  await view.getByRole('button', { name: 'Add comment' }).click();
+  await notes.locator('li').first().waitFor();
+  assert.equal(await notes.locator('b').count(), 0, 'a comment is text');
+  assert.match(await notes.locator('li').first().innerText(), /Do <b>this<\/b> first\./);
+  await comment.fill('Kept draft.');
+  await view.getByRole('heading').focus(); await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  await openPlan();
+  assert.deepEqual([await notes.locator('li').count(), await comment.inputValue()], [1, 'Kept draft.'], 'the comment and the draft are kept on reopen');
+  await shot('next-plan-comments');
+  await comment.fill('');
+  await view.getByRole('button', { name: 'Send comments' }).click();
+  let got;
+  for (const end = Date.now() + 20000; !(got = (await replies()).find((r) => r.startsWith('echo:Comments on'))); await sleep(200)) assert.ok(Date.now() < end, 'the comments were sent');
+  assert.match(got, /^echo:Comments on "Plan":\n\n> Pin the plan above the composer[^\n]*\n\nDo <b>this<\/b> first\.$/, got);
+});

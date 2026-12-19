@@ -57,3 +57,9 @@ test('Create PR\'s message: the files as one JSON array, a rename\'s from and a 
   assert.deepEqual(json, [{ path: '/w/a.md' }, { path: '/w/new.md', from: '/w/old.md' }, { path: '/w/gone.md', deleted: true }, { path: '/w/q"\nx.md' }]);
   assert.equal(text.split('\n').filter((l) => l.startsWith('```')).length, 2, 'no line of the list opens a fence');
 });
+
+test('a Plan shares its comments with its Markdown copy', async () => {
+  const { noteKind } = await import('../apps/web/src/artifact.mjs');
+  assert.equal(noteKind('plan'), noteKind('markdown'));
+  assert.notEqual(noteKind('html'), noteKind('markdown'));
+});
