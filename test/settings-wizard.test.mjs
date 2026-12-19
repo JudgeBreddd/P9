@@ -52,6 +52,8 @@ test('/next wizard on a real daemon: Claude signs in through its own CLI, the 10
   });
   const checks = () => app.evaluate(() => globalThis.setupChecks);
   await wiz.waitFor({ timeout: 30000 });
+  // The wizard opens on its first step and moves on once the setup read answers; read the step after that.
+  await wiz.and(page.locator('[data-step="pick"], [data-step="agents"]')).waitFor({ timeout: 15000 });
   if (await wiz.getAttribute('data-step') === 'pick') {
     await wiz.getByRole('button', { name: 'Pick Claude' }).click();
     await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
