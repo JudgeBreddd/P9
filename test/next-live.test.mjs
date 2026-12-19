@@ -3854,7 +3854,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
         return { status: 200, body: { project: p } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'default', tier: 1 }] }, { id: 'codex', name: 'Codex', modes: [{ name: 'read-only', tier: 1 }, { name: 'auto', tier: 2 }] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
-      if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'g5', name: 'GPT five', models: ['gpt-5', 'gpt-5-mini'] }] } };
+      if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'g5', name: 'GPT five', models: ['big-model', 'small-model'] }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'sprintFile') { if (window.hold) await window.hold;
@@ -3917,7 +3917,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await su.getByRole('button', { name: 'docs provider' }).click();
   await page.getByRole('menuitemradio', { name: 'GPT five', exact: true }).click();
   await page.waitForFunction(() => window.calls.filter(([a]) => a === 'sprintFile').length === 4);
-  assert.deepEqual((await rolesSent()).at(-1).roles.at(-1), { key: 'docs', provider: 'profile:g5', model: 'gpt-5', effort: '' });
+  assert.deepEqual((await rolesSent()).at(-1).roles.at(-1), { key: 'docs', provider: 'profile:g5', model: 'big-model', effort: '' });
   // The lead writes roles.json as a pick goes out: the pick is refused, said, and the rows show the lead's file.
   await page.getByRole('menu').waitFor({ state: 'detached' });
   await page.evaluate(() => { window.leadRace = true });
