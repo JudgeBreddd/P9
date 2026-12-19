@@ -11,7 +11,7 @@ const shown = (n) => STEPS.map((step, i) => (i < n - 1 || n === 3 ? '✓' : i ==
 
 // The phone's tail read (ledger.tail) leaves older events out but brings the chat's latest plan along: with the three
 // plan updates older than the window, only the newest comes back.
-test('live plan: the tail read keeps the latest of three plan updates when they are older than the window', () => {
+test('live plan: the ledger keeps three plan updates in order; the tail read keeps the latest when they are older than the window', () => {
   const CHAT = '00000000-0000-4000-8000-0000000000e1';
   const ledger = openLedger(':memory:'), add = (type, data) => ledger.append(CHAT, type, data);
   add('user', { text: 'plan' });
@@ -22,6 +22,9 @@ test('live plan: the tail read keeps the latest of three plan updates when they 
     add('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok ' + i } });
     add('turn-end', { stopReason: 'end_turn' });
   }
+  // The ledger keeps all three plan updates, in the order sent.
+  const all = ledger.tail([CHAT], undefined, 1000).events.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'plan');
+  assert.deepEqual(all.map((e) => e.data.entries.map((entry) => entry.status).join('')), ['▸○○', '✓▸○', '✓✓✓']);
   const tail = ledger.tail([CHAT], undefined, 2);
   assert.ok(tail.more[CHAT] > 0, 'older events are left out');
   const plans = tail.events.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'plan');

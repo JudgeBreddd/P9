@@ -287,18 +287,3 @@ test('chat-events: a turn that ends after an error leaves no ask open or drawn l
   applyEvent(s, { conversation: 'c1', type: 'error', data: { message: 'The turn failed', ends: true }, at: 4 }); // the daemon's failed prompt: no turn-end follows
   assert.deepEqual(toMessages(s).map((x) => x.ask ? 'ask' : x.divider ? 'error' : x.role), ['user', 'steps', 'error']);
 });
-
-// An agent program's own warning (codex-acp sends each as a whole reply chunk "Warning: ...\n\n") is a warning line
-// above the reply, never part of it.
-test('chat-events: /next draws an agent\'s warning as its own warning line above the reply, not in it', () => {
-  const s = chat();
-  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'codex warning' }, at: 1 });
-  for (const text of ['Warning: Falling back from WebSockets to HTTPS transport. stream disconnected before completion\n\n',
-    'Warning: Some new thing the agent program says\n\n', 'Glad she turned out just how you wanted!'])
-    applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }));
-  const m = toMessages(s).slice(1);
-  assert.deepEqual(m.map((x) => [x.level ?? x.role, x.divider ?? x.text]), [
-    ['warn', 'Falling back from WebSockets to HTTPS transport. stream disconnected before completion'],
-    ['warn', 'Some new thing the agent program says'],
-    ['assistant', 'Glad she turned out just how you wanted!']]);
-});

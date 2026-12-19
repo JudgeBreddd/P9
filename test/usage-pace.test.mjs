@@ -77,19 +77,6 @@ test('pace: the daemon says how long each window is, and keeps a plan\'s per-mod
   console.log('PASS window lengths: Claude 300 / 10080 with Opus\'s week kept, Codex 300 / 10080');
 });
 
-// Claude: 5 h window with 1 h left (80% gone), 42% used: room to spare. Week with 42 h left (75% gone), 90% used: over pace.
-// Codex: its 5 h window already reset.
-async function seed(home) {
-  const now = Date.now();
-  await writeFile(path.join(home, '.claude.json'), JSON.stringify({ cachedUsageUtilization: { fetchedAtMs: now,
-    utilization: { five_hour: { utilization: 42, resets_at: new Date(now + HOUR).toISOString() }, seven_day: { utilization: 90, resets_at: new Date(now + 42 * HOUR).toISOString() } } } }));
-  const day = path.join(home, '.codex', 'sessions', '2026', '11', '10');
-  await mkdir(day, { recursive: true });
-  await writeFile(path.join(home, '.codex', 'auth.json'), '{}');
-  await writeFile(path.join(day, 'rollout-a.jsonl'), JSON.stringify({ timestamp: new Date(now).toISOString(), type: 'event_msg', payload: { type: 'token_count', rate_limits: {
-    primary: { used_percent: 61, window_minutes: 300, resets_at: Math.round((now - HOUR) / 1000) }, secondary: { used_percent: 33, window_minutes: 10080, resets_at: Math.round((now + 84 * HOUR) / 1000) } } } }) + '\n');
-}
-
 // The live Codex read: one Codex account used on several computers moves the windows where this computer's session
 // files cannot see it, so the daemon asks Codex itself.
 const fakeCodex = path.join(root, 'test/fake-codex-app-server.mjs');
