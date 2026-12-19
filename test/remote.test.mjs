@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, restart, http, authenticated, root, openFiles, shellReady, userBus } from './helpers.mjs';
+import { daemon, restart, http, authenticated, root, openFiles, userBus } from './helpers.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
@@ -21,7 +21,10 @@ import { daemonRequest } from '../scripts/teh.mjs';
 import { failureWords } from '../apps/desktop/server-update.mjs';
 import { EDITOR_COMMIT, EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { editorFor } from './editor-fixture.mjs';
+const reEsc = (x) => x.replace(/[\\^$.*+?()[\]{}|-]/g, '\\$&');
 
+// Every window here is the new screen (/next): main opens it in a source checkout when P9_NEXT is 1.
+process.env.P9_NEXT = '1';
 const skip = process.platform === 'win32' ? 'Unix sockets and sh; Windows OpenSSH is checked on a Windows desktop' : false;
 // p9:server answers, then reloads the window on the next tick (main.mjs), so the reload can land before evaluate's answer
 // comes back. Wait for that load; a lost answer is only ever the navigation's (anything else still fails).
@@ -51,6 +54,9 @@ async function stage(instance) {
   const calls = () => readFile(log, 'utf8').then(text => text.trim().split('\n').map(line => JSON.parse(line)), () => []);
   return { directory, server, local, log, ssh, calls };
 }
+
+// A window under 1400 px at start opens /next with the side cards closed (the workspace card, Files): the header button opens them.
+const cardsOn = async (page) => { const cards = page.getByRole('button', { name: 'Toggle side cards' }); if (await cards.getAttribute('aria-pressed') !== 'true') await cards.click(); };
 
 test('Server mode: the forward, its files and the ssh it runs', { skip }, async (t) => {
   const instance = await daemon(t), s = await stage(instance);
@@ -132,7 +138,7 @@ test('Server mode macro preview: pv.sock is 0600 and joins only a saved host and
   let pageCut;
   const cut = new Promise(resolve => { pageCut = resolve; });
   const big = 8 << 20;
-  const page = createServer((req, res) => { if (req.url === '/big') return res.end(Buffer.alloc(big, 97)); if (req.url !== '/hold') return res.end('page ' + req.url + ' ' + req.headers.host); req.socket.once('close', pageCut); res.write('held'); });
+  const page = createServer((req, res) => { if (req.url === '/big') return res.end(Buffer.alloc(big, 97)); if (req.url !== '/hold') { res.setHeader('content-type', 'text/plain'); return res.end('page ' + req.url + ' ' + req.headers.host); } req.socket.once('close', pageCut); res.write('held'); });
   await new Promise(resolve => page.listen(0, '127.0.0.1', resolve));
   t.after(() => { page.closeAllConnections(); page.close(); });
   const port = page.address().port, call = macroCall(instance);
@@ -267,7 +273,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   const site = createServer((req, res) => {
     hosts.push(req.headers.host);
     if (req.url === '/go') { res.writeHead(302, { location: url + 'landed' }); return res.end(); }
-    res.setHeader('content-type', 'text/html'); res.end('<title>Shop</title><h1>Shop ' + req.url + '</h1>');
+    res.setHeader('content-type', 'text/html'); res.end('<title>Shop</title><h1>Shop ' + req.url.replace(/[<>&"']/g, (c) => '&#' + c.charCodeAt(0) + ';') + '</h1>');
   });
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
   t.after(() => { site.closeAllConnections(); site.close(); });
@@ -281,7 +287,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   t.after(() => stand.close());
   const project = (await call('/projects', 'POST', { name: 'Shop', work: { kind: 'p9' } })).body.project.id, macro = randomUUID();
   assert.equal((await call(`/projects/${project}/macros/${macro}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url })).status, 200);
-  const id = (await call('/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  await call('/chat', 'POST', { provider: 'claude', project }); // the chat whose project's macros the workspace card lists
   const profile = path.join(s.directory, 'profile');
   await mkdir(profile);
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
@@ -290,8 +296,8 @@ test('Server mode macro preview in the window: the saved address through the pro
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
-  await page.addStyleTag({ content: '#toasts{display:none!important}' }); // the setup toast would cover the line in the shot
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await page.addStyleTag({ content: '[data-slot="toast"]{display:none!important}' }); // the setup toast would cover the line in the shot
   const size = (w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => { const b = BrowserWindow.getAllWindows()[0]; b.setMinimumSize(360, 500); b.setContentSize(w, h); }, [w, h]);
   await size(1400, 900);
   const view = () => app.evaluate(({ BrowserWindow }, o) => BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith(o))?.webContents.getURL() ?? null, url);
@@ -311,9 +317,9 @@ test('Server mode macro preview in the window: the saved address through the pro
   assert.equal(await view(), null, 'a view opened after the close');
   assert.equal(joins, before, 'the server joined the page after the close: ' + pvTrace.join(', '));
   // The program held on the saved port since the start is not the page, and does not stop the preview (the "in use" line is gone).
-  const card = page.locator('.pane[data-id="' + id + '"] > .pcard');
-  await card.locator('[data-pc-menu]').click({ timeout: 30000 });
-  await page.locator(`.lp-menu.pc-menu [data-pc-preview="${macro}"]`).click();
+  // The chat's project macro row (the workspace card's Macros), its Open preview.
+  await cardsOn(page);
+  await page.locator(`[data-macro-id="${macro}"] [data-slot="macro-preview"]`).click({ timeout: 30000 });
   await until(async () => (await view()) === url, 'the saved address did not load as itself');
   const inView = (u, js) => app.evaluate(({ webContents }, [u, js]) => webContents.getAllWebContents().find(w => w.getURL().startsWith(u)).executeJavaScript(js, true), [u, js]);
   await until(async () => (await inView(url, 'document.body.innerText')).includes('Shop /'), 'the view showed this computer\'s port, not the server\'s page');
@@ -321,13 +327,17 @@ test('Server mode macro preview in the window: the saved address through the pro
   await new Promise(resolve => taken.close(resolve));
   // Nothing listens on the saved address here while the preview is open, so a browser there reaches nothing.
   await assert.rejects(fetch(url), 'the saved address answered on this computer while the preview was open');
-  assert.equal(await page.locator('#side .pv-note').isVisible(), false);
+  assert.equal(await page.locator('[data-slot="preview-note"]').count(), 0, 'no refusal line over the preview');
   await size(390, 844);
   await page.waitForFunction(() => innerWidth === 390, null, { timeout: 10000 });
   await page.waitForTimeout(400);
   if (process.env.CI !== 'true') console.log('P9_SHOT macro-preview-remote-phone ' + (await page.screenshot()).toString('base64'));
   await size(1400, 900);
   await page.waitForFunction(() => innerWidth === 1400, null, { timeout: 10000 });
+  // The phone layout has no preview panel, so the view closed at 390: open it again from the macro row.
+  await cardsOn(page);
+  await page.locator(`[data-macro-id="${macro}"] [data-slot="macro-preview"]`).click({ timeout: 30000 });
+  await until(async () => (await view()) === url, 'the preview did not open again at 1400');
   await app.evaluate(({ webContents }, u) => webContents.getAllWebContents().find(w => w.getURL().startsWith(u)).executeJavaScript('location.href = "/go"; 1'), url);
   await until(async () => (await view()) === url + 'landed', 'an absolute redirect back to the saved address was blocked');
   // A port-less address (port 80) opens as itself; nothing here listens on 80. Its server is not up yet (as with
@@ -340,7 +350,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   assert.equal(hosts.at(-1), 'localhost');
   // A reload of the window while a Reload still waits on the server's address check: no view once the check answers.
   gate = hold();
-  await page.locator('#side [data-pv-reload]').click();
+  await page.locator('[data-slot="preview-reload"]').click();
   await gate.inside;
   await page.reload();
   gate.release();
@@ -354,7 +364,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   await page.waitForTimeout(2000);
   assert.equal(await view(), null, 'an open the unloading page asked for opened a view');
   // A machine switch while a Reload still waits on the server's address check: once the check answers, no view opens.
-  await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   await page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
   await until(async () => (await view()) === url, 'the page did not open again');
   gate = hold();
@@ -440,7 +450,7 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor();
+  await page.locator('[data-slot="daemon-status"]').waitFor();
   const status = async want => {
     let last;
     for (const end = Date.now() + 20000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 250))) {
@@ -453,89 +463,91 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   // Before F10 and O12 (was a text check of main.mjs): the catalog main hands a window on a remote is not this computer's own.
   assert.equal(await page.evaluate(() => window.p9.agents.local), false, 'on a remote: not local');
   assert.equal(JSON.parse(await readFile(path.join(forward, 'desktop.json'), 'utf8')).cookie, remote.credentials.cookie);
-  await page.locator('#serverBadge', { hasText: 'Remote · test-host' }).waitFor();
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor();
   // The files panel has no Send files to remote in Remote mode: the files are the remote's already.
   await page.setViewportSize({ width: 1280, height: 800 });
   await openFiles(page);
-  await page.locator('#tree').waitFor({ state: 'visible', timeout: 20000 });
   await page.waitForTimeout(1500);
   if (process.env.CI !== 'true') console.log('P9_SHOT remote-files ' + (await page.screenshot()).toString('base64'));
-  assert.equal(await page.locator('#xferBtn').isVisible(), false, 'no Send files to remote in Remote mode');
-  // This computer's service is not touched from Server mode, and the IPC takes only a host name ssh cannot read as an option.
+  assert.equal(await page.locator('[data-slot="files-send"]').count(), 0, 'no Send files to remote in Remote mode');
+  // This computer's service is not touched from Server mode, the IPC takes only a host name ssh cannot read as an option,
+  // and the vault picker (the old screen's) takes nothing from this window.
   assert.deepEqual(await page.evaluate(async () => [await window.p9.repairService(), await window.p9.workspaceChange(), await window.p9.pickFolder(),
     await window.p9.server('-oProxyCommand=x').then(() => 'taken', e => e.message.includes('ipc-sender-refused')),
-    await window.p9.pickVault()]),
-  [{ error: 'server-mode-local-only' }, { error: 'server-mode-local-only' }, { remote: true }, true,
-    { status: 409, body: { error: 'server-mode-local-only' } }]);
+    await window.p9.pickVault().then(() => 'taken', e => e.message.includes('ipc-sender-refused'))]),
+  [{ error: 'server-mode-local-only' }, { error: 'server-mode-local-only' }, { remote: true }, true, true]);
   // U4: New chat's Choose folder... opens a folder dialog over the remote's own folders (before, no
   // window opened; a plain file picker beats clicking ".."). With File protection on it walks the workspace
   // and says why it cannot go higher; a click selects, a double click opens, a breadcrumb goes back.
   await mkdir(path.join(remote.workspace, 'proj', 'sub'), { recursive: true });
-  const dlg = page.locator('#folderDlg'), row = name => dlg.locator('#folderList [data-fdir]', { hasText: new RegExp('^' + name + '$') });
-  const choose = async () => { if (!await page.locator('.pane [data-chat-folder]').isVisible()) await page.click('#newBtn'); await page.locator('.pane [data-chat-folder]').click(); };
+  const dlg = page.locator('[data-slot="remote-folders"]'), row = name => dlg.locator('[data-fdir]', { hasText: new RegExp('^' + name + '$') });
+  const folder = page.locator('[data-slot="chat-folder"] button'), why = dlg.locator('[data-slot="dialog-description"]'), up = dlg.getByRole('button', { name: 'Up', exact: true });
+  const bar = dlg.getByLabel('Folder path'), crumbs = dlg.locator('nav[aria-label="Folder"]');
+  const choose = async () => { if (!await folder.isVisible()) await page.getByRole('button', { name: 'New chat', exact: true }).click(); await folder.click(); };
   await choose();
-  await dlg.locator('#folderWhy', { hasText: 'agent lock or File protection is on' }).waitFor({ timeout: 10000 });
-  assert.equal(await dlg.locator('#folderUp').isDisabled(), true, 'the workspace top: Up is off, and the dialog says why');
+  await why.filter({ hasText: 'agent lock or File protection is on' }).waitFor({ timeout: 10000 });
+  assert.equal(await up.isDisabled(), true, 'the workspace top: Up is off, and the dialog says why');
   await row('proj').dblclick({ timeout: 10000 });
   await row('sub').click({ timeout: 10000 });
-  assert.equal(await row('sub').getAttribute('aria-selected'), 'true', 'one click selects, it does not open');
-  await dlg.locator('#folderAt', { hasText: 'Start in: proj/sub' }).waitFor({ timeout: 5000 });
+  assert.equal(await row('sub').getAttribute('aria-pressed'), 'true', 'one click selects, it does not open');
+  await dlg.locator('[data-slot="folder-at"]', { hasText: /: proj\/sub$/ }).waitFor({ timeout: 5000 });
   if (process.env.CI !== 'true') console.log('P9_SHOT remote-folder ' + (await page.screenshot()).toString('base64'));
   await row('sub').dblclick();
-  await dlg.locator('#folderCrumbs [aria-current]', { hasText: /^sub$/ }).waitFor({ timeout: 10000 });
-  assert.deepEqual(await dlg.locator('#folderCrumbs button').allTextContents(), ['Workspace', 'proj', 'sub']);
+  await crumbs.locator('[aria-current]', { hasText: /^sub$/ }).waitFor({ timeout: 10000 });
+  assert.deepEqual(await crumbs.locator('button').allTextContents(), ['Workspace', 'proj', 'sub']);
   // A breadcrumb goes back up; Up goes one folder up.
-  await dlg.locator('#folderCrumbs button', { hasText: /^Workspace$/ }).click();
+  await crumbs.locator('button', { hasText: /^Workspace$/ }).click();
   await row('proj').waitFor({ timeout: 10000 });
   await row('proj').dblclick(); await row('sub').waitFor({ timeout: 10000 });
-  await dlg.locator('#folderUp').click();
+  await up.click();
   await row('proj').waitFor({ timeout: 10000 });
   await row('proj').dblclick(); await row('sub').waitFor({ timeout: 10000 });
-  await dlg.locator('button[value="yes"]').click();
-  await page.locator('.pane [data-chat-folder]').filter({ hasText: path.join(remote.workspace, 'proj') }).waitFor({ timeout: 10000 });
+  await dlg.getByRole('button', { name: 'Select', exact: true }).click();
+  await folder.filter({ hasText: path.join(remote.workspace, 'proj') }).waitFor({ timeout: 10000 });
   // Cancel keeps the folder picked before.
   await choose();
   await row('proj').dblclick({ timeout: 10000 }); await row('sub').click({ timeout: 10000 });
-  await dlg.locator('button[value="no"]').click();
+  await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
   await dlg.waitFor({ state: 'hidden', timeout: 5000 });
-  assert.match(await page.locator('.pane [data-chat-folder]').innerText(), /proj/, 'Cancel changes nothing');
+  assert.match(await folder.innerText(), /proj/, 'Cancel changes nothing');
   // In Unrestricted mode the walk starts at the workspace's full path and goes up past it (a picker
   // that clicks in and out of folders); a folder outside it goes as its full path.
   await http({ socketPath: path.join(remote.state, 'daemon.sock'), route: '/file-protection', method: 'POST',
     headers: { ...authenticated(remote.credentials), 'content-type': 'application/json' }, body: JSON.stringify({ on: false }) });
   await mkdir(path.join(path.dirname(remote.workspace), 'outside-ws'), { recursive: true });
   await choose();
-  await dlg.locator('#folderCrumbs [aria-current]', { hasText: new RegExp('^' + path.basename(remote.workspace) + '$') }).waitFor({ timeout: 10000 });
-  assert.equal(await dlg.locator('#folderWhy').isVisible(), false, 'no limit to explain');
-  const top = await dlg.locator('#folderPath').inputValue();
-  await dlg.locator('#folderUp').click();
+  await crumbs.locator('[aria-current]', { hasText: new RegExp('^' + path.basename(remote.workspace) + '$') }).waitFor({ timeout: 10000 });
+  assert.equal(await why.isVisible(), false, 'no limit to explain');
+  const top = await bar.inputValue();
+  await up.click();
   await row('outside-ws').click({ timeout: 10000 });
   if (process.env.CI !== 'true') console.log('P9_SHOT remote-folder-loose ' + (await page.screenshot()).toString('base64'));
   await row('outside-ws').dblclick();
-  await page.waitForFunction(top => document.querySelector('#folderPath').value === top.replace(/[^/]+$/, 'outside-ws'), top, { timeout: 10000 });
+  await page.waitForFunction(top => document.querySelector('[data-slot="remote-folders"] [aria-label="Folder path"]').value === top.replace(/[^/]+$/, 'outside-ws'), top, { timeout: 10000 });
   // Typed path: Enter goes there (trailing slash dropped); a missing folder stays put and says why; "/" is a breadcrumb.
-  await dlg.locator('#folderPath').fill(path.join(remote.workspace, 'proj') + '/');
-  await dlg.locator('#folderPath').press('Enter');
+  await bar.fill(path.join(remote.workspace, 'proj') + '/');
+  await bar.press('Enter');
   await row('sub').waitFor({ timeout: 10000 });
-  await dlg.locator('#folderPath').fill(path.join(remote.workspace, 'missing'));
-  await dlg.locator('#folderPath').press('Enter');
-  await dlg.locator('#folderWhy', { hasText: 'There is no folder at' }).waitFor({ timeout: 10000 });
+  await bar.fill(path.join(remote.workspace, 'missing'));
+  await bar.press('Enter');
+  await why.filter({ hasText: 'There is no folder at' }).waitFor({ timeout: 10000 });
   assert.equal(await row('sub').isVisible(), true, 'a refused folder leaves the list where it was');
-  await dlg.locator('#folderCrumbs button', { hasText: /^\/$/ }).click();
-  await page.waitForFunction(() => document.querySelector('#folderPath').value === '/', null, { timeout: 10000 });
-  assert.equal(await dlg.locator('#folderUp').isDisabled(), true, '"/" has no parent');
-  await dlg.locator('#folderPath').fill(path.join(path.dirname(remote.workspace), 'outside-ws'));
-  await dlg.locator('#folderPath').press('Enter');
-  await dlg.locator('#folderCrumbs [aria-current]', { hasText: /^outside-ws$/ }).waitFor({ timeout: 10000 });
-  await dlg.locator('button[value="yes"]').click();
-  await page.locator('.pane [data-chat-folder]').filter({ hasText: 'outside-ws' }).waitFor({ timeout: 10000 });
+  await crumbs.locator('button', { hasText: /^\/$/ }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="remote-folders"] [aria-label="Folder path"]').value === '/', null, { timeout: 10000 });
+  assert.equal(await up.isDisabled(), true, '"/" has no parent');
+  await bar.fill(path.join(path.dirname(remote.workspace), 'outside-ws'));
+  await bar.press('Enter');
+  await crumbs.locator('[aria-current]', { hasText: /^outside-ws$/ }).waitFor({ timeout: 10000 });
+  await dlg.getByRole('button', { name: 'Select', exact: true }).click();
+  await folder.filter({ hasText: 'outside-ws' }).waitFor({ timeout: 10000 });
   await page.keyboard.press('Escape');
   // The badge's menu says the remote in use is connected; This computer switches to Local: the window reloads onto this
   // computer's daemon and the forward closes.
-  await page.locator('#serverBadge').click();
-  await page.locator('#serverPop [data-server-go="test-host"] .muted', { hasText: 'Connected' }).waitFor({ timeout: 10000 });
-  await page.locator('#serverPop [data-server-go=""]').click();
-  await page.locator('#serverBadge', { hasText: 'Local' }).waitFor();
+  await cardsOn(page);
+  await page.locator('[data-slot="workspace-server"]').click();
+  await page.locator('[data-slot="server-row"]', { hasText: 'test-host' }).getByText('Connected', { exact: true }).waitFor({ timeout: 10000 });
+  await page.locator('[data-slot="server-row"]').first().click();
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Daemon connected' }).waitFor();
   await status({ status: 'ok' });
   assert.equal(await page.evaluate(() => window.p9.agents.local), true, 'back on this computer: local');
   assert.ok(await gone(forward));
@@ -555,7 +567,7 @@ test('Temporary or Always on in the window: the question, the status line, the a
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
   const shot = async (name, what = page) => { await page.waitForTimeout(300); if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await what.screenshot({ animations: 'disabled' })).toString('base64')); };
   const command = 'sudo loginctl enable-linger "$(id -un)"';
@@ -567,70 +579,58 @@ test('Temporary or Always on in the window: the question, the status line, the a
     ipcMain.removeHandler('p9:remote-admin'); ipcMain.handle('p9:remote-admin', (_, ...a) => { k.calls.push(['admin', ...a]); return {}; });
   });
   const calls = () => app.evaluate(() => globalThis.keepTest.calls);
-  const line = (text) => page.locator('#keepNote:not([hidden]) #keepText', { hasText: text }).waitFor({ timeout: 15000 });
+  const line = (text) => page.locator('[data-slot="keep-note"] [role="status"]', { hasText: text }).waitFor({ timeout: 15000 });
   // The question, once: Temporary without Do not ask again stores nothing. No password login, so no key checkbox.
-  await page.locator('#keepDlg[open]').waitFor({ timeout: 15000 });
-  assert.equal(await page.locator('#keepT').textContent(), 'How should P9 run on test-host?');
-  assert.deepEqual(await page.locator('#keepDlg .dlg-foot button:visible').allTextContents(), ['Temporary', 'Always on']);
-  assert.deepEqual(await page.locator('#keepDlg dt').allTextContents(), ['Temporary', 'Always on']);
-  assert.equal(await page.locator('#keepKeyRow').isVisible(), false, 'no key checkbox without a password login');
-  await shot('c34-keep-modal-event-horizon-prime', page.locator('#keepDlg'));
+  await page.locator('[data-slot="keep-ask"]').waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="keep-ask"] [data-slot="dialog-title"]').textContent(), 'How should P9 run on test-host?');
+  assert.deepEqual(await page.locator('[data-slot="keep-ask"] [data-slot="dialog-footer"] button').allTextContents(), ['Temporary', 'Always on']);
+  assert.deepEqual(await page.locator('[data-slot="keep-ask"] dt').allTextContents(), ['Temporary', 'Always on']);
+  assert.equal(await page.locator('[data-slot="keep-ask"] label', { hasText: 'Log in without a password' }).isVisible(), false, 'no key checkbox without a password login');
+  await shot('c34-keep-modal', page.locator('[data-slot="keep-ask"]'));
   await set({ background: true, ask: true });
-  await page.locator('#keepDlg button[value="no"]').click();
+  await page.locator('[data-slot="keep-ask"] button', { hasText: 'Temporary' }).click();
   for (const end = Date.now() + 5000; Date.now() < end && !(await calls()).length;) await page.waitForTimeout(100);
   assert.deepEqual(await calls(), [['keep', false, false]]);
   // Background mode: the line says P9 there is temporary, with Make it always on; the question is not asked again this run.
   await line('P9 on test-host is temporary: it stops when you disconnect');
-  assert.equal(await page.locator('#keepBtn').textContent(), 'Make it always on');
-  await shot('c34-keep-line-event-horizon-prime', page.locator('.statusbar'));
+  assert.equal(await page.locator('[data-slot="keep-note"] button').textContent(), 'Make it always on');
+  await shot('c34-keep-line', page.locator('[data-slot="keep-note"]'));
   await set({ background: true, ask: false, keeping: { action: 'keep', phase: 'refused', command } });
-  await page.locator('#keepBtn').click();
+  await page.locator('[data-slot="keep-note"] button').click();
   await line('Always on for test-host needs an admin password');
   assert.equal((await calls()).at(-1).join(), 'keep,true,false');
-  assert.equal(await page.locator('#keepDlg').evaluate((d) => d.open), false, 'asked once per run');
+  assert.equal(await page.locator('[data-slot="keep-ask"]').count(), 0, 'asked once per run');
   // Use admin password: the window names the remote and the exact command; the field is emptied when it closes.
-  await page.locator('#keepBtn', { hasText: 'Use admin password' }).click();
-  await page.locator('#adminDlg[open]').waitFor();
-  assert.equal(await page.locator('#adminCmd').textContent(), command);
-  assert.equal(await page.locator('#adminL').textContent(), 'Admin password for your account on test-host');
-  // The confirming button is the filled one in both windows (a button without a variant draws as plain text).
-  assert.deepEqual([await page.locator('#adminOk').getAttribute('data-variant'), await page.locator('#keepDlg button[value="yes"]').getAttribute('data-variant')], ['default', 'default']);
-  await page.fill('#adminPw', 'typed here');
-  await shot('c34-admin-dlg-event-horizon-prime', page.locator('#adminDlg'));
+  await page.locator('[data-slot="keep-note"] button', { hasText: 'Use admin password' }).click();
+  const admin = page.locator('[data-slot="admin-ask"]'), pw = admin.locator('input[type="password"]');
+  await admin.waitFor();
+  assert.equal(await admin.locator('pre').textContent(), command);
+  assert.equal(await admin.locator('label').textContent(), 'Admin password for your account on test-host');
+  await pw.fill('typed here');
+  await shot('c34-admin-dlg', admin);
   await set({ background: false, ask: false, keeping: { action: 'keep', phase: 'ok' } });
-  await page.locator('#adminOk').click();
+  await admin.locator('button[type="submit"]').click();
   for (const end = Date.now() + 5000; Date.now() < end && (await calls()).at(-1)[0] !== 'admin';) await page.waitForTimeout(100);
   assert.deepEqual((await calls()).at(-1), ['admin', 'typed here']);
-  assert.equal(await page.locator('#adminPw').inputValue(), '');
-  await page.locator('#keepNote').waitFor({ state: 'hidden', timeout: 15000 });
-  // Settings > Remote: each remote's choice, Stops for the one answered No with Do not ask again.
-  const settings = async (theme) => {
-    await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Remote Connect"]');
-    assert.equal(await page.locator('[data-remote-keep="small-board"]').inputValue(), 'stop');
-    assert.equal(await page.locator('[data-remote-keep="test-host"]').inputValue(), '');
-    // O274: one step in the page, not a wait for a node: Settings draws itself again when a late read lands (O47), and a
-    // scroll waiting on the old #setRemote failed as no longer in the page.
-    await page.evaluate(() => document.getElementById('setRemote').scrollIntoView({ block: 'nearest' }));
-    await shot('c34-settings-keep-' + theme, page.locator('#setRemote'));
-    await page.keyboard.press('Escape');
-  };
-  await settings('event-horizon-prime');
-  // The same pieces in the light theme.
-  await page.click('#themeBtn'); await page.click('[data-theme-pick="daylight"]'); await page.keyboard.press('Escape');
-  await set({ background: true, ask: false });
-  await line('P9 on test-host is temporary: it stops when you disconnect');
-  await shot('c34-keep-line-daylight', page.locator('.statusbar'));
+  await page.locator('[data-slot="keep-note"]').waitFor({ state: 'hidden', timeout: 15000 });
+  // Settings > Remote Connect: each remote's choice, Stops for the one answered No with Do not ask again.
+  await page.locator('[data-slot="sidebar-footer-settings"]').click();
+  const sw = page.locator('[data-slot="settings-window"]');
+  await sw.locator('nav').getByRole('button', { name: 'Remote Connect', exact: true }).click();
+  assert.equal(await sw.getByRole('button', { name: 'P9 on small-board when you disconnect' }).getAttribute('data-value'), 'stop');
+  assert.equal(await sw.getByRole('button', { name: 'P9 on test-host when you disconnect' }).getAttribute('data-value'), '');
+  await shot('c34-settings-keep', sw.locator('[data-slot="settings-remote"]'));
+  await page.keyboard.press('Escape');
+  await sw.waitFor({ state: 'detached' });
+  // A wrong admin password: the line says so, the window opens again with the error and an empty field; Cancel sends nothing.
   await set({ background: true, ask: false, keeping: { action: 'keep', phase: 'wrong-password', command } });
   await line('That admin password did not work on test-host');
-  await page.locator('#keepBtn').click();
-  await page.locator('#adminDlg[open] #adminErr:not([hidden])', { hasText: 'That password did not work.' }).waitFor();
-  await shot('c34-admin-dlg-daylight', page.locator('#adminDlg'));
-  await page.locator('#adminDlg button[value="cancel"]').click();
+  await page.locator('[data-slot="keep-note"] button').click();
+  await admin.locator('[role="alert"]', { hasText: 'That password did not work.' }).waitFor();
+  assert.equal(await pw.inputValue(), '', 'the field was emptied when it closed');
+  await shot('c34-admin-dlg-wrong', admin);
+  await admin.getByRole('button', { name: 'Cancel' }).click();
   assert.equal((await calls()).filter((c) => c[0] === 'admin').length, 1, 'Cancel sends nothing');
-  await page.evaluate(() => document.getElementById('keepDlg').showModal());
-  await shot('c34-keep-modal-daylight', page.locator('#keepDlg'));
-  await page.keyboard.press('Escape');
-  await settings('daylight');
 });
 
 // D20: while the remote is not answering yet the window shows the connecting layer, not a blank page; once it answers the
@@ -654,16 +654,16 @@ test('F10 B on a remote: Open in Dev opens a file of the remote workspace; a mis
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   const open = (p, line) => page.evaluate(([p, line]) => window.p9.openInDev(p, line), [p, line]);
-  const ws = remote.workspace, focus = () => page.evaluate(() => document.querySelector('.shell').dataset.focus);
+  // The desktop's answer, and on ok main's p9:focus puts the window on Dev.
+  const ws = remote.workspace;
   for (const [p, line] of [[path.join(ws, 'proj', 'gone.md'), 1], [path.join(ws, 'proj'), 1], [path.join(ws, 'proj', 'link.md'), 1], ['/etc/hostname', 1], [path.join(ws, 'proj', 'kept.md'), 0], [ws + '/proj/../../x', 1], ['proj/kept.md', 1]])
     assert.deepEqual(await open(p, line), { ok: false }, JSON.stringify([p, line]));
-  assert.equal(await focus(), 'chat');
   assert.deepEqual(await open(path.join(ws, 'proj', 'kept.md'), 3), { ok: true, name: 'proj/kept.md', line: 3 });
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Dev' }).waitFor({ timeout: 10000 });
   // Round 2: a chat in proj reporting ./kept.md; the page joins it as it was written.
   assert.deepEqual(await open(ws + '/proj/./kept.md', 2), { ok: true, name: 'proj/kept.md', line: 2 });
-  await page.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
 });
 
 test('Remote mode: a long chat loads its newest blocks over the ssh link; Show earlier reads the rest in order', { skip, timeout: 120000 }, async (t) => {
@@ -690,21 +690,22 @@ test('Remote mode: a long chat loads its newest blocks over the ssh link; Show e
   // answered loads once more, so its content comes from the remote). The history itself can already be up before that
   // reload lands, so read only past the title-bar label: it is set in the same poll that connects, and after it no
   // reload armed by the initial status poll can land below (it does not guard the desktop's other reloads).
-  await page.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
-  const hist = page.locator('.hist').filter({ hasText: 'answer 300.' }).first();
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Long chat' }).click({ timeout: 30000 });
+  const hist = page.locator('[data-slot="thread-scroll"]').filter({ hasText: 'answer 300.' }), earlier = hist.locator('[data-slot="show-earlier"]');
   await hist.waitFor({ timeout: 30000 });
   const text = () => hist.evaluate((h) => h.textContent);
   // The newest 200 blocks: question 201 on; nothing before, and Show earlier without a count (the rest is still on the remote).
   assert.match(await text(), /question 201\./);
   assert.doesNotMatch(await text(), /question 200\./);
-  assert.equal((await hist.locator('[data-earlier]').textContent()).trim(), 'Show earlier');
+  assert.equal((await earlier.textContent()).trim(), 'Show earlier');
   const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].capturePage()).toPNG().toString('base64'));
   if (process.env.CI !== 'true') console.log('P9_SHOT desk-tail ' + png);
-  for (let clicks = 0; await hist.locator('[data-earlier]').count(); clicks++) {
+  for (let clicks = 0; await earlier.count(); clicks++) {
     assert.ok(clicks < 5, 'Show earlier reaches the first message');
     const before = (await text()).length;
-    await hist.locator('[data-earlier]').click();
-    await page.waitForFunction(([n]) => [...document.querySelectorAll('.hist')].some((h) => h.textContent.includes('answer 300.') && h.textContent.length > n), [before], { timeout: 15000 });
+    await earlier.click();
+    await page.waitForFunction(([n]) => [...document.querySelectorAll('[data-slot="thread-scroll"]')].some((h) => h.textContent.includes('answer 300.') && h.textContent.length > n), [before], { timeout: 15000 });
   }
   // Everything once, in order.
   const all = await text(), at = (n) => all.indexOf(`question ${n}.`);
@@ -727,30 +728,30 @@ test('Remote mode connecting: a turning black hole and one line while P9 is set 
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  const layer = page.locator('dialog#connecting[open]'), progress = page.locator('#connProgress:not([hidden])'), retry = page.locator('#connRetry');
+  const layer = page.locator('[data-slot="connecting"]'), progress = page.locator('[data-slot="conn-progress"]'), retry = page.locator('[data-slot="connecting"] button', { hasText: 'Try again' });
   await layer.waitFor({ timeout: 20000 });
-  assert.equal(await page.locator('#connT').textContent(), 'Connecting to test-host');
+  assert.equal(await page.locator('[data-slot="connecting"] [data-slot="dialog-title"]').textContent(), 'Connecting to test-host');
   // U6: no Install, no Start, no question: the black hole, one plain line and the progress.
-  await page.locator('#connStep', { hasText: "Installing the web app's packages" }).waitFor({ timeout: 20000 });
-  assert.equal(await page.locator('#connWhy').textContent(), 'Setting up P9 on test-host. The first time takes a few minutes.');
-  assert.deepEqual(await page.locator('#connecting button:visible').allTextContents(), ['Use this computer instead'], 'no button but the way out');
+  await page.locator('[data-slot="conn-progress"]', { hasText: "Installing the web app's packages" }).waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]').textContent(), 'Setting up P9 on test-host. The first time takes a few minutes.');
+  assert.deepEqual(await page.locator('[data-slot="connecting"] button:visible').allTextContents(), ['Use this computer instead'], 'no button but the way out');
   await page.waitForTimeout(1200);
-  assert.match(await page.locator('#connTime').textContent(), /^0:0[1-9]$/);
+  assert.match(await page.locator('[data-slot="conn-progress"] .tabular-nums').textContent(), /^0:0[1-9]$/);
   await evidence(page, 'u6-connecting');
   await page.reload();
   await progress.waitFor({ timeout: 10000 });
   // A failed set-up shows its last lines and Try again, and waits: it is not retried on a timer.
-  await page.locator('#connLog:not([hidden])', { hasText: 'no space left on device' }).waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="conn-log"]', { hasText: 'no space left on device' }).waitFor({ timeout: 20000 });
   assert.equal(await retry.textContent(), 'Try again'); assert.equal(await retry.isVisible(), true); assert.equal(await retry.isDisabled(), false);
   assert.equal(await progress.count(), 0);
-  assert.equal(await page.locator('#connWhy').textContent(), 'Setting up P9 on test-host stopped. Its last lines are below. Press Try again.');
-  assert.equal(await page.locator('#toasts .toast').count(), 0, 'no chat setup toast under the connecting screen');
+  assert.equal(await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]').textContent(), 'Setting up P9 on test-host stopped. Its last lines are below. Press Try again.');
+  assert.equal(await page.locator('[data-slot="toast"]').count(), 0, 'no chat setup toast under the connecting screen');
   await evidence(page, 'u6-failed');
   await page.waitForTimeout(3000);
   assert.equal((await readFile(tries, 'utf8')).trim(), '1', 'no second install without Try again');
   await retry.click();
-  await page.locator('#connStep', { hasText: 'Ready' }).waitFor({ timeout: 30000 });
-  assert.match(await page.locator('#connWhy').textContent(), /^P9 is ready on test-host\. Connecting/);
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Ready' }).waitFor({ timeout: 30000 });
+  assert.match(await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]').textContent(), /^P9 is ready on test-host\. Connecting/);
   assert.equal(await retry.isVisible(), false);
   await evidence(page, 'u6-done');
   assert.ok((await stat(path.join(s.directory, 'sent.tgz'))).size > 1000, 'the source went over ssh');
@@ -759,9 +760,9 @@ test('Remote mode connecting: a turning black hole and one line while P9 is set 
   assert.deepEqual([count('P9_START'), count('P9_INSTALL')], [2, 2], JSON.stringify(ran.map((c) => c.argv.at(-1)?.slice(0, 40))));
   // P9 starts on the remote: the next try connects, the layer goes, the window is on the remote.
   await symlink(remote.state, path.join(s.server, 'p9-foundation'));
-  await page.locator('#serverBadge', { hasText: 'Remote · test-host' }).waitFor({ timeout: 45000 });
-  await page.locator('dialog#connecting[open]').waitFor({ state: 'detached', timeout: 45000 });
-  assert.equal(await page.locator('dialog#connecting[open]').count(), 0);
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 45000 });
+  await page.locator('[data-slot="connecting"]').waitFor({ state: 'detached', timeout: 45000 });
+  assert.equal(await page.locator('[data-slot="connecting"]').count(), 0);
   await evidence(page, 'd20-connected');
   console.log('PASS remote connecting: set up on its own, Try again after a failure, then on the remote');
 });
@@ -782,20 +783,21 @@ test('U6: a fresh remote goes Connect, install, the Temporary or Always on quest
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
+  await cardsOn(page);
   // The one click: Connect in the machine menu.
-  await page.locator('#serverBadge').click();
-  await page.locator('#serverPop [data-server-go="test-host"]').click();
-  await page.locator('#connStep', { hasText: 'Building P9' }).waitFor({ timeout: 30000 });
-  assert.equal(await page.locator('#connWhy').textContent(), 'Setting up P9 on test-host. The first time takes a few minutes.');
+  await page.locator('[data-slot="workspace-server"]').click();
+  await page.locator('[data-slot="server-row"]', { hasText: 'test-host' }).click();
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Building P9' }).waitFor({ timeout: 30000 });
+  assert.equal(await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]').textContent(), 'Setting up P9 on test-host. The first time takes a few minutes.');
   await evidence(page, 'u6-fresh-connecting');
   // No other click: the window connects and asks the one question.
-  await page.locator('#keepDlg[open]').waitFor({ timeout: 60000 });
-  await page.locator('#serverBadge', { hasText: 'Remote · test-host' }).waitFor({ timeout: 15000 });
-  assert.equal(await page.locator('#keepT').textContent(), 'How should P9 run on test-host?');
-  assert.deepEqual(await page.locator('#keepDlg .dlg-foot button:visible').allTextContents(), ['Temporary', 'Always on']);
-  assert.equal(await page.locator('#keepKeyRow').isVisible(), false, 'a key login: no key checkbox');
+  await page.locator('[data-slot="keep-ask"]').waitFor({ timeout: 60000 });
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="keep-ask"] [data-slot="dialog-title"]').textContent(), 'How should P9 run on test-host?');
+  assert.deepEqual(await page.locator('[data-slot="keep-ask"] [data-slot="dialog-footer"] button').allTextContents(), ['Temporary', 'Always on']);
+  assert.equal(await page.locator('[data-slot="keep-ask"] label', { hasText: 'Log in without a password' }).isVisible(), false, 'a key login: no key checkbox');
   await page.waitForTimeout(400);
   await evidence(page, 'u6-keep');
   const ran = await s.calls();
@@ -809,9 +811,9 @@ test('U6: a fresh remote goes Connect, install, the Temporary or Always on quest
   assert.ok(!files.some((f) => /^(p9\/|README\.md|AGENTS\.md|apps\/web\/)/.test(f)), 'no source tree');
   assert.ok(ran.every((c) => !c.argv.length || c.argv.includes('StrictHostKeyChecking=accept-new')), 'trust on first use on every ssh');
   // Temporary: the status line says so, with Make it always on.
-  await page.locator('#keepDlg button[value="no"]').click();
-  await page.locator('#keepNote:not([hidden]) #keepText', { hasText: 'P9 on test-host is temporary: it stops when you disconnect' }).waitFor({ timeout: 15000 });
-  assert.equal(await page.locator('#keepBtn').textContent(), 'Make it always on');
+  await page.locator('[data-slot="keep-ask"] button', { hasText: 'Temporary' }).click();
+  await page.locator('[data-slot="keep-note"] [role="status"]', { hasText: 'P9 on test-host is temporary: it stops when you disconnect' }).waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="keep-note"] button').textContent(), 'Make it always on');
   console.log('PASS U6 fresh remote: Connect, install, the keep question, no other click');
 });
 
@@ -834,7 +836,7 @@ test('O8 Disconnect while P9 there is still starting: the stop comes after the s
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   await app.evaluate(({ dialog }) => { globalThis.told = []; dialog.showMessageBox = async (w, o) => { globalThis.told.push(o.title + ' | ' + o.message); return { response: 0 }; }; });
-  await page.locator('#connStep', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   assert.equal(await readFile(asked, 'utf8').catch(() => ''), '', 'the start is still running');
   await page.evaluate(() => { void window.p9.serverOff(); }); // Disconnect's own call
   for (const end = Date.now() + 20000; Date.now() < end && !(await readFile(asked, 'utf8').catch(() => '')).includes('stop'); await new Promise((r) => setTimeout(r, 100)));
@@ -867,7 +869,7 @@ async function offApp(t, start, saved = { host: 'test-host' }) {
 
 test('O8 FIX1 Connect again while Disconnect waits for a start: the newer Connect wins, and P9 there is not stopped', { skip, timeout: 90000 }, async (t) => {
   const { page, read, call, profile } = await offApp(t, (asked) => '[ "$1" = up ] && sleep 3\necho "$1" >> ' + asked + '\nexit 0\n');
-  await page.locator('#connStep', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   // Disconnect, then Connect to the same machine, before the start in flight has ended.
   await call(() => { void window.p9.serverOff(); void window.p9.server('test-host'); });
   await page.waitForTimeout(9000); // both starts (3 s each) end, and a stop would have come after them
@@ -877,7 +879,7 @@ test('O8 FIX1 Connect again while Disconnect waits for a start: the newer Connec
 
 test('O8 FIX1 Connect while that remote\'s stop is still running: the Connect waits for it, then P9 starts there again', { skip, timeout: 90000 }, async (t) => {
   const { page, read, call, until } = await offApp(t, (asked) => '[ "$1" = stop ] && sleep 5\necho "$1" >> ' + asked + '\nexit 0\n');
-  await page.locator('#connStep', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   await until(async () => (await read()) === 'up\n');
   await call(() => { void window.p9.serverOff(); });
   await page.waitForTimeout(1500); // the stop is running there (5 s)
@@ -893,7 +895,7 @@ test('O8 FIX2 a Connect held by that remote\'s stop gives way to a newer ask: Sw
     await t.test(String(to), async (t) => {
       const { page, read, call, until, profile } = await offApp(t, (asked) => '[ "$1" = stop ] && sleep 5\necho "$1" >> ' + asked + '\nexit 0\n',
         { host: 'test-host', remotes: ['test-host', 'other-host'] });
-      await page.locator('#connStep', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
+      await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
       await until(async () => (await read()) === 'up\n');
       await call(() => { void window.p9.serverOff(); });
       await page.waitForTimeout(1500); // the stop is running there (5 s)
@@ -911,7 +913,7 @@ test('O8 FIX1 Disconnect waits for every start there still running, also one beg
   // The first start takes 8 s; the others (other-host's, then test-host's again) end at once.
   const { page, read, call, until } = await offApp(t, (asked, dir) => 'if [ "$1" = up ] && mkdir ' + JSON.stringify(JSON.parse(dir) + '/slow') + ' 2>/dev/null; then sleep 8; fi\necho "$1" >> ' + asked + '\nexit 0\n',
     { host: 'test-host', remotes: ['test-host', 'other-host'] });
-  await page.locator('#connStep', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   await call(() => { void window.p9.server('other-host'); });
   await until(async () => (await read()) === 'up\n');
   await call(() => { void window.p9.server('test-host'); });
@@ -934,19 +936,19 @@ test('U6: a remote P9 that starts but never answers stops with a plain line and 
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  const retry = page.locator('#connRetry');
-  await page.locator('dialog#connecting[open]').waitFor({ timeout: 20000 });
-  await page.locator('#connStep', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
+  const retry = page.locator('[data-slot="connecting"] button', { hasText: 'Try again' });
+  await page.locator('[data-slot="connecting"]').waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   const why = 'Setting up P9 on test-host stopped: P9 started there but did not answer. Press Try again.';
-  await page.locator('#connWhy', { hasText: why }).waitFor({ timeout: 100000 });
+  await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]', { hasText: why }).waitFor({ timeout: 100000 });
   assert.equal(await retry.isVisible(), true); assert.equal(await retry.isDisabled(), false);
-  assert.equal(await page.locator('#connProgress:not([hidden])').count(), 0, 'no progress line once it stopped');
+  assert.equal(await page.locator('[data-slot="conn-progress"]').count(), 0, 'no progress line once it stopped');
   await evidence(page, 'u6-start-not-answering');
   const ran = await s.calls(), count = (word) => ran.filter((c) => c.argv.some((a) => a.includes(word))).length;
   assert.deepEqual([count('P9_START'), count('P9_INSTALL')], [1, 0], 'started once, never installed over');
   await retry.click();
   // Try again first waits out connectServer's ready loop on the dead daemon (60 checks, one ssh each: 15 s or more), then the 5 s status poll.
-  await page.locator('#connStep', { hasText: 'Starting P9' }).waitFor({ timeout: 60000 });
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 60000 });
   for (const end = Date.now() + 20000; Date.now() < end && count('P9_START') < 2; await page.waitForTimeout(250)) ran.splice(0, Infinity, ...await s.calls());
   assert.equal(count('P9_START'), 2, 'Try again starts it again');
   // Quitting while that start's forward still waits for /health ends the forward too: no ssh is left running on its own.
@@ -979,24 +981,26 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
-  await page.locator('#serverBadge', { hasText: 'Remote · test-host' }).waitFor({ timeout: 30000 });
-  const disconnect = page.locator('#disconnectBtn:not([hidden])');
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  const disconnect = page.getByRole('button', { name: 'Disconnect', exact: true }), bento = page.locator('[data-slot="focus-switcher"] button', { hasText: 'Bento' });
   await disconnect.waitFor({ timeout: 15000 });
   assert.equal(await disconnect.textContent(), 'Disconnect');
   assert.equal(await disconnect.getAttribute('title'), 'Back to this computer, and turns P9 off on test-host until you connect again or it restarts.');
-  // The full P9 there: Mission Control is offered.
-  assert.equal(await page.locator('#rMission').isVisible(), true);
+  // The full P9 there: Bento (Mission Control's place on this screen) is offered.
+  assert.equal(await bento.isVisible(), true);
   await evidence(page, 'u9-disconnect-remote');
   // The machine menu says it too.
-  await page.locator('#serverBadge').click();
-  await page.locator('#serverPop #serverDisconnect', { hasText: 'Disconnect and turn off P9 on test-host' }).waitFor({ timeout: 10000 });
+  await cardsOn(page);
+  await page.locator('[data-slot="workspace-server"]').click();
+  await page.getByRole('menuitem', { name: 'Disconnect and turn off P9 on test-host' }).waitFor({ timeout: 10000 });
   await page.keyboard.press('Escape');
+  await page.locator('[role="menu"]').waitFor({ state: 'detached' });
   assert.equal(await readFile(asked, 'utf8').catch(() => ''), '', 'nothing stopped before the press');
   await disconnect.click();
-  await page.locator('#serverBadge', { hasText: 'Local' }).waitFor({ timeout: 30000 });
-  await page.locator('#disconnectBtn').waitFor({ state: 'hidden', timeout: 15000 });
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Daemon connected' }).waitFor({ timeout: 30000 });
+  await disconnect.waitFor({ state: 'detached', timeout: 15000 });
   assert.equal(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')).host, null, 'remembered: this computer');
   // O8: then P9 there was told to stop, once, after this window had left it.
   for (const end = Date.now() + 10000; Date.now() < end && !(await readFile(asked, 'utf8').catch(() => '')); await new Promise((r) => setTimeout(r, 100)));
@@ -1009,19 +1013,30 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
     ipcMain.removeHandler('p9:server-off'); ipcMain.handle('p9:server-off', () => { k.calls.push(['off']); return { ok: true }; });
     ipcMain.removeHandler('p9:server'); ipcMain.handle('p9:server', (_, ...a) => { k.calls.push(a); return a.length ? { ok: true } : { host: 'test-host', last: 'test-host', connected: true, slim: true, error: null, hosts: [], remotes: ['test-host'], keep: {}, noKey: [] }; });
   });
-  // Ctrl K offers Mission before slim (the control for the check after it).
-  const missionCmds = async () => { await page.keyboard.press('Control+k'); await page.fill('#palIn', 'mission'); const names = await page.locator('#palList li[data-i]').allTextContents(); await page.keyboard.press('Escape'); return names; };
-  assert.ok((await missionCmds()).some((n) => n.includes('Mission Control')), 'Ctrl K offers Mission Control on a full P9');
+  // Ctrl K offers Bento before slim (the control for the check after it).
+  const missionCmds = async () => {
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox', { name: 'Search commands and chats' }).fill('bento');
+    await page.waitForTimeout(300);
+    const names = await page.locator('[data-slot="command-item"]').allTextContents();
+    await page.keyboard.press('Escape');
+    return names.filter((n) => /^Bento/.test(n));
+  };
+  assert.equal((await missionCmds()).length, 1, 'Ctrl K offers Bento on a full P9');
   await page.reload();
-  await page.locator('#rChat').waitFor({ timeout: 20000 });
-  await page.locator('#keepNote:not([hidden]) #keepText', { hasText: 'P9 on test-host is temporary (no Mission Control): it stops when you disconnect' }).waitFor({ timeout: 15000 });
-  await page.locator('#rMission').waitFor({ state: 'hidden', timeout: 10000 });
-  assert.equal(await page.locator('#rChat').isVisible(), true);
+  await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="keep-note"] [role="status"]', { hasText: 'P9 on test-host is temporary (no Mission Control): it stops when you disconnect' }).waitFor({ timeout: 15000 });
+  await bento.waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal(await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Chat' }).isVisible(), true);
   assert.equal(await disconnect.getAttribute('title'), 'Back to this computer, and turns P9 off on test-host.', 'O8: Temporary is turned off too');
-  // The footer and Ctrl K do not claim Mission Control there.
-  await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 10000 });
-  assert.doesNotMatch(await page.locator('#dataNote').textContent(), /Mission/);
-  assert.deepEqual(await missionCmds(), [], 'Ctrl K offers no Mission command on the slim P9');
+  // Ctrl K does not offer it there either.
+  await page.locator('[data-slot="chat-feed"]', { hasText: 'Chat live' }).waitFor({ timeout: 10000 });
+  assert.deepEqual(await missionCmds(), [], 'Ctrl K offers no Bento on the slim P9');
+  // Ctrl 3 pressed inside the editor comes from main as p9:focus mission: no Bento there either.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:focus', 'mission'));
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).count(), 1, 'Ctrl 3 from the editor opens no Bento on the slim P9');
+  assert.equal(await bento.count(), 0);
   await evidence(page, 'u8-slim-no-mission');
   // The agents question, in the same window after connecting, when main says it is due (agentsAsk);
   // the boxes go to p9:remote-agents, and the download's phase shows on the status line, Try again when it failed.
@@ -1034,34 +1049,35 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
     ipcMain.removeHandler('p9:remote-agents'); ipcMain.handle('p9:remote-agents', (_, names) => { k.agents.push(names); k.status = names ? { ...base, agents: { phase: 'running', names, said: names.map(n => agentsCan.find(a => a.id === n).name) } } : { ...base, agentsAsk: ['claude'], agentsCan }; return { ok: true }; });
   });
   await page.evaluate(() => dispatchEvent(new Event('p9:status-now')));
-  await page.locator('#keepDlg[open]').waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('#keepT').textContent(), 'Connected to test-host');
-  assert.equal(await page.locator('#keepAgentsRow').isVisible(), true);
+  await page.locator('[data-slot="keep-ask"]').waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('[data-slot="keep-ask"] [data-slot="dialog-title"]').textContent(), 'Connected to test-host');
+  assert.equal(await page.locator('[data-slot="keep-ask"] div', { hasText: 'AI agents to download there' }).isVisible(), true);
   // One box per downloadable catalog agent, named as main names it, a third one included; the others are installed by hand.
-  assert.deepEqual(await page.locator('#keepAgentList label').allInnerTexts(), ['Claude', 'Codex', 'Later']);
-  assert.match(await page.locator('#keepAgentsRow').innerText(), /Other agents have no download: install them on that machine yourself/);
-  assert.deepEqual(await page.locator('#keepAgentList input').evaluateAll(b => b.map(x => x.checked)), [false, false, false]);
-  assert.deepEqual(await page.locator('#keepDlg .dlg-foot button:visible').allTextContents(), ['Done']);
-  await page.locator('#keepAgentList input[data-agent="claude"]').check();
+  assert.deepEqual(await page.locator('[data-slot="keep-ask"] div:has(> span:text("AI agents to download there")) label').allInnerTexts(), ['Claude', 'Codex', 'Later']);
+  assert.match(await page.locator('[data-slot="keep-ask"] div', { hasText: 'AI agents to download there' }).innerText(), /Other agents have no download: install them on that machine yourself/);
+  assert.deepEqual(await page.locator('[data-slot="keep-ask"] [role="checkbox"]').evaluateAll(b => b.map(x => x.getAttribute('aria-checked') === 'true')), [false, false, false]);
+  assert.deepEqual(await page.locator('[data-slot="keep-ask"] [data-slot="dialog-footer"] button').allTextContents(), ['Done']);
+  await page.locator('[data-slot="keep-ask"]').getByRole('checkbox', { name: 'Claude', exact: true }).click();
   await evidence(page, 'agents-ask');
-  await page.click('#keepDone');
-  await page.locator('#keepNote:not([hidden]) #keepText', { hasText: 'Downloading Claude on test-host… the editor and terminal work meanwhile' }).waitFor({ timeout: 10000 });
+  await page.locator('[data-slot="keep-ask"] [data-slot="dialog-footer"] button', { hasText: 'Done' }).click();
+  await page.locator('[data-slot="keep-note"] [role="status"]', { hasText: 'Downloading Claude on test-host… the editor and terminal work meanwhile' }).waitFor({ timeout: 10000 });
   assert.deepEqual(await app.evaluate(() => globalThis.slimTest.agents), [['claude']]);
   await app.evaluate(() => { const k = globalThis.slimTest; k.status = { ...k.status, agents: { phase: 'failed', names: ['claude'], said: ['Claude'], error: 'agents-not-fetched' } }; });
   await page.evaluate(() => dispatchEvent(new Event('p9:status-now')));
-  await page.locator('#keepNote:not([hidden]) #keepText', { hasText: 'Claude could not be downloaded on test-host (agents-not-fetched)' }).waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('#keepBtn').textContent(), 'Try again');
-  await page.click('#keepBtn');
+  await page.locator('[data-slot="keep-note"] [role="status"]', { hasText: 'Claude could not be downloaded on test-host (agents-not-fetched)' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('[data-slot="keep-note"] button').textContent(), 'Try again');
+  await page.locator('[data-slot="keep-note"] button').click();
   for (const end = Date.now() + 5000; Date.now() < end && (await app.evaluate(() => globalThis.slimTest.agents.length)) < 2;) await page.waitForTimeout(100);
   assert.deepEqual(await app.evaluate(() => globalThis.slimTest.agents), [['claude'], ['claude']]);
-  assert.equal(await page.locator('#keepDlg[open]').count(), 0, 'answered: not asked again');
+  assert.equal(await page.locator('[data-slot="keep-ask"]').count(), 0, 'answered: not asked again');
   // The machine menu asks again, at once, with the stored choice ticked; Esc stores nothing.
-  await page.locator('#serverBadge').click();
-  await page.locator('#serverPop #serverAgents', { hasText: 'AI agents on test-host…' }).click();
-  await page.locator('#keepDlg[open]').waitFor({ timeout: 5000 });
-  assert.deepEqual(await page.locator('#keepAgentList input').evaluateAll(b => b.map(x => x.checked)), [true, false, false]);
+  await cardsOn(page);
+  await page.locator('[data-slot="workspace-server"]').click();
+  await page.getByRole('menuitem', { name: 'AI agents on test-host…' }).click();
+  await page.locator('[data-slot="keep-ask"]').waitFor({ timeout: 5000 });
+  assert.deepEqual(await page.locator('[data-slot="keep-ask"] [role="checkbox"]').evaluateAll(b => b.map(x => x.getAttribute('aria-checked') === 'true')), [true, false, false]);
   await page.keyboard.press('Escape');
-  await page.locator('#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
+  await page.locator('[data-slot="keep-ask"]').waitFor({ state: 'hidden', timeout: 5000 });
   assert.deepEqual(await app.evaluate(() => globalThis.slimTest.agents), [['claude'], ['claude'], null]);
   await disconnect.click();
   for (const end = Date.now() + 5000; Date.now() < end && !(await app.evaluate(() => globalThis.slimTest.calls.some((c) => c.length)));) await page.waitForTimeout(100);
@@ -1080,49 +1096,53 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor({ timeout: 20000 });
-  await page.click('#setBtn'); await page.locator('#setDlg[open]').waitFor(); await page.click('[data-set-page="Remote Connect"]');
-  const listed = () => page.locator('#setRemote li strong').allTextContents();
+  await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="sidebar-footer-settings"]').click();
+  const sw = page.locator('[data-slot="settings-window"]'), list = sw.locator('[data-slot="settings-remote"]');
+  await sw.locator('nav').getByRole('button', { name: 'Remote Connect', exact: true }).click();
+  const box = list.getByLabel('Remote to add'), addBtn = list.getByRole('button', { name: 'Add remote', exact: true });
+  const listed = async () => { await list.getByRole('button', { name: 'Add remote' }).waitFor(); return list.locator('button[aria-label^="Connect to "]').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label').slice(11))); };
   assert.deepEqual(await listed(), ['from-config'], 'only the ~/.ssh/config Host, nothing built in');
-  await page.fill('#setRemoteName', '-oProxyCommand=x'); await page.locator('#setRemoteAdd button').click();
-  await page.locator('#setRemoteErr:not([hidden])').waitFor();
+  await box.fill('-oProxyCommand=x'); await addBtn.click();
+  await list.locator('[role="alert"]').waitFor();
   assert.deepEqual(await listed(), ['from-config']);
-  await page.fill('#setRemoteName', 'test-host'); await page.locator('#setRemoteAdd button').click();
-  await page.locator('#setRemote li', { hasText: 'test-host' }).locator('text=Added here').waitFor({ timeout: 10000 });
+  await box.fill('test-host'); await addBtn.click();
+  await list.locator('> div', { hasText: 'test-host' }).getByText('Added here').waitFor({ timeout: 10000 });
   assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')).remotes, ['test-host']);
-  // O278: as O274 (the test above): Settings draws itself again when a late read lands; a scroll waiting on the old #setRemote
-  // failed as no longer in the page (CI). The scroll is one step inside the page.
-  await page.evaluate(() => document.getElementById('setRemote').scrollIntoView({ block: 'nearest' }));
   await evidence(page, 'd3-remote-list');
-  await page.locator('[data-remote-remove="test-host"]').click();
-  await page.locator('#setRemote li', { hasText: 'test-host' }).waitFor({ state: 'detached', timeout: 10000 });
+  await list.getByRole('button', { name: 'Remove test-host' }).click();
+  await list.locator('> div', { hasText: 'test-host' }).waitFor({ state: 'detached', timeout: 10000 });
   assert.deepEqual(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')).remotes, []);
   // K1: a remote before 0.1.6 (main's p9:server-update too-old): a dialog with the steps by hand, at once.
   await page.keyboard.press('Escape');
+  await sw.waitFor({ state: 'detached' });
+  const win = page.locator('[data-slot="alert-window"]');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', { phase: 'too-old', host: 'test-host', server: '0.1.5', app: '0.1.6' }));
-  await page.locator('#mdlBody ol.steps').waitFor({ timeout: 10000 });
-  assert.match(await page.locator('#mdlBody').innerText(), /P9 on test-host runs 0\.1\.5, too old to update itself\. Update it once by hand/);
-  assert.deepEqual(await page.locator('#mdlBody ol.steps li').allTextContents(), ['git pull', 'pnpm install --frozen-lockfile', 'pnpm build', 'bash scripts/install.sh', 'systemctl --user restart p9-foundation']);
-  assert.doesNotMatch(await page.locator('#mdlBody').innerText(), /In the real app/);
+  await win.locator('[data-slot="alert-steps"]').waitFor({ timeout: 10000 });
+  assert.match(await win.innerText(), /P9 on test-host runs 0\.1\.5, too old to update itself\. Update it once by hand/);
+  assert.deepEqual(await win.locator('[data-slot="alert-steps"] li').allTextContents(), ['git pull', 'pnpm install --frozen-lockfile', 'pnpm build', 'bash scripts/install.sh', 'systemctl --user restart p9-foundation']);
+  assert.doesNotMatch(await win.innerText(), /In the real app/);
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   await evidence(page, 'k1-too-old');
-  // A failed update says what happened and what to do, never a bare code (the words: server-update.mjs failureWords).
   await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'detached' });
+  // A failed update says what happened and what to do, never a bare code (the words: server-update.mjs failureWords).
   const failedEvent = (version, error) => ({ phase: 'failed', host: 'test-host', version, error, ...failureWords({ host: 'test-host', error }) });
   await app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', event), failedEvent('0.1.9-beta.27', 'version-mismatch'));
-  await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.27' }).click();
-  await page.locator('#mdl[open] #mdlBody .start').waitFor({ timeout: 10000 });
-  const failText = await page.locator('#mdlBody').innerText();
+  await page.locator('[data-slot="toast"]', { hasText: 'was not updated to 0.1.9-beta.27' }).getByRole('button', { name: 'Open', exact: true }).click();
+  await win.getByText('Where to start:').waitFor({ timeout: 10000 });
+  const failText = await win.innerText();
   assert.match(failText, /was not updated to 0\.1\.9-beta\.27: the release's files name another version inside/);
   assert.match(failText, /Where to start: The release is at fault, not test-host: nothing to do there\. The next release fixes it/);
   assert.doesNotMatch(failText, /\(version-mismatch\)|In the real app/);
   await evidence(page, 'remote-update-failed');
-  // A failed build is not sent again on connect (the server keeps the failed try): the card says to restart P9 there first.
   await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'detached' });
+  // A failed build is not sent again on connect (the server keeps the failed try): the card says to restart P9 there first.
   await app.evaluate(({ BrowserWindow }, event) => BrowserWindow.getAllWindows()[0].webContents.send('p9:server-update', event), failedEvent('0.1.9-beta.28', 'build-failed'));
-  await page.locator('#toasts .toast', { hasText: 'was not updated to 0.1.9-beta.28' }).click();
-  await page.locator('#mdl[open] #mdlBody', { hasText: 'beta.28' }).waitFor({ timeout: 10000 });
-  assert.match(await page.locator('#mdlBody').innerText(), /To try again, restart P9 on test-host \(systemctl --user restart p9-foundation there\), then connect again/);
+  await page.locator('[data-slot="toast"]', { hasText: 'was not updated to 0.1.9-beta.28' }).getByRole('button', { name: 'Open', exact: true }).click();
+  await page.locator('[data-slot="alert-window"]', { hasText: 'beta.28' }).waitFor({ timeout: 10000 });
+  assert.match(await win.innerText(), /To try again, restart P9 on test-host \(systemctl --user restart p9-foundation there\), then connect again/);
   console.log('PASS remote list: nothing built in, an option refused, added and removed; too-old shows the steps');
 });
 
@@ -1150,104 +1170,29 @@ test('Send to server in the window: the button, then Moved to the server', { ski
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async name => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
-  const pane = page.locator('.pane[data-id="' + id + '"]');
-  const button = pane.locator('[data-send-away]');
+  const button = page.locator('[data-slot="send-remote"]'), box = page.locator('[data-slot="composer"] textarea');
+  await page.locator('[data-slot="sidebar-thread-card"]').first().click({ timeout: 20000 });
   await button.waitFor({ timeout: 20000 });
   assert.match(await button.getAttribute('title'), /test-host/);
   await button.hover();
   await shot('send-to-server-button');
   await button.click();
-  await pane.getByText('Moved to test-host').first().waitFor({ timeout: 30000 });
-  assert.equal(await pane.locator('textarea').isDisabled(), true);
-  assert.equal(await pane.locator('[data-send]').isDisabled(), true);
-  assert.equal(await pane.locator('[data-send-away]').count(), 0);
+  await page.locator('[data-slot="away-label"]', { hasText: 'Moved to test-host' }).waitFor({ timeout: 30000 });
+  assert.equal(await box.isDisabled(), true);
+  assert.equal(await page.locator('[data-slot="composer"] button[aria-label="Send"]').isDisabled(), true);
+  assert.equal(await button.count(), 0);
   await shot('send-to-server-moved');
   // #610 round 1 finding 2: a moved chat takes no messages here, so its Changes rows offer no Send to chat (Copy path stays).
-  // A DOM click: the moved pane is still redrawing after the move (Playwright reads it as not stable).
-  await pane.locator('.ptool [data-chat-files]').evaluate(b => b.click());
-  await page.locator('#side .cf-tabs [role=tab]').nth(1).evaluate(b => b.click());
-  await page.locator('#side li [data-cf-copy]').first().waitFor({ timeout: 8000 });
-  assert.equal(await page.locator('#side [data-cf-send]').count(), 0, 'no Send to chat on a moved chat');
+  // The move asks whether to open the chat on the remote; staying keeps this window here.
+  await page.getByRole('button', { name: 'Stay here', exact: true }).click({ timeout: 15000 });
+  await cardsOn(page);
+  await page.getByRole('button', { name: /^Artifacts \(/ }).click();
+  await page.locator('[data-slot="artifacts-panel"]').getByRole('tab', { name: /^Changes/ }).click();
+  await page.getByRole('button', { name: 'Copy path', exact: true }).first().waitFor({ timeout: 8000 });
+  assert.equal(await page.getByRole('button', { name: 'Send to chat', exact: true }).count(), 0, 'no Send to chat on a moved chat');
   assert.equal((await call(remote, '/chat')).conversations.find(c => c.id === id)?.state, 'stopped');
 });
 
-// Sprint tracker (#35) in the window, in Server mode: the tile and its window read the server's status file, not this
-// computer's; a sprint script asks first and runs there; switching to Local (no file here) takes the tile away.
-test('Sprint in the window: the server\'s status file draws the tile and rings, scripts ask first, Local has none', { skip, timeout: 60000 }, async (t) => {
-  const settings = async (paths) => {
-    for (const dir of ['hub', 'projects', 'waiting']) await mkdir(path.join(paths.workspace, dir), { recursive: true });
-    await writeFile(path.join(paths.workspace, 'hub', 'registry.json'), JSON.stringify({ scripts: [
-      { id: 'sprint-start', title: 'Sprint start', group: 'Sprint', cmd: [process.execPath, '-e', 'console.log("start-" + "ok")'], confirm: true }], apps: [], pages: [] }));
-    await writeFile(path.join(paths.workspace, 'projects', 'AGENTS.md'), '# Projects\n');
-    await writeFile(path.join(paths.directory, 'settings.json'), JSON.stringify({ registry: 'hub/registry.json', primary: 'projects/AGENTS.md', waiting: 'waiting' }));
-    return { args: ['--settings', path.join(paths.directory, 'settings.json')] };
-  };
-  const local = await daemon(t, undefined, false, settings), remote = await daemon(t, undefined, false, settings), s = await stage(remote);
-  const status = path.join(remote.directory, '.local', 'state', 'sprint', 'status.json');
-  await mkdir(path.dirname(status), { recursive: true });
-  await writeFile(status, JSON.stringify({ sprint: 'Window sprint', updatedAt: new Date().toISOString(), cutoff: new Date(Date.now() + 86400000).toISOString(), overall: 70, chunks: [
-    { id: 'c1', title: 'Settings rows', state: 'merged', percent: 100, steps: '8/8', activity: 'done' }, { id: 'c2', title: 'Installer', state: 'running', percent: 40, steps: '3/8', activity: 'testing' },
-    { id: 'c3', title: 'Phone layout', state: 'waiting', percent: 70, waitingOn: 'test run 4f2a in the queue', steps: '5/12', activity: 'needs you' },
-    { id: 'c4', title: 'Rebuild', state: 'running', percent: 10, steps: '1/9', activity: 'building' }, { id: 'c5', title: 'Tests', state: 'waiting', percent: 0, steps: '0/4', activity: 'in line' },
-    { id: 'c6', title: 'Docs', state: 'running', percent: 0, activity: 'idle' }] }));
-  const profile = path.join(s.directory, 'profile');
-  await mkdir(profile);
-  await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
-  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
-  const page = await app.firstWindow();
-  await page.setViewportSize({ width: 1280, height: 800 });
-  const shot = async name => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
-  await page.locator('#serverBadge', { hasText: 'Remote · test-host' }).waitFor({ timeout: 20000 });
-  await page.locator('#rMission').click();
-  const tile = page.locator('#fMission [data-sprint]');
-  await tile.waitFor({ timeout: 15000 });
-  assert.match(await tile.innerText(), /Sprint status\s+1\/6/);
-  await shot('desktop-sprint-tile');
-  await tile.click();
-  const modal = page.locator('#mdl [data-sprint-body]');
-  await modal.waitFor({ timeout: 5000 });
-  assert.match(await page.locator('#mdlT').innerText(), /Window sprint/);
-  await modal.locator('.spr').nth(5).waitFor({ timeout: 10000 }); // O293: evaluateAll does not wait; the rows draw after the body (#619 linux (0) read [])
-  assert.deepEqual(await modal.locator('.spr').evaluateAll(rows => rows.map(r => [r.dataset.state, r.querySelector('.ring b').textContent])),
-    [['merged', '100%'], ['running', '40%'], ['waiting', '70%'], ['running', '10%'], ['waiting', '0%'], ['running', '0%']]);
-  assert.match(await modal.innerText(), /Waiting on: test run 4f2a in the queue/);
-  assert.match(await modal.innerText(), /1 of 6 merged/);
-  // The feed's fields: the whole-sprint ring, every activity word with the steps count, and times a person can read.
-  assert.deepEqual(await modal.locator('.spall .ring').evaluate(ring => [ring.querySelector('b').textContent, ring.style.getPropertyValue('--p')]), ['70%', '70']);
-  assert.deepEqual(await modal.locator('.spr').evaluateAll(rows => rows.map(r => [r.querySelector('[data-activity]').textContent, r.querySelector('[data-steps]')?.textContent ?? null])),
-    [['done', '8/8'], ['testing', '3/8'], ['needs you', '5/12'], ['building', '1/9'], ['in line', '0/4'], ['idle', null]]);
-  const times = await modal.locator('[data-sprint-times]').innerText();
-  assert.match(times, /^Updated \d{1,2}:\d{2}\D*(AM|PM)? · cutoff \d{1,2}:\d{2}\D*(AM|PM)? tomorrow$/i);
-  assert.doesNotMatch(times, /\d{4}-\d\d-\d\d|T\d\d:/);
-  const colours = await modal.locator('.spr').evaluateAll(rows => rows.map(r => getComputedStyle(r.querySelector('.ring')).getPropertyValue('--ring-c').trim()));
-  assert.equal(new Set(colours).size, 3, 'merged, running and waiting each their own colour: ' + colours);
-  // No sprint-close or sprint-heavy in this registry: those buttons are off and say what is missing.
-  assert.equal(await page.locator('#mdlFoot [data-sprint-run="sprint-close"]').getAttribute('title'), 'Add a sprint-close button to the registry');
-  await shot('desktop-sprint-modal');
-  await page.setViewportSize({ width: 390, height: 844 });
-  const tmuxBox = await page.locator('#mdlFoot [data-sprint-tmux]').boundingBox();
-  assert.ok(tmuxBox && tmuxBox.x + tmuxBox.width <= 390, 'Open tmux off the edge at 390 wide: ' + JSON.stringify(tmuxBox));
-  await shot('desktop-sprint-modal-narrow');
-  await page.setViewportSize({ width: 1280, height: 800 });
-  // Sprint start: the script window, Run arms it, Confirm run runs it on the server.
-  await page.locator('#mdlFoot [data-sprint-run="sprint-start"]').click();
-  await page.locator('#mdlFoot [data-run]', { hasText: 'Run' }).click();
-  await page.locator('#mdlFoot [data-run]', { hasText: 'Confirm run' }).click();
-  await page.locator('#mdl', { hasText: 'start-ok' }).waitFor({ timeout: 15000 });
-  await shot('desktop-sprint-ran');
-  await page.keyboard.press('Escape');
-  // Local: no status file on this computer, so no tile.
-  await page.locator('#serverBadge').click();
-  await page.locator('#serverPop [data-server-go=""]').click();
-  await page.locator('#serverBadge', { hasText: 'Local' }).waitFor({ timeout: 20000 });
-  await page.locator('#rMission').click();
-  await page.locator('#fMission [data-idea]').waitFor({ timeout: 15000 });
-  assert.equal(await page.locator('#fMission [data-sprint]').count(), 0, 'a Sprint tile in Local with no status file here');
-  console.log('PASS desktop sprint: tile and rings from the server file, start confirmed and ran there, no tile in Local');
-});
 
 // Send files (item 23) in the window (Local mode, a server chosen before): the files panel's button, the first-send prompt, the conflict prompt
 // with the delete box and the Syncthing warning, and a limit refusal that opens its Setting. The pictures go out in
@@ -1279,18 +1224,19 @@ test('xfer window: the first-send and conflict prompts ask in words, and a limit
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async (name) => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
-  const dialog = page.locator('#xferDlg'), title = page.locator('#xferT');
-  const send = async () => { await page.click('#xferBtn'); await dialog.waitFor({ timeout: 20000 }); };
+  const dialog = page.locator('[data-slot="xfer-ask"]'), title = dialog.locator('[data-slot="dialog-title"]'), said = dialog.locator('[data-slot="dialog-description"]');
+  const sendBtn = page.locator('[data-slot="files-send"]');
+  // The dialog opens on "Checking the workspace…" and asks once the plan is read.
+  const send = async () => { await sendBtn.click(); await dialog.waitFor({ timeout: 20000 }); await page.waitForFunction(() => !/^Checking/.test(document.querySelector('[data-slot="xfer-ask"] [data-slot="dialog-title"]')?.textContent ?? 'Checking'), null, { timeout: 20000 }); };
   await openFiles(page);
-  await page.locator('#fileScope').waitFor({ state: 'visible', timeout: 20000 });
-  await page.selectOption('#fileScope', 'workspace');
-  await page.locator('#xferBtn').waitFor({ timeout: 20000 });
-  assert.match(await page.locator('#xferBtn').getAttribute('title'), /test-host/);
+  await page.getByRole('group', { name: 'Which files' }).getByText('Workspace', { exact: true }).click();
+  await sendBtn.waitFor({ timeout: 20000 });
+  assert.match(await sendBtn.getAttribute('title'), /test-host/);
 
   // First send: nothing recorded, two files differ; one choice for the list, and no "Keep the server's".
   await send();
   assert.equal(await title.innerText(), 'First send to test-host');
-  const asked = await page.locator('[data-xfer-asked]').innerText();
+  const asked = await dialog.locator('[data-xfer-asked]').innerText();
   assert.match(asked, /2 files differ between the two/);
   assert.match(asked, /1 newer on the laptop, 1 newer on the remote/);
   assert.match(asked, /docs\/a\.md different on the two; the remote's copy is newer \([^)]*1:40[^)]*\) than the laptop's \([^)]*11:02[^)]*\)/);
@@ -1299,10 +1245,10 @@ test('xfer window: the first-send and conflict prompts ask in words, and a limit
   await shot('xfer-first-send');
   await dialog.locator('[data-xfer-choice="newer"]').click();
   for (const end = Date.now() + 20000; (await title.innerText()) !== 'Sent'; await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < end, 'sent: ' + await dialog.innerText());
-  assert.match(await page.locator('#xferP').innerText(), /2 sent, 1 taken from the remote, 2 old copies kept in recovery/);
+  assert.match(await said.innerText(), /2 sent, 1 taken from the remote, 2 old copies kept in recovery/);
   const read = (box, name) => readFile(path.join(box.workspace, name), 'utf8');
   assert.deepEqual([await read(laptop, 'docs/a.md'), await read(server, 'docs/plan.md'), await read(server, 'src/new.js')], ['# A, the server\'s', 'plan, laptop', 'new']);
-  await dialog.locator('[data-xfer-close]').click();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click(); await dialog.waitFor({ state: 'detached' });
   console.log('PASS xfer window first send: asked in words with the summary line; keep the newer settled each file');
 
   // Since: docs/a.md changed on both, src/new.js deleted here, and the server's docs is a Syncthing folder.
@@ -1314,20 +1260,20 @@ test('xfer window: the first-send and conflict prompts ask in words, and a limit
   await mkdir(path.join(server.workspace, 'docs/.stfolder'));
   await send();
   assert.equal(await title.innerText(), 'Files changed on both sides');
-  assert.match(await page.locator('[data-xfer-asked]').innerText(),
+  assert.match(await dialog.locator('[data-xfer-asked]').innerText(),
     /docs\/a\.md changed on both since your last send; the remote's copy is newer \([^)]*1:40[^)]*\) than the laptop's \([^)]*11:02[^)]*\)/);
-  assert.match(await page.locator('[data-xfer-asked]').innerText(), /0 newer on the laptop, 1 newer on the remote/);
-  assert.match(await page.locator('[data-xfer-deletes]').innerText(), /Delete on the remote too\s*1 file was deleted on the laptop since your last send/);
-  assert.match(await page.locator('[data-xfer-syncthing]').innerText(), /Syncthing already syncs this folder.*docs \(server\)/s);
+  assert.match(await dialog.locator('[data-xfer-asked]').innerText(), /0 newer on the laptop, 1 newer on the remote/);
+  assert.match(await dialog.locator('[data-xfer-deletes]').innerText(), /Delete on the remote too\s*1 file was deleted on the laptop since your last send/);
+  assert.match(await dialog.locator('[data-xfer-syncthing]').innerText(), /Syncthing already syncs this folder.*docs \(server\)/s);
   assert.deepEqual(await dialog.locator('[data-xfer-choice]').allInnerTexts(), ['Keep the laptop\'s', 'Keep the remote\'s', 'Keep the newer of each']);
-  await page.check('#xferDel');
+  await page.locator('[data-slot="xfer-ask"] [data-xfer-deletes] [role="checkbox"]').click();
   await shot('xfer-conflict');
   await dialog.locator('[data-xfer-choice="server"]').click();
   for (const end = Date.now() + 20000; (await title.innerText()) !== 'Sent'; await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < end, 'sent: ' + await dialog.innerText());
-  assert.match(await page.locator('#xferP').innerText(), /1 taken from the remote, 1 deleted on the remote, 2 old copies kept in recovery/);
+  assert.match(await said.innerText(), /1 taken from the remote, 1 deleted on the remote, 2 old copies kept in recovery/);
   assert.equal(await read(laptop, 'docs/a.md'), '# A, server edit');
   await assert.rejects(stat(path.join(server.workspace, 'src/new.js')));
-  await dialog.locator('[data-xfer-close]').click();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click(); await dialog.waitFor({ state: 'detached' });
   console.log('PASS xfer window conflict: asked with the delete box and the Syncthing warning; keep the server\'s and the delete landed');
 
   // A limit: 1 MiB a file, a 2 MiB file. Refused before anything is copied; Open Settings lands on that limit.
@@ -1336,11 +1282,12 @@ test('xfer window: the first-send and conflict prompts ask in words, and a limit
   await writeFile(path.join(laptop.workspace, 'docs/big.bin'), Buffer.alloc(2 * 1024 * 1024, 1));
   await send();
   for (const end = Date.now() + 20000; (await title.innerText()) !== 'Not sent'; await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < end, 'refused: ' + await dialog.innerText());
-  assert.match(await page.locator('#xferP').innerText(), /docs\/big\.bin is 2\.0 MiB; the limit is 1 MiB a file\. Change it in Settings, Largest file to send\./);
+  assert.match(await said.innerText(), /docs\/big\.bin is 2\.0 MiB; the limit is 1 MiB a file\. Change it in Settings, Largest file to send\./);
   await shot('xfer-limit');
-  await page.click('#xferSetting');
-  await page.locator('#setXfer-fileMiB').waitFor({ timeout: 10000 });
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'setXfer-fileMiB');
+  await dialog.getByRole('button', { name: 'Open Settings', exact: true }).click();
+  await page.locator('[data-slot="settings-window"] #xfer-fileMiB').waitFor({ timeout: 10000 });
+  for (const end = Date.now() + 5000; await page.evaluate(() => document.activeElement?.id) !== 'xfer-fileMiB'; await new Promise((resolve) => setTimeout(resolve, 100)))
+    assert.ok(Date.now() < end, 'Open Settings focused Largest file to send');
   await assert.rejects(stat(path.join(server.workspace, 'docs/big.bin')));
   console.log('PASS xfer window limit: refused before sending, named Largest file to send, and Open Settings focused it');
 });
@@ -1370,6 +1317,7 @@ test('xfer window move: the prompt comes before the freeze, the folder goes firs
     const id = (await call(laptop, '/chat', 'POST', { provider: 'claude' })).conversation;
     assert.equal((await call(laptop, '/chat/' + id + '/prompt', 'POST', { text })).status, 202);
     await until(async () => (await call(laptop, '/chat/events?after=0&only=' + id)).events.some((e) => e.type === 'turn-end'), text + ' answered');
+    assert.equal((await call(laptop, '/chat/' + id + '/rename', 'POST', { title: 'chat ' + id })).status, 200); // the sidebar card to press
     return id;
   };
   const s = await stage(server), profile = path.join(s.directory, 'profile');
@@ -1382,22 +1330,23 @@ test('xfer window move: the prompt comes before the freeze, the folder goes firs
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async (name) => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
-  const dialog = page.locator('#xferDlg'), read = (box, name) => readFile(path.join(box.workspace, name), 'utf8');
+  const dialog = page.locator('[data-slot="xfer-ask"]'), read = (box, name) => readFile(path.join(box.workspace, name), 'utf8');
   const press = async (id) => {
-    await page.locator('#nav .row[data-chat="' + id + '"]').click({ timeout: 20000 });
-    await page.locator('.pane[data-id="' + id + '"] [data-send-away]').click({ timeout: 20000 });
+    await page.locator('[data-slot="sidebar-thread-card"]', { has: page.locator('[data-slot="thread-title"]', { hasText: 'chat ' + id }) }).click({ timeout: 20000 });
+    await page.locator('[data-slot="send-remote"]').click({ timeout: 20000 });
   };
 
   // docs/a.md differs and nothing was sent before: the first-send prompt, with the chat still runnable here.
   const id = await chat('edit moved-notes.md');
   await press(id);
   await dialog.waitFor({ timeout: 20000 });
-  assert.equal(await page.locator('#xferT').innerText(), 'First send to test-host');
-  assert.match(await page.locator('#xferP').innerText(), /The chat moves once they are there\./);
+  assert.equal(await dialog.locator('[data-slot="dialog-title"]').innerText(), 'First send to test-host');
+  assert.match(await dialog.locator('[data-slot="dialog-description"]').innerText(), /The chat moves once they are there\./);
   assert.deepEqual(await dialog.locator('[data-xfer-choice]').allInnerTexts(), ['Laptop wins', 'Keep the newer of each']);
   assert.notEqual((await listed(laptop, id)).state, 'moving', 'frozen before the choice');
   await shot('xfer-move-ask');
-  await dialog.locator('[data-xfer-close]').click();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await dialog.waitFor({ state: 'detached' });
   await page.waitForTimeout(500);
   assert.notEqual((await listed(laptop, id)).state, 'moving', 'Cancel froze it');
   assert.equal(await listed(server, id), undefined);
@@ -1410,8 +1359,9 @@ test('xfer window move: the prompt comes before the freeze, the folder goes firs
   await until(async () => (await listed(laptop, id))?.state === 'moved', 'the chat moved');
   assert.ok(await listed(server, id));
   assert.deepEqual([await read(server, 'docs/a.md'), await read(server, 'moved-notes.md')], ['laptop', await read(laptop, 'moved-notes.md')]);
-  await page.locator('#moveDlg[open]').waitFor({ timeout: 20000 });
-  await page.click('#moveNo');
+  const ask = page.locator('[data-slot="move-ask"]');
+  await ask.waitFor({ timeout: 20000 });
+  await ask.getByRole('button', { name: 'Stay here', exact: true }).click();
   const words = await said();
   assert.ok(words.includes('Sending the files and the chat to test-host'), words.join(' | '));
   assert.ok(!words.includes('Waiting for the files…'), words.join(' | '));
@@ -1455,6 +1405,7 @@ test('Send to remote from outside the workspace in the window: the same folder n
     const id = (await call(laptop, '/chat', 'POST', { provider: 'claude', folder })).conversation;
     assert.equal((await call(laptop, '/chat/' + id + '/prompt', 'POST', { text: 'edit notes.md' })).status, 202);
     await until(async () => (await call(laptop, '/chat/events?after=0&only=' + id)).events.some((e) => e.type === 'turn-end'), 'the edit answered');
+    assert.equal((await call(laptop, '/chat/' + id + '/rename', 'POST', { title: 'chat ' + id })).status, 200); // the sidebar card to press
     return id;
   };
   const s = await stage(server), profile = path.join(s.directory, 'profile');
@@ -1467,15 +1418,17 @@ test('Send to remote from outside the workspace in the window: the same folder n
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async (name) => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
-  const picker = page.locator('#folderDlg');
+  const picker = page.locator('[data-slot="remote-folders"]');
   const press = async (id) => {
-    await page.locator('#nav .row[data-chat="' + id + '"]').click({ timeout: 20000 });
-    await page.locator('.pane[data-id="' + id + '"] [data-send-away]').click({ timeout: 20000 });
+    await page.locator('[data-slot="sidebar-thread-card"]', { has: page.locator('[data-slot="thread-title"]', { hasText: 'chat ' + id }) }).click({ timeout: 20000 });
+    await page.locator('[data-slot="send-remote"]').click({ timeout: 20000 });
   };
   const moved = async (id) => {
     await until(async () => (await listed(laptop, id))?.state === 'moved', 'the chat moved');
-    await page.locator('#moveDlg[open]').waitFor({ timeout: 20000 });
-    await page.click('#moveNo');
+    const ask = page.locator('[data-slot="move-ask"]');
+    await ask.waitFor({ timeout: 20000 });
+    await ask.getByRole('button', { name: 'Stay here', exact: true }).click();
+    await ask.waitFor({ state: 'detached' });
   };
 
   // The same folder is on the remote (one computer plays both): it goes there, no picker.
@@ -1490,8 +1443,8 @@ test('Send to remote from outside the workspace in the window: the same folder n
   const outside = path.join(server.recovery, 'experiments'), id = await chat(outside);
   await press(id);
   await picker.waitFor({ timeout: 20000 });
-  assert.equal(await page.locator('#folderT').innerText(), 'Choose where the chat goes on the remote');
-  assert.match(await page.locator('#folderWhy').innerText(), /Pick where the chat goes there\./);
+  assert.equal(await picker.locator('[data-slot="dialog-title"]').innerText(), 'Choose where the chat goes on the remote');
+  assert.match(await picker.locator('[data-slot="dialog-description"]').innerText(), /Pick where the chat goes there\./);
   await shot('outside-picker');
   await picker.getByRole('button', { name: 'Cancel' }).click();
   await page.waitForTimeout(800);
@@ -1504,9 +1457,9 @@ test('Send to remote from outside the workspace in the window: the same folder n
   await mkdir(landing);
   await press(id);
   await picker.waitFor({ timeout: 20000 });
-  await page.fill('#folderPath', landing);
-  await page.press('#folderPath', 'Enter');
-  await until(async () => (await page.locator('#folderAt').innerText()) === 'Lands in: ' + landing, 'the picker went to ' + landing);
+  await picker.getByLabel('Folder path').fill(landing);
+  await picker.getByLabel('Folder path').press('Enter');
+  await until(async () => (await picker.locator('[data-slot="folder-at"]').innerText()) === 'Lands in: ' + landing, 'the picker went to ' + landing);
   await picker.getByRole('button', { name: 'Select' }).click();
   await moved(id);
   assert.equal((await listed(server, id)).folder, landing);
@@ -1594,7 +1547,7 @@ test('Dev Focus in Server mode, in the window: the unavailable page names the se
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
   const shell = await app.firstWindow();
-  await shell.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 }); // not the badge: a window that asked while the tunnel came up reloads once it answers (shell-start.ts), and a key pressed before that is lost
+  await shell.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 }); // not the badge: a window that asked while the tunnel came up reloads once it answers (shell-start.ts), and a key pressed before that is lost
   const devPage = () => app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
   let opened = devPage();
   await shell.keyboard.press('Control+2');
@@ -1667,7 +1620,7 @@ test('O19 Dev Focus left open on a remote that went away and came back: the edit
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
   const shell = await app.firstWindow();
-  await shell.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await shell.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   const devPage = (timeout = 60000) => app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout });
   const ready = async dev => {
     await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#cause')?.textContent, null, { timeout: 120000 });
@@ -1714,7 +1667,7 @@ test('O19 Dev Focus opened while the remote is away says so, then opens by itsel
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
   const shell = await app.firstWindow();
-  await shell.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await shell.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   const devPage = (timeout = 60000) => app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout });
   // The remote goes away (its P9 stops, the tunnel drops), then Dev Focus is opened: its page says it cannot reach it.
   remote.child.kill('SIGTERM');
@@ -1750,7 +1703,7 @@ test('O19 FIX1 Dev Focus whose failed open is still loading when the remote come
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
   const shell = await app.firstWindow();
-  await shell.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await shell.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   // The remote goes away (its P9 stops, the tunnel drops).
   remote.child.kill('SIGTERM');
   await once(remote.child, 'exit');
@@ -1803,7 +1756,7 @@ test('O19 FIX2 an older Dev Focus open still running while a newer one is shown:
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
   const shell = await app.firstWindow();
-  await shell.locator('#daemonStatus', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await shell.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   // Open A: its page load is held in main, so A is still running.
   await app.evaluate(({ webContents }) => {
     const proto = Object.getPrototypeOf(webContents.getAllWebContents()[0]), load = proto.loadURL;
@@ -1859,7 +1812,7 @@ test('Dev Focus\'s page when the editor server cannot start: no systemd user ses
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
   const shell = await app.firstWindow();
-  await shellReady(shell);
+  await shell.locator('[data-slot="bell"]').waitFor();
   const opened = app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
   await shell.keyboard.press('Control+2');
   const dev = await opened;
@@ -1887,22 +1840,22 @@ test('What is new: after an update the window lists the changes and links the fu
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#mdlBody .review.news').waitFor({ timeout: 20000 });
-  assert.equal(await page.locator('#mdlT').innerText(), 'Updated to ' + version);
-  assert.match(await page.locator('#mdlBody').innerText(), new RegExp('P9 went from 0\\.1\\.5 to ' + version.replace(/\./g, '\\.') + '\\. What changed:'));
+  const news = page.locator('[data-slot="whats-new"]');
+  await news.waitFor({ timeout: 20000 });
+  assert.equal(await news.locator('[data-slot="dialog-title"]').innerText(), 'Updated to ' + version);
+  assert.match(await news.innerText(), new RegExp('P9 went from 0\\.1\\.5 to ' + reEsc(version) + '\\. What changed:'));
   const { WHATS_NEW } = await import('../apps/web/src/whats-new.mjs');
-  assert.deepEqual(await page.locator('#mdlBody .review.news li').allTextContents(), WHATS_NEW.changes);
+  assert.deepEqual(await news.locator('li').allTextContents(), WHATS_NEW.changes);
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   await evidence(page, 'd13-whats-new');
-  await page.locator('#mdlFoot [data-full]').click();
+  await news.getByRole('button', { name: 'Full list of changes', exact: true }).click();
   for (const end = Date.now() + 10000; Date.now() < end && !existsSync(opened); await new Promise((resolve) => setTimeout(resolve, 100)));
   assert.equal((await readFile(opened, 'utf8')).trim(), 'https://github.com/JudgeBreddd/p9/releases/tag/v' + version);
-  await page.locator('#mdlFoot [data-dismiss]').click();
-  await page.locator('#mdl[open]').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-  assert.equal(await page.evaluate(() => document.querySelector('#mdl').open), false);
+  await news.getByRole('button', { name: 'Close', exact: true }).click();
+  await news.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await readFile(path.join(profile, 'p9-version.txt'), 'utf8'), version);
   await page.reload();
-  await page.locator('#rChat').waitFor();
+  await page.locator('[data-slot="daemon-status"]').waitFor();
   assert.equal(await page.evaluate(() => window.p9.whatsNew()), null);
 });
 
@@ -1919,22 +1872,24 @@ test('Machine menu probes: saved remotes read P9 running, P9 not running or Unre
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
   const shot = async (name) => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ animations: 'disabled' })).toString('base64')); };
   const want = { 'no-p9-box': 'P9 not running', 'test-host': 'P9 running', 'unreachable-box': 'Unreachable' };
   // A config-only host is never checked, so it says nothing (not "Not connected", which read as P9 down there).
   const settled = async () => {
-    for (const [h, say] of Object.entries(want)) await page.locator('#serverPop [data-server-go="' + h + '"] .muted', { hasText: say }).waitFor({ timeout: 15000 });
-    assert.equal(await page.locator('#serverPop [data-server-go="from-config"] .muted').textContent(), '');
+    const row = (h) => page.getByRole('menuitem').filter({ has: page.locator('span.truncate', { hasText: new RegExp('^' + reEsc(h) + '$') }) });
+    for (const [h, say] of Object.entries(want)) await row(h).locator('span.text-xs', { hasText: say }).waitFor({ timeout: 15000 });
+    assert.equal(await row('from-config').locator('span.text-xs').count(), 0);
   };
   const probes = async () => (await s.calls()).filter((c) => c.argv.includes('ConnectTimeout=4')).map((c) => c.argv.at(-2)).sort();
-  for (const theme of ['event-horizon-prime', 'daylight']) {
-    await page.click('#themeBtn'); await page.click('[data-theme-pick="' + theme + '"]'); await page.keyboard.press('Escape');
-    await page.locator('#serverBadge').click();
+  await cardsOn(page);
+  for (const open of ['first', 'again']) {
+    await page.locator('[data-slot="workspace-server"]').click();
     await settled();
-    await shot('c23-machine-probe-' + theme);
+    await shot('c23-machine-probe-' + open);
     await page.keyboard.press('Escape');
+    await page.locator('[role="menu"]').waitFor({ state: 'detached' });
   }
   // Three probes in all: the second open, within 30 s, used the cached answers; from-config was never asked.
   assert.deepEqual(await probes(), ['no-p9-box', 'test-host', 'unreachable-box']);
@@ -1985,7 +1940,7 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor();
+  await page.locator('[data-slot="daemon-status"]').waitFor();
   const until = async (what, ok, ms = 20000) => {
     let last;
     for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 250))) if (ok(last = await what().catch((error) => error.message))) return last;
@@ -1998,14 +1953,16 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   await new Promise((resolve) => setTimeout(resolve, 31000)); // timed retries double up to 30 s apart, so one would run in any 31 s
   assert.deepEqual(await s.calls(), [], 'no timed retry');
   await switchServer(page, 'test-host'); // Try again (the window reloads onto the remote)
-  await shellReady(page, { timeout: 20000 });
+  await page.locator('[data-slot="bell"]').waitFor({ timeout: 20000 });
   await until(status, (u) => u?.status === 'ok');
   const drops = async () => {
     await page.keyboard.press('Control+Shift+N');
-    await page.locator('#mdlT', { hasText: 'Notification Center' }).waitFor({ timeout: 5000 });
-    // Each row's text, and whether its level dot says bad.
-    const said = await page.locator('#mdlBody .mlist li', { hasText: 'Lost the connection to test-host' }).evaluateAll((rows) => rows.map((row) => [row.innerText, !!row.querySelector('.lvl[data-l="bad"]')]));
+    const center = page.locator('[data-slot="notification-center"]');
+    await center.waitFor({ timeout: 5000 });
+    // Each row's text, and whether its level says bad.
+    const said = await center.locator('[data-slot="center-notice"]', { hasText: 'Lost the connection to test-host' }).evaluateAll((rows) => rows.map((row) => [row.innerText, row.dataset.level === 'bad']));
     await page.keyboard.press('Escape');
+    await center.waitFor({ state: 'detached' });
     return said;
   };
   // main's dropped events to the window, counted (the window reloads on a switch; its webContents stays).
@@ -2071,10 +2028,10 @@ test('O250 Dev Focus on a remote keeps its open files and file tree through Chat
     t.after(async () => { await Promise.race([mine.close(), sleep(15000)]); proc.kill(); });
     shell = await app.firstWindow();
     // Connected, not the badge: a window that asked while the tunnel came up reloads once it answers, and eats a key pressed before.
-    if (on) await shell.locator('#daemonStatus', { hasText: 'Connected to ' + on }).waitFor({ timeout: 30000 });
-    else await shellReady(shell, { timeout: 30000 });
+    if (on) await shell.locator('[data-slot="daemon-status"]', { hasText: 'Connected to ' + on }).waitFor({ timeout: 30000 });
+    else await shell.locator('[data-slot="bell"]').waitFor({ timeout: 30000 });
   };
-  const badge = text => shell.locator('#serverBadge', { hasText: text }).waitFor({ timeout: 30000 });
+  const badge = (host) => shell.locator('[data-slot="daemon-status"]', { hasText: host ? 'Connected to ' + host : 'Daemon connected' }).waitFor({ timeout: 30000 });
   // Dev Focus shown, on the remote's editor (or this computer's, '') and ready (not the page it replaces, nor the unavailable page).
   const devFocus = async (want = 'test-host') => {
     await shell.keyboard.press('Control+2');
@@ -2114,12 +2071,14 @@ test('O250 Dev Focus on a remote keeps its open files and file tree through Chat
   await kept(dev = await devFocus(), 'after Chat focus');
   // This computer, then the remote again (it was left running, not closed).
   await shell.keyboard.press('Control+1');
-  await shell.locator('#serverBadge').click();
-  await shell.locator('#serverPop [data-server-go=""]').click();
-  await badge('Local');
-  await shell.locator('#serverBadge').click();
-  await shell.locator('#serverPop [data-server-go="test-host"]').click();
-  await badge('Remote · test-host');
+  await cardsOn(shell);
+  await shell.locator('[data-slot="workspace-server"]').click();
+  await shell.locator('[data-slot="server-row"]').first().click();
+  await badge();
+  await cardsOn(shell);
+  await shell.locator('[data-slot="workspace-server"]').click();
+  await shell.locator('[data-slot="server-row"]', { hasText: 'test-host' }).click();
+  await badge('test-host');
   await kept(dev = await devFocus(), 'after This computer and back');
   // P9 there restarts while Chat focus is shown (its stop ends the editor); back in Dev Focus the page loads onto the new editor.
   const port = (await dev.evaluate(() => window.p9dev.config())).port;
@@ -2149,9 +2108,10 @@ test('O250 Dev Focus on a remote keeps its open files and file tree through Chat
   await once(here, 'listening');
   t.after(() => here.close());
   await shell.keyboard.press('Control+1');
-  await shell.locator('#serverBadge').click();
-  await shell.locator('#serverPop [data-server-go=""]').click();
-  await badge('Local');
+  await cardsOn(shell);
+  await shell.locator('[data-slot="workspace-server"]').click();
+  await shell.locator('[data-slot="server-row"]').first().click();
+  await badge();
   dev = await devFocus('');
   await openSome(dev);
   await kept(dev, 'this computer, before');

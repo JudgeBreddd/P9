@@ -880,6 +880,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   React.useEffect(() => { const id = snap.activeChatId; if (id && id !== chatsSeen.current[0]) chatsSeen.current = [id, chatsSeen.current[0]] }, [snap.activeChatId])
   // Split view's toggle, set once it is made below (the commands are made once).
   const splitRef = React.useRef<() => void>(() => {})
+  // U8: the slim Temporary P9 on a remote has no Mission Control, which Bento stands for here: no Bento while on it.
+  const slimRef = React.useRef(false)
+  const focusHere = (s: Parameters<typeof focusOn>[0], f: Focus) => focusOn(s, f) && !(f === "bento" && slimRef.current)
   const cmds = React.useMemo(() => {
     const c = commands()
     c.add(["Command list", () => setCmdsOpen((v) => !v), { hint: "Ctrl K", key: (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === "k", palette: false }],
@@ -892,7 +895,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       // its mode is on. Ctrl Tab goes back to the chat shown before this one, in Chat. Ctrl =, - and 0 zoom: the window has
       // no menu, so nothing else answers them, and a browser keeps its own.
       ...([["chat", "Chat Focus"], ["dev", "Dev Focus"], ["bento", "Bento"]] as const).map(([f, label], i) => [label, () => { setPage(null); store.setFocus(f) },
-        { hint: `Ctrl ${i + 1}`, key: (e: KeyboardEvent) => e.code === `Digit${i + 1}` && e.ctrlKey !== e.altKey && !e.shiftKey, when: () => focusOn(settings.get(), f) && !(isPhone && f === "dev") }] as const),
+        { hint: `Ctrl ${i + 1}`, key: (e: KeyboardEvent) => e.code === `Digit${i + 1}` && e.ctrlKey !== e.altKey && !e.shiftKey, when: () => focusHere(settings.get(), f) && !(isPhone && f === "dev") }] as const),
       ["Previous chat", () => { const id = chatsSeen.current[1]; store.selectChat(id); setPage(null); setProjectPage(null) },
         { hint: "Ctrl Tab", key: (e: KeyboardEvent) => e.ctrlKey && e.key === "Tab",
           when: (e?: KeyboardEvent) => store.getState().focus === "chat" && store.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1] && !c.archived) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
@@ -1097,6 +1100,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [leaving, setLeaving] = React.useState(false)
   // Remote mode: each answer, for the connecting layer and its asks; askNow asks at once after one of them is answered.
   const [remote, setRemote] = React.useState<Status | null>(null)
+  // remote keeps the last remote answer after a switch home; daemon.remote is set only while connected there.
+  const slim = !!(daemon?.remote && remote?.slim)
+  slimRef.current = slim
   // The macro form open on a project (macro null: a new one).
   const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
   // A macro row's Output (live-store macroOutput): an ended run's kept end, a running one's terminal, or why not.
@@ -1462,7 +1468,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (focusWired) return
     focusWired = true
     ;(window as { p9?: { onFocus?: (cb: (f: string) => void) => void } }).p9?.onFocus?.((f) => {
-      if (["chat", "dev", "mission", "bento"].includes(f)) store.setFocus((f === "mission" ? "bento" : f) as FocusMode)
+      const to = (f === "mission" ? "bento" : f) as Focus
+      // The same check as the switcher and Ctrl K: Ctrl 3 inside the editor opens no Bento where it is hidden.
+      if (["chat", "dev", "bento"].includes(to) && focusHere(settings.get(), to)) store.setFocus(to as FocusMode)
     })
   }, [store])
   const editQuote = (key: number, comment: string) => {
@@ -2629,7 +2637,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 serverOnline={!live ? snap.servers.find((s: { id: string; status: string }) => s.id === snap.serverId)?.status !== "offline" : !machine?.host || machine.connected !== false}
                 server={live && machine && (
                   <React.Suspense fallback={<span className="truncate font-medium">{machineLine(machine)}</span>}>
-                    <ServerMenu line={machineLine(machine)} machine={machine} reread={readMachine} slim={!!remote?.slim} askNow={() => askNow.current()}
+                    <ServerMenu line={machineLine(machine)} machine={machine} reread={readMachine} slim={slim} askNow={() => askNow.current()}
                       addMachine={() => { setSettingsAt({ page: "Remote Connect", id: "remote-add" }); setSettingsOpen(true) }} />
                   </React.Suspense>
                 )}
@@ -2898,11 +2906,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const saved = React.useSyncExternalStore(settings.subscribe, settings.get)
   const petFocus = (saved?.pet as Record<string, { on?: boolean }> | undefined)?.[dev ? "dev" : "chat"]
   // The focus modes switched off in Settings leave the top bar; a window left on one goes to the first still on.
-  const foci = FOCUS_ITEMS.filter((f) => focusOn(saved, f.id as Focus))
+  const foci = FOCUS_ITEMS.filter((f) => focusHere(saved, f.id as Focus))
   const shownFocus = (snap.focus === "mission" ? "bento" : snap.focus) as Focus
   // Only when the on/off set changes (or loads): a chat opened later from the Bell, search or Ctrl 1 still shows.
   const fociKey = foci.map((f) => f.id).join()
-  React.useEffect(() => { if (!pane && !focusOn(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (!pane && !focusHere(saved, shownFocus) && foci[0]) store.setFocus(foci[0].id) }, [fociKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // No Dev on a phone: a phone left on it (a focus saved on a desktop) shows the chat, which its Chat tab marks.
   React.useEffect(() => { if (isPhone && snap.focus === "dev") store.setFocus("chat") }, [isPhone, snap.focus]) // eslint-disable-line react-hooks/exhaustive-deps
   const renderChatStage = () => (
