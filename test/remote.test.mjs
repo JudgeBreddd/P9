@@ -469,12 +469,12 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   await page.waitForTimeout(1500);
   if (process.env.CI !== 'true') console.log('P9_SHOT remote-files ' + (await page.screenshot()).toString('base64'));
   assert.equal(await page.locator('[data-slot="files-send"]').count(), 0, 'no Send files to remote in Remote mode');
-  // This computer's service is not touched from Server mode, and the IPC takes only a host name ssh cannot read as an option.
+  // This computer's service is not touched from Server mode, the IPC takes only a host name ssh cannot read as an option,
+  // and the vault picker (the old screen's) takes nothing from this window.
   assert.deepEqual(await page.evaluate(async () => [await window.p9.repairService(), await window.p9.workspaceChange(), await window.p9.pickFolder(),
     await window.p9.server('-oProxyCommand=x').then(() => 'taken', e => e.message.includes('ipc-sender-refused')),
-    await window.p9.pickVault()]),
-  [{ error: 'server-mode-local-only' }, { error: 'server-mode-local-only' }, { remote: true }, true,
-    { status: 409, body: { error: 'server-mode-local-only' } }]);
+    await window.p9.pickVault().then(() => 'taken', e => e.message.includes('ipc-sender-refused'))]),
+  [{ error: 'server-mode-local-only' }, { error: 'server-mode-local-only' }, { remote: true }, true, true]);
   // U4: New chat's Choose folder... opens a folder dialog over the remote's own folders (before, no
   // window opened; a plain file picker beats clicking ".."). With File protection on it walks the workspace
   // and says why it cannot go higher; a click selects, a double click opens, a breadcrumb goes back.
