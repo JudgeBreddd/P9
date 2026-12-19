@@ -4205,7 +4205,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   assert.equal(await dlg.locator('[data-slot="scripts-warn"]').count(), 0);
   assert.deepEqual(await sent('allowScripts'), [{ on: true }, { on: false }]);
   await page.evaluate(() => window.agentSaves({ name: 'w2', command: 'pnpm w2', point: 'before-close' }));
-  await dlg.locator('[data-where="waiting"]', { hasText: 'w2' }).waitFor({ timeout: 10000 });
+  await dlg.locator('[data-where="waiting"]', { hasText: 'w2' }).waitFor({ timeout: 10000 }).catch(async (e) => { console.log('DBG', await dlg.innerText(), JSON.stringify(await page.evaluate(() => window.calls.slice(-6)))); throw e; });
   // The library: a sprint row saved to it; Edit fills the form, minutes too; an Every outside 10 to 120 is P9's refusal, saved nowhere.
   const footer = said.locator('..');
   await dlg.locator('[data-where="sprint"]', { hasText: 'fmt' }).getByRole('button', { name: 'Save to library' }).click();
