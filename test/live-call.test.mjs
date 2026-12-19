@@ -32,3 +32,12 @@ test('live-call: a write the daemon never answers is settled by its deadline as 
   assert.equal(r.body.operation, body.op, 'reported under the original operation ID');
   assert.equal(calls, 1, 'nothing was sent again');
 });
+
+test('live-call: a link that dropped after the send went out stays unsure, and a plain drop after it does not send it back', async () => {
+  const seen = [];
+  const answers = [{ status: 503, body: { unsure: true } }, { status: 503, body: {} }, { status: 202, body: { ok: true } }];
+  const chat = async (action, body) => { seen.push(body.op); return answers.shift(); };
+  const { r, body } = await liveCall(chat, 'prompt', { id: 'c1', text: 'hi' }, 10000);
+  assert.equal(r.status, 202, 'it kept asking until the daemon answered');
+  assert.deepEqual(seen, [body.op, body.op, body.op], 'three tries, all under the one operation ID');
+});
