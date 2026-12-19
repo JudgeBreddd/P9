@@ -39,7 +39,8 @@ export const fillAgents = (agents, ours = true) => {
   for (const t of [modes, AUTO, LOOSE, LOOSEST]) for (const k in t) delete t[k];
   NO_MOVE.clear();
   for (const a of agents) {
-    const all = a.modes ?? []; // an older server's GET /agents names none: no modes offered, nothing thrown
+    // An older server's GET /agents names none, and a malformed answer is not a list: no modes offered, nothing thrown.
+    const all = (Array.isArray(a.modes) ? a.modes : []).filter((m) => typeof m?.name === 'string');
     modes[a.id] = all.map((m) => m.name);
     if (a.first ?? a.auto) AUTO[a.id] = a.first ?? a.auto; // r4 1: the window's first mode (the catalog's first, else its auto)
     if (a.moves === false) NO_MOVE.add(a.id);

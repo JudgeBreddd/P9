@@ -1975,6 +1975,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await page.locator('[data-slot="attach-chip"]').first().waitFor();
   await box.press('Enter');
   await page.getByText(/^echo:with a picture\[image image\/png \d+\]$/).waitFor({ timeout: 30000 });
+  assert.deepEqual([await box.inputValue(), await page.locator('[data-slot="attach-chip"]').count()], ['', 0], 'the send empties the box and its chips');
   await page.waitForFunction(() => [...document.querySelectorAll('img[alt="Sent picture"]')].some(i => i.complete && i.naturalWidth > 0), null, { timeout: 30000 });
   // Row 100: the folder bridge reads a path only off a File the system gave; one the page made has none, and a file is not a folder.
   assert.deepEqual(await page.evaluate(() => window.p9.droppedFolder(new File(['x'], 'made'))), { error: 'no-path' });
@@ -8381,7 +8382,12 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
     const body = { state: 'ok', telemetryTab: true, totals: { inputTokens: 12345, outputTokens: 678, costUsd: 1.5 },
       limits: { signedOut: ['grok'], claude: { fiveHour: { usedPercent: 90, resetsAt: now + 2 * H }, sevenDay: { usedPercent: 20, resetsAt: now + 100 * H }, asOf: now },
         codex: { fiveHour: { usedPercent: 10, resetsAt: now - H }, sevenDay: { usedPercent: 5, resetsAt: now + 160 * H }, asOf: now - 2 * H },
-        gemini: { notReported: true, asOf: now }, grok: null } };
+        gemini: { notReported: true, asOf: now }, grok: null,
+        // A key's spend, the daemon's words (provider-usage.mjs spentLabel), on a capped key and on one with no limit set.
+        openrouter: { name: 'OpenRouter', monthly: { usedPercent: 35, resetsAt: now + 100 * H }, asOf: now, pool: 'openrouter', sharedWith: ['openrouter_free'],
+          spent: '$1.23 week of Dec 14 (UTC) · $4.56 month of Dec 1 (UTC)' },
+        openrouter_free: { name: 'OpenRouter Free', notReported: true, reason: 'no spending limit set', asOf: now, pool: 'openrouter', sharedWith: [],
+          spent: '$0.00 week of Dec 14 (UTC) · $0.00 month of Dec 1 (UTC)' } } };
     window.calls = []; window.fail = false; window.usageBody = body;
     window.p9 = {
       usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body: { ...body } }; }, // a fresh copy, as the bridge sends
@@ -8405,7 +8411,7 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   const usage = page.locator('[data-page="usage"]');
   const claude = usage.locator('article[data-agent="claude"]');
   await claude.waitFor({ timeout: 15000 });
-  assert.equal(await usage.locator('article').count(), 4, 'one card per agent');
+  assert.equal(await usage.locator('article').count(), 6, 'one card per agent');
   const session = claude.locator('.prow').first();
   assert.match(await session.innerText(), /Session[\s\S]*10% left/);
   assert.equal(await session.getAttribute('data-pace'), 'ahead', '90% used 60% in is ahead of pace');
@@ -8419,6 +8425,13 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   const grok = usage.locator('article[data-agent="grok"]');
   assert.match(await grok.innerText(), /grok not logged in/, 'a signed-out tool says so, not its old windows');
   assert.equal(await grok.locator('.prow').count(), 0);
+  // A key's spend ends its card's line, whether the key reports a window or not.
+  const capped = usage.locator('article[data-agent="openrouter"]'), free = usage.locator('article[data-agent="openrouter_free"]');
+  assert.match(await capped.innerText(), /Last read [^\n]* · \$1\.23 week of Dec 14 \(UTC\) · \$4\.56 month of Dec 1 \(UTC\)/);
+  assert.match(await capped.locator('.prow').first().innerText(), /Monthly[\s\S]*65% left/);
+  assert.match(await capped.innerText(), /Last read [^\n]* · shared plan with (OpenRouter Free|openrouter_free)/, 'a plan another tool shares says so');
+  assert.match(await free.innerText(), /not reported[^\n]* · \$0\.00 week of Dec 14 \(UTC\) · \$0\.00 month of Dec 1 \(UTC\)/);
+  assert.equal(await free.locator('.prow').count(), 0);
   assert.match(await usage.locator('[data-slot="usage-totals"]').innerText(), /12,345 in · 678 out · \$1\.50/);
   // A provider profile's spend is its own line, outside the Claude totals, named an estimate; the totals say what they count.
   const FAR = { id: 'p1', name: 'Far <b>Cloud</b>', inputTokens: 1000, outputTokens: 500, cachedTokens: 200, costUsd: 47.42, turns: 1 };
