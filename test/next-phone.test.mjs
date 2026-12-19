@@ -912,9 +912,10 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
     manifest: document.querySelector('link[rel="manifest"]')?.getAttribute('href'),
     theme: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
     touch: document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href'),
+    served: await fetch('/p9-touch-icon.png').then((r) => r.status + ' ' + r.headers.get('content-type')),
     start: (await (await fetch('/manifest.webmanifest')).json()).start_url,
   }));
-  assert.deepEqual(head, { manifest: '/manifest.webmanifest', theme: '#080b10', touch: '/p9-icon.png', start: '/next/' });
+  assert.deepEqual(head, { manifest: '/manifest.webmanifest', theme: '#080b10', touch: '/p9-touch-icon.png', served: '200 image/png', start: '/next/' });
   const worker = page.context().serviceWorkers()[0] ?? await page.context().waitForEvent('serviceworker', { timeout: 20000 });
   assert.match(worker.url(), /\/sw\.js\?v=/);
 
@@ -1780,6 +1781,18 @@ test('a phone\'s /next Back on a chat opens the Chats list; Back from the list l
   const { page, errors } = await phoneWithChat(t, 'next-back-list');
   const drawer = page.getByRole('dialog', { name: 'Chats' });
   assert.equal(await drawer.count(), 0);
+  // The entry Back takes is added at the first tap, not on load: Safari skips one a page added before any (an iPhone's Back
+  // left P9 and loaded it again). Playwright's goBack does not skip it, so the test reads the entry itself.
+  assert.equal(await page.evaluate(() => !!history.state?.p9chat), false, 'no entry before a tap');
+  // A touchend or click that the browser does not count as a gesture (a scroll's end, Escape) does not add it either.
+  // Chromium under test counts every synthetic touch, so the browser's word is stubbed for this part.
+  await page.evaluate(() => { window.gesture = false; Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ hasBeenActive: window.gesture }) });
+    window.dispatchEvent(new Event('touchend')); window.dispatchEvent(new Event('click')); });
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => !!history.state?.p9chat), false, 'no entry after a touch that was no gesture');
+  await page.evaluate(() => { delete navigator.userActivation; });
+  await page.locator('[data-slot="thread-scroll"]').click({ position: { x: 20, y: 20 } });
+  await page.waitForFunction(() => history.state?.p9chat === true, null, { timeout: 5000 });
   await page.goBack();
   await drawer.waitFor({ timeout: 10000 });
   assert.equal(new URL(page.url()).pathname, '/next/', 'still in P9');
@@ -1847,6 +1860,31 @@ test('a phone\'s /next shows the running turn\'s latest step over the box, where
   assert.deepEqual(errors, []);
 });
 
+// The line stays between steps: going and coming back at each one moved the whole chat up and down a line every few
+// seconds (seen on an iPhone). The spinner shows only while a step runs.
+test('a phone\'s /next keeps the step line over the box between steps, so the chat does not jump', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-now-step-gaps');
+  const now = page.locator('[data-slot="now-step"]');
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'steps with gaps' })).status, 202);
+  await now.waitFor({ timeout: 30000 });
+  const seen = await page.evaluate(() => new Promise((done) => {
+    const dock = document.querySelector('[data-slot="dock-column"]'), out = { heights: new Set(), running: new Set(), labels: new Set(), missing: 0 };
+    const id = setInterval(() => {
+      const line = document.querySelector('[data-slot="now-step"]');
+      out.heights.add(Math.round(dock.getBoundingClientRect().height));
+      if (!line) out.missing++; else { out.running.add(line.dataset.running === 'true'); out.labels.add(line.textContent); }
+    }, 50);
+    setTimeout(() => { clearInterval(id); done({ heights: [...out.heights], running: [...out.running], labels: out.labels.size, missing: out.missing }); }, 3000);
+  }));
+  assert.equal(seen.missing, 0, 'the line never goes while the turn runs');
+  assert.deepEqual(seen.heights.length, 1, 'the box never changes height: ' + seen.heights.join(', '));
+  assert.deepEqual(seen.running.sort(), [false, true], 'seen both while a step ran and between steps');
+  assert.ok(seen.labels > 1, 'it moved on to later steps');
+  await server.desk('/chat/' + chat + '/cancel', 'POST', {});
+  await now.waitFor({ state: 'detached', timeout: 30000 });
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s model menu', { timeout: 150000 }, async (t) => {
   const { server, page, errors } = await phoneWithChat(t, 'next-profile-chat');
   const saved = await server.desk('/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: 'sk-profile-test-phone-0001' });
@@ -1874,5 +1912,40 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   await page.waitForTimeout(700);
   const kept = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const st = o.result.transaction('chats').objectStore('chats'), v = st.getAll(), k = st.getAllKeys(); k.transaction.oncomplete = () => { o.result.close(); resolve(Object.fromEntries(k.result.map((key, n) => [key, v.result[n].text]))); }; }; }));
   assert.deepEqual(kept, { [chat.id]: 'for the far cloud' }, 'kept under the new chat only');
+  assert.deepEqual(errors, []);
+});
+
+// A touch drag drawn as the screen sends one: start, a few moves, end.
+async function drag(page, from, to) {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (x, y) => ({ touchPoints: [{ x, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', ...at(from.x, from.y) });
+  for (let i = 1; i <= 5; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', ...at(from.x + (to.x - from.x) * i / 5, from.y + (to.y - from.y) * i / 5) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+// The left half, not the edge: the outer strip is iOS Safari's own Back swipe.
+test('a phone\'s /next opens the Chats list on a swipe right from the left half, and not from the right half, the outer edge or a mostly-down one', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-edge-swipe', { hasTouch: true });
+  const chats = page.getByRole('dialog', { name: 'Chats' });
+  const y = 300;
+  await drag(page, { x: 210, y }, { x: 380, y });
+  await drag(page, { x: 8, y }, { x: 200, y });
+  await drag(page, { x: 60, y }, { x: 110, y: y + 140 });
+  await page.waitForTimeout(300);
+  assert.equal(await chats.count(), 0, 'a swipe from the right half, from the outer 20 px, and one more down than right, leave the chat');
+  // A window open over the page (an ask, a menu): a swipe on its backdrop at the edge, outside the window itself, leaves it.
+  await page.evaluate(() => { const d = document.createElement('div'); d.id = 'over'; d.setAttribute('role', 'alertdialog'); d.style.cssText = 'position:fixed;left:40px;top:100px;width:200px;height:100px'; document.body.append(d); });
+  await drag(page, { x: 60, y }, { x: 250, y: y + 10 });
+  // Something scrolled sideways under the finger (a code block): the drag scrolls it back, the list stays shut.
+  await page.evaluate(() => { document.getElementById('over').remove(); const w = document.createElement('div'); w.id = 'wide';
+    w.style.cssText = 'position:fixed;left:0;top:250px;width:300px;height:120px;overflow-x:auto'; w.innerHTML = '<div style="width:900px;height:100px"></div>'; document.body.append(w); w.scrollLeft = 100; });
+  await drag(page, { x: 60, y }, { x: 250, y: y + 10 });
+  await page.waitForTimeout(300);
+  assert.equal(await chats.count(), 0, 'not with a window open, nor on something scrolled sideways');
+  await page.evaluate(() => document.getElementById('wide').remove());
+  await drag(page, { x: 150, y }, { x: 300, y: y + 10 });
+  await chats.waitFor({ timeout: 5000 });
+  await shot(page, 'phone-next-edge-swipe');
   assert.deepEqual(errors, []);
 });

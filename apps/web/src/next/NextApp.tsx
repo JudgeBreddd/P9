@@ -104,6 +104,7 @@ import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
+import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
 import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
@@ -742,9 +743,43 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     window.addEventListener("popstate", pop)
     return () => window.removeEventListener("popstate", pop)
   }, [phoneBack])
+  // The entry is added once the page has had a tap: Safari and Chrome skip, on Back, an entry a page added before any, so
+  // Back left /next and loaded it again (seen on an iPhone).
   React.useEffect(() => {
-    if (phoneBack && !navOpen && !history.state?.p9chat) history.pushState({ ...(history.state ?? {}), p9chat: true }, "")
+    if (!phoneBack || navOpen) return
+    const add = () => { if (!history.state?.p9chat) history.pushState({ ...(history.state ?? {}), p9chat: true }, "") }
+    // Not every touchend, click or key is a gesture (a scroll's end, Escape): wait for one that is.
+    const active = () => (navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive ?? true
+    if (active()) { add(); return }
+    const on = ["touchend", "click", "keydown"], once = () => { if (!active()) return; on.forEach((n) => window.removeEventListener(n, once, true)); add() }
+    on.forEach((n) => window.addEventListener(n, once, true))
+    return () => on.forEach((n) => window.removeEventListener(n, once, true))
   }, [phoneBack, navOpen])
+  // On a phone in Chat Focus, a swipe right from the left half of the screen opens the Chats list (edge-swipe.mjs). Not while a window is over the page (a
+  // picture, a menu, an ask: its backdrop reaches the edge too), nor on something scrolled sideways (a code block, a table:
+  // the drag scrolls it back).
+  const chatFocus = snap.focus === "chat"
+  React.useEffect(() => {
+    if (isDesktop || !chatFocus || navOpen) return
+    let start: { x: number; y: number } | null = null
+    const down = (e: TouchEvent) => {
+      const t = e.touches[0]
+      let sideways = false
+      for (let el = e.target as Element | null; el && !sideways; el = el.parentElement) sideways = el.scrollLeft > 0
+      start = e.touches.length === 1 && fromEdge(t.clientX, window.innerWidth) && !sideways && !document.querySelector("[role=dialog],[role=alertdialog],[role=menu]") ? { x: t.clientX, y: t.clientY } : null
+    }
+    const move = (e: TouchEvent) => {
+      const t = e.touches[0]
+      // A drag that grows a text selection is not a swipe.
+      if (start && t && isEdgeSwipe(start, { x: t.clientX, y: t.clientY }, window.innerWidth) && document.getSelection()?.isCollapsed !== false) { start = null; setMobileDrawer("nav") }
+    }
+    const up = () => { start = null }
+    window.addEventListener("touchstart", down, { passive: true })
+    window.addEventListener("touchmove", move, { passive: true })
+    window.addEventListener("touchend", up, { passive: true })
+    window.addEventListener("touchcancel", up, { passive: true })
+    return () => { window.removeEventListener("touchstart", down); window.removeEventListener("touchmove", move); window.removeEventListener("touchend", up); window.removeEventListener("touchcancel", up) }
+  }, [isDesktop, chatFocus, navOpen])
 
   const [phoneSearch, setPhoneSearch] = React.useState(false) // the search box under the header, below 64rem
   React.useEffect(() => { if (isWide) setPhoneSearch(false) }, [isWide]) // the header's own box takes over
@@ -3360,16 +3395,19 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
               {/* A phone's running turn shows its latest step over the box, one line, so a long turn reads without scrolling the
-                  chat (the old phone page's now-step). */}
+                  chat (the old phone page's now-step). It stays between steps, the spinner only while one runs: a line that
+                  went and came back at each step moved the whole chat up and down a line every few seconds. */}
               {(() => {
                 if (!isPhone || activeChat?.state !== "running") return null
                 // Only this turn's steps (after its last sent message; a held one waits behind the turn): a step a stopped turn left
                 // running is not this one's.
                 const ms = activeChat.messages, from = ms.findLastIndex((m) => m.role === "user" && !m.held)
-                const last = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps?.at(-1)
-                return last?.status === "running" ? (
-                  <div data-slot="now-step" role="status" className="truncate px-1 text-xs text-muted-foreground">
-                    <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />{last.label}
+                // A step still running wins over a later one that already ended (calls made side by side).
+                const steps = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps
+                const last = steps?.findLast((s) => s.status === "running") ?? steps?.at(-1)
+                return last ? (
+                  <div data-slot="now-step" data-running={last.status === "running" || undefined} role="status" className="truncate px-1 text-xs text-muted-foreground">
+                    {last.status === "running" && <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />}{last.label}
                   </div>
                 ) : null
               })()}

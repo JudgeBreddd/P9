@@ -138,7 +138,7 @@
   "build": {
     "appId": "com.judgebreddd.p9",
     "productName": "P9 Event Horizon",
-    "icon": "docs/brand/icon-primary-1024.png",
+    "icon": "docs/brand/icon-next-1024.png",
     "directories": {
       "output": "dist/windows"
     },

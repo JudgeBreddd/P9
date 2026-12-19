@@ -56,7 +56,7 @@ const cancelled = new Set();
 // Messages that reach a running turn (a steer) or the unprompted work ("background"): answered at its next step.
 const turns = new Set(), background = new Set(), inbox = new Map(), openMarks = new Set();
 const deliver = (sessionId, text) => new Promise((done) => { if (!inbox.has(sessionId)) inbox.set(sessionId, []); inbox.get(sessionId).push({ text, done }); });
-const take = async (sessionId, say) => { for (const m of inbox.get(sessionId)?.splice(0) ?? []) { await say('got:' + m.text); m.done(); } };
+const take = async (sessionId, say) => { const got = inbox.get(sessionId)?.splice(0) ?? []; for (const m of got) { await say('got:' + m.text); m.done(); } return got.length; };
 // A7: P9's sprint rules block is not the message: it goes to rules.log (one JSON string a line) and the commands below never see it.
 const SPRINT = '[P9: sprint rules';
 const FROM = '[P9: from another chat';
@@ -689,6 +689,17 @@ const connection = acp.connectAgent(stream, {
       while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 200));
       return { stopReason: 'cancelled' };
     }
+    // "steps with gaps": each step runs 400 ms, then 400 ms with none running, until Stop (a real agent between its calls).
+    if (text === 'steps with gaps') {
+      cancelled.delete(sessionId);
+      for (let i = 1; !cancelled.has(sessionId); i++) {
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'sg-' + i, title: 'Step ' + i, kind: 'execute', status: 'in_progress' } });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'sg-' + i, status: 'completed' } });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      return { stopReason: 'cancelled' };
+    }
     if (text === 'long work') {
       cancelled.delete(sessionId);
       for (let i = 1; !cancelled.has(sessionId); i++) {
@@ -886,14 +897,16 @@ const connection = acp.connectAgent(stream, {
       await say('bg-tool reply');
       return { stopReason: 'end_turn' };
     }
-    if (text === 'background' || text === 'background quiet') {
+    if (text === 'background' || text === 'background quiet' || text === 'background ask') {
       background.add(sessionId);
       cancelled.delete(sessionId);
       setTimeout(async () => {
-        for (let i = 1; !cancelled.has(sessionId); i++) { // O253: a Stop ends the unprompted run
+        // 'background' asks on its 10th step; 'background ask' asks once, on the step after the one that took its first message,
+        // so a slow runner cannot put the question ahead of that message.
+        for (let i = 1, tookAt = 0; !cancelled.has(sessionId); i++) { // a Stop ends the unprompted run
           await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'bg-' + i, title: 'Background task ' + i, kind: 'execute', status: 'completed' } });
-          await take(sessionId, say);
-          if (i === 10 && text === 'background') await say('bg-ask:' + JSON.stringify(await connection.createElicitation({ sessionId, mode: 'form', message: 'Keep going?',
+          if (await take(sessionId, say) && !tookAt) tookAt = i;
+          if (text === 'background' ? i === 10 : text === 'background ask' && tookAt && i === tookAt + 1) await say('bg-ask:' + JSON.stringify(await connection.createElicitation({ sessionId, mode: 'form', message: 'Keep going?',
             requestedSchema: { type: 'object', properties: { go: { type: 'boolean' } } } })));
           await new Promise((resolve) => setTimeout(resolve, 300));
         }

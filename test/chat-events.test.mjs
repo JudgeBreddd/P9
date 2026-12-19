@@ -230,3 +230,60 @@ test('chat-events: /next marks a repeat, a command\'s exit and a not-signed-in e
   applyEvent(plain, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 });
   assert.equal(toMessages(plain)[0].author, undefined, 'a first send names no one: the row says You');
 });
+
+test('chat-events: a whole output text replaces the streamed pieces before it, and an empty one clears the output', () => {
+  const s = chat(), piece = (id, text) => up({ sessionUpdate: 'tool_call_update', toolCallId: id, content: [{ type: 'content', content: { type: 'text', text } }], _meta: { 'p9/append': true } });
+  const whole = (id, text) => up({ sessionUpdate: 'tool_call_update', toolCallId: id, content: text === null ? [] : [{ type: 'content', content: { type: 'text', text } }] });
+  for (const id of ['replaced', 'emptied']) applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: id, title: id, kind: 'execute', status: 'completed' }));
+  applyEvent(s, piece('replaced', 'old\n')); applyEvent(s, whole('replaced', 'whole\n')); applyEvent(s, piece('replaced', 'more\n'));
+  applyEvent(s, piece('emptied', 'gone\n')); applyEvent(s, whole('emptied', null));
+  assert.deepEqual(toMessages(s)[0].steps.map((x) => [x.label, x.output]), [['replaced', 'whole\nmore\n'], ['emptied', undefined]]);
+});
+
+test('chat-events: a killed command is tagged with its signal; exit 0 and what is not a code or a signal get no tag, and a later update keeps it', () => {
+  const s = chat();
+  const cases = [['build', { exitCode: 2, signal: null }], ['sleeper', { exitCode: null, signal: 'SIGTERM' }], ['okcmd', { exitCode: 0, signal: null }],
+    ['fraction', { exitCode: 1.5, signal: null }], ['texty', { exitCode: '2', signal: '<b>x</b>' }], ['longsig', { exitCode: null, signal: 'S'.repeat(40) }], ['notobj', 'exit 9']];
+  for (const [i, [title, exit]] of cases.entries()) {
+    applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 'exec-' + i, title, kind: 'execute', status: 'in_progress' }));
+    applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 'exec-' + i, _meta: { 'p9/exit': exit } }));
+    applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 'exec-' + i, status: title === 'okcmd' ? 'completed' : 'failed' }));
+  }
+  const steps = toMessages(s)[0].steps;
+  assert.deepEqual(steps.map((x) => x.label), ['exit 2 · build', 'SIGTERM · sleeper', 'okcmd', 'fraction', 'texty', 'longsig', 'notobj']);
+  assert.deepEqual(steps.map((x) => x.status === 'error'), [true, true, false, true, true, true, true], 'a failed command shows failed in its group');
+});
+
+test('chat-events: an agent program\'s warning chunk is a warning line above the reply, not part of it; the reply keeps its first chunk\'s time', () => {
+  const t0 = 1_700_000_000_000, s = chat(), say = (text, at) => applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }, at));
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'She came out great' }, at: 1 });
+  say('Warning: Some new thing the agent program says\n\n', t0); say('Glad she turned out ', t0 + 1000); say('just how you wanted!', t0 + 61_000);
+  const m = toMessages(s);
+  assert.deepEqual(m.map((x) => [x.role, x.divider ?? x.text, x.level]), [['user', 'She came out great', undefined],
+    ['steps', 'Some new thing the agent program says', 'warn'], ['assistant', 'Glad she turned out just how you wanted!', undefined]]);
+  assert.ok(m.at(-1).timeFull.endsWith(new Date(t0 + 1000).toTimeString().slice(0, 8)), m.at(-1).timeFull);
+});
+
+test('chat-events: another agent\'s rows inside one reply keep the reply whole, its fenced artifact one chip; the reply\'s own row still splits it', () => {
+  const s = chat(), say = (text, messageId) => applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } }));
+  const row = (toolCallId, title, sub) => applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId, title, kind: 'execute', status: 'completed', ...(sub && { _meta: { claudeCode: { toolName: 'Bash', parentToolUseId: 'toolu_helper' } } }) }));
+  say('Here is the checklist.\n```html artifact pinned Phase checklist\n<!doctype html><details class=x><summ', 'msg_a'); row('sub-1', 'cd /work/one && make', true);
+  say('ary><span>One</span></summary></details>\n', 'msg_a'); row('sub-2', 'cd /work/two && make', true);
+  say('```\nThat is the list.', 'msg_a');
+  row('sub-3', 'cd /work/three && make', true); say('A new message.', 'msg_b'); row('own-1', 'git status', false); say('Own row after.', 'msg_b');
+  const m = toMessages(s);
+  assert.deepEqual(m.map((x) => x.role === 'assistant' ? 'reply' : x.steps.map((y) => y.label).join(' + ')),
+    ['reply', 'cd /work/one && make + cd /work/two && make + cd /work/three && make', 'reply', 'git status', 'reply']);
+  assert.deepEqual(m[0].parts.map((p) => p.artifact ? 'chip' : p.text), ['Here is the checklist.', 'chip', 'That is the list.'], 'one chip, no raw HTML or fence as text');
+  assert.ok(m[0].text.startsWith('Here is the checklist.') && m[0].text.endsWith('That is the list.'), 'the artifact reply is one block');
+});
+
+test('chat-events: a turn that ends after an error leaves no ask open or drawn last', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'go' }, at: 1 });
+  applyEvent(s, { conversation: 'c1', type: 'approval', data: { request: 'open', toolCall: { title: 'Open approval' }, options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }] }, at: 2 });
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'A later tool', status: 'completed' }, 3));
+  assert.equal(toMessages(s).at(-1).ask ? 'ask' : 'other', 'ask', 'open while the turn runs');
+  applyEvent(s, { conversation: 'c1', type: 'error', data: { message: 'The turn failed', ends: true }, at: 4 }); // the daemon's failed prompt: no turn-end follows
+  assert.deepEqual(toMessages(s).map((x) => x.ask ? 'ask' : x.divider ? 'error' : x.role), ['user', 'steps', 'error']);
+});
