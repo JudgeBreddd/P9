@@ -88,7 +88,7 @@ test('P4, P6, P7, P17: boot black hole, refresh turns while it loads, Usage relo
   const server = await remoteDaemon(t, {});
   const { page } = await phone(t, server);
   // P4: the loading mark is a drawn black hole that bobs with the old squash and shadow timing (the broken ring around it
-  // turns; phone-loading.test.mjs watches it on a held first load). The boot screen is gone once the page loads, so its rules
+  // turns; next-phone's loading mark test watches it on /next). The boot screen is gone once the page loads, so its rules
   // are read from the stylesheet.
   const bob = await page.evaluate(() => { const all = (rules) => [...rules].flatMap((r) => [r, ...(r.cssRules ? all(r.cssRules) : [])]);
     const rules = [...document.styleSheets].flatMap((s) => all(s.cssRules));

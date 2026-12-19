@@ -2260,6 +2260,17 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await page.getByText('Tap again to stop.', { exact: true }).waitFor({ state: 'detached' });
   await page.evaluate(([A]) => window.push({ conversation: A, type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), [A]);
   await again.waitFor({ state: 'detached' });
+  // The tap-again note also goes when the turn then ends on its own, with no second tap.
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'update', at: Date.now(), data: { sessionUpdate: 'tool_call', toolCallId: 't3', title: 'Run the tests', kind: 'execute', status: 'in_progress' } }), [A]);
+  await stop.waitFor();
+  await box.fill('and this');
+  await box.press('Enter');
+  await page.waitForFunction(() => { const b = document.querySelector('button[aria-label="Stop"]'); b?.click(); return !!b; });
+  const tapAgain = page.getByText('Tap again to stop.', { exact: true });
+  await tapAgain.waitFor();
+  await page.evaluate(([A]) => window.push({ conversation: A, type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), [A]);
+  await tapAgain.waitFor({ state: 'detached' });
+  assert.equal(await cancels(), 2, 'the ignored tap sent no cancel');
   assert.deepEqual(errors, []);
 });
 

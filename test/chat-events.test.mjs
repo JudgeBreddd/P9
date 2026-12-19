@@ -311,3 +311,9 @@ test('chat-events: a turn that ends after an error leaves no ask open or drawn l
   applyEvent(s, { conversation: 'c1', type: 'error', data: { message: 'The turn failed', ends: true }, at: 4 }); // the daemon's failed prompt: no turn-end follows
   assert.deepEqual(toMessages(s).map((x) => x.ask ? 'ask' : x.divider ? 'error' : x.role), ['user', 'steps', 'error']);
 });
+
+test('chat-events: a resume that could not restore the model or mode says so in /next\'s thread', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'resumed', data: { session: 'fake', restoreNotice: ['Model: Default', 'Mode: Manual'] }, at: 1 });
+  assert.ok(toMessages(s).some((m) => m.divider === 'Could not restore Model: Default, Mode: Manual'), JSON.stringify(toMessages(s)));
+});
