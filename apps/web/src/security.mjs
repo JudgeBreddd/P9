@@ -39,7 +39,8 @@ export const fillAgents = (agents, ours = true) => {
   for (const t of [modes, AUTO, LOOSE, LOOSEST]) for (const k in t) delete t[k];
   NO_MOVE.clear();
   for (const a of agents) {
-    const all = a.modes ?? []; // an older server's GET /agents names none: no modes offered, nothing thrown
+    // An older server's GET /agents names none, and a malformed answer is not a list: no modes offered, nothing thrown.
+    const all = [a.modes].flat().filter((m) => m?.name); // a string or none is no list, a mode with no name is none
     modes[a.id] = all.map((m) => m.name);
     if (a.first ?? a.auto) AUTO[a.id] = a.first ?? a.auto; // r4 1: the window's first mode (the catalog's first, else its auto)
     if (a.moves === false) NO_MOVE.add(a.id);
@@ -48,12 +49,11 @@ export const fillAgents = (agents, ours = true) => {
   }
 };
 // The warnings are on while any loosened mode still asks ("Don't show again" not set for it).
-export const warnsLoose = () => Object.keys(LOOSE).some((m) => !localStorage.getItem('p9-mode-ok:' + m));
-export const setWarnsLoose = (on) => Object.keys(LOOSE).forEach((m) => on ? localStorage.removeItem('p9-mode-ok:' + m) : localStorage.setItem('p9-mode-ok:' + m, '1'));
+export const warnsLoose = () => Object.keys(LOOSE).some((m) => !ls('p9-mode-ok:' + m));
+export const setWarnsLoose = (on) => Object.keys(LOOSE).forEach((m) => lsSet('p9-mode-ok:' + m, !on && '1'));
 // startKey: where this device keeps the mode a new chat starts in (the desktop's p9-mode-default:, the phone's p9-mode:).
 // Off removes only the loosest mode, so a mode picked by hand stays.
-export const setStarts = (on, startKey) => Object.entries(LOOSEST).forEach(([a, m]) => on ? localStorage.setItem(startKey + a, m)
-  : localStorage.getItem(startKey + a) === m && localStorage.removeItem(startKey + a));
+export const setStarts = (on, startKey) => Object.entries(LOOSEST).forEach(([a, m]) => (on || ls(startKey + a) === m) && lsSet(startKey + a, on && m));
 // Review 12: Unrestricted mode switches new chats to each agent's loosest mode, so with none known (GET /agents not read, or
 // it lists none) the switch is off and cannot be turned on: it never turns the lock and File protection off by itself.
 // Review 13: known means from the daemon in use (CATALOG.ours). The warning switch is disabled by the same test.
@@ -68,6 +68,8 @@ export const freeLocked = (lock, protect) => lock === null || protect === null |
 // A new chat's mode (both screens): Settings > New chats start in (D2), else the agent's last pick (a loosened one only after
 // "don't show again"), else the catalog's first. ls: this device's storage (none in a test).
 const ls = k => globalThis.localStorage?.getItem(k);
+// Writes v, or removes the key when v is false.
+const lsSet = (k, v) => v ? localStorage.setItem(k, v) : localStorage.removeItem(k);
 export const defaultMode = agent => { const m = ls('p9-mode-default:' + agent); return modes[agent]?.includes(m) ? m : ''; };
 export const startMode = agent => { const last = ls('p9-mode:' + agent), m = defaultMode(agent) || (!LOOSE[last] || ls('p9-mode-ok:' + last) ? last : ''); return modes[agent]?.includes(m) ? m : AUTO[agent] ?? ''; };
 export const sentMode = (agent, mode) => (!CATALOG.ours || modes[agent]?.includes(mode)) && mode || undefined;
@@ -116,4 +118,4 @@ export async function changeFree(on, state, write, read) {
 }
 // Before GET /agents answers there are no loosened modes to check, so it reads off.
 export const unrestricted = (lock, protect, startKey) => lock === false && protect === false && modesKnown() && !warnsLoose()
-  && Object.entries(LOOSEST).every(([a, m]) => localStorage.getItem(startKey + a) === m);
+  && Object.entries(LOOSEST).every(([a, m]) => ls(startKey + a) === m);

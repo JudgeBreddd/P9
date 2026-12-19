@@ -1352,6 +1352,66 @@ test('a phone\'s /next gives a message back after a 401 on Send and the sign-in,
   assert.deepEqual(errors, []);
 });
 
+// The send box: one tap sends and keeps the box, an empty box sends nothing, text typed mid-turn turns Stop back into
+// Send and goes as one steer with no cancel, text the box got with no input event goes on the Stop tap, and a Stop from
+// another device leaves the box sending to this chat.
+test('a phone\'s /next send box sends on one tap, steers mid-turn without a cancel, and still sends after a Stop elsewhere', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-send-box');
+  const dock = page.locator('[data-slot="chat-dock"]'), box = dock.locator('textarea[aria-label="Message composer"]');
+  const mark = (name) => dock.getByRole('button', { name, exact: true });
+  const posts = [];
+  page.on('request', (r) => { const at = new URL(r.url()).pathname; if (r.method() === 'POST' && [`/chat/${chat}/prompt`, `/chat/${chat}/cancel`].includes(at)) posts.push([at.slice(chat.length + 7), r.postDataJSON()?.text ?? null]); });
+  await box.fill('one tap');
+  await mark('Send').click();
+  await page.getByText('echo:one tap', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await box.inputValue(), '');
+  assert.equal(await box.evaluate((el) => el === document.activeElement), true, 'the box keeps the focus for the next message');
+  assert.equal(await mark('Send').isDisabled(), true, 'an empty box has nothing to send');
+  await mark('Send').click({ force: true });
+  await page.waitForTimeout(500);
+  assert.deepEqual(posts, [['prompt', 'one tap']], 'a tap on an empty box sends nothing');
+  // Typed while a send is on its way: the box keeps every word, whatever the send's answer does when it lands.
+  let release; const held = new Promise((r) => { release = r; });
+  await page.route((u) => u.pathname === `/chat/${chat}/prompt`, async (r) => { await held; await r.continue(); }, { times: 1 });
+  await box.fill('look');
+  await box.press('Enter');
+  await box.pressSequentially('up failed');
+  release();
+  await page.getByText('echo:look', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(300);
+  assert.equal(await box.inputValue(), 'up failed', 'nothing typed during the send is cut or lost');
+  await box.fill('');
+  // Mid-turn: the mark is Stop until text is typed, then Send, and the text goes in as a steer.
+  await box.fill('tools 3');
+  await box.press('Enter');
+  await mark('Stop').waitFor({ timeout: 30000 });
+  await box.fill('steer me');
+  await mark('Send').waitFor({ timeout: 5000 });
+  await mark('Send').click();
+  await page.getByText('got:steer me', { exact: true }).waitFor({ timeout: 30000 });
+  assert.deepEqual(posts.slice(2), [['prompt', 'tools 3'], ['prompt', 'steer me']], 'one steer, no cancel');
+  await mark('Send').waitFor({ timeout: 30000 });
+  // Stopped from the desk mid-turn: the phone's box still sends to this chat.
+  await box.fill('slow');
+  await box.press('Enter');
+  await mark('Stop').waitFor({ timeout: 30000 });
+  // Text in the box with no input event (a keyboard's late commit) leaves the mark at Stop: the tap sends it, nothing is stopped.
+  await box.evaluate((el) => { el.value = 'nudge'; });
+  await mark('Stop').click();
+  await page.getByText('nudge', { exact: true }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(500);
+  assert.deepEqual(posts.slice(4), [['prompt', 'slow'], ['prompt', 'nudge']], 'the tap sent the text and stopped nothing');
+  assert.equal(await box.inputValue(), '');
+  assert.equal((await server.desk(`/chat/${chat}/cancel`, 'POST', { reason: 'desk' })).status < 300, true);
+  await mark('Send').waitFor({ timeout: 30000 });
+  await box.fill('after the stop');
+  await box.press('Enter');
+  await page.getByText(/^(echo|got):after the stop$/).first().waitFor({ timeout: 30000 }); // the held nudge may still be running
+  assert.deepEqual(posts.at(-1), ['prompt', 'after the stop']);
+  await shot(page, 'phone-next-send-box');
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next keeps the status line off the chat screen and shows it at the foot of the drawer', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-status-drawer');
   await shot(page, 'phone-next-chat');
@@ -1453,13 +1513,13 @@ test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops termi
   const shows = (text) => page.waitForFunction((x) => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes(x), text, { timeout: 20000 });
   const connected = () => page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-state"]')?.textContent === 'Connected', null, { timeout: 20000 });
   await connected();
-  // Paste: the clipboard goes in on the tap, and Enter runs it.
-  await page.evaluate(() => navigator.clipboard.writeText('echo paste-$((6*7))'));
+  // Paste: the clipboard goes in on the tap, and Enter runs it. A phone's terminal has P9_PHONE=1 (start.phone).
+  await page.evaluate(() => navigator.clipboard.writeText('echo paste-$((6*7))-$P9_PHONE'));
   await term.getByRole('button', { name: 'Paste', exact: true }).click();
-  await shows('echo paste-$((6*7))');
+  await shows('echo paste-$((6*7))-$P9_PHONE');
   await screen.click();
   await page.keyboard.press('Enter');
-  await shows('paste-42');
+  await shows('paste-42-1');
   // The copy sheet: a double tap opens the terminal's text to select and copy.
   const cdp = await page.context().newCDPSession(page), box = await screen.boundingBox(), at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   for (let i = 0; i < 2; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(80); }
@@ -2238,9 +2298,19 @@ test('a phone\'s /next keeps the step line over the box between steps, so the ch
 });
 
 test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s model menu', { timeout: 150000 }, async (t) => {
-  const { server, page, errors } = await phoneWithChat(t, 'next-profile-chat');
+  const { server, page, errors, session } = await phoneWithChat(t, 'next-profile-chat');
   const saved = await server.desk('/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: 'sk-profile-test-phone-0001' });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  // A phone reads a profile's id, name and model names only, with a session; the full list is not on its routes, and a
+  // model the profile does not list makes no chat.
+  const id = saved.body.profile.id, names = await server.remote('/profiles/names', { session });
+  assert.deepEqual(names.body, { profiles: [{ id, name: 'Far Cloud', models: ['glm-5.3', 'kimi-k3:cloud'] }] });
+  for (const never of ['models.example.test', 'sk-profile-test-phone-0001', 'baseUrl', 'secret', 'command']) assert.ok(!names.text.includes(never), 'the phone\'s read holds ' + never);
+  assert.equal((await server.remote('/profiles/names')).status, 401);
+  assert.equal((await server.remote('/profiles', { session })).status, 404);
+  const before = (await server.desk('/chat')).body.conversations.length;
+  assert.equal((await server.remote('/chat', { method: 'POST', session, body: { provider: 'claude', profile: id, model: 'not-a-listed-model' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 400);
+  assert.equal((await server.desk('/chat')).body.conversations.length, before, 'a refused profile chat was made');
   await page.reload();
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
@@ -2264,6 +2334,7 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   await page.waitForTimeout(700);
   const kept = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const st = o.result.transaction('chats').objectStore('chats'), v = st.getAll(), k = st.getAllKeys(); k.transaction.oncomplete = () => { o.result.close(); resolve(Object.fromEntries(k.result.map((key, n) => [key, v.result[n].text]))); }; }; }));
   assert.deepEqual(kept, { [chat.id]: 'for the far cloud' }, 'kept under the new chat only');
+  assert.ok(!(await page.content()).includes('models.example.test'), 'the page holds the base URL');
   assert.deepEqual(errors, []);
 });
 
