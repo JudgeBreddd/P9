@@ -69,4 +69,4 @@ test('Text chunks either side of a tool call stay on their side, each run one ev
   assert.equal(pieces.join(''), 'warning: disk is low', 'every piece stored, in order');
   assert.ok(pieces.every((text) => !/^warning: /i.test(text)), 'a join made a stored reply the preview takes for a warning');
   assert.equal(row?.preview, 'warning: disk is low', 'the chat\'s preview is its reply');
-  });
+});
