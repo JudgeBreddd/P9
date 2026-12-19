@@ -291,6 +291,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let wake = null, era = 0;
   const WOKE = {}, onWake = () => { if (!globalThis.document?.hidden) wake?.(WOKE); };
   globalThis.document?.addEventListener?.('visibilitychange', onWake); globalThis.addEventListener?.('online', onWake);
+  // Settings' New chats save says what it kept, so the menus' "(Default)" marks follow at once, as on the old screen.
+  const onStarts = e => { if (e?.detail && typeof e.detail === 'object') { starts = e.detail; emit(); } };
+  globalThis.addEventListener?.('p9-new-chat-defaults', onStarts);
   const onFocus = () => { for (const c of chats.values()) c.folderAsked = false; card.refresh(); emit(); };
   globalThis.addEventListener?.('focus', onFocus);
   // Pinned first, then the last message the user sent (or when the chat was made): a send moves a row; output, a turn
@@ -1491,7 +1494,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
     start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

@@ -4617,12 +4617,19 @@ test('live store: the model and effort menus mark the start default', async (t) 
     model: { current: 'deep', options: [...o('deep', 'quick'), { value: 'auto', name: 'Auto (default)' }] }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'high', 'gone') }] } });
   let saved = { claude: { effort: 'low', model: 'retired' } };
   const b = bridge({ lists, act: a => a === 'newChatDefaults' ? { status: 200, body: saved } : null });
+  const win = new EventTarget(), had = [globalThis.addEventListener, globalThis.removeEventListener];
+  globalThis.addEventListener = win.addEventListener.bind(win); globalThis.removeEventListener = win.removeEventListener.bind(win);
+  t.after(() => { [globalThis.addEventListener, globalThis.removeEventListener] = had; });
   const store = await opened(b);
   // The kept lists are the file's one copy: this report's newer at and its def would hide the next tests' reports.
   t.after(() => { store.stop(); b.push(); for (const k of [lastModels, lastPickers, listsAt, listState, listDef]) delete k.claude; });
   const s = await until(store, s => s.modelMenu.efforts.some(e => e.label.includes('(Default)')));
   assert.deepEqual(s.models.map(m => m.name), ['Deep', 'Quick (Default)', 'Auto (default)'], 'the saved model is no longer offered: the agent\'s own start value');
   assert.deepEqual(s.modelMenu.efforts.map(e => [e.value, e.label]), [['low', 'Low (Default)'], ['high', 'High'], ['gone', 'Gone']], 'the saved effort, offered, wins over the agent\'s');
+  // A save in Settings moves the marks at once, with no New chat or reload.
+  win.dispatchEvent(new CustomEvent('p9-new-chat-defaults', { detail: { claude: { effort: 'high', model: 'deep' } } }));
+  const n = await until(store, s => s.models[0].name === 'Deep (Default)');
+  assert.deepEqual([n.models.map(m => m.name), n.modelMenu.efforts.map(e => e.label)], [['Deep (Default)', 'Quick', 'Auto (default)'], ['Low', 'High (Default)', 'Gone']], 'Settings\' save is shown at once');
 });
 
 // The model menu reads the live lists (model-lists.mjs, shared with the old screen): the chat's agent's models and effort,
