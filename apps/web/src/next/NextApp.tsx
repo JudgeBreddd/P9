@@ -413,7 +413,7 @@ function NearView({ children }: { children: () => React.ReactNode }) {
     o.observe(el)
     return () => o.disconnect()
   }, [near])
-  return near ? <>{children()}</> : <span ref={ref} data-picture-far><Tag className="text-[11px]">picture</Tag></span>
+  return near ? <>{children()}</> : <span ref={ref} data-picture-far><Tag className="text-xs">picture</Tag></span>
 }
 
 function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
@@ -1989,10 +1989,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
           }
           return src ? (
             <Button key={id} type="button" variant="ghost" aria-label="Show the picture full size" onClick={open} className="h-auto cursor-zoom-in p-0 hover:bg-transparent">
-              <img src={src} alt={alt} className="max-h-40 max-w-[240px] rounded-md border border-border object-contain" />
+              <img src={src} alt={alt} className="max-h-40 max-w-60 rounded-md border border-border object-contain" />
             </Button>
           ) : (
-            <Tag key={id} className="text-[11px]">picture</Tag>
+            <Tag key={id} className="text-xs">picture</Tag>
           )
         }
         return key.startsWith("data:") ? one() : <NearView key={id}>{one}</NearView>
