@@ -4094,8 +4094,8 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
       const sp = project.sprints[0], file = () => JSON.parse(sp.files[0].text).scripts;
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
-      if (action === 'project') return window.down ? { status: 500, body: {} } : { status: 200, body: { project } };
-      if (action === 'scriptLibrary') return window.libDown-- > 0 ? { status: 500, body: {} } : { status: 200, body: { ...st, points, blocking: points.slice(0, 4) } };
+      if (action === 'project') return window.down ? { status: 500, body: {} } : { status: 200, body: { project: structuredClone(project) } }; // a fresh copy each read, as over the wire
+      if (action === 'scriptLibrary') return window.libDown-- > 0 ? { status: 500, body: {} } : { status: 200, body: structuredClone({ ...st, points, blocking: points.slice(0, 4) }) };
       // P9's own refusals: a bad name, an Every outside 10 to 120 minutes.
       if (action === 'saveScript' && (/\s/.test(body.script.name) || body.script.every < 10 || body.script.every > 120)) return { status: 400, body: { detail: 'every is 10 to 120 minutes, and a name has no spaces' } };
       if (action === 'saveScript' && !body.sprint) { st.library = [...st.library.filter(l => l.name !== body.script.name), body.script]; return { status: 200, body: { library: st.library } }; }
@@ -4205,7 +4205,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   assert.equal(await dlg.locator('[data-slot="scripts-warn"]').count(), 0);
   assert.deepEqual(await sent('allowScripts'), [{ on: true }, { on: false }]);
   await page.evaluate(() => window.agentSaves({ name: 'w2', command: 'pnpm w2', point: 'before-close' }));
-  await dlg.locator('[data-where="waiting"]', { hasText: 'w2' }).waitFor({ timeout: 10000 }).catch(async (e) => { console.log('DBG', await dlg.innerText(), JSON.stringify(await page.evaluate(() => window.calls.slice(-6)))); throw e; });
+  await dlg.locator('[data-where="waiting"]', { hasText: 'w2' }).waitFor({ timeout: 10000 });
   // The library: a sprint row saved to it; Edit fills the form, minutes too; an Every outside 10 to 120 is P9's refusal, saved nowhere.
   const footer = said.locator('..');
   await dlg.locator('[data-where="sprint"]', { hasText: 'fmt' }).getByRole('button', { name: 'Save to library' }).click();
