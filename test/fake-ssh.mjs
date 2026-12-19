@@ -69,7 +69,6 @@ if (!tunnel) {
   process.exit(run.status ?? 255);
 }
 process.umask(0o177);
-const bps = Number(process.env.FAKE_SSH_BPS) || 0, link = { up: 0, down: 0 };
 for (const forward of forwards) {
   // 127.0.0.1:<port>:<remote> is a loopback port (P9 on Windows); <local>:<remote> a Unix socket.
   const parts = forward.split(':'), tcp = parts.length === 3, remote = parts.at(-1), local = tcp ? Number(parts[1]) : parts[0];
@@ -78,25 +77,21 @@ for (const forward of forwards) {
     const far = net.connect(remote);
     // FAKE_SSH_DELAY_MS: each chunk, each way, arrives that much later (a real tunnel's latency; pets-load.test.mjs).
     const delay = Number(process.env.FAKE_SSH_DELAY_MS) || 0;
-    // FAKE_SSH_BPS: bytes a second each way, shared by every forwarded socket, as one ssh connection carries all its channels:
-    // a chunk waits for the ones sent before it on any socket (remote-switcher.test.mjs).
-    const wait = way => { if (!bps) return delay; const now = Date.now(); return delay + Math.max(0, link[way] - now); };
     // One queue per direction, run in arrival order: a timer per chunk could fire out of order (timers start from the loop's
     // cached time, the wait from Date.now()), and the bytes then came out swapped (a WebSocket's "Invalid frame header").
     // A close goes through it too: it comes after what was sent before it, as ssh delivers a channel's data before its close.
-    const relay = (from, to, way) => {
-      if (!delay && !bps) { from.pipe(to); return act => act(); }
+    const relay = (from, to) => {
+      if (!delay) { from.pipe(to); return act => act(); }
       const queue = [];
       const pump = () => { while (queue[0]?.due <= Date.now()) queue.shift().act(); if (queue.length) setTimeout(pump, queue[0].due - Date.now()); };
-      const send = (act, bytes = 0) => {
-        if (bps) link[way] = Math.max(link[way], Date.now()) + bytes * 1000 / bps;
-        queue.push({ act, due: Date.now() + wait(way) });
-        if (queue.length === 1) setTimeout(pump, wait(way));
+      const send = (act) => {
+        queue.push({ act, due: Date.now() + delay });
+        if (queue.length === 1) setTimeout(pump, delay);
       };
-      from.on('data', d => send(() => to.write(d), d.length)).on('end', () => send(() => to.end()));
+      from.on('data', d => send(() => to.write(d))).on('end', () => send(() => to.end()));
       return send;
     };
-    const up = relay(socket, far, 'up'), down = relay(far, socket, 'down');
+    const up = relay(socket, far), down = relay(far, socket);
     far.on('error', () => down(() => socket.destroy()));
     socket.on('error', () => up(() => far.destroy()));
   });

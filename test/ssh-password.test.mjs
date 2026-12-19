@@ -1,5 +1,6 @@
 // Attempt 2 items 1-3 (threat model row 78): a remote with no ssh key asks for the password in P9's own window, once, and
-// connects; a wrong one says so and is kept nowhere; the setup wizard connects to a remote itself, never through Settings.
+// connects, on /next (P9_NEXT=1) as the window opens after flip day: main and the real ssh path. The setup wizard is
+// checked on /next against a stand-in bridge (next-live-2's setup wizard test).
 // The stand-in ssh (fake-ssh.mjs) refuses key-only login to a host named password*, as OpenSSH does. Row 79: after a
 // password login P9 offers its own key; a stand-in ssh-keygen beside the stand-in ssh makes it, and home/ plays the remote's home.
 import test from 'node:test';
@@ -8,11 +9,17 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile 
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, root, welcomeFromBell } from './helpers.mjs';
+import { daemon, root } from './helpers.mjs';
 
 const skip = process.platform === 'win32' ? 'Unix sockets and sh' : false;
 const PASSWORD = "c0rrect horse 'battery'";
 const q = (s) => "'" + s + "'";
+// /next's windows (apps/web/src/next/remote-connect.tsx): the ssh password, the window after connecting, the connecting layer.
+const sshAsk = (page) => page.locator('[data-slot="ssh-ask"]');
+const keepAsk = (page) => page.locator('[data-slot="keep-ask"]');
+const layer = (page) => page.locator('[data-slot="connecting"]');
+const title = (box) => box.locator('[data-slot="dialog-title"]').textContent();
+const said = (box) => box.locator('[data-slot="dialog-description"]').textContent();
 
 async function stage(remote) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-sshpw-'));
@@ -29,7 +36,7 @@ async function stage(remote) {
   return { directory, local, profile, home, ssh, calls, master, keys: path.join(home, '.ssh', 'authorized_keys') };
 }
 async function launch(t, s, local, more = {}) {
-  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_PASSWORD: PASSWORD, ...more }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1', P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_PASSWORD: PASSWORD, ...more }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + s.profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
@@ -67,15 +74,15 @@ test('No ssh key: P9 asks for the password once in its own window, then connects
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host' }));
   const page = await launch(t, s, local);
-  const dialog = page.locator('dialog#sshDlg[open]');
+  const dialog = sshAsk(page);
   await dialog.waitFor({ timeout: 30000 });
-  assert.equal(await page.locator('#sshT').textContent(), 'Password for password-host');
-  assert.equal(await page.locator('#sshL').textContent(), "tester@password-host's password");
-  assert.equal(await page.locator('#sshErr').isVisible(), false);
+  assert.equal(await title(dialog), 'Password for password-host');
+  const field = dialog.getByLabel("tester@password-host's password");
+  assert.equal(await dialog.getByRole('alert').count(), 0, 'no wrong-password line');
   await both(page, 'ssh-password-window', page);
   // Enter, as people press it: it must log in, not press Cancel (the form's first button).
-  await page.fill('#sshPw', PASSWORD);
-  await page.press('#sshPw', 'Enter');
+  await field.fill(PASSWORD);
+  await field.press('Enter');
   await connected(page);
   const calls = await s.calls(), asks = calls.filter((c) => 'askpass' in c);
   assert.equal(asks.length, 1, 'asked once: ' + JSON.stringify(asks));
@@ -87,99 +94,10 @@ test('No ssh key: P9 asks for the password once in its own window, then connects
   assert.deepEqual(await filesHolding(s.directory, PASSWORD), [], 'in no file, the ssh log included');
 });
 
-test('No ssh key, wrong password: the window says it did not work, Cancel stops, Try again asks again; nothing keeps it', { skip, timeout: 120000 }, async (t) => {
-  const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
-  await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host' }));
-  const page = await launch(t, s, local);
-  await page.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
-  await page.fill('#sshPw', 'not it');
-  await page.click('#sshOk');
-  await page.locator('#sshErr').waitFor({ state: 'visible', timeout: 15000 });
-  assert.equal(await page.locator('#sshErr').textContent(), 'That password did not work. Check it and try again.');
-  assert.equal(await page.locator('#sshPw').inputValue(), '', 'the field starts empty again');
-  await both(page, 'ssh-password-wrong', page);
-  await page.click('#sshDlg button[value="cancel"]');
-  await page.locator('#connRetry').waitFor({ state: 'visible', timeout: 15000 });
-  assert.match(await page.locator('#connWhy').textContent(), /Connecting stopped before the password was typed/);
-  const status = await page.evaluate(() => window.p9.getStatus());
-  assert.equal(status.error, 'ssh-cancelled');
-  assert.equal(status.sshAsk, undefined);
-  assert.deepEqual(await filesHolding(s.directory, 'not it'), [], 'the wrong password is in no file, the ssh log included');
-  // No timer asks again by itself; Try again does.
-  await page.waitForTimeout(3000);
-  assert.equal((await s.calls()).filter((c) => 'askpass' in c).length, 2);
-  await page.click('#connRetry');
-  await page.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
-  assert.equal(await page.locator('#sshErr').isVisible(), false);
-});
-
-// GitHub issue #566 (O296): the Which remote box starts empty, not on the ssh config's first Host (the box's own text
-// filtered the list, so Connect went to a machine nobody chose); every Host is offered, and Connect uses the one picked.
-test('Setup wizard: the remote box starts empty with each ssh config Host offered, and Connect uses the one picked', { skip, timeout: 90000 }, async (t) => {
-  const local = await daemon(t), s = await stage(await daemon(t));
-  await mkdir(path.join(s.home, '.ssh'), { recursive: true });
-  await writeFile(path.join(s.home, '.ssh', 'config'), 'Host p9-alpha\n  User root\nHost p9-beta\n  User p9\n');
-  const page = await launch(t, s, local, { HOME: s.home });
-  await page.locator('#rChat').waitFor({ timeout: 20000 });
-  await welcomeFromBell(page);
-  await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
-  for (let back = 0; back < 4 && (await page.locator('#welT').textContent()) !== 'Welcome to Event Horizon'; back++) await page.locator('#welFoot [data-act="back"]').click();
-  await page.locator('#welBody [data-act="remote"]').click();
-  const field = page.locator('#welBody #welHost');
-  await field.waitFor({ timeout: 10000 });
-  assert.equal(await field.inputValue(), '', 'no Host is picked for the person');
-  assert.deepEqual(await page.locator('#welHosts option').evaluateAll((o) => o.map((x) => x.value)), ['p9-alpha', 'p9-beta']);
-  await page.locator('#welBody [data-act="connect"]').click();
-  await page.locator('#welBody [role="alert"]', { hasText: 'Type a Host name or user@address' }).waitFor({ timeout: 5000 });
-  // #579 r1: the second Host picked (a datalist choice fills the box as typing does); ssh is called for it, never the first.
-  await page.locator('#welBody #welHost').fill('p9-beta');
-  await page.locator('#welBody [data-act="connect"]').click();
-  const sshTo = async (host) => (await s.calls()).some((c) => c.argv?.includes(host));
-  for (let i = 0; i < 100 && !await sshTo('p9-beta'); i++) await page.waitForTimeout(200);
-  assert.equal(await sshTo('p9-beta'), true, 'Connect ran ssh for the Host picked');
-  assert.equal(await sshTo('p9-alpha'), false, 'and never for the first Host');
-});
-
-test('Setup wizard card 1: says what connecting offers, and connects to a new remote in the wizard, never through Settings', { skip, timeout: 120000 }, async (t) => {
-  const fake = path.join(root, 'test/fake-acp-agent.mjs');
-  const local = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] })), remote = await daemon(t), s = await stage(remote);
-  const page = await launch(t, s, local);
-  await page.locator('#rChat').waitFor({ timeout: 20000 });
-  await welcomeFromBell(page);
-  await page.locator('#welDlg[open]').waitFor({ timeout: 10000 });
-  for (let back = 0; back < 4 && (await page.locator('#welT').textContent()) !== 'Welcome to Event Horizon'; back++) await page.locator('#welFoot [data-act="back"]').click();
-  const card = await page.locator('#welBody').innerText();
-  assert.match(card, /Work on a remote over ssh\?/);
-  assert.match(card, /kept running, so your phone and this desktop reach it any time, or only while you are connected\. A remote/);
-  assert.doesNotMatch(card, /server/i);
-  assert.doesNotMatch(card, /Four checks|Mission Control/, 'c21 item 8: the starter-files check is gone');
-  await both(page, 'ssh-wizard-card1', page.locator('#welDlg'));
-  await page.locator('#welBody [data-act="remote"]').click();
-  const field = page.locator('#welBody #welHost');
-  await field.waitFor({ timeout: 10000 });
-  assert.doesNotMatch(await page.locator('#welBody [data-wiz-remote]').innerText(), /Settings|without a password/);
-  await field.fill('password-host');
-  await both(page, 'ssh-wizard-connect', page.locator('#welDlg'));
-  await field.fill('bad host');
-  await page.locator('#welBody [data-act="connect"]').click();
-  await page.locator('#welBody [role="alert"]', { hasText: 'Type a Host name or user@address' }).waitFor({ timeout: 5000 });
-  await field.fill('password-host');
-  await page.locator('#welBody [data-act="connect"]').click();
-  // The window goes onto the remote, asks for the password, and connects; Settings never opened.
-  await page.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
-  await page.fill('#sshPw', PASSWORD);
-  await page.click('#sshOk');
-  await connected(page);
-  assert.equal(await page.locator('#setDlg[open]').count(), 0, 'Settings never opened');
-  // The window reloads onto the remote around now; read again until it has settled.
-  let st; for (const end = Date.now() + 15000; !st && Date.now() < end;) st = await page.evaluate(() => window.p9.server()).catch(() => page.waitForTimeout(500));
-  assert.deepEqual(st?.remotes, ['password-host'], 'the new remote is in Settings > Remote Connect\'s list');
-});
-
 const typePassword = async (page) => {
-  await page.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
-  await page.fill('#sshPw', PASSWORD);
-  await page.click('#sshOk');
+  await sshAsk(page).waitFor({ timeout: 30000 });
+  await sshAsk(page).locator('input').fill(PASSWORD);
+  await sshAsk(page).getByRole('button', { name: 'Connect' }).click();
 };
 const asks = async (s) => (await s.calls()).filter((c) => 'askpass' in c).length;
 // The window reloads onto the remote it is sent to, which ends the call's page; main has it by then.
@@ -188,13 +106,12 @@ const reconnect = (page) => page.evaluate(() => window.p9.server('password-host'
 // U6 (threat model row 50 U6): the key offer is a checkbox, unticked, on the window after connecting. This remote is not in
 // background mode, so the Temporary or Always on question is not due: the window is titled Connected, with Done.
 const keyWindow = async (page) => {
-  await page.locator('dialog#keepDlg[open]').waitFor({ timeout: 30000 });
-  assert.equal(await page.locator('#keepT').textContent(), 'Connected to password-host');
-  assert.equal(await page.locator('#keepKeyRow').isVisible(), true);
-  assert.equal(await page.locator('#keepKeyRow').textContent(), ' Log in without a password next time');
-  assert.equal(await page.locator('#keepKey').isChecked(), false, 'unticked by default');
-  assert.deepEqual(await page.locator('#keepDlg .dlg-foot button:visible').allTextContents(), ['Done']);
+  await keepAsk(page).waitFor({ timeout: 30000 });
+  assert.equal(await title(keepAsk(page)), 'Connected to password-host');
+  assert.equal(await keyBox(page).isChecked(), false, 'unticked by default');
+  assert.deepEqual(await keepAsk(page).getByRole('button').allTextContents(), ['Done']);
 };
+const keyBox = (page) => keepAsk(page).getByRole('checkbox', { name: 'Log in without a password next time' });
 const keyLines = async (s, want) => {
   let lines = [];
   for (const end = Date.now() + 30000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 250))) {
@@ -210,15 +127,15 @@ test('Key checkbox ticked: Done makes P9\'s key, adds one line to the remote, an
   const page = await launch(t, s, local);
   await typePassword(page);
   await keyWindow(page);
-  await page.check('#keepKey');
+  await keyBox(page).check();
   await both(page, 'u6-key-checkbox', page);
-  await page.click('#keepDone');
-  await page.locator('dialog#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
+  await keepAsk(page).getByRole('button', { name: 'Done' }).click();
+  await keepAsk(page).waitFor({ state: 'hidden', timeout: 5000 });
   const lines = await keyLines(s, 1);
   assert.equal(lines.length, 1);
   assert.equal(lines[0], (await readFile(path.join(s.profile, 'ssh', 'p9_ed25519.pub'), 'utf8')).trim());
   assert.equal((await stat(path.join(s.profile, 'ssh', 'p9_ed25519'))).mode & 0o777, 0o600);
-  assert.equal(await page.locator('#keepNote').isVisible(), false, 'success says nothing');
+  assert.equal(await page.locator('[data-slot="keep-note"]', { hasText: 'key' }).count(), 0, 'success says nothing');
   // The login gone (as after 10 idle minutes): the key alone connects, and nothing asks.
   await rm(s.master, { force: true });
   const before = await asks(s);
@@ -226,58 +143,53 @@ test('Key checkbox ticked: Done makes P9\'s key, adds one line to the remote, an
   await connected(page);
   assert.equal(await asks(s), before, 'no password asked');
   await page.waitForTimeout(6000); // more than one status poll
-  assert.equal(await page.locator('dialog#sshDlg[open], dialog#keepDlg[open]').count(), 0);
+  assert.equal(await page.locator('[data-slot="ssh-ask"], [data-slot="keep-ask"]').count(), 0);
   // The remote dropped the key: the password window again, then the checkbox again. A second Done adds one line, not two.
   await writeFile(s.keys, '');
   await rm(s.master, { force: true });
   await reconnect(page);
   await typePassword(page);
   await keyWindow(page);
-  await page.check('#keepKey');
-  await page.click('#keepDone');
+  await keyBox(page).check();
+  await keepAsk(page).getByRole('button', { name: 'Done' }).click();
   assert.equal((await keyLines(s, 1)).length, 1);
 });
 
-test('Key checkbox unticked: nothing is made or added, the next password login offers nothing, and Settings > Remote offers it again', { skip, timeout: 120000 }, async (t) => {
+test('No ssh key, wrong password: the window says it did not work, Cancel stops, Try again asks again; nothing keeps it', { skip, timeout: 120000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
-  await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host', remotes: ['password-host'] }));
+  await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host' }));
   const page = await launch(t, s, local);
-  await typePassword(page);
-  await keyWindow(page);
-  // Left as it opens (unticked), Done adds no key.
-  await page.click('#keepDone');
-  await page.locator('dialog#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
-  for (const end = Date.now() + 10000; Date.now() < end && !(await page.evaluate(() => window.p9.server())).noKey?.length;) await page.waitForTimeout(250);
-  assert.deepEqual((await page.evaluate(() => window.p9.server())).noKey, ['password-host']);
-  await assert.rejects(stat(path.join(s.profile, 'ssh', 'p9_ed25519')), 'no key made');
-  await assert.rejects(stat(s.keys), 'nothing added to the remote');
-  await rm(s.master, { force: true });
-  await reconnect(page);
-  await typePassword(page);
-  await connected(page);
-  await page.waitForTimeout(6000); // more than one status poll
-  assert.equal(await page.locator('dialog#keepDlg[open]').count(), 0, 'not offered again');
-  await page.click('#setBtn');
-  const again = page.locator('#setDlg [data-key-again="password-host"]');
-  await page.click('[data-set-page="Remote Connect"]');
-  await again.waitFor({ timeout: 10000 });
-  await shot(page, 'ssh-key-settings-dark', page.locator('#setRemote'));
-  await again.click();
-  for (const end = Date.now() + 10000; Date.now() < end && (await page.evaluate(() => window.p9.server())).noKey?.length;) await page.waitForTimeout(250);
-  assert.deepEqual((await page.evaluate(() => window.p9.server())).noKey, []);
-  await page.locator('#setDlg [data-key-again]').waitFor({ state: 'detached', timeout: 5000 });
-  await page.locator('#setRemote', { hasText: 'P9 offers its key at your next password login' }).waitFor({ timeout: 5000 });
+  const dialog = sshAsk(page);
+  await dialog.waitFor({ timeout: 30000 });
+  await dialog.locator('input').fill('not it');
+  await dialog.getByRole('button', { name: 'Connect' }).click();
+  await dialog.getByRole('alert').getByText('That password did not work. Check it and try again.', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await dialog.locator('input').inputValue(), '', 'the field starts empty again');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await layer(page).getByRole('button', { name: 'Try again' }).waitFor({ timeout: 15000 });
+  assert.match(await said(layer(page)), /Connecting stopped before the password was typed/);
+  const status = await page.evaluate(() => window.p9.getStatus());
+  assert.equal(status.error, 'ssh-cancelled');
+  assert.equal(status.sshAsk, undefined);
+  assert.deepEqual(await filesHolding(s.directory, 'not it'), [], 'the wrong password is in no file, the ssh log included');
+  // No timer asks again by itself; Try again does.
+  await page.waitForTimeout(3000);
+  assert.equal(await asks(s), 2);
+  await layer(page).getByRole('button', { name: 'Try again' }).click();
+  await dialog.waitFor({ timeout: 30000 });
+  assert.equal(await dialog.getByRole('alert').count(), 0);
 });
 
-// U6 gap b: Esc on the window is a no, the same as unticking: nothing made or added, remembered, not offered again.
-test('Key checkbox, Esc: the same as unticked, nothing is made or added and the next password login offers nothing', { skip, timeout: 120000 }, async (t) => {
+// Left unticked (Done) or closed with Esc, the key checkbox is a no: nothing made or added, remembered, not offered at the
+// next password login. Settings' Offer again is next-live-2's Settings → Remote Connect test.
+for (const how of ['Done', 'Escape']) test('Key checkbox ' + (how === 'Done' ? 'unticked' : 'and Esc') + ': nothing is made or added, and the next password login offers nothing', { skip, timeout: 120000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host', remotes: ['password-host'] }));
   const page = await launch(t, s, local);
   await typePassword(page);
   await keyWindow(page);
-  await page.keyboard.press('Escape');
-  await page.locator('dialog#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
+  if (how === 'Done') await keepAsk(page).getByRole('button', { name: 'Done' }).click(); else await page.keyboard.press('Escape');
+  await keepAsk(page).waitFor({ state: 'hidden', timeout: 5000 });
   for (const end = Date.now() + 10000; Date.now() < end && !(await page.evaluate(() => window.p9.server())).noKey?.length;) await page.waitForTimeout(250);
   assert.deepEqual((await page.evaluate(() => window.p9.server())).noKey, ['password-host'], 'the no is remembered');
   await assert.rejects(stat(path.join(s.profile, 'ssh', 'p9_ed25519')), 'no key made');
@@ -287,24 +199,24 @@ test('Key checkbox, Esc: the same as unticked, nothing is made or added and the 
   await typePassword(page);
   await connected(page);
   await page.waitForTimeout(6000); // more than one status poll
-  assert.equal(await page.locator('dialog#keepDlg[open]').count(), 0, 'not offered again');
+  assert.equal(await keepAsk(page).count(), 0, 'not offered again');
 });
 
-// U6 gap c: this computer cannot make the key (ssh-keygen fails). The status bar says so in plain words, nothing is added.
-test('Key checkbox ticked but the key cannot be made: the status bar says so, nothing reaches the remote', { skip, timeout: 120000 }, async (t) => {
+// This computer cannot make the key (ssh-keygen fails): the title bar's note says so in plain words, and nothing is added.
+test('Key checkbox ticked but the key cannot be made: the note says so, nothing reaches the remote', { skip, timeout: 120000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.directory, 'ssh-keygen'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host' }));
   const page = await launch(t, s, local);
   await typePassword(page);
   await keyWindow(page);
-  await page.check('#keepKey');
-  await page.click('#keepDone');
-  await page.locator('dialog#keepDlg').waitFor({ state: 'hidden', timeout: 5000 });
-  const said = 'This computer could not make the key, so P9 asks for your password on password-host next time';
-  await page.locator('#keepNote:not([hidden]) #keepText', { hasText: said }).waitFor({ timeout: 15000 });
-  assert.equal(await page.locator('#keepBtn').isVisible(), false, 'nothing to press');
-  await both(page, 'u6-key-not-made', page.locator('.statusbar'));
+  await keyBox(page).check();
+  await keepAsk(page).getByRole('button', { name: 'Done' }).click();
+  await keepAsk(page).waitFor({ state: 'hidden', timeout: 5000 });
+  const note = page.locator('[data-slot="keep-note"]');
+  await note.getByText('This computer could not make the key, so P9 asks for your password on password-host next time', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await note.getByRole('button').count(), 0, 'nothing to press');
+  await shot(page, 'u6-key-not-made', note);
   await assert.rejects(stat(path.join(s.profile, 'ssh', 'p9_ed25519.pub')), 'no key');
   await assert.rejects(stat(s.keys), 'nothing added to the remote');
 });
@@ -319,37 +231,35 @@ test('A dropped connection to a password-only remote says it dropped and asks fo
   const tunnel = (await s.calls()).filter((c) => c.argv.includes('-L')).pop();
   await rm(s.master, { force: true });
   process.kill(tunnel.pid);
-  await page.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
-  assert.equal(await page.locator('#sshP').textContent(), 'The connection to password-host dropped. No ssh key works for password-host, so ssh needs your password to connect again.');
-  assert.equal(await page.locator('#connT').textContent(), 'Reconnecting to password-host');
-  assert.match(await page.locator('#connWhy').textContent(), /dropped\. No ssh key works there/);
+  await sshAsk(page).waitFor({ timeout: 30000 });
+  assert.equal(await said(sshAsk(page)), 'The connection to password-host dropped. No ssh key works for password-host, so ssh needs your password to connect again.');
+  assert.equal(await layer(page).count(), 0, 'the connecting layer steps aside while the password is asked');
   await both(page, 'ssh-reconnect', page);
-  await page.fill('#sshPw', PASSWORD);
-  await page.click('#sshOk');
+  await typePassword(page);
   await connected(page);
-  await page.locator('dialog#connecting').waitFor({ state: 'hidden', timeout: 15000 });
+  await layer(page).waitFor({ state: 'hidden', timeout: 15000 });
 });
 
 test('A changed host key: P9 says so and will not connect, offers no password window and no yes, and names the known_hosts line', { skip, timeout: 90000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'changed-host', remotes: ['changed-host'] }));
   const page = await launch(t, s, local);
-  const why = page.locator('#connWhy', { hasText: 'host key' });
+  const why = layer(page).locator('[data-slot="dialog-description"]', { hasText: 'host key' });
   await why.waitFor({ timeout: 30000 });
   await page.waitForTimeout(8000); // more than one status poll and the first timed retry would have been
   const text = await why.textContent();
   assert.match(text, /changed-host/);
-  assert.equal(await page.locator('#connT').textContent(), 'Not connecting to changed-host');
+  assert.equal(await title(layer(page)), 'Not connecting to changed-host');
   assert.match(text, /will not connect/);
   assert.match(text, /\/tmp\/fake-home\/\.ssh\/known_hosts line 7/);
   assert.match(text, /ssh-keygen -R changed-host/);
-  assert.equal(await page.locator('dialog#sshDlg[open]').count(), 0, 'no password window');
+  assert.equal(await sshAsk(page).count(), 0, 'no password window');
   const calls = await s.calls();
   assert.equal(calls.filter((c) => 'askpass' in c).length, 0, 'ssh never asked');
   assert.ok(!calls.some((c) => c.argv.includes('BatchMode=no')), 'no password login was started');
   assert.equal(calls.filter((c) => c.argv.at(-1)?.includes('desktop.json')).length, 1, 'no timed retry');
-  assert.equal(await page.locator('#connRetry').isVisible(), true, 'Try again is the way back');
-  await both(page, 'ssh-host-key-changed', page.locator('#connWhy').locator('xpath=ancestor::dialog[1]'));
+  assert.equal(await layer(page).getByRole('button', { name: 'Try again' }).isVisible(), true, 'Try again is the way back');
+  await both(page, 'ssh-host-key-changed', layer(page));
 });
 
 // H2 (SECURITY.md "Server mode ssh passwords"): Windows' OpenSSH has no control master, so P9 holds the password in memory
@@ -462,12 +372,12 @@ test('Windows: no ssh key, P9 asks for the password once, every later ssh call g
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host', remotes: ['password-host'] }));
   const page = await launch(t, s, local, { P9_SSH_NO_MASTER: '1' });
-  await page.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
-  await page.fill('#sshPw', PASSWORD);
-  await page.press('#sshPw', 'Enter');
+  await sshAsk(page).waitFor({ timeout: 30000 });
+  await sshAsk(page).locator('input').fill(PASSWORD);
+  await sshAsk(page).locator('input').press('Enter');
   await connected(page);
   await page.waitForTimeout(3000);
-  assert.equal(await page.locator('dialog#sshDlg[open]').count(), 0, 'the window asked once');
+  assert.equal(await sshAsk(page).count(), 0, 'the window asked once');
   assert.equal((await page.evaluate(() => window.p9.getStatus())).sshAsk, undefined);
   const calls = await s.calls(), asks = calls.filter((c) => 'askpass' in c);
   // The login, then the read and the tunnel: no control master to ride, so each one's askpass answered from memory.
@@ -481,6 +391,6 @@ test('Windows: no ssh key, P9 asks for the password once, every later ssh call g
   // Nothing kept it: a new start asks again.
   await page.electron.close();
   const again = await launch(t, s, local, { P9_SSH_NO_MASTER: '1' });
-  await again.locator('dialog#sshDlg[open]').waitFor({ timeout: 30000 });
+  await sshAsk(again).waitFor({ timeout: 30000 });
 });
 
