@@ -1,11 +1,10 @@
 // A3 (0.1.9): the pace mark. Each plan window is a row: how much is left, a bar with a tick where even use would be now,
-// a word for ahead / on pace / room to spare, and the time to the reset. The panel's Usage button opens the rows.
+// a word for ahead / on pace / room to spare, and the time to the reset. /next's Usage page draws them (next-live-2:8141).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron } from '@playwright/test';
 import { daemon, root } from './helpers.mjs';
 import { paceOf, paceRow, countdown, planWindows } from '../apps/web/src/helpers.mjs';
 import { planLimits } from '../apps/server/limits.mjs';
@@ -90,49 +89,6 @@ async function seed(home) {
   await writeFile(path.join(day, 'rollout-a.jsonl'), JSON.stringify({ timestamp: new Date(now).toISOString(), type: 'event_msg', payload: { type: 'token_count', rate_limits: {
     primary: { used_percent: 61, window_minutes: 300, resets_at: Math.round((now - HOUR) / 1000) }, secondary: { used_percent: 33, window_minutes: 10080, resets_at: Math.round((now + 84 * HOUR) / 1000) } } } }) + '\n');
 }
-
-test('window: the panel\'s Usage button opens each plan\'s rows from Chat Focus, with the tick where the clock is', { timeout: 120000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async ({ directory }) => { await seed(directory); return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }; });
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + await mkdtemp(path.join(os.tmpdir(), 'p9-pace-profile-'))], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
-  const page = await app.firstWindow();
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  await page.locator('#rChat').waitFor();
-  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); } };
-  assert.equal(await page.locator('.shell').getAttribute('data-focus'), 'chat');
-  // The button sits in the panel's foot, between Commands and Collapse, and is three bars.
-  const foot = await page.locator('.p-foot > *').evaluateAll((l) => l.filter((e) => e.id).map((e) => e.id));
-  assert.ok(foot.indexOf('rUsage') > foot.indexOf('rCmd') && foot.indexOf('rUsage') < foot.indexOf('collapse'), 'foot order: ' + foot);
-  assert.equal(await page.locator('#rUsage svg path').count(), 3);
-  await page.click('#rUsage');
-  const claude = page.locator('#mdl .uagent[data-agent="claude"]');
-  await claude.locator('.prow').first().waitFor({ timeout: 15000 });
-  assert.equal(await page.locator('#mdlT').innerText(), 'Usage');
-  const read = (agent) => page.locator(`#mdl .uagent[data-agent="${agent}"] .prow`).evaluateAll((rows) => rows.map((r) => { const bar = r.querySelector('.pbar').getBoundingClientRect(), tick = r.querySelector('.pbar u')?.getBoundingClientRect(), fill = r.querySelector('.pbar i').getBoundingClientRect();
-    return { label: r.querySelector('.prow-l').textContent, left: r.querySelector('.prow-h b').textContent, word: r.querySelector('.prow-p').textContent, reset: r.querySelector('.prow-r')?.textContent ?? '', pace: r.dataset.pace ?? '',
-      fill: Math.round(fill.width / bar.width * 100), tick: tick ? Math.round((tick.left + tick.width / 2 - bar.left) / bar.width * 100) : null, shown: !!tick && tick.height > bar.height }; }));
-  const [session, weekly] = await read('claude');
-  assert.deepEqual({ ...session, reset: '' }, { label: 'Session', left: '58% left', word: 'Under pace · 52.5% at reset', reset: '', pace: 'headroom', fill: 42, tick: 80, shown: true });
-  assert.match(session.reset, /^resets in (1h 0m|59m|58m)$/);
-  assert.deepEqual({ ...weekly, reset: '' }, { label: 'Weekly', left: '10% left', word: 'Over pace · 120% at reset', reset: '', pace: 'ahead', fill: 90, tick: 75, shown: true });
-  assert.match(weekly.reset, /^resets in 1d 1[78]h$/);
-  const [codexSession, codexWeekly] = await read('codex');
-  assert.deepEqual([codexSession.left, codexSession.word, codexSession.tick, codexWeekly.left, codexWeekly.word, codexWeekly.tick], ['100% left', 'new window', null, '67% left', 'Under pace · 66% at reset', 50]);
-  await shot('usage-window');
-  await page.keyboard.press('Escape');
-  // Also from Ctrl K, and with the panel collapsed to its strip.
-  await page.keyboard.press('Control+b');
-  await page.locator('.lpanel[data-collapsed]').waitFor({ timeout: 5000 });
-  assert.ok(await page.locator('#rUsage').isVisible(), 'the Usage button is gone from the collapsed strip');
-  await page.keyboard.press('Control+k'); await page.fill('#palIn', 'usage'); await page.keyboard.press('Enter');
-  await claude.locator('.prow').first().waitFor({ timeout: 10000 });
-  await shot('usage-window-strip');
-  assert.deepEqual(errors, []);
-  console.log('PASS usage window: Claude Session 58% left, Under pace · 52.5% at reset, tick at 80%; Weekly 10% left, Over pace · 120% at reset, tick at 75%; Codex new window with no tick');
-});
 
 // The live Codex read: one Codex account used on several computers moves the windows where this computer's session
 // files cannot see it, so the daemon asks Codex itself.
