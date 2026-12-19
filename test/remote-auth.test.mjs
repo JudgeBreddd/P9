@@ -66,14 +66,14 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
   assert.equal((await server.remote('/health', { headers: { 'tailscale-user-login': 'builder@example.invalid', 'x-forwarded-for': '100.64.0.1' } })).status, 401);
   assert.equal((await server.remote('/health', { headers: { host: '127.0.0.1:' + server.port } })).status, 403);
   // Phase 11 phone check (the installed app showed {"error":"login-required"}): a real browser opening
-  // /phone/ with no session lands on the login page; the same GET as a fetch still gets the JSON 401.
+  // /next/ with no session lands on the login page; the same GET as a fetch still gets the JSON 401.
   const fresh = await c.context.newPage();
-  await fresh.goto(server.origin + '/phone/');
+  await fresh.goto(server.origin + '/next/');
   assert.equal(fresh.url(), server.origin + '/login');
   assert.ok(await fresh.locator('#enroll').count());
   await fresh.close();
-  assert.equal((await server.remote('/phone/', { headers: { 'sec-fetch-mode': 'cors' } })).status, 401);
-  console.log('PASS logged out: every inventory route, method and the terminal socket 401; enrollment needs the desktop; a page load of /phone/ goes to /login');
+  assert.equal((await server.remote('/next/', { headers: { 'sec-fetch-mode': 'cors' } })).status, 401);
+  console.log('PASS logged out: every inventory route, method and the terminal socket 401; enrollment needs the desktop; a page load of /next/ goes to /login');
 
   // Two devices race the first enrollment: the desktop approves only B, and only B can register.
   const raceB = await ask(server, b.name), raceC = await ask(server, c.name);
@@ -133,7 +133,7 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
   const cookieA = (await a.context.cookies(server.origin)).find((cookie) => cookie.name === 'p9s');
   assert.ok(cookieA.httpOnly && cookieA.secure && cookieA.sameSite === 'Strict');
   let sessionA = { token: cookieA.value, csrf: await a.page.evaluate(() => sessionStorage.getItem('p9-csrf')) };
-  // The phone page long-polls chat (Phase 17) and leaves for /login when its session rotates; the passkey ceremonies
+  // The phone's /next long-polls chat (Phase 17) and leaves for /login when its session rotates; the passkey ceremonies
   // below run on this page, so it waits on the public login page instead.
   await a.page.goto(server.origin + '/login');
   assert.equal((await server.remote('/health', { session: sessionA })).status, 200);

@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input"
 import { WIZ_ERR } from "../wiz-err.mjs"
 import { Box, cleanName, save, settings } from "./settings"
 import { PING_NOTE } from "../helpers.mjs"
-import { loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
+import { clearExpired, loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
 import { Remote } from "./settings-remote"
 import { AgentSignIn, Row, Yes, type Login, type SignInAgent } from "./agent-sign-in"
 import type { MacroOut } from "./macro-form"
@@ -46,15 +46,19 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const [name, setName] = React.useState<string | null>(null)
   const [ping, setPing] = React.useState<{ address: boolean; on: boolean } | null>(null)
   const known = React.useRef<Agent[] | null>(null)
+  const started = React.useRef<Record<string, boolean>>({}), termFor = React.useRef("")
   const refresh = React.useCallback(async () => {
     const [r, l, a] = await Promise.all([loadSetup(), p9().agentLogin?.("state").catch(() => null), known.current ?? readAgents()])
     known.current = a; setAgents(a); setLogin(l?.status === 200 ? l.body : {})
+    // Only a sign-in started in this open counts: the daemon keeps its last login's exit, and a terminal sign-in never sets one.
+    const e = setupStore.expired()
+    if (e && started.current[e] && l?.status === 200 && l.body[e]?.exit === 0) clearExpired()
     setS(r); setupStore.set(r); return r
   }, [])
   // Each open: read /setup, then start on the step the opener asked for, else on the first step whose check fails.
   React.useEffect(() => {
     if (!open) return
-    setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null)
+    setNotes({}); setName(null); setPicked(null); setCode(""); setPw({}); setRemoteCommand(null); started.current = {}
     void p9().getStatus?.().then((st: any) => setMode(st?.mode ?? ""), () => {})
     // The usage ping, only in a build with an address: asked on the You step, saved as No the moment it is asked, so
     // leaving it unticked is No (the old screen's wizard does the same).
@@ -111,6 +115,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     // The window says a page opened only when main opened it.
     note(a, r.status >= 400 ? { error: r.body?.error || String(r.status) } : act === "open" && r.body?.opened ? { info: "Opened the sign-in page in your browser. Sign in there, then enter the code." } : null)
     if (act === "code" && r.status < 400) setCode("")
+    if (act === "start" && r.status < 400) started.current[a] = true
     if (act === "start" && r.status < 400) for (const ms of [1500, 4000]) setTimeout(refresh, ms) // the page and code come a moment after
     void refresh()
   }
@@ -121,7 +126,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     setBusy(true)
     const r = await ask().catch(() => refused)
     setBusy(false)
-    if (r.body?.terminal) { note(k, null); return setTerm({ name, terminal: r.body.terminal, say }) }
+    if (r.body?.terminal) { note(k, null); termFor.current = k; return setTerm({ name, terminal: r.body.terminal, say }) }
     note(k, { error: r.body?.error || String(r.status), detail: r.body?.command ? "Run it yourself in a terminal: " + r.body.command : "" })
   }
   const desk = !!p9()?.adminInstall // the desktop app: a phone's daemon routes have no terminal ones
@@ -211,11 +216,12 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
       <p className="text-xs text-muted-foreground">Chats need at least one agent signed in. Sign in starts the agent's own sign-in.</p>
       {all.filter(({ id }) => shown.includes(id)).map((agent) => {
         const a = agent.id, info = notes[a]
+        const stale = setupStore.expired() === a, signedIn = !!s![a] && !stale
         return (
-          <AgentSignIn key={a} slot="wiz-agent" agent={agent} signedIn={!!s![a]} login={login[a]} busy={busy} code={code} setCode={setCode}
+          <AgentSignIn key={a} slot="wiz-agent" agent={agent} signedIn={signedIn} expired={stale} login={login[a]} busy={busy} code={code} setCode={setCode}
             onSignIn={(what) => signIn(what, a)} info={info?.info}>
             {agent.signIn === "external" && !s![a + "Cli"] && notInstalled(agent.short)}
-            {desk && s![a + "Cli"] && !s![a] && !login[a]?.running && agent.signIn !== "external" && <div className="flex items-center gap-2">
+            {desk && s![a + "Cli"] && !signedIn && !login[a]?.running && agent.signIn !== "external" && <div className="flex items-center gap-2">
               <span className="flex-1 text-xs text-muted-foreground">Or sign in with {agent.short}'s own command in a P9 terminal.</span>
               <Button size="sm" variant="outline" aria-label={"Run " + agent.short + "'s sign-in in a terminal"} disabled={busy}
                 onClick={() => inTerminal(a, () => p9().chat("agentTerminal", { agent: a, action: "login" }), "Sign in to " + agent.short, "Follow what " + agent.short + " prints, then close this and Retry:")}>Sign in in a terminal</Button>
@@ -311,7 +317,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
           </> : !last && <Button onClick={() => { keepName(); setI(i + 1) }}>{key !== "welcome" ? "Next" : p9()?.server ? "Set up this computer" : "Start"}</Button>}
         </DialogFooter>
       </DialogContent>
-      {term && <React.Suspense fallback={null}><MacroOutput out={term} phone={false} close={() => { setTerm(null); void refresh() }} /></React.Suspense>}
+      {term && <React.Suspense fallback={null}><MacroOutput out={term} phone={false} close={() => { setTerm(null); if (termFor.current === setupStore.expired()) clearExpired(); void refresh() }} /></React.Suspense>}
     </Dialog>
   )
 }

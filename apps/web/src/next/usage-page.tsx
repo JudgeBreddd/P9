@@ -7,7 +7,7 @@ import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { esc, limitLines, paceRow, planWindows } from "../helpers.mjs"
+import { esc, limitLines, paceRow, planWindows, profileLines } from "../helpers.mjs"
 import { WIZ_ERR } from "../wiz-err.mjs"
 import { phoneRequest, toLogin } from "./phone-chat.mjs"
 import { loadSetup, setupStore } from "./setup-open"
@@ -134,8 +134,11 @@ function Limits({ data, names }: { data: any; names: Record<string, string> }) {
             <b className="text-foreground">{data.totals.inputTokens.toLocaleString()}</b> in · <b className="text-foreground">{data.totals.outputTokens.toLocaleString()}</b> out
             · <b className="text-foreground">{data.totals.costUsd > 0 && data.totals.costUsd < 0.005 ? "< $0.01" : "$" + data.totals.costUsd.toFixed(2)}</b> at API prices
           </p>
+          {data.tokens && <p data-tokens className="text-xs text-muted-foreground">Tokens counted: {data.tokens}</p>}
         </>
       )}
+      {/* Each provider profile's spend on its own line, outside the Claude totals and whatever their state (helpers.mjs). */}
+      {data.profiles?.length > 0 && <div className="text-xs text-muted-foreground" dangerouslySetInnerHTML={{ __html: profileLines(data, "") }} />}
     </div>
   )
 }

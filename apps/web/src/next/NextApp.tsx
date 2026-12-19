@@ -1,4 +1,5 @@
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { lazy } from "./lazy"
 import {
   ArchiveIcon,
@@ -2176,8 +2177,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     e.preventDefault(); e.stopPropagation()
     recall.current = to < sent.length ? { chat: activeChat.id, ev: sent[to] } : null
     const text = sent[to]?.text ?? "", c = up ? 0 : text.length
-    setDraft(text)
-    requestAnimationFrame(() => composerBox()?.setSelectionRange(c, c))
+    // Drawn now and the caret placed now: placed a frame later, a key pressed inside that frame (End, Up again) lands
+    // on the caret the draw left and is then undone.
+    flushSync(() => setDraft(text))
+    composerBox()?.setSelectionRange(c, c)
   }
   // Esc in the box stops a running turn. Pressed with nobody acting in this window lately (a key sent from elsewhere), it
   // first asks for a second press. With the slash list showing, Esc is left to it.
@@ -2193,7 +2196,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0, acted: acted.current, now: Date.now() })
     if (does === "pass") return
     e.preventDefault(); e.stopPropagation()
-    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id); return }
+    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id, "escape-key"); return }
     acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
   }
   // The turn the hint was about is over.
@@ -3200,7 +3203,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       {msg.divider && (
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
-                          {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents")}>Sign in</Button>}
+                          {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents", activeChat?.agentId)}>Sign in</Button>}
                           {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
                         </div>
                       )}
@@ -3659,7 +3662,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                   {/* Sending while the agent works, the old screen's three ways, in the box's own row so nothing above it
                       moves when they come; each with its key (midTurnKey), the hint left off a phone. */}
                   {midTurn && (
-                    <div role="group" aria-label="Send while the agent works" data-slot="mid-turn" className="flex items-center gap-0.5">
+                    <div role="group" aria-label="Send while the agent works" data-slot="mid-turn" className="flex min-w-0 flex-wrap items-center gap-0.5">
                       {MID_TURN.map(([label, how, key, title]) => (
                         <Button key={label} type="button" variant="ghost" size="xs" title={`${title} (${key})`} onClick={() => handleSend(draft, how)} className="h-7 gap-1 px-1.5 text-muted-foreground hover:text-foreground">
                           {label}<Kbd aria-hidden className="max-md:hidden">{key}</Kbd>
@@ -3710,9 +3713,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       {!pane && <header className="next-topbar relative flex h-12 shrink-0 items-center justify-between gap-2 px-3 max-md:h-11 max-md:px-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-primary-foreground">
-              P9
-            </span>
+            {/* The real P9 mark, as the old bar's (public/p9-mark.png: the brand file that reads at this size). */}
+            <img data-slot="brand-mark" src="/p9-mark.png" alt="" className="size-6 shrink-0 rounded-md" />
             <span className="hidden text-[13.5px] font-semibold tracking-tight text-foreground sm:inline">
               Event Horizon
             </span>

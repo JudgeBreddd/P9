@@ -1,8 +1,11 @@
 // D7/D8 (threat model row 53): an agent's sign-in command is typed into a new P9 terminal from a fixed table and never run
 // by P9; the page names only the agent and the action. Item 15: there is no install command any more (both CLIs ship with
-// P9; the wizard's Install writes a launcher, setup-wizard.test.mjs). Chat Focus's "not signed in" error opens the
+// P9; the wizard's Continue writes a launcher). A chat's "not signed in" error opens the /next
 // wizard's agents step. Stand-in CLIs on a private PATH and a private tmux socket: nothing here installs or signs in anything,
 // and no test presses Enter in a terminal.
+// The old screen's wizard tests are gone: the three /next tests below cover them on a real daemon, and next-live-2.test.mjs
+// covers the rest with a stand-in bridge ("the setup wizard ..." for every step and Retry, "... terminal screen ..." for the
+// remote's admin screen, and Sign in on a not-signed-in error).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -12,7 +15,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, 
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, welcomeFromBell } from './helpers.mjs';
+import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const linux = process.platform === 'linux';
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -98,62 +101,6 @@ test('D7/D8: /setup/agent-terminal types only the table\'s command into a new te
   console.log('PASS D7/D8 route: 13 bad bodies refused, install among them; the two sign-in commands typed, not run, in the workspace');
 });
 
-// The desktop: a chat that is not signed in offers Sign in, which opens the wizard at the agents step (by name: item 15
-// put the pick step before it). Claude's CLI is not on PATH and Claude was never picked, yet the step shows Claude, the
-// chat's own agent, with the browser sign-in (the CLI P9 ships); Codex's CLI is there, signed out (Sign in in a terminal).
-// No row offers an install command. The terminal button closes the wizard and shows the dock on the typed command, not run.
-test('D7/D8: Chat Focus "Sign in" opens the agents step with the chat\'s agent; Sign in in a terminal opens the dock on the typed command', { skip: !linux, timeout: 60000 }, async (t) => {
-  const deadline = Date.now() + 55000, left = () => Math.max(1000, deadline - Date.now());
-  const { instance, tmux } = await start(t, ['codex']);
-  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
-  assert.equal((await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'auth-required' })).status, 202);
-  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-d7-'));
-  t.after(() => rm(home, { recursive: true }));
-  const env = { ...process.env, HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
-  const page = await app.firstWindow();
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  const shot = async (name, what = page) => { await page.waitForTimeout(400); const png = await what.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-
-  // The page may name an agent and an action only: anything else is refused before the daemon.
-  for (const body of [{ agent: 'claude', action: 'login', command: 'id' }, { agent: 'claude', action: 'rm' }, { agent: 'x', action: 'login' }]) {
-    assert.deepEqual(await page.evaluate((b) => window.p9.chat('agentTerminal', b), body), { status: 400, body: { error: 'request-refused' } }, JSON.stringify(body));
-  }
-
-  await page.locator('#nav .row[data-chat="' + id + '"]').click({ timeout: left() });
-  const pane = page.locator('.pane[data-id="' + id + '"]');
-  const signIn = pane.locator('[data-signin]');
-  await signIn.waitFor({ timeout: left() });
-  assert.match(await signIn.locator('xpath=..').innerText(), /^Claude Code is not signed in on this computer\./);
-  await shot('d7-chat-not-signed-in');
-  await signIn.click();
-  await page.waitForFunction(() => document.querySelector('#welDlg').open && document.querySelector('#welT').textContent === 'Sign in to an agent', null, { timeout: left() });
-  const body = page.locator('#welBody');
-  assert.match(await body.innerText(), /Claude[\s\S]*Not signed in[\s\S]*Codex/);
-  assert.equal(await body.locator('[data-act="start:claude"]').innerText(), 'Sign in', 'browser sign-in, with the CLI P9 ships');
-  assert.equal(await body.locator('[data-act="term:claude:login"]').count(), 0, 'no terminal sign-in without the CLI on PATH');
-  assert.equal(await body.locator('[data-act$=":install"]').count(), 0, 'no install command (item 15)');
-  assert.doesNotMatch(await body.innerText(), /official install|claude\.ai\/install|npm install/);
-  assert.equal(await body.locator('[data-act="term:codex:login"]').innerText(), 'Sign in in a terminal');
-  await shot('d7-d8-wizard-agents', page.locator('#welDlg'));
-
-  // Sign in in a terminal (Codex): codex login typed into a new terminal, not run.
-  await body.locator('[data-act="term:codex:login"]').click();
-  await page.waitForFunction(() => !document.querySelector('#welDlg').open, null, { timeout: left() });
-  let fresh;
-  for (const end = Date.now() + 10000; Date.now() < end && !fresh; await wait(100)) {
-    fresh = (await call(instance, '/terminals')).terminals.find((x) => x.state === 'running');
-  }
-  await typedNotRun(tmux, fresh.id, COMMANDS['codex:login']);
-  await page.locator('#dock:not([hidden])', { hasText: 'codex login' }).waitFor({ timeout: left() });
-  await shot('d7-sign-in-in-terminal');
-  assert.deepEqual(errors, []);
-  console.log('PASS D7/D8 desktop: Sign in on the chat error opens the agents step with Claude on it; no install command; Sign in in a terminal types codex login, not run');
-});
-
 // Item 15: the wizard's Install for the agents picked writes a launcher in P9's bin folder for the CLI P9 ships (no
 // download, no admin password); the page sends two booleans and nothing else.
 test('Item 15: /setup/agents writes a launcher for each agent picked, pointing at the CLI P9 ships; no other body is accepted', { skip: !linux, timeout: 60000 }, async (t) => {
@@ -218,346 +165,247 @@ test('Item 15 (threat model row 61): /setup/admin-terminal types the table\'s co
   console.log('PASS item 15 admin route: 6 bad bodies refused, 8 ids that are not missing refused; ' + by.ssh.command + ' typed, not run');
 });
 
-// Item 15 on the desktop: the wizard asks Claude, Codex or both with the one line that says why, Install writes the picked
-// one and Next reaches its sign-in; the terminal step, with the SSH client missing, is the admin screen: the reason first,
-// then why it needs the password, then the command. On its own computer the desktop asks for the admin password there and
-// runs that command through sudo (row 61, commit C: stub sudo and apt-get here); the daemon's route still only types it.
-test('Item 15: wizard asks Claude, Codex or both with its why line, installs the pick, reaches sign-in; the admin screen gives the reason first', { skip: !linux, timeout: 60000 }, async (t) => {
-  const deadline = Date.now() + 55000, left = () => Math.max(1000, deadline - Date.now());
-  const { instance, tmux, PATH } = await start(t, [], { without: ['ssh'] });
-  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-c13-'));
-  t.after(() => rm(home, { recursive: true }));
-  // sudo: records its arguments, reads the password line, validates for -v, else runs what follows --. apt-get: records.
-  const stubs = path.join(home, 'stubs'), sudoLog = path.join(home, 'sudo.txt'), aptLog = path.join(home, 'apt.txt'), PASS = "it's p@ss $x";
-  await mkdir(stubs);
-  await writeFile(path.join(stubs, 'sudo'), '#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done >> "' + sudoLog + '"; echo --- >> "' + sudoLog + '"\nIFS= read -r pw || true\n'
-    + '[ "$pw" = "$(printf "%s" ' + "'it'\\''s p@ss $x'" + ')" ] || { echo "Sorry, try again." >&2; exit 1; }\n'
-    + 'while [ $# -gt 0 ] && [ "$1" != -- ]; do [ "$1" = -v ] && exit 0; shift; done\nshift; exec "$@"\n', { mode: 0o755 });
-  await writeFile(path.join(stubs, 'apt-get'), '#!/bin/sh\necho "apt-get $*" >> "' + aptLog + '"; cat >> "' + aptLog + '"\n', { mode: 0o755 });
-  const env = { ...process.env, HOME: home, PATH: stubs + ':' + PATH }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
+// A /next window in real Electron on the given daemon, with its own HOME and a fresh profile: the wizard opens itself
+// when a setup check fails, as on a first start (first: the runner's P9_FIRST_RUN=off dropped). env: more of the
+// window's environment (PATH, P9_OPEN_URL).
+async function nextWindow(t, instance, env = {}, first = false) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-wiz-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const profile = path.join(home, 'profile');
+  await mkdir(profile); await versionSeen(profile);
+  const all = { ...process.env, HOME: home, P9_NEXT: '1', ...env }; delete all.ELECTRON_RUN_AS_NODE; if (first) delete all.P9_FIRST_RUN;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env: all, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const shot = async (name, what = page) => { await page.waitForTimeout(400); const png = await what.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-  const title = () => page.locator('#welT').innerText();
-  const body = page.locator('#welBody'), foot = page.locator('#welFoot');
-
-  // The page sends two booleans or a dependency's name only: anything else is refused before the daemon.
-  for (const [action, b] of [['installAgents', { claude: true, codex: false, path: '/x' }], ['installAgents', { claude: 'yes', codex: false }], ['adminTerminal', { id: 'sandbox' }],
-    ['adminTerminal', { id: 'ssh', command: 'id' }], ['adminTerminal', { id: 'libatomic1' }]]) {
-    assert.deepEqual(await page.evaluate(([a, x]) => window.p9.chat(a, x), [action, b]), { status: 400, body: { error: 'request-refused' } }, action + JSON.stringify(b));
-  }
-
-  // Nothing installed or signed in: the setup card opens the wizard at the first step not done, the pick.
-  await welcomeFromBell(page, { timeout: left() });
-  await page.waitForFunction(() => document.querySelector('#welDlg').open, null, { timeout: left() });
-  for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  assert.equal(await title(), 'Claude, Codex, AGY or several?');
-  // The why line comes first, then the two agents, each with what it needs; Install waits for a pick.
-  const why = 'P9\'s chats run on an agent, and you need an account with the one you pick: pick the one you already have.';
-  assert.equal(await body.locator('[data-why]').innerText(), why);
-  const text = await body.innerText();
-  assert.ok(text.indexOf(why) === 0 && text.indexOf('Claude Code, by Anthropic.') > 0 && text.indexOf('Codex, by OpenAI.') > text.indexOf('Claude Code, by Anthropic.'), text);
-  assert.equal(await foot.locator('[data-act="install"]').isDisabled(), true, 'Install waits for a pick');
-  await shot('c13-pick-step', page.locator('#welDlg'));
-  await body.locator('[data-act="choose:codex"]').click();
-  await body.locator('[data-act="choose:claude"]').click();
-  assert.match(await body.innerText(), /Continue sets up both from the copy that comes with P9: nothing is downloaded and no admin password is needed\./);
-  await body.locator('[data-act="choose:codex"]').click(); // Remove
-  assert.match(await body.innerText(), /Continue sets up Claude from the copy/);
-  assert.equal(await body.locator('[data-act="choose:codex"]').innerText(), 'Pick');
-  await shot('c13-pick-claude', page.locator('#welDlg'));
-  // D16: Continue sets up the pick and goes on to sign-in, for the one picked only.
-  assert.equal(await foot.locator('[data-act="install"]').innerText(), 'Continue');
-  await foot.locator('[data-act="install"]').click();
-  await page.waitForFunction(() => document.querySelector('#welT').textContent === 'Sign in to an agent', null, { timeout: left() });
-  assert.equal(await body.locator('[data-act="start:claude"]').innerText(), 'Sign in');
-  assert.equal(await body.locator('[data-act="start:codex"]').count(), 0, 'Codex was not picked');
-  assert.deepEqual(await readdir(path.join(instance.directory, '.local', 'share', 'p9', 'bin')), ['claude'], 'only the pick');
-  assert.equal(await body.locator('[data-act="term:claude:login"]').innerText(), 'Sign in in a terminal', 'the launcher is a CLI on PATH now');
-  await shot('c13-sign-in', page.locator('#welDlg'));
-
-  // Signed in (the credential file a sign-in leaves; the wizard looks again every 10 s), then on to the terminal step:
-  // tmux is there, the SSH client is not, so it is the admin screen.
-  await mkdir(path.join(instance.directory, '.claude'), { recursive: true });
-  await writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}');
-  await page.waitForFunction(() => document.querySelector('#welFoot [data-act="next"]')?.disabled === false, null, { timeout: left() });
-  for (let i = 0; i < 3 && await title() !== 'Admin password required'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  assert.equal(await title(), 'Admin password required');
-  const ssh = body.locator('[data-admin="ssh"]');
-  const said = await ssh.innerText(), command = await ssh.locator('[data-command]').innerText();
-  const reason = said.indexOf('P9 uses it only for Remote mode and Send to remote; everything else works without it.'), password = said.indexOf('only an admin can change that, so your computer asks for your password.');
-  assert.ok(said.startsWith('SSH client') && reason > 0 && password > reason && said.indexOf(command) > password, 'reason, then why the password, then the command: ' + said);
-  assert.match(command, /^sudo .*\bopenssh/);
-  assert.equal(await body.locator('[data-admin="tmux"]').count(), 0, 'tmux is there');
-  assert.equal(await ssh.locator('[data-act="admin:ssh"]').count(), 0, 'no terminal on its own computer');
-  await shot('c13-admin-screen', page.locator('#welDlg'));
-  // The page names the package only; anything else is refused in main, before sudo.
-  for (const args of [['sandbox', 'x'], ['libatomic1', 'x'], ['ssh', 'a\nb'], ['ssh', ''], ['ssh', 'x'.repeat(1025)], ['ssh']]) {
-    assert.match(await page.evaluate((a) => window.p9.adminInstall(...a).then(() => 'ran', (e) => e.message), args), /ipc-sender-refused/, JSON.stringify(args));
-  }
-  const aptRan = () => readFile(aptLog, 'utf8').catch(() => '');
-  await ssh.locator('[data-admin-pw="ssh"]').fill('not it');
-  await ssh.locator('[data-act="pw:ssh"]').click();
-  await body.locator('[data-admin="ssh"] .wiz-fail', { hasText: 'That password did not work.' }).waitFor({ timeout: left() });
-  assert.equal(await aptRan(), '', 'nothing ran as admin');
-  assert.equal(await body.locator('[data-admin="ssh"] .wiz-fail [data-act="retry"]').count(), 0, 'a wrong password is fixed by Install, not Retry');
-  await body.locator('[data-admin-pw="ssh"]').fill(PASS);
-  await shot('c34-admin-password-event-horizon-prime', page.locator('#welDlg'));
-  await page.evaluate(() => { document.getElementById('themeBtn').click(); document.querySelector('[data-theme-pick="daylight"]').click(); });
-  await shot('c34-admin-password-daylight', page.locator('#welDlg'));
-  await body.locator('[data-act="pw:ssh"]').click();
-  for (const end = Date.now() + 10000; Date.now() < end && !(await aptRan()); ) await wait(100);
-  const calls = (await readFile(sudoLog, 'utf8')).split('---\n').filter((c) => c.includes('p9-admin\n'));
-  assert.equal(calls.at(-1).trimEnd().split('\n').at(-1), command.replace(/(^|; |&& |\| )sudo /g, '$1'), 'sudo ran the command shown, less its sudo');
-  assert.ok(!(await aptRan()).includes('p@ss'), 'the admin command read nothing of the password');
-  assert.equal(await body.locator('[data-admin-pw="ssh"]').inputValue(), '', 'the field is emptied');
-  for (const name of await readdir(home)) if (!(await stat(path.join(home, name))).isDirectory()) assert.ok(!(await readFile(path.join(home, name), 'utf8')).includes('p@ss'), name);
-  // Remote mode keeps the daemon's route: the command typed into a new terminal, never run.
-  assert.equal((await page.evaluate(() => window.p9.chat('adminTerminal', { id: 'ssh' }))).status, 201);
+  const shot = async (name) => { await page.waitForTimeout(400); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+  return { app, page, errors, shot, home, wiz: page.locator('[data-slot="setup-wizard"]') };
+}
+const running = async (instance) => {
   let made;
   for (const end = Date.now() + 10000; Date.now() < end && !made; await wait(100)) made = (await call(instance, '/terminals')).terminals.find((x) => x.state === 'running');
-  await typedNotRun(tmux, made.id, command);
-  assert.deepEqual(errors, []);
-  console.log('PASS item 15 desktop: why line first, Install waits for a pick, Install writes Claude only, Next reaches its sign-in; admin screen: reason, why the password, command; the password runs it, the route types it');
-});
+  assert.ok(made, 'a terminal was made');
+  return made;
+};
 
-// Row 61 on a remote: the terminal step in remote mode has no terminal or Copy button; Install with admin password opens
-// the admin window (row I2) with the command the remote computed, and only the password goes back. main's own handlers
-// refuse first (no remote connected here); then main's status, server and deps handlers are stand-ins for a remote.
-test('Row 61 on a remote: tmux or ssh missing there opens the admin password window, never a terminal', { skip: !linux, timeout: 90000 }, async (t) => {
-  const deadline = Date.now() + 85000, left = () => Math.max(1000, deadline - Date.now());
-  // tmux is missing too: signed in, with a writable workspace, the terminal row is the one check the Set up card counts
-  // that fails. Since fa58abe a fresh install's Mission files count as done, so with tmux there no card showed at all.
-  const { instance, PATH } = await start(t, ['claude'], { without: ['ssh', 'tmux'] });
-  await mkdir(path.join(instance.directory, '.claude'), { recursive: true });
-  await writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}');
-  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-c36-'));
-  t.after(() => rm(home, { recursive: true }));
-  const env = { ...process.env, HOME: home, PATH }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
-  const page = await app.firstWindow();
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  const shot = async (name, what) => { await page.waitForTimeout(400); const png = await what.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-  assert.deepEqual(await page.evaluate(() => window.p9.remoteDepsCheck()), { error: 'not-connected' });
-  assert.deepEqual(await page.evaluate(() => window.p9.remoteDeps('pw')), { error: 'remote-deps-refused' });
-  assert.match(await page.evaluate(() => window.p9.remoteDeps('a\nb').then(() => 'passed', (e) => e.message)), /ipc-sender-refused/);
-  const COMMAND = 'apt-get install -y openssh-client';
-  await app.evaluate(({ ipcMain }, command) => {
-    const calls = globalThis.depsCalls = [];
-    for (const name of ['p9:get-status', 'p9:server', 'p9:remote-deps-check', 'p9:remote-deps']) ipcMain.removeHandler(name);
-    ipcMain.handle('p9:get-status', () => ({ status: 'ok', mode: 'server', host: 'test-remote' }));
-    ipcMain.handle('p9:server', (e, ...a) => a.length ? { error: 'refused' } : { host: 'test-remote', last: 'test-remote', remotes: ['test-remote'], keep: {} });
-    ipcMain.handle('p9:remote-deps-check', (e, ...a) => { calls.push(['check', a.length]); return { command }; });
-    ipcMain.handle('p9:remote-deps', (e, ...a) => { calls.push(['install', a.length, a[0] === 'right p@ss']); return a[0] === 'right p@ss' ? { ok: true } : { error: 'wrong-password' }; });
-  }, COMMAND);
-  await page.reload();
-  await welcomeFromBell(page, { timeout: left() });
-  await page.waitForFunction(() => document.querySelector('#welDlg').open, null, { timeout: left() });
-  const title = () => page.locator('#welT').innerText(), body = page.locator('#welBody'), foot = page.locator('#welFoot');
-  for (let i = 0; i < 6 && await title() !== 'Admin password required'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  assert.equal(await title(), 'Admin password required');
-  assert.equal(await body.locator('[data-act^="admin:"], [data-act^="copy:"], [data-admin-pw]').count(), 0, 'no terminal, Copy or local password field');
-  assert.doesNotMatch(await body.innerText(), /Run in a terminal|your own terminal/);
-  await shot('c36-remote-deps-step', page.locator('#welDlg'));
-  await body.locator('[data-act="rdeps"]').click({ timeout: left() });
-  await page.waitForFunction(() => document.querySelector('#adminDlg').open, null, { timeout: left() });
-  assert.equal(await page.locator('#adminCmd').innerText(), COMMAND, 'the command the remote computed');
-  assert.match(await page.locator('#adminT').innerText(), /test-remote/);
-  await page.locator('#adminPw').fill('not it');
-  await page.locator('#adminOk').click();
-  await page.locator('#adminErr', { hasText: 'That password did not work.' }).waitFor({ timeout: left() });
-  await page.waitForFunction(() => document.querySelector('#adminDlg').open, null, { timeout: left() });
-  await page.locator('#adminPw').fill('right p@ss');
-  await shot('c36-remote-deps-admin-event-horizon-prime', page.locator('#adminDlg'));
-  await page.evaluate(() => { document.getElementById('themeBtn').click(); document.querySelector('[data-theme-pick="daylight"]').click(); });
-  await shot('c36-remote-deps-admin-daylight', page.locator('#adminDlg'));
-  await page.press('#adminPw', 'Enter'); // Enter installs; it used to press Cancel, the form's first button
-  await page.waitForFunction(() => !document.querySelector('#adminDlg').open, null, { timeout: left() });
-  let calls = [];
-  for (const end = Date.now() + 5000; Date.now() < end && calls.length < 4; await wait(100)) calls = await app.evaluate(() => globalThis.depsCalls);
-  assert.deepEqual(calls, [['check', 0], ['install', 1, false], ['check', 0], ['install', 1, true]], 'a check, then only the password, each time');
-  assert.equal(await page.locator('#adminPw').inputValue(), '', 'the field is emptied');
-  assert.deepEqual(errors, []);
-});
-
-// D17: a login that expired leaves its file, so /setup says signed in. The chat's "not signed in" opens the agents step
-// on that agent as Sign-in expired with Sign in and the terminal row (it was "Signed in" with no button: a dead end), and
-// the sign-in URL an agent prints in a P9 terminal opens on Ctrl+click through row 18's checked opener (threat model row 13).
-test('D17: chat sign-in on an expired login is not a dead end; a URL in the terminal opens on Ctrl+click only, also when broken into rows', { skip: !linux, timeout: 90000 }, async (t) => {
-  const deadline = Date.now() + 85000, left = () => Math.max(1000, deadline - Date.now());
+// D7/D8/D17: a login that expired leaves its file, so /setup says signed in while the agent says it is not. The chat's
+// Sign in opens the agents step on that agent as Sign-in expired, with Sign in and the terminal row; the terminal row
+// types the table's command into a new P9 terminal, never runs it; a URL the agent prints there opens on Ctrl+click
+// only, whole, also when broken into rows and right after the terminal resizes (O4).
+test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in in a terminal types the command, and a URL there opens on Ctrl+click only', { skip: !linux, timeout: 120000 }, async (t) => {
   const { instance, tmux } = await start(t, ['claude']);
   await mkdir(path.join(instance.directory, '.claude'), { recursive: true });
   await writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}');
   assert.equal((await call(instance, '/setup')).claude, true, 'the stale file reads as signed in');
   const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   assert.equal((await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'auth-required' })).status, 202);
-  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-d17-'));
-  t.after(() => rm(home, { recursive: true }));
-  const opened = path.join(home, 'opened.txt'), opener = path.join(home, 'open.sh');
+  const opened = path.join(instance.directory, 'opened.txt'), opener = path.join(instance.directory, 'open.sh');
   await writeFile(opener, '#!/bin/sh\nprintf "%s\\n" "$1" >> "' + opened + '"\n', { mode: 0o755 });
-  const env = { ...process.env, HOME: home, P9_OPEN_URL: opener }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
-  const page = await app.firstWindow();
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  const shot = async (name, what = page) => { await page.waitForTimeout(400); const png = await what.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-
-  await page.locator('#nav .row[data-chat="' + id + '"]').click({ timeout: left() });
-  await page.locator('.pane[data-id="' + id + '"] [data-signin]').click({ timeout: left() });
-  await page.waitForFunction(() => document.querySelector('#welDlg').open && document.querySelector('#welT').textContent === 'Sign in to an agent', null, { timeout: left() });
-  const body = page.locator('#welBody');
-  await body.locator('[data-act="start:claude"]').waitFor({ timeout: left() });
-  assert.match(await body.innerText(), /Claude[\s\S]*Sign-in expired/);
-  assert.doesNotMatch(await body.innerText(), /Signed in/);
-  assert.equal(await body.locator('[data-act="start:claude"]').innerText(), 'Sign in');
-  assert.equal(await body.locator('[data-act="term:claude:login"]').innerText(), 'Sign in in a terminal');
-  await shot('d17-wizard-expired', page.locator('#welDlg'));
-
-  await body.locator('[data-act="term:claude:login"]').click();
-  await page.waitForFunction(() => !document.querySelector('#welDlg').open, null, { timeout: left() });
-  let fresh;
-  for (const end = Date.now() + 10000; Date.now() < end && !fresh; await wait(100)) fresh = (await call(instance, '/terminals')).terminals.find((x) => x.state === 'running');
-  await typedNotRun(tmux, fresh.id, 'claude auth login');
+  const { page, errors, shot, wiz } = await nextWindow(t, instance, { P9_OPEN_URL: opener });
+  // The page may name an agent and an action only: anything else is refused before the daemon.
+  await page.waitForFunction(() => window.p9?.chat);
+  for (const body of [{ agent: 'claude', action: 'login', command: 'id' }, { agent: 'claude', action: 'rm' }, { agent: 'x', action: 'login' }]) {
+    assert.deepEqual(await page.evaluate((b) => window.p9.chat('agentTerminal', b), body), { status: 400, body: { error: 'request-refused' } }, JSON.stringify(body));
+  }
+  const notice = page.locator('[data-slot="chat-notice"]', { hasText: 'Claude Code is not signed in on this computer.' });
+  await notice.getByRole('button', { name: 'Sign in' }).click({ timeout: 30000 });
+  await wiz.and(page.locator('[data-step="agents"]')).waitFor({ timeout: 15000 });
+  const claude = wiz.locator('[data-agent="claude"]');
+  await claude.getByText('Sign-in expired').waitFor({ timeout: 10000 }).catch(async (e) => { await shot('next-d17-debug'); console.log('WIZ ' + JSON.stringify(await wiz.innerText())); throw e; });
+  assert.doesNotMatch(await claude.innerText(), /✓ Signed in/);
+  await claude.getByRole('button', { name: 'Sign in to Claude' }).waitFor();
+  await shot('next-d17-wizard-expired');
+  await claude.getByRole('button', { name: "Run Claude's sign-in in a terminal" }).click();
+  const view = page.locator('[data-slot="macro-output-view"]');
+  await view.waitFor({ timeout: 10000 });
+  const fresh = await running(instance);
+  await typedNotRun(tmux, fresh.id, COMMANDS['claude:login']);
   const target = '=p9-' + fresh.id + ':';
-  const cols = Number(tmux('display-message', '-p', '-t', target, '#{pane_width}').trim());
+  const width = () => Number(tmux('display-message', '-p', '-t', target, '#{pane_width}').trim());
+  const rows = view.locator('.xterm-rows > div');
+  // The typed command, read across rows: a long prompt (CI's workspace path) can wrap it mid-word. xterm spaces with U+00A0.
+  const screen = async () => (await rows.allTextContents()).join('').replace(/\s+/g, ' ');
+  for (const end = Date.now() + 10000; Date.now() < end && !(await screen()).includes('claude auth'); await wait(200));
+  assert.ok((await screen()).includes('claude auth'), 'the terminal shows the typed command: ' + JSON.stringify(await screen()));
+  const cols = width();
   // One URL the terminal wraps, one broken into full rows by the program (as Claude Code prints its sign-in URL).
   const soft = 'https://example.com/d17/soft?' + 'a'.repeat(cols + 20), hard = 'https://example.com/d17/hard?' + 'b'.repeat(cols + 20);
   tmux('send-keys', '-t', target, 'C-u', "clear; printf '%s\\n\\n%s\\n%s\\n' '" + soft + "' '" + hard.slice(0, cols) + "' '" + hard.slice(cols) + "'", 'Enter');
-  const rows = page.locator('#termView .xterm-rows > div');
-  await rows.filter({ hasText: /^b{20}/ }).waitFor({ timeout: left() });
+  await rows.filter({ hasText: /^b{20}/ }).waitFor({ timeout: 10000 });
   const read = () => readFile(opened, 'utf8').catch(() => '');
-  const click = async (row, modifiers) => { const box = await row.boundingBox(); await page.mouse.move(box.x + 30, box.y + box.height / 2); await page.waitForTimeout(300); for (const key of modifiers) await page.keyboard.down(key); await page.mouse.down(); await page.mouse.up(); for (const key of modifiers) await page.keyboard.up(key); };
-  await click(rows.filter({ hasText: /^https:\/\/example\.com\/d17\/soft/ }), []);
+  const lines = async (n) => { for (const end = Date.now() + 5000; Date.now() < end && (await read()).split('\n').length < n + 1; await wait(100)); return (await read()).trim().split('\n'); };
+  const click = async (row, ctrl) => {
+    const box = await row.boundingBox(); await page.mouse.move(box.x + 30, box.y + box.height / 2); await page.waitForTimeout(300);
+    if (ctrl) await page.keyboard.down('Control'); await page.mouse.down(); await page.mouse.up(); if (ctrl) await page.keyboard.up('Control');
+  };
+  const softRow = rows.filter({ hasText: /^https:\/\/example\.com\/d17\/soft/ });
+  await click(softRow, false);
   await page.waitForTimeout(800);
   assert.equal(await read(), '', 'a plain click opens nothing');
-  await click(rows.filter({ hasText: /^https:\/\/example\.com\/d17\/soft/ }), ['Control']);
-  for (const end = Date.now() + 5000; Date.now() < end && !(await read()); await wait(100));
-  await click(rows.filter({ hasText: /^b{20}/ }), ['Control']);
-  for (const end = Date.now() + 5000; Date.now() < end && (await read()).split('\n').length < 3; await wait(100));
-  assert.deepEqual((await read()).trim().split('\n'), [soft, hard], 'each whole URL, the second from a click on its second row');
-  await shot('d17-terminal-link');
-  // O4: the terminal resizing while the pointer rests on a link (the dock's first size landing late on a slow runner, a
-  // dock drag, a window resize) must not lose the next Ctrl+click: what is under the pointer at the click opens.
-  const at = await rows.filter({ hasText: /^https:\/\/example\.com\/d17\/soft/ }).boundingBox();
-  const px = at.x + at.width / 2, py = at.y + at.height / 2, width = () => Number(tmux('display-message', '-p', '-t', target, '#{pane_width}').trim());
+  await click(softRow, true);
+  await lines(1);
+  await click(rows.filter({ hasText: /^b{20}/ }), true);
+  assert.deepEqual(await lines(2), [soft, hard], 'each whole URL, the second from a click on its second row');
+  await shot('next-d17-terminal-link');
+  // The terminal resizing while the pointer rests on a link must not lose the next Ctrl+click.
+  const at = await softRow.boundingBox(), px = at.x + at.width / 2, py = at.y + at.height / 2;
   await page.mouse.move(px, py); await page.waitForTimeout(300);
   const wide = width();
-  await page.evaluate(() => { const dock = document.querySelector('#dock'); dock.style.width = dock.offsetWidth - 80 + 'px'; });
+  // Narrower from the right only: the dialog's top-left and its text's rows held, so the link stays under the pointer.
+  await view.evaluate((v) => {
+    const r = v.getBoundingClientRect();
+    Object.assign(v.style, { left: r.left + 'px', top: r.top + 'px', translate: 'none', transform: 'none', maxWidth: r.width - 80 + 'px', width: r.width - 80 + 'px' });
+    for (const p of v.querySelectorAll('[data-slot="dialog-description"]')) p.style.whiteSpace = 'nowrap';
+  });
   for (const end = Date.now() + 5000; Date.now() < end && width() === wide; await wait(100));
   assert.notEqual(width(), wide, 'the terminal took the new size');
   await page.waitForTimeout(500);
-  // The page shows tmux's screen after a resize (O83): narrower, tmux moves the URL's first row up into the scrollback, so
-  // the pointer rests on its second row, which is the same link.
-  const under = await page.evaluate((y) => [...document.querySelectorAll('#termView .xterm-rows > div')]
+  const under = await page.evaluate((y) => [...document.querySelectorAll('[data-slot="macro-output-view"] .xterm-rows > div')]
     .find((row) => { const box = row.getBoundingClientRect(); return y > box.top && y < box.bottom; })?.textContent.trim() ?? '', py);
   assert.ok(under && soft.includes(under), 'the pointer still rests on the link: ' + JSON.stringify(under));
   await page.keyboard.down('Control'); await page.mouse.down(); await page.mouse.up(); await page.keyboard.up('Control');
-  for (const end = Date.now() + 5000; Date.now() < end && (await read()).split('\n').length < 4; await wait(100));
-  assert.deepEqual((await read()).trim().split('\n'), [soft, hard, soft], 'a Ctrl+click right after a resize opens the link under the pointer');
+  assert.deepEqual(await lines(3), [soft, hard, soft], 'a Ctrl+click right after a resize opens the link under the pointer');
+  // Signed in there and closed, as the view says: the row no longer reads expired (the daemon's login record never changed).
+  await view.getByRole('button', { name: 'Hide the terminal' }).click();
+  await view.waitFor({ state: 'detached', timeout: 10000 });
+  await claude.getByText('✓ Signed in').waitFor({ timeout: 10000 });
+  assert.doesNotMatch(await claude.innerText(), /Sign-in expired/);
+  assert.equal(await claude.getByRole('button', { name: "Run Claude's sign-in in a terminal" }).count(), 0, 'no terminal row once signed in');
   assert.deepEqual(errors, []);
-  console.log('PASS D17: expired login shows Sign-in expired with Sign in and the terminal row; terminal URLs open on Ctrl+click only, whole');
 });
 
-// D16: step 3 always says Continue (a CLI installed under a version manager is outside the background service's PATH, so
-// "installed" cannot be told); when setting up fails the reason shows and Continue without it goes on, never stuck.
-test('D16: the pick step says Continue; a failed setup names why and still goes on to sign-in', { skip: !linux, timeout: 60000 }, async (t) => {
-  const deadline = Date.now() + 55000, left = () => Math.max(1000, deadline - Date.now());
+// Item 15, D16, D8: on a computer with no agent set up, the wizard opens itself on the pick. Continue sets up only the
+// agents picked, as launchers in P9's bin folder for the CLIs P9 ships; a setup that fails says why and goes on to
+// sign-in. Codex signs in with its one-time code (codex login --device-auth): the code shows, OpenAI's page opens only
+// when asked, and a codex without code sign-in is named. The page sends two booleans and nothing else.
+test('/next wizard on a real daemon: Continue sets up only the agents picked, a failed setup says why and goes on, and Codex shows its code and opens its page on request', { skip: !linux, timeout: 120000 }, async (t) => {
   const { instance } = await start(t, [], { without: ['ssh'] });
   const bin = path.join(instance.directory, '.local', 'share', 'p9', 'bin');
-  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-d16-'));
-  t.after(() => rm(home, { recursive: true }));
-  const env = { ...process.env, HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
-  const page = await app.firstWindow();
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  const shot = async (name, what = page) => { await page.waitForTimeout(400); const png = await what.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-  const title = () => page.locator('#welT').innerText();
-  const body = page.locator('#welBody'), foot = page.locator('#welFoot');
-  await welcomeFromBell(page, { timeout: left() });
-  await page.waitForFunction(() => document.querySelector('#welDlg')?.open, null, { timeout: left() });
-  for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  assert.equal(await title(), 'Claude, Codex, AGY or several?');
-  await body.locator('[data-act="choose:claude"]').click();
-  await body.locator('[data-act="choose:codex"]').click();
-  assert.equal(await foot.locator('[data-act="install"]').innerText(), 'Continue');
+  const opened = path.join(instance.directory, 'opened.txt'), browser = path.join(instance.directory, 'browser');
+  await writeFile(browser, '#!/bin/sh\nprintf "%s\\n" "$1" >> ' + opened + '\n', { mode: 0o755 });
+  const { page, errors, shot, wiz } = await nextWindow(t, instance, { P9_OPEN_URL: browser }, true);
+  await page.waitForFunction(() => window.p9?.chat);
+  for (const b of [{ claude: true, codex: false, path: '/x' }, { claude: 'yes', codex: false }]) {
+    assert.deepEqual(await page.evaluate((x) => window.p9.chat('installAgents', x), b), { status: 400, body: { error: 'request-refused' } }, JSON.stringify(b));
+  }
+  await wiz.and(page.locator('[data-step="pick"]')).waitFor({ timeout: 30000 });
+  assert.equal(await wiz.locator('h2').innerText(), 'Claude, Codex, AGY or several?');
+  assert.match(await wiz.innerText(), /P9's chats run on an agent, and you need an account with the one you pick: pick the one you already have\./);
+  await wiz.getByRole('button', { name: 'Pick Claude' }).click();
+  await wiz.getByRole('button', { name: 'Pick Codex' }).click();
+  // A bin folder P9 cannot write: the reason shows on the step, and Continue without it goes on.
   await mkdir(bin, { recursive: true });
   await chmod(bin, 0o500);
   t.after(() => chmod(bin, 0o700).catch(() => {}));
-  await foot.locator('[data-act="install"]').click();
-  await foot.locator('[data-act="install"]', { hasText: 'Continue without it' }).waitFor({ timeout: left() });
-  assert.match(await body.innerText(), /P9 could not put the agent where its terminals find it\.[\s\S]*Continue without it goes on/);
-  assert.equal(await title(), 'Claude, Codex, AGY or several?', 'a failure stays on the step to be read');
-  await shot('d16-setup-failed', page.locator('#welDlg'));
-  await foot.locator('[data-act="install"]').click();
-  await page.waitForFunction(() => document.querySelector('#welT').textContent === 'Sign in to an agent', null, { timeout: left() });
-  assert.equal(await body.locator('[data-act="start:claude"]').count(), 1);
-  assert.equal(await body.locator('[data-act="start:codex"]').count(), 1);
-  await shot('d16-on-to-sign-in', page.locator('#welDlg'));
-  assert.deepEqual(errors, []);
-  console.log('PASS D16: Continue on the pick step; a failed setup says why and Continue without it reaches sign-in');
-});
-
-// D8: Codex signs in with its one-time code (codex login --device-auth): the step shows the code and opens OpenAI's page
-// only when asked, and says it opened only after main opened it. A codex without the flag is named, with the terminal way.
-test('D8: Codex sign-in shows its one-time code, opens the page on request only, and names a codex with no code sign-in', { skip: !linux, timeout: 90000 }, async (t) => {
-  const deadline = Date.now() + 85000, left = () => Math.max(1000, deadline - Date.now());
-  const { instance } = await start(t, [], { without: ['ssh'] });
-  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-d8-')), opened = path.join(home, 'opened.txt'), browser = path.join(home, 'browser');
-  t.after(() => rm(home, { recursive: true }));
-  await writeFile(browser, '#!/bin/sh\nprintf "%s\\n" "$1" >> ' + opened + '\n');
-  await chmod(browser, 0o755);
-  const env = { ...process.env, HOME: home, P9_OPEN_URL: browser }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
-  const page = await app.firstWindow();
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  const shot = async (name, what = page) => { await page.waitForTimeout(400); const png = await what.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-  const title = () => page.locator('#welT').innerText();
-  const body = page.locator('#welBody'), foot = page.locator('#welFoot');
-  await welcomeFromBell(page, { timeout: left() });
-  await page.waitForFunction(() => document.querySelector('#welDlg')?.open, null, { timeout: left() });
-  for (let i = 0; i < 4 && await title() !== 'Claude, Codex, AGY or several?'; i++) await foot.locator('[data-act="next"]').click({ timeout: left() });
-  await body.locator('[data-act="choose:codex"]').click();
-  await foot.locator('[data-act="install"]').click();
-  await page.waitForFunction(() => document.querySelector('#welT').textContent === 'Sign in to an agent', null, { timeout: left() });
-  await body.locator('[data-act="start:codex"]').click();
-  const code = body.locator('[data-device-code] code');
-  await code.waitFor({ timeout: left() });
-  assert.equal(await code.innerText(), 'ABCD-12345');
-  assert.equal(await body.locator('[data-act="open:codex"]').innerText(), 'Open the sign-in page');
-  assert.doesNotMatch(await body.innerText(), /Opened the sign-in page/, 'nothing claims a page opened before one did');
+  await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
+  const failed = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: 'P9 could not put the agent where its terminals find it.' });
+  await failed.waitFor({ timeout: 10000 });
+  assert.match(await failed.innerText(), /Continue without it goes on/);
+  assert.equal(await wiz.locator('h2').innerText(), 'Claude, Codex, AGY or several?', 'a failure stays on the step to be read');
+  await shot('next-d16-setup-failed');
+  // Writable again, Retry and Continue set up the two picked, and nothing else.
+  await chmod(bin, 0o700);
+  await failed.getByRole('button', { name: 'Retry' }).click();
+  await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
+  await wiz.and(page.locator('[data-step="agents"]')).waitFor({ timeout: 10000 });
+  assert.deepEqual((await readdir(bin)).sort(), ['claude', 'codex'], 'only the picks');
+  assert.match(await readFile(path.join(bin, 'codex'), 'utf8'), /^#!\/bin\/sh\n# Written by P9[^\n]*\nexec '\/[^'\n]+' '\/[^'\n]+\/@openai\/codex\/bin\/codex\.js' "\$@"\n$/);
+  assert.deepEqual(await wiz.locator('[data-slot="wiz-agent"]').evaluateAll((n) => n.map((x) => x.dataset.agent)), ['claude', 'codex']);
+  // The launchers are CLIs on PATH now, so each also offers its own sign-in in a terminal.
+  await wiz.getByRole('button', { name: "Run Claude's sign-in in a terminal" }).waitFor({ timeout: 15000 });
+  const codex = wiz.locator('[data-agent="codex"]');
+  await codex.getByRole('button', { name: 'Sign in to Codex' }).click();
+  await codex.locator('[data-slot="wiz-device-code"]').filter({ hasText: 'ABCD-12345' }).waitFor({ timeout: 15000 });
+  assert.doesNotMatch(await codex.innerText(), /Opened the sign-in page/, 'nothing claims a page opened before one did');
   assert.equal(await readFile(opened, 'utf8').catch(() => ''), '', 'nothing opens by itself');
-  await shot('d8-codex-code', page.locator('#welDlg'));
-  await body.locator('[data-act="open:codex"]').click();
-  await body.getByText('Opened the sign-in page in your browser.').waitFor({ timeout: left() });
-  // Main says opened once it has started the browser, not once the browser ran: the stand-in writes its line a moment later (CI run 42659942070).
+  await shot('next-d8-codex-code');
+  await codex.getByRole('button', { name: 'Open the sign-in page' }).click();
+  await codex.getByText('Opened the sign-in page in your browser.').waitFor({ timeout: 10000 });
   let line = '';
   for (let i = 0; i < 50 && !line; i++) { line = (await readFile(opened, 'utf8').catch(() => '')).trim(); if (!line) await wait(100); }
   assert.equal(line, 'https://auth.openai.com/codex/device');
-  await body.locator('[data-act="stop:codex"]').click();
+  await codex.getByRole('button', { name: 'Cancel the Codex sign-in' }).click();
   // A later codex without the flag exits 2 naming it: the step says so and how to sign in instead.
   await writeFile(path.join(instance.workspace, 'fake-login-device'), 'unsupported');
-  await body.locator('[data-act="start:codex"]').click();
-  await body.getByText('This Codex has no sign-in with a code').waitFor({ timeout: left() });
-  assert.match(await body.innerText(), /P9 was built with Codex 0\.172\.0/);
-  assert.equal(await body.locator('[data-act="term:codex:login"]').count(), 1, 'the terminal way is offered');
-  await shot('d8-codex-unsupported', page.locator('#welDlg'));
+  await codex.getByRole('button', { name: 'Retry the Codex sign-in' }).click();
+  await codex.getByText(/This Codex has no sign-in with a code \(P9 was built with Codex 0\.172\.0/).waitFor({ timeout: 15000 });
+  await codex.getByRole('button', { name: "Run Codex's sign-in in a terminal" }).waitFor();
+  await shot('next-d8-codex-unsupported');
   assert.deepEqual(errors, []);
-  console.log('PASS D8: the code shows, the page opens on request only, and a codex without the flag is named');
+});
+
+// Item 15 (threat model row 61): with tmux there and the SSH client not, the terminal step is the admin screen: the
+// reason, why the password, then the command. The password runs exactly that command through sudo once and is kept
+// nowhere; Run in a terminal types it into a new P9 terminal, never runs it. main refuses anything but a dependency's
+// name and one password line, and the remote's handlers refuse with no remote connected (the remote's screen itself:
+// next-live-2, "the setup wizard's terminal screen ... on a remote asks there").
+test('/next wizard on a real daemon: the admin screen runs the shown command with the password through sudo, keeps the password nowhere, and types it into a terminal on request', { skip: !linux, timeout: 120000 }, async (t) => {
+  const { instance, tmux, PATH } = await start(t, ['claude'], { without: ['ssh'] });
+  await mkdir(path.join(instance.directory, '.claude'), { recursive: true });
+  await writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}');
+  // sudo: records its arguments, reads the password line, validates for -v, else runs what follows --. apt-get: records.
+  const stubs = path.join(instance.directory, 'stubs'), logs = await mkdtemp(path.join(os.tmpdir(), 'p9-sudo-'));
+  t.after(() => rm(logs, { recursive: true, force: true }));
+  const sudoLog = path.join(logs, 'sudo.txt'), aptLog = path.join(logs, 'apt.txt'), PASS = "it's p@ss $x";
+  await mkdir(stubs);
+  await writeFile(path.join(stubs, 'sudo'), '#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done >> "' + sudoLog + '"; echo --- >> "' + sudoLog + '"\nIFS= read -r pw || true\n'
+    + '[ "$pw" = "$(printf "%s" ' + "'it'\\''s p@ss $x'" + ')" ] || { echo "Sorry, try again." >&2; exit 1; }\n'
+    + 'while [ $# -gt 0 ] && [ "$1" != -- ]; do [ "$1" = -v ] && exit 0; shift; done\nshift; exec "$@"\n', { mode: 0o755 });
+  await writeFile(path.join(stubs, 'apt-get'), '#!/bin/sh\necho "apt-get $*" >> "' + aptLog + '"; cat >> "' + aptLog + '"\n', { mode: 0o755 });
+  const { page, errors, shot, wiz, home } = await nextWindow(t, instance, { PATH: stubs + ':' + PATH });
+  await page.waitForFunction(() => window.p9?.chat);
+  for (const b of [{ id: 'sandbox' }, { id: 'ssh', command: 'id' }, { id: 'libatomic1' }]) {
+    assert.deepEqual(await page.evaluate((x) => window.p9.chat('adminTerminal', x), b), { status: 400, body: { error: 'request-refused' } }, JSON.stringify(b));
+  }
+  for (const args of [['sandbox', 'x'], ['libatomic1', 'x'], ['ssh', 'a\nb'], ['ssh', ''], ['ssh', 'x'.repeat(1025)], ['ssh']]) {
+    assert.match(await page.evaluate((a) => window.p9.adminInstall(...a).then(() => 'ran', (e) => e.message), args), /ipc-sender-refused/, JSON.stringify(args));
+  }
+  assert.deepEqual(await page.evaluate(() => window.p9.remoteDepsCheck()), { error: 'not-connected' });
+  assert.deepEqual(await page.evaluate(() => window.p9.remoteDeps('pw')), { error: 'remote-deps-refused' });
+  assert.match(await page.evaluate(() => window.p9.remoteDeps('a\nb').then(() => 'passed', (e) => e.message)), /ipc-sender-refused/);
+
+  // A missing SSH client fails no setup row, so the wizard does not open itself: Settings → Setup, then on to Terminal.
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Setup', exact: true }).click();
+  const atTerminal = wiz.and(page.locator('[data-step="terminal"]'));
+  await wiz.waitFor({ timeout: 10000 });
+  for (let i = 0; i < 6 && !(await atTerminal.count()); i++) {
+    const step = await wiz.getAttribute('data-step');
+    await wiz.getByRole('button', { name: /^(Set up this computer|Next|Continue)$/ }).last().click();
+    await page.waitForFunction((was) => document.querySelector('[data-slot="setup-wizard"]')?.dataset.step !== was, step, { timeout: 10000 })
+      .catch(async (e) => { await shot('next-c34-debug'); console.log('WIZ ' + JSON.stringify(await wiz.innerText())); throw e; });
+  }
+  await atTerminal.waitFor({ timeout: 10000 });
+  assert.equal(await wiz.locator('h2').innerText(), 'Admin password required');
+  assert.equal(await wiz.locator('[data-admin="tmux"]').count(), 0, 'tmux is there');
+  const ssh = wiz.locator('[data-admin="ssh"]');
+  const said = await ssh.innerText(), command = await ssh.locator('[data-slot="wiz-command"]').innerText();
+  const reason = said.indexOf('P9 uses it only for Remote mode and Send to remote; everything else works without it.'), why = said.indexOf('only an admin can change that, so your computer asks for your password.');
+  assert.ok(reason > 0 && why > reason && said.indexOf(command) > why, 'reason, then why the password, then the command: ' + said);
+  assert.match(command, /^sudo .*\bopenssh/);
+  const field = ssh.getByLabel('Admin password for your account on this computer'), install = ssh.getByRole('button', { name: /^Install / });
+  const aptRan = () => readFile(aptLog, 'utf8').catch(() => '');
+  await field.fill('not it');
+  await install.click();
+  await ssh.locator('[data-slot="wiz-fail"]').filter({ hasText: 'That password did not work.' }).waitFor({ timeout: 10000 });
+  assert.equal(await aptRan(), '', 'nothing ran as admin');
+  await field.fill(PASS);
+  await shot('next-c34-admin-password');
+  await install.click();
+  for (const end = Date.now() + 10000; Date.now() < end && !(await aptRan()); ) await wait(100);
+  const calls = (await readFile(sudoLog, 'utf8')).split('---\n').filter((c) => c.includes('p9-admin\n'));
+  assert.equal(calls.at(-1).trimEnd().split('\n').at(-1), command.replace(/(^|; |&& |\| )sudo /g, '$1'), 'sudo ran the command shown, less its sudo');
+  assert.ok(!(await aptRan()).includes('p@ss'), 'the admin command read nothing of the password');
+  assert.equal(await field.inputValue(), '', 'the field is emptied');
+  for (const dir of [home, instance.directory]) for (const name of await readdir(dir)) {
+    if (!(await stat(path.join(dir, name))).isDirectory()) assert.ok(!(await readFile(path.join(dir, name), 'utf8')).includes('p@ss'), name);
+  }
+  // The daemon's route: the command typed into a new terminal, never run.
+  assert.equal((await page.evaluate(() => window.p9.chat('adminTerminal', { id: 'ssh' }))).status, 201);
+  await typedNotRun(tmux, (await running(instance)).id, command);
+  assert.deepEqual(errors, []);
 });
 
 // D8: the flag is hidden in codex's help, so the codex P9 ships is pinned: the lockfile's version, and its login takes it.

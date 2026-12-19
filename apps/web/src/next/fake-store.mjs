@@ -126,7 +126,7 @@ export function createFakeStore(initial = {}) {
       emit();
       return structuredClone(msg);
     },
-    toggleThreadState(chatId) {
+    toggleThreadState(chatId, _reason) { // the fake store says no stop reason
       const chat = state.chats.find((c) => c.id === chatId);
       if (!chat) return false;
       chat.state = chat.state === 'stopped' ? 'running' : 'stopped';

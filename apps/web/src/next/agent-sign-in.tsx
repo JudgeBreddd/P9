@@ -25,8 +25,8 @@ export const Yes = ({ ok, good, bad }: { ok: boolean; good: string; bad: string 
   <span className={"text-sm " + (ok ? "text-success" : "text-status-interrupted")}>{ok ? "✓ " + good : bad}</span>
 )
 
-export function AgentSignIn({ agent, signedIn, login, busy, code, setCode, onSignIn, info, slot, children }: {
-  agent: SignInAgent; signedIn: boolean; login?: Login; busy: boolean; code: string; setCode: (code: string) => void
+export function AgentSignIn({ agent, signedIn, expired, login, busy, code, setCode, onSignIn, info, slot, children }: {
+  agent: SignInAgent; signedIn: boolean; expired?: boolean; login?: Login; busy: boolean; code: string; setCode: (code: string) => void
   onSignIn: (what: SignAct) => void; info?: string; slot: string; children?: React.ReactNode
 }) {
   const { id: a, short: n, account, signIn: kind } = agent
@@ -36,7 +36,7 @@ export function AgentSignIn({ agent, signedIn, login, busy, code, setCode, onSig
     <div data-slot={slot} data-agent={a} className="flex flex-col gap-1">
       <Row name={n} note={account}>
         {l.running ? <span className="text-xs text-muted-foreground">{device ? (l.code ? "" : "Getting a code…") : "Waiting for the browser…"}</span>
-          : <Yes ok={signedIn} good="Signed in" bad="Not signed in" />}
+          : <Yes ok={signedIn} good="Signed in" bad={expired ? "Sign-in expired" : "Not signed in"} />}
         {!external && (l.running ? <>
           {typeof l.url === "string"
             ? <a className={buttonVariants({ size: "sm", variant: device ? "default" : "outline" })} href={l.url} target="_blank" rel="noopener noreferrer">Open the sign-in page</a>

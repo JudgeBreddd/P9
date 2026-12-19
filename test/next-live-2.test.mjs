@@ -5742,9 +5742,10 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
   const chunks = []; page.on('request', r => { if (r.url().endsWith('.js')) chunks.push(r.url()); });
   const list = [{ ...LIST[0] }, { id: B, provider: 'codex', title: 'Codex chat', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle' }];
   await page.addInitScript(([list, history]) => {
-    // A fresh install's pets: every focus off, the bundled System pet picked; Codex has its own.
-    const look = codex => ({ on: false, size: 64, claude: null, codex, system: 'skipper', top: null, pane: null });
-    let saved = { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: { chat: look('boba'), dev: look(null), mission: look(null) }, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true };
+    // A fresh install's pets: every focus off, the bundled System pet picked; Codex has its own. Claude's pick in Chat
+    // Focus names a pet folder that is gone (deleted, or removed under an older release).
+    const look = (codex, claude = null) => ({ on: false, size: 64, claude, codex, system: 'skipper', top: null, pane: null });
+    let saved = { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: { chat: look('boba', 'gone-pet'), dev: look(null), mission: look(null) }, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 }, nextChat: true };
     window.calls = [];
     const pets = [{ name: 'skipper', displayName: 'Skipper' }, { name: 'boba', displayName: 'Boba' }];
     // An 8 x 9 sheet of 192 x 208 frames, one colour per pet.
@@ -5754,7 +5755,7 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
       setSettings: async s => { window.calls.push(['save', s]); saved = s; return s; },
       listPets: async () => ({ pets: [...pets], importable: 0 }),
       installPets: async cmd => { window.calls.push(['install', cmd]); pets.push({ name: 'pixel', displayName: 'Pixel' }); return { added: [{ name: 'pixel' }], refused: [] }; },
-      loadPet: async name => { window.calls.push(['loadPet', name]); return { sprite: await sheet(name === 'boba' ? 'tan' : 'teal'), displayName: name }; },
+      loadPet: async name => { window.calls.push(['loadPet', name]); if (name === 'gone-pet') throw new Error('no such pet'); return { sprite: await sheet(name === 'boba' ? 'tan' : 'teal'), displayName: name }; },
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
@@ -5780,6 +5781,9 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
   const show = group.getByRole('checkbox', { name: 'Show pets in Chat Focus' });
   assert.equal(await show.getAttribute('aria-checked'), 'false');
   assert.deepEqual(await Promise.all(['System pet', 'Codex pet'].map(n => group.getByRole('button', { name: n, exact: true }).getAttribute('data-value'))), ['skipper', 'boba']);
+  // The missing pick cannot be listed, so the picker shows what the chat will: System's pet.
+  const claudePick = group.getByRole('button', { name: 'Claude pet', exact: true });
+  assert.deepEqual([await claudePick.getAttribute('data-value'), (await claudePick.textContent()).trim()], ['', 'Same as System']);
   // The Install button installs the pasted command, and the new pet joins the library.
   await group.getByRole('textbox', { name: 'Pet install command' }).fill('npx petdex@latest install pixel');
   await group.getByRole('button', { name: 'Install', exact: true }).click();
@@ -5790,15 +5794,33 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
   await show.click();
   await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].pet.chat.on === true));
   const saved = (await page.evaluate(() => window.calls)).filter(c => c[0] === 'save').at(-1)[1];
-  assert.deepEqual([saved.pet.chat.on, saved.pet.chat.codex, saved.pet.dev.on, saved.zoom], [true, 'boba', false, 1], 'one focus changes; the rest is sent back as it was');
+  assert.deepEqual([saved.pet.chat.on, saved.pet.chat.codex, saved.pet.chat.claude, saved.pet.dev.on, saved.zoom], [true, 'boba', 'gone-pet', false, 1], 'one focus changes; the rest is sent back as it was');
   await page.keyboard.press('Escape');
   await win.waitFor({ state: 'detached' });
   // The Claude chat shows System's pet, beside its message box.
   await pet.waitFor({ timeout: 10000 });
   assert.equal(await pet.getAttribute('data-pet-name'), 'skipper');
+  assert.ok((await page.evaluate(() => window.calls)).some(c => c[0] === 'loadPet' && c[1] === 'gone-pet'), 'the chat tried Claude\'s own pick first');
   const [cv, box] = await Promise.all([pet.boundingBox(), page.locator('[data-slot="chat-main"] [data-slot="composer"]').boundingBox()]);
   assert.ok(cv.width > 0 && cv.height === 64 && cv.y < box.y + box.height, 'drawn at its size, by the message box: ' + JSON.stringify([cv, box]));
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT pets-claude-chat ' + (await page.screenshot()).toString('base64')); }
+  // Dragged, it keeps its place beside the message box when the box moves (here a narrower window), and the spot is saved.
+  const composer = page.locator('[data-slot="chat-main"] [data-slot="chat-dock"] [data-slot="composer"]');
+  const from = async () => { const p = await pet.boundingBox(), b = await composer.boundingBox(); return [p.x + p.width / 2 - b.x, p.y + p.height / 2 - b.y, b.x]; };
+  const [p0, b0] = [await pet.boundingBox(), await composer.boundingBox()];
+  await page.mouse.move(p0.x + p0.width / 2, p0.y + p0.height / 2); await page.mouse.down();
+  await page.mouse.move(b0.x + 60, b0.y - 40, { steps: 5 }); await page.mouse.up();
+  await page.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('p9-pet-spots') || '{}')).some(s => Array.isArray(s.box)));
+  await page.waitForTimeout(300);
+  const before = await from();
+  assert.ok(Math.abs(before[0] - 60) <= 2 && Math.abs(before[1] + 40) <= 2, 'dropped where let go: ' + JSON.stringify(before));
+  const vp = page.viewportSize();
+  await page.setViewportSize({ width: vp.width - 200, height: vp.height });
+  await page.waitForTimeout(400);
+  const after = await from();
+  assert.notEqual(after[2], before[2], 'the narrower window moved the message box');
+  assert.ok(Math.abs(after[0] - before[0]) <= 2 && Math.abs(after[1] - before[1]) <= 2, 'the pet moved with the box: ' + JSON.stringify({ before, after }));
+  await page.setViewportSize(vp);
   // The Codex chat shows Codex's own pet.
   await page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Codex chat' }).click();
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-main"] [data-slot="chat-pet"]')?.dataset.petName === 'boba');
@@ -8301,6 +8323,27 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   assert.match(await grok.innerText(), /grok not logged in/, 'a signed-out tool says so, not its old windows');
   assert.equal(await grok.locator('.prow').count(), 0);
   assert.match(await usage.locator('[data-slot="usage-totals"]').innerText(), /12,345 in · 678 out · \$1\.50/);
+  // A provider profile's spend is its own line, outside the Claude totals, named an estimate; the totals say what they count.
+  const FAR = { id: 'p1', name: 'Far <b>Cloud</b>', inputTokens: 1000, outputTokens: 500, cachedTokens: 200, costUsd: 47.42, turns: 1 };
+  const PROFILE_LINE = 'Far <b>Cloud</b> (profile): 1,000 input · 500 output tokens · 1 turn · $47.42 estimated at Claude prices, not billed by Claude';
+  const refresh = () => usage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.evaluate(f => Object.assign(window.usageBody, { profiles: [f], tokens: 'prompted turns and Claude Code\'s own runs' }), FAR);
+  await refresh();
+  await usage.locator('[data-profile]').waitFor();
+  assert.equal(await usage.locator('[data-profile]').innerText(), PROFILE_LINE);
+  assert.equal(await usage.locator('[data-tokens]').innerText(), 'Tokens counted: prompted turns and Claude Code\'s own runs');
+  assert.match(await usage.locator('[data-slot="usage-totals"]').innerText(), /12,345 in · 678 out · \$1\.50/, 'the totals leave the profile out');
+  // With no Claude records (state counts Claude records only) the profile line still shows.
+  await page.evaluate(() => { window.usageBody.state = 'unavailable'; });
+  await refresh();
+  await usage.getByText(/No chat token records yet/).waitFor();
+  assert.deepEqual([await usage.locator('[data-profile]').count(), await usage.locator('[data-tokens]').count()], [1, 0]);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT usage-profile-only ' + (await page.screenshot()).toString('base64'));
+  // An answer with neither (an older daemon after a reconnect) takes both lines away, without a reload.
+  await page.evaluate(() => { Object.assign(window.usageBody, { state: 'ok' }); delete window.usageBody.profiles; delete window.usageBody.tokens; });
+  await refresh();
+  await usage.locator('[data-profile]').waitFor({ state: 'detached' });
+  assert.equal(await usage.locator('[data-tokens]').count(), 0);
 
   // Tokens: the history loads, its range buttons read again for the picked days; arrow keys move along the tabs.
   await usage.getByRole('tab', { name: 'Limits' }).focus();

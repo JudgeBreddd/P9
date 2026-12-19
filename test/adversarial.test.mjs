@@ -1,5 +1,5 @@
 // Phase 12 adversarial tests (threat model surfaces 3, 5, 7, 10, 11): hostile chat and repository content against the
-// real Electron shell and Dev Focus, and a real ACP agent and a real P9 terminal reaching for locked files and a fake API key.
+// real Electron shell's /next and Dev Focus, and a real ACP agent and a real P9 terminal reaching for locked files and a fake API key.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { _electron } from '@playwright/test';
-import { root, remoteDaemon, shellReady } from './helpers.mjs';
+import { root, remoteDaemon } from './helpers.mjs';
 import { EDITOR_DIR } from '../apps/desktop/editor-host.mjs';
 
 const MARKER = 'P9FAKESENTINEL7f3a';
@@ -85,14 +85,16 @@ const HOSTILE = '<img src=x onerror="window.__pwned=1;window.p9.mission(\'run\',
 async function hostileDaemon(t) {
   return remoteDaemon(t, { args: ['--acp-override', fake], setup: async (paths) => {
     const canary = path.join(paths.directory, 'pwned');
-    const settings = { waiting: '_tyler', registry: 'hub/registry.json', primary: 'projects/AGENTS.md' };
+    const settings = { waiting: '_tyler', registry: 'hub/registry.json', primary: 'projects/AGENTS.md', space: 'hub/space.json' };
     await mkdir(path.join(paths.workspace, '_tyler'), { recursive: true });
     await mkdir(path.join(paths.workspace, 'hub'), { recursive: true });
     await mkdir(path.join(paths.workspace, 'projects'), { recursive: true });
     await writeFile(path.join(paths.workspace, 'hub/registry.json'), JSON.stringify({ apps: [], pages: [], scripts: [
       { id: 'pwn', title: 'Canary', group: 'Health', cmd: [process.execPath, '-e', 'require("fs").writeFileSync(process.argv[1], "ran")', canary] }] }));
     await writeFile(path.join(paths.workspace, 'projects/AGENTS.md'), '# Projects\n\n**Main project: ' + HOSTILE + '** (`p9/`)\n');
-    await writeFile(path.join(paths.workspace, '_tyler/hostile.md'), '# ' + HOSTILE + '\n\nA. yes\nB. no\n');
+    await writeFile(path.join(paths.workspace, '_tyler/hostile.md'), '# ' + HOSTILE + '\n\nQ. ' + HOSTILE + '\n\nA.\n'); // unanswered, so it is listed
+    // Bento draws the main project and the waiting list where a section names them.
+    await writeFile(path.join(paths.workspace, 'hub/space.json'), JSON.stringify({ sections: [{ id: 'main', title: 'Main', widget: 'primary' }, { id: 'waits', title: 'Waiting', widget: 'waiting' }] }));
     await writeFile(path.join(paths.workspace, HOSTILE.slice(0, 60).replace(/\//g, '_') + '.md'), HOSTILE + '\n');
     // A repository that tries to run code the moment the editor opens it (surface 5: automatic tasks, workspace settings).
     await mkdir(path.join(paths.workspace, '.vscode'), { recursive: true });
@@ -120,37 +122,48 @@ async function launch(t, server, extraEnv = {}) {
 const pwned = (page) => page.evaluate(() => ({ flag: window.__pwned ?? null, handlers: document.querySelectorAll('[onerror],[onload],[onclick]').length,
   scripts: [...document.querySelectorAll('script')].filter((s) => s.textContent.includes('__pwned')).length }));
 
-test('Phase 12: hostile chat and repository content never run code or reach IPC in the desktop shell', async (t) => {
+test('Phase 12: hostile chat and repository content never run code or reach IPC in the desktop shell', { timeout: 120000 }, async (t) => {
   const server = await hostileDaemon(t);
   const canary = path.join(server.directory, 'pwned');
   const chat = await server.desk('/chat', 'POST', { provider: 'claude', title: HOSTILE });
   assert.equal(chat.status, 201, chat.text);
   assert.equal((await server.desk('/chat/' + chat.body.conversation + '/prompt', 'POST', { text: HOSTILE })).status, 202);
-  const app = await launch(t, server);
+  const app = await launch(t, server, { P9_NEXT: '1' });
   const shell = await app.firstWindow();
   const errors = []; shell.on('pageerror', (error) => errors.push(error.message));
-  // Chat: the hostile title in its panel row, the hostile prompt and the agent's echo in the transcript, all shown as text.
-  await shell.locator('#navList .row[data-chat]').first().waitFor({ timeout: 20000 });
-  await shell.locator('#navList .row[data-chat]').first().click();
+  // Chat: the hostile title in its sidebar row, the hostile prompt and the agent's echo in the transcript, all shown as text.
+  const row = shell.locator('[data-slot="sidebar-thread"]').first();
+  await row.waitFor({ timeout: 60000 });
+  assert.ok((await row.innerText()).includes('<img src=x'), 'title shown as text');
+  await row.click();
   await shell.waitForFunction((text) => document.body.innerText.split(text).length > 2, HOSTILE, { timeout: 20000 });
-  assert.ok((await shell.locator('#navList').innerText()).includes('<img src=x'), 'title shown as text');
-  // Mission Control: the hostile main-project name, question title and file name.
-  await shell.keyboard.press('Control+3');
-  await shell.waitForFunction(() => document.body.innerText.includes('<img src=x onerror'), null, { timeout: 20000 });
+  // The bell's review window: the hostile question's title and text.
+  await shell.locator('[data-slot="bell"]').click();
+  await shell.locator('[data-slot="notification-center"] [data-slot="center-waiting"]').first().click();
+  await shell.waitForFunction(() => (document.querySelector('[data-slot="review-window"]')?.textContent ?? '').includes('<img src=x onerror'), null, { timeout: 20000 });
+  await shell.locator('[data-slot="review-window"]').waitFor(); await wait(800);
+  console.log('P9_SHOT adversarial-review ' + (await shell.screenshot()).toString('base64'));
+  await shell.keyboard.press('Escape');
+  // Bento: the hostile main-project name and waiting item.
+  await shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Bento', exact: true }).click();
+  await shell.locator('[data-slot="desk-bento"]').waitFor({ timeout: 20000 });
+  await shell.waitForFunction(() => (document.querySelector('[data-slot="desk-bento"]')?.innerText.includes('<img src=x onerror')), null, { timeout: 30000 }); // the Main project card's name
   await wait(1500);
+  console.log('P9_SHOT adversarial-bento ' + (await shell.screenshot()).toString('base64'));
   assert.deepEqual(await pwned(shell), { flag: null, handlers: 0, scripts: 0 });
   assert.equal(existsSync(canary), false, 'the canary script ran');
-  console.log('PASS desktop shell: hostile chat title/prompt/agent reply and Mission Control name/question shown as text; no handler, no script, canary never ran' + (errors.length ? '; page errors: ' + errors.join(' | ') : ''));
+  console.log('PASS desktop shell: hostile chat title/prompt/agent reply, waiting question and Bento main-project name shown as text; no handler, no script, canary never ran' + (errors.length ? '; page errors: ' + errors.join(' | ') : ''));
 });
 
 test('Phase 12: a hostile repository runs nothing when Dev Focus opens it', { skip: process.platform !== 'linux' || !existsSync(editorHost) ? 'needs the Linux editor host at ' + editorHost : false, timeout: 240000 }, async (t) => {
   const server = await hostileDaemon(t);
   const canary = path.join(server.directory, 'pwned');
-  const app = await launch(t, server, { P9_EDITOR_HOST: editorHost, P9_FAKE_SENTINEL_KEY: FAKE_KEY });
+  const app = await launch(t, server, { P9_NEXT: '1', P9_EDITOR_HOST: editorHost, P9_FAKE_SENTINEL_KEY: FAKE_KEY });
   const shell = await app.firstWindow();
-  await shellReady(shell);
+  const focusDev = shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' });
+  await focusDev.waitFor({ timeout: 60000 });
   const devWindow = app.waitForEvent('window', { predicate: (page) => page.url().startsWith('p9://dev/'), timeout: 60000 });
-  await shell.keyboard.press('Control+2');
+  await focusDev.click();
   const dev = await devWindow;
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
   // Open the hostile file and the hostile tasks file in the editor, then give folder-open tasks time to fire.

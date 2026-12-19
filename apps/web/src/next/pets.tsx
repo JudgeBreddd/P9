@@ -180,9 +180,10 @@ export function PetsGroup({ runners }: { runners: () => Runners }) {
             onChange={(e) => setSize(+e.target.value)} onPointerUp={() => size != null && setPet({ size })} onKeyUp={() => size != null && setPet({ size })} />
           <span className="w-12 font-mono text-xs">{size ?? f.size}px</span>
         </Row>
+        {/* A pick whose folder is gone shows as none, as the chat does (it falls back to System, or the spinner). */}
         {roles.map(([r, label]) => (
           <Row key={r} title={label} note={`The pet shown while ${r === "system" ? "P9 itself" : label} is working.`}>
-            <Pick label={label + " pet"} value={(f[r] as string | null) ?? ""} off={false} change={(v) => setPet({ [r]: v || null })}
+            <Pick label={label + " pet"} value={lib.pets.some((p) => p.name === f[r]) ? (f[r] as string) : ""} off={false} change={(v) => setPet({ [r]: v || null })}
               choices={[["", r === "system" ? "None (spinner)" : "Same as System"], ...lib.pets.map((p) => [p.name, p.displayName] as [string, string])]} />
           </Row>
         ))}

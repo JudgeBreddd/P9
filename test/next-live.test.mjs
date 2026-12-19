@@ -11,6 +11,7 @@ import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../ap
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
+import { startMode } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
@@ -254,6 +255,23 @@ test('live card: a PR re-read for the same commit keeps the last answer on the c
   assert.equal(err?.gh, 'error', 'a new commit whose PR read fails says so');
   card.gitPr(a); card.view(a); await tick(); await tick(); waiting.splice(0).forEach(f => f()); await tick();
   assert.equal(card.view(a).git.pr, err, 'the same failure again keeps the old object');
+});
+
+// The old desktop's hidden-window rule (claude-usage-screens): a hidden window reads no plan limits, so the daemon's poll can
+// stop, and nothing waits to read later; shown again (the window's focus) it reads at once.
+test('live card: a hidden window reads no usage and waits for none; shown again it reads at once', async (t) => {
+  const had = Object.hasOwn(globalThis, 'document'), was = globalThis.document;
+  globalThis.document = { hidden: true };
+  t.after(() => { if (had) globalThis.document = was; else delete globalThis.document; });
+  const timers = [], later = (fn, ms) => { timers.push([fn, ms]); return timers.length; }, tick = () => new Promise(r => setTimeout(r, 0));
+  let reads = 0;
+  const card = liveCard({ call: async () => ({ status: 503, body: {} }), usage: async () => { reads++; return { status: 200, body: { limits: {} } }; }, chat: () => null, emit() {}, later });
+  card.watch(); await tick();
+  assert.deepEqual([reads, timers.length], [0, 0], 'no usage read while the window is hidden, and none waiting');
+  globalThis.document.hidden = false;
+  card.refresh(); await tick();
+  assert.equal(reads, 1, 'shown again, it reads at once');
+  assert.ok(timers.some(([, ms]) => ms === 60000), 'and each minute after');
 });
 
 test('live card: a failed re-read stays due until one lands, a turn\'s end re-reads every chat\'s git, a missing folder says so once, a usage change during a read reads again, nothing is scheduled after stop', async () => {
@@ -4620,6 +4638,37 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.equal(sends(b).at(-1).mode, 'Look');
 });
 
+// The mode a new chat starts in (startMode), from the old screen's tests of it: the last mode picked, but a loosened one
+// only after "Turn on, don't show again" (a plain Turn on was for that chat); Settings' New chats start in wins over the
+// last pick, and a chat's own pick does not change it; back to Last mode picked, the last pick wins again.
+test('live store: a new chat starts in the last mode picked, a loosened one only after don\'t show again, and Settings\' start mode wins over it', async (t) => {
+  const A = 'chat-m14', had = globalThis.localStorage, kept = new Map();
+  globalThis.localStorage = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: k => kept.delete(k) };
+  const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const agents = [{ id: 'twelfth', name: 'Twelfth', first: 'Ask', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }];
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'ask', name: 'Ask' })], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); if (had === undefined) delete globalThis.localStorage; else globalThis.localStorage = had; });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  assert.equal(startMode('twelfth'), 'Ask', 'nothing picked yet: the agent\'s first mode');
+  store.setModelConfig({ permission: 'Look' });
+  assert.equal(startMode('twelfth'), 'Look', 'the last pick');
+  store.setModelConfig({ permission: 'Free' });
+  store.answerMode('yes');
+  assert.equal(store.getState().modelConfig.permission, 'Free');
+  assert.equal(startMode('twelfth'), 'Ask', 'Turn on was for that chat: a new one does not start loosened');
+  store.setModelConfig({ permission: 'Look' });
+  store.setModelConfig({ permission: 'Free' });
+  store.answerMode('never');
+  assert.equal(startMode('twelfth'), 'Free', 'don\'t show again: new chats start in it');
+  // Settings' New chats start in (p9-mode-default:, which settings-chat.tsx saves) wins; a chat's pick leaves it.
+  localStorage.setItem('p9-mode-default:twelfth', 'Look');
+  store.setModelConfig({ permission: 'Ask' });
+  assert.equal(startMode('twelfth'), 'Look');
+  localStorage.removeItem('p9-mode-default:twelfth');
+  assert.equal(startMode('twelfth'), 'Ask', 'back to Last mode picked: the last pick');
+});
+
 // Settings' Unrestricted mode moves the chats already open (the old screen's rule): on, each to its agent's loosest mode;
 // off, one on that mode back to the mode a new chat starts in. A profile chat keeps its profile's mode.
 test('live store: Unrestricted mode moves the open chats to the loosest mode and back; a profile chat keeps its own', async (t) => {
@@ -4644,6 +4693,30 @@ test('live store: Unrestricted mode moves the open chats to the loosest mode and
   await until(store, s => s.activeChatId === P && s.modelConfig.permission === 'Look');
   store.followFree(true);
   assert.equal(mode(), 'Look', 'a profile chat keeps its own mode');
+});
+
+// MC-4 on /next: Unrestricted takes a Codex chat in Plan out of it, to the loosest mode, Plan off with the next send
+// (running or not: the mode always goes with a send and the daemon applies it at the turn's start); off, back to the start mode.
+test('live store: Unrestricted takes a Codex chat out of Plan to its loosest mode, Plan off with the next send; off puts it back', async (t) => {
+  const A = 'chat-f3';
+  const list = [{ id: A, provider: 'codex', title: 'Planned', folder: '/w', created: T0, used: T0 + 9500, state: 'running' }];
+  const catalog = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }, { name: 'Full access', tier: 4 }];
+  const collab = cur => ({ id: 'collab', name: 'Collaboration', category: 'collaboration_mode', current: cur, options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] });
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'read-only', name: 'Read only' }), ev(2, A, 'config', { pickers: [collab('plan')] })],
+    act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: catalog }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  const mode = () => store.getState().modelConfig.permission;
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 4 && s.modelConfig.permission === 'Plan');
+  store.followFree(true);
+  assert.equal(mode(), 'Full access', 'out of Plan, to the loosest mode');
+  assert.equal(store.getState().modeAsk, null, 'no question in Unrestricted mode');
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.deepEqual([sends(b).at(-1).mode, sends(b).at(-1).config], ['Full access', { collab: 'default' }]);
+  b.push(ev(20, A, 'config', { pickers: [collab('default')] }), ev(21, A, 'mode', { mode: 'full-access', name: 'Full access' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note ?? ''));
+  store.followFree(false);
+  assert.equal(mode(), 'Read only', 'off: back to the mode a new chat starts in');
 });
 
 // A chat that has reported no mode starts as a new chat does (startMode: here the catalog's first); Codex's Plan is its
