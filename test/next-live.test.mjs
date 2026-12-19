@@ -2643,10 +2643,10 @@ test('/next: a project whose folder moved offers Locate…; the found folder sho
       window.p9 = { pickFolder: async () => pick, chat: async (action, body) => {
         window.calls.push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
-        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w', work: window.located ?? project.work }] } };
         if (action === 'project') return body.id === 'p1' ? { status: 200, body: { project } } : { status: 404, body: {} };
         if (action === 'locateProject' && window.calls.filter(([x]) => x === 'locateProject').length === 1) return { status: 409, body: { error: 'locating' } };
-        if (action === 'locateProject') return { status: 200, body: { project: { ...project, work: { kind: 'folder', folder: body.folder }, found: true, agentFiles: ['AGENTS.md', 'CLAUDE.md'] } } };
+        if (action === 'locateProject') { window.located = { kind: 'folder', folder: body.folder }; return { status: 200, body: { project: { ...project, work: window.located, found: true, agentFiles: ['AGENTS.md', 'CLAUDE.md'] } } }; }
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2675,6 +2675,9 @@ test('/next: a project whose folder moved offers Locate…; the found folder sho
     // The project's folder is a workspace folder, or the workspace itself: Files opens on the Workspace scope.
     assert.equal(await page.locator('[data-slot="files-where"]').innerText(), 'Workspace');
     assert.equal(await pj.count(), 1, 'the page stays beside the Files pane');
+    // Current project lists the located folder: the project list was read again after Locate.
+    await page.locator('[data-slot="files-panel"]').getByRole('button', { name: 'Current project' }).click();
+    await page.locator('[data-slot="files-where"]').getByText(shown, { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   }
 });
@@ -2852,6 +2855,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.evaluate(() => window.land());
   await pj.getByText('Saved by the timer', { exact: true }).waitFor();
   assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved by the timer: no note');
+  assert.equal((await updates()).filter(b => b.instructions === 'Saved by the timer').length, 1, 'Done while the timer save was out sent no second save');
   // A leave-save that never answers holds the next visit about 2 s, not until P9 gives up on it.
   await page.evaluate(() => { window.holdOk = true; window.land = null; });
   await pj.getByRole('button', { name: 'Edit' }).click();
@@ -2887,6 +2891,29 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await pj.getByRole('button', { name: 'Save' }).click();
   await pj.getByText('Kept for the next visit', { exact: true }).waitFor();
   assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved: the note goes');
+  // Show more: five lines show three and open the rest; it stays open through a redraw (a saved line), closes on Show
+  // fewer, and is closed again after another project was shown.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('One.\nTwo.\nThree.\nFour.\nFive.');
+  await pj.getByRole('button', { name: 'Save' }).click();
+  const more = pj.getByRole('button', { name: /^Show (2 more lines|fewer lines)$/ });
+  await more.click();
+  await pj.getByText('Five.', { exact: false }).waitFor();
+  await about.fill('The desktop app, open');
+  await about.press('Enter');
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.about === 'The desktop app, open'));
+  await page.waitForTimeout(300);
+  assert.deepEqual([await more.innerText(), await more.getAttribute('aria-expanded')], ['Show fewer lines', 'true'], 'still open after the page drew again');
+  await more.click();
+  assert.equal(await pj.getByText('Five.', { exact: false }).count(), 0, 'Show fewer lines closes it');
+  await more.click();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog').locator('input').fill('Zebra');
+  await page.getByRole('dialog').getByText('Zebra yard', { exact: true }).click();
+  await pj.getByText('theirs', { exact: true }).waitFor();
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByRole('button', { name: 'Show 2 more lines' }).waitFor();
+  assert.equal(await pj.getByText('Five.', { exact: false }).count(), 0, 'closed again after another project was shown');
   // Delete asks first: Cancel sends nothing; Delete project deletes and says where the chats went.
   await pj.getByRole('button', { name: 'Delete project…' }).click();
   const dlg = page.getByRole('dialog');
@@ -2928,7 +2955,8 @@ test('/next: Add project on live makes a project through the daemon, with the ol
         // The first create (a new folder) is refused as the daemon refuses a folder already there.
         if (action === 'createProject') { if (refuse-- > 0) return { status: 409, body: { error: 'folder-exists' } }; const p = { id: 'p3', name: body.name, about: body.about, work: { kind: body.work.kind, folder: body.work.folder ?? null }, found: true, instructions: '', files: [], sprints: [] }; made.push(p); return { status: 201, body: { project: p } }; }
         if (action === 'project') { const p = made.find(x => x.id === body.id); return p ? { status: 200, body: { project: p } } : { status: 404, body: {} }; }
-        if (action === 'startedIn') return { status: 200, body: { conversations: [{ id: B, title: 'Old chat', project: null }] } };
+        // A chat started there that the side bar does not list (stopped before anything was sent) is not offered.
+        if (action === 'startedIn') return { status: 200, body: { conversations: [{ id: B, title: 'Old chat', project: null }, { id: '99999999-9999-4999-8999-999999999999', title: 'Never sent', project: null }] } };
         if (action === 'moveChat') return gone-- > 0 ? { status: 404, body: { error: 'unknown-conversation' } } : { status: 200, body: {} };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -3711,6 +3739,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') { window.reads.push(Date.now()); const p = JSON.parse(JSON.stringify(project));
+        if (window.elsewhere) p.sprints[0].prep = false; // started in another window
         if (window.torn > 0) { window.torn--; p.sprints[0].files.find(f => f.name === 'roles.json').text = '{"ro'; }
         return { status: 200, body: { project: p } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'default', tier: 1 }] }, { id: 'codex', name: 'Codex', modes: [{ name: 'read-only', tier: 1 }, { name: 'auto', tier: 2 }] }] } };
@@ -3859,6 +3888,8 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'hidden' });
   await su.locator('[data-slot="roles-bad"]').waitFor({ timeout: 1500 });
+  const parseWhy = await page.evaluate(() => { try { JSON.parse('{"roles": ['); } catch (e) { return e.message; } });
+  assert.match(await su.locator('[data-slot="roles-bad"]').innerText(), new RegExp('^roles\\.json does not read: ' + parseWhy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.'), 'says why');
   await fileRow('roles.json').click();
   await box.waitFor();
   assert.equal(await box.inputValue(), '{"roles": [');
@@ -3867,6 +3898,23 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await ed.getByText('saved', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await su.locator('[data-slot="sprint-role"][data-role="qa"]').waitFor({ timeout: 1500 });
+  // Started elsewhere while plan.md has typed text open: the editor stays, with the text, and Save still saves it.
+  await fileRow('plan.md').click();
+  await box.waitFor();
+  const planWas = await box.inputValue();
+  await box.press('Control+End'); await box.type('typed');
+  let n = await page.evaluate(() => { window.elsewhere = true; return window.reads.length });
+  await page.waitForFunction((n) => window.reads.length > n, n, { timeout: 8000 });
+  await page.waitForTimeout(300);
+  assert.equal(await box.inputValue(), planWas + 'typed', 'the editor and its typed text stay');
+  assert.equal(await sp.count(), 0, 'the Sprint page waits for the editor');
+  await box.press('Control+s');
+  await ed.getByText('saved', { exact: true }).waitFor();
+  assert.equal((await sent('sprintFile')).at(-1).text, planWas + 'typed');
+  n = await page.evaluate(() => { window.elsewhere = false; return window.reads.length });
+  await page.waitForFunction((n) => window.reads.length > n, n, { timeout: 8000 });
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'hidden' });
   // The owner's merge switch, then Start: the press carries the hooks.json it showed, and the Sprint page takes its place.
   await su.locator('[data-slot="sprint-merge"]').getByRole('checkbox').click();
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'standingMerge'));

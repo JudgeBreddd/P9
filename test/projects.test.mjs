@@ -339,6 +339,44 @@ test('a moved folder keeps the project id, its chats and files, and is reported 
   console.log('PASS moved folder: same id, 1 chat, brief.txt kept, found:false, then located to new with found:true');
 });
 
+test('project files: a path out of the project is refused; a window holding the folder from before a Locate is refused; an absolute folder only when Unrestricted', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const p9 = (await call(instance, '/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).body.project;
+  assert.equal((await call(instance, `/projects/${p9.id}/files`, 'POST', { name: 'notes.txt', data: b64('Project note') })).status, 201);
+  const up = await call(instance, '/files?' + new URLSearchParams({ project: p9.id, path: '../project.json' }));
+  assert.deepEqual([up.status, up.body.error], [400, 'locked-path'], up.text);
+  for (const project of ['../x', randomUUID()]) assert.equal((await call(instance, '/files/list?' + new URLSearchParams({ project, path: '' }))).status, 404, project);
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: false })).status, 200);
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'p9-abs-')), moved = outside + '-moved';
+  t.after(() => Promise.all([outside, moved].map((d) => rm(d, { recursive: true, force: true }))));
+  await writeFile(path.join(outside, 'ledger.txt'), 'Business ledger');
+  const created = await call(instance, '/projects', 'POST', { name: 'Finances', work: { kind: 'linked', folder: outside } });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.project.id, read = (q) => call(instance, '/files?' + new URLSearchParams({ project: id, ...q }));
+  assert.equal((await read({ path: 'ledger.txt' })).status, 200);
+  assert.equal((await read({ path: '../x' })).status, 400);
+  await rename(outside, moved); await writeFile(path.join(moved, 'third.txt'), 'Third');
+  assert.equal((await call(instance, `/projects/${id}/locate`, 'POST', { folder: moved })).status, 200);
+  const stale = await read({ path: 'third.txt', folder: outside });
+  assert.deepEqual([stale.status, stale.body.error], [409, 'project-moved'], stale.text);
+  assert.equal((await read({ path: 'third.txt', folder: moved })).status, 200, 'the folder it holds now reads');
+  assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
+  const refused = await call(instance, '/files/list?' + new URLSearchParams({ project: id, path: '' }));
+  assert.deepEqual([refused.status, refused.body.error], [400, 'unsafe-path'], refused.text);
+});
+
+test("a rename, an archive and back, and a move into a project leave a chat's last used time (the list's order) as it was", { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const used = async () => (await list(instance)).find((c) => c.id === id).used;
+  const before = await used();
+  const p = (await call(instance, '/projects', 'POST', { name: 'Kept', work: { kind: 'p9' } })).body.project.id;
+  for (const [route, body] of [['rename', { title: 'Renamed' }], ['archive', { archived: true }], ['archive', { archived: false }], ['project', { project: p }]])
+    assert.equal((await call(instance, `/chat/${id}/${route}`, 'POST', body)).status, 200, route);
+  const after = (await list(instance)).find((c) => c.id === id);
+  assert.deepEqual([after.title, after.archived, after.project, after.used], ['Renamed', false, p, before]);
+});
+
 test("a chat started in a project's folder with no project id stays a general chat; the user's choices stick", { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await userFolder(instance.workspace, 'site');

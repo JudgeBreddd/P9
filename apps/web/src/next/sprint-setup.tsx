@@ -114,7 +114,8 @@ export default function SprintSetup({ project, name, lead, read, runners, onBack
     const t = setInterval(() => void reread(), READ_MS)
     return () => clearInterval(t)
   }, [reread])
-  React.useEffect(() => { if (sp && !sp.prep) onStarted?.() }, [sp, onStarted])
+  // Not while a file is open in the editor: that would close it on text typed and not saved yet; it goes once the editor closes.
+  React.useEffect(() => { if (sp && !sp.prep && !editing) onStarted?.() }, [sp, onStarted, editing])
   const takeFiles = (files: File[]) => { if (now.current && open.current) { taken.current = sent.current; adopt({ ...now.current, files }, true) } }
 
   // Every sprint file opens in the Files panel's editor: read from the last read, saved with P9's hash check (hash '' makes
