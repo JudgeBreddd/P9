@@ -20,6 +20,17 @@ test('chat-events: a tool call, its streamed pieces and its end make one row', (
   assert.deepEqual([rows[0].title, rows[0].status, rows[0].output], ['Run ls', 'completed', 'a\nb\n']);
 });
 
+test('chat-events: a plan that comes in its call\'s update (the Claude adapter\'s empty Approve Plan call) stays on the tool step after the answer', () => {
+  const s = chat(), plan = [{ type: 'content', content: { type: 'text', text: '# Ship it\n\n1. Patch' } }];
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 'p2', title: 'Approve Plan', kind: 'switch_mode', status: 'pending', content: [] }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 'p2', content: plan }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 'p2', status: 'completed' }));
+  assert.equal(s.events.find(e => e.t === 'tool').plan, '# Ship it\n\n1. Patch');
+  // Another tool's update with text is not a plan.
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 'r1', title: 'Read', kind: 'read', status: 'pending' }));
+  applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 'r1', content: plan }));
+  assert.equal(s.events.find(e => e.id === 'r1').plan, undefined);
+});
 test('chat-events: a call sent again after a compaction keeps its one row; an update before its call waits for it', () => {
   const s = chat();
   applyEvent(s, up({ sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed' }));

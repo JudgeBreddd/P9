@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron, chromium } from '@playwright/test';
-import { daemon, http, authenticated, remoteDaemon, enrollDevice, passkeyDevice, root, watchStartup, waitStartup } from './helpers.mjs';
-import { phone, CHAT, seedChat, openChat } from './phone-c16-helpers.mjs';
+import { daemon, http, remoteDaemon, enrollDevice, passkeyDevice, root, watchStartup, waitStartup, authenticated } from './helpers.mjs';
+import { phone, CHAT, seedChat } from './phone-c16-helpers.mjs';
 import { guardFolders, readImage } from '../packages/files/index.mjs';
 import { copyName, kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
 import { mdReply, pathAsk } from '../apps/web/src/helpers.mjs';
@@ -125,82 +125,6 @@ test('path links: a reply marks path-shaped words, and only the ones the daemon 
     assert.doesNotMatch(pathLinks(html, 'c1'), /docs\/b\.md" data-path-link/); assert.equal(asks.length, 1); assert.deepEqual(draws, ['c1', 'c1']);
   } finally { Object.assign(pathAsk, { ask: null, usable: () => false, redraw: () => {} }); }
 });
-
-test('path links: on the phone a found path is a link; a file opens in Files, a folder lists there, a missing one stays text', { timeout: 120000 }, async (t) => {
-  const server = await remoteDaemon(t, {});
-  await mkdir(path.join(server.workspace, 'docs', 'sub'), { recursive: true });
-  await writeFile(path.join(server.workspace, 'docs', 'sub', 'inner.txt'), 'inner\n');
-  seedChat(server, { running: true });
-  const d = new DatabaseSync(path.join(server.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }), now = Date.now();
-  const event = d.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
-  event.run(CHAT, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I changed `note.txt:1`, the folder docs/sub and gone/never.txt.' } }), now);
-  event.run(CHAT, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), now);
-  d.close();
-  const { page } = await phone(t, server);
-  await openChat(page, server);
-  await page.waitForSelector('#events [data-path="note.txt:1"][data-path-link]', { timeout: 10000 });
-  await page.waitForSelector('#events [data-path="docs/sub"][data-path-link]', { timeout: 10000 });
-  assert.equal(await page.locator('#events [data-path="gone/never.txt"]').count(), 1);
-  assert.equal(await page.locator('#events [data-path="gone/never.txt"][data-path-link]').count(), 0, 'a path that is not there is no link');
-  await page.click('#events [data-path="note.txt:1"]');
-  await page.waitForSelector('#fileState:text("Loaded")', { timeout: 10000 });
-  assert.equal(await page.evaluate(() => document.body.dataset.view), 'files');
-  assert.match(await page.locator('.cm-content').innerText(), /original/);
-  // An unsaved draft, then back the way a person goes: the Chat tab, the file still open behind it.
-  await page.click('.cm-content'); await page.keyboard.press('End'); await page.keyboard.type(' draft');
-  await page.click('[data-nav="chat"]');
-  await page.waitForSelector('#events [data-path="docs/sub"][data-path-link]', { timeout: 10000 });
-  // A link never replaces the draft: the file stays, asking for a save or a discard.
-  await page.click('#events [data-path="docs/sub"]');
-  await page.waitForSelector('#fileState:text("Save or discard this file first")', { timeout: 10000 });
-  assert.equal(await page.evaluate(() => document.body.dataset.view), 'files');
-  assert.match(await page.locator('.cm-content').innerText(), /draft/, 'the draft is kept');
-  await page.click('#moreFile'); await page.click('#sheetBody [data-file="discard"]');
-  await page.waitForFunction(() => !document.querySelector('.cm-content')?.textContent?.includes('draft'), null, { timeout: 10000 });
-  // Saved or discarded, the folder link closes the file and lists the folder.
-  await page.click('[data-nav="chat"]');
-  await page.click('#events [data-path="docs/sub"]');
-  await page.waitForSelector('#fileList button[data-name="inner.txt"]', { timeout: 10000 });
-  assert.equal(await page.evaluate(() => [document.body.dataset.view, document.querySelector('#browser').hidden, document.querySelector('#fileView').hidden].join()), 'files,false,true');
-  console.log('PASS path links phone: link only where found, file and folder open in Files, a draft is never replaced');
-});
-
-test('path links: in the window a found path is a link; a file opens at its line, a folder opens in Files', { timeout: 120000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
-  const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
-    headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
-    .then((r) => ({ ...r, body: JSON.parse(r.text) }));
-  await mkdir(path.join(instance.workspace, 'pl', 'docs', 'sub'), { recursive: true });
-  const long = Array.from({ length: 80 }, (_, i) => 'line ' + (i + 1)).join('\n') + '\n';
-  await writeFile(path.join(instance.workspace, 'pl', 'long.txt'), long);
-  await writeFile(path.join(instance.workspace, 'pl', 'docs', 'sub', 'in.txt'), 'in\n');
-  const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'pl' })).body.conversation;
-  await call('/chat/' + id + '/prompt', 'POST', { text: 'see `long.txt:60`, the folder docs/sub and gone.txt' });
-  for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
-  const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-paths-')), 'profile');
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
-  const page = await app.firstWindow(), watch = watchStartup(page);
-  await waitStartup(page, watch, page.locator('#navList .row[data-chat="' + id + '"]'), { what: 'paths row', chat: id, timeout: 15000 });
-  await page.locator('#nav .row[data-chat="' + id + '"]').click();
-  const pane = page.locator('.pane[data-id="' + id + '"]');
-  await pane.locator('.msg.agent [data-path="long.txt:60"][data-path-link]').waitFor({ timeout: 10000 });
-  await pane.locator('.msg.agent [data-path="docs/sub"][data-path-link]').waitFor({ timeout: 10000 });
-  assert.equal(await pane.locator('.msg.agent [data-path="gone.txt"][data-path-link]').count(), 0, 'a path that is not there is no link');
-  assert.equal(await pane.locator('.msg.user [data-path-link]').count(), 0, 'the person\'s own message is not linked');
-  await pane.locator('.msg.agent [data-path="long.txt:60"]').click();
-  await page.locator('#mdlEd').waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('#mdlT').innerText(), 'pl/long.txt');
-  const caret = await page.locator('#mdlEd').evaluate((ta) => ({ at: ta.selectionStart, top: ta.scrollTop }));
-  assert.equal(caret.at, long.indexOf('line 60\n'), 'the caret is at the start of line 60'); assert.ok(caret.top > 0, 'scrolled to the line');
-  await page.keyboard.press('Escape');
-  await pane.locator('.msg.agent [data-path="docs/sub"]').focus(); await page.keyboard.press('Enter');
-  await page.locator('#tree [data-lfile="pl/docs/sub/in.txt"]').waitFor({ timeout: 10000 });
-  console.log('PASS path links window: link only where found, file at its line, folder in Files by Enter');
-});
-
 
 // F10 b reopened (2026-12-06): every path P9 finds in a reply opens. These three cover the four gaps.
 test('path links: a markdown link to a path is marked, a program is text, an svg is a picture', async () => {

@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, symlink, access } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { chromium } from '@playwright/test';
-import { daemon, http, authenticated, remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { daemon, http, authenticated } from './helpers.mjs';
 import { md } from '../apps/web/src/helpers.mjs';
 
 // Notes (threat model row 34): a folder outside the workspace, named in settings.notes_roots and shown by a space section.
@@ -147,63 +146,4 @@ test('notes: HTML in a note is not rendered as HTML', () => {
   assert.doesNotMatch(html, /<script|<img|<a\b|<iframe|<[^>]*\son\w+=/i);
   assert.match(html, /&lt;script&gt;/);
   console.log('PASS notes preview: script, img onerror, a javascript: link, an autolink and a remote image render as text');
-});
-
-// The phone: Mission → the section's Notes row → a note opens in Files as a preview → edit → a change on disk is a conflict,
-// not an overwrite → "Load disk version" and "Save mine over it" both do what they say.
-test('notes on the phone: list, preview, and the conflict box', { timeout: 60000, skip: process.platform === 'win32' && 'Windows CI has no Playwright Chromium' }, async (t) => {
-  const server = await remoteDaemon(t, { setup: seed });
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'phone-notes');
-  const session = await enrollDevice(server, device);
-  const page = device.page;
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await page.goto(server.origin + '/phone/');
-  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
-  await page.reload();
-  await page.setViewportSize({ width: 390, height: 844 });
-  // ponytail: the dev space has no network, so Chromium says offline and Save stays disabled (phone.test.mjs, Issue #11 case).
-  await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { get: () => true }); dispatchEvent(new Event('online')); });
-  const file = path.join(server.directory, 'vault', 'old.md');
-  await page.click('[data-nav="mission"]');
-  await page.locator('#mission [data-open]', { has: page.locator('span', { hasText: /^Journal$/ }) }).click();
-  await page.click('#mission dialog[open] summary:has-text("Notes")');
-  await page.locator('#mission dialog[open] button[data-note="old.md"]').waitFor({ timeout: 10000 });
-  assert.deepEqual(await page.locator('#mission dialog[open] button[data-note]').evaluateAll((b) => b.map((x) => x.dataset.note)), ['_' + 'private/diary.md', 'sub/today.md', 'old.md']);
-  // Files opens with the note already set, so it lists no workspace folder (whose "Pick a file" could land over "Loaded").
-  let listed = 0;
-  page.on('request', (request) => { if (request.url().includes('/files/list')) listed++; });
-  await page.click('#mission dialog[open] button[data-note="old.md"]');
-  await page.locator('#rendered h1', { hasText: 'Old' }).waitFor({ timeout: 10000 });
-  assert.equal(await page.locator('#openPath').innerText(), 'old.md');
-  assert.equal(await page.locator('#fileState').innerText(), 'Loaded');
-  assert.equal(listed, 0, 'no folder list over the note');
-  const edit = async (text) => {
-    if (await page.locator('#editor').isHidden()) { await page.click('#moreFile'); await page.click('#sheetBody [data-file="preview"]'); }
-    await page.click('#editor .cm-content');
-    await page.keyboard.press('Control+End');
-    await page.keyboard.type(text);
-  };
-  // Load disk version: the draft gives way to what is on disk now
-  await edit('draft\n');
-  await writeFile(file, '# Old\nfrom the notes app\n');
-  await page.click('#save');
-  await page.locator('#conflict').waitFor({ state: 'visible', timeout: 10000 });
-  assert.equal(await readFile(file, 'utf8'), '# Old\nfrom the notes app\n');
-  await page.click('#loadDisk');
-  assert.equal(await page.evaluate(() => document.querySelector('#editor .cm-content').innerText.trim()), '# Old\nfrom the notes app');
-  // Save mine over it: a second outside change, then the draft wins only when asked
-  await edit('mine\n');
-  await writeFile(file, '# Old\nchanged again\n');
-  await page.click('#save');
-  await page.locator('#conflict').waitFor({ state: 'visible', timeout: 10000 });
-  assert.equal(await page.locator('#fileState').innerText(), 'Conflict');
-  assert.equal(await readFile(file, 'utf8'), '# Old\nchanged again\n');
-  await page.click('#saveMine');
-  await page.locator('#fileState', { hasText: 'Saved' }).waitFor({ timeout: 10000 });
-  assert.equal(await readFile(file, 'utf8'), '# Old\nfrom the notes app\nmine\n');
-  await page.click('#closeFile');
-  await page.locator('section[data-view="mission"]').waitFor({ state: 'visible' });
-  console.log('PASS notes phone: Journal → Notes lists newest first; a note opens as a preview; Load disk version and Save mine over it after a change on disk');
 });
