@@ -1,4 +1,4 @@
-// O249 (a window on a remote over a slow link): a chat's reads carry each screenshot's place, not its data, and the picture is
+// A window on a remote over a slow link: a chat's reads carry each screenshot's place, not its data, and the picture is
 // fetched by that place. The daemon half. /next reading a place once, from its own chat, is next-live's "the agent's and a
 // tool's pictures reach the transcript" test; /next does not yet wait until a picture nears the view (a plan row).
 import test from 'node:test';
