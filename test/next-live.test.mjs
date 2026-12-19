@@ -570,14 +570,14 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   const list = [{ ...LIST[0], title: 'My name', named: true, waiting: true }, LIST[1], { id: D, provider: 'codex', title: 'Bg', folder: '/w', created: T0, used: T0, state: 'running', unprompted: true },
     { id: E, provider: 'codex', title: 'Turning', folder: '/w', created: T0, used: T0 - 1, state: 'turn' }];
   const history = [ev(1, A, 'update', { sessionUpdate: 'session_info_update', title: 'Agent title' }), ev(2, A, 'user', { text: 'from B', from: B, fromTitle: 'Old chat' }),
-    ev(3, A, 'note', { text: 'a P9 note', from: 'p9' }), ev(4, A, 'note', { text: 'a note', from: B }), ev(5, A, 'user', { text: 'from a gone chat', from: 'gone-id' }), ev(6, A, 'approval', { request: 'r1', toolCall: { title: 'Edit x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })];
+    ev(3, A, 'note', { text: 'a P9 note', from: 'p9' }), ev(4, A, 'note', { text: 'a note', from: B }), ev(5, A, 'user', { text: 'from a gone chat', from: 'gone-id' }), ev(7, A, 'user', { text: 'sent before titles were kept', from: B }), ev(6, A, 'approval', { request: 'r1', toolCall: { title: 'Edit x' }, options: [{ optionId: 'y', name: 'Allow', kind: 'allow_once' }] })];
   const b = bridge({ list, history }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
   let s = await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
   const a = s.chats.find(c => c.id === A);
   assert.equal(a.title, 'My name', "the agent's title does not replace a named one");
   assert.equal(a.state, 'needs-review');
-  assert.deepEqual(a.messages.filter(m => m.role === 'user').map(m => [m.author, m.text]), [['Old chat', 'from B'], ['P9', 'a P9 note'], ['Old chat', 'a note'], ['a deleted chat', 'from a gone chat']],
+  assert.deepEqual(a.messages.filter(m => m.role === 'user').map(m => [m.author, m.text]), [['Old chat', 'from B'], ['P9', 'a P9 note'], ['Old chat', 'a note'], ['a deleted chat', 'from a gone chat'], ['Old chat', 'sent before titles were kept']],
     "P9's notes say P9 (its from is 'p9', not a chat), another chat's say its title (the old screen's senderName)");
   assert.equal(new Set(a.messages.map(m => m.id)).size, a.messages.length, 'each message keeps its own id, not its sender\'s');
   assert.equal(s.chats.find(c => c.id === D).state, 'running', 'a run nobody prompted is Working before it is opened');
@@ -590,6 +590,10 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   assert.equal(s.chats.find(c => c.id === A).messages.at(-1).divider, 'You chose: Allow');
   b.push(ev(10, A, 'turn-end', { stopReason: 'end_turn' }));
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
+  // A rename of the sender redraws each heading with no send-time title (a note, an old message), with no reload.
+  b.push(ev(11, B, 'created', { title: 'Old chat renamed' }));
+  s = await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.author === 'Old chat renamed'));
+  assert.deepEqual(s.chats.find(c => c.id === A).messages.filter(m => m.role === 'user').map(m => m.author), ['Old chat', 'P9', 'Old chat renamed', 'a deleted chat', 'Old chat renamed']);
 });
 
 // A chat by an agent the catalog added (not one of the two built in) shows the catalog's short name as its agent and as
@@ -877,6 +881,25 @@ test('live store: a held note or paused message does not keep a turn end from ma
   b.push(ev(33, B, 'held', { id: 'p1', text: 'after the pause', when: 'pause' }), ev(34, B, 'held', { id: 'n1', text: 'fyi', when: 'queue', info: true }),
     ev(35, B, 'user', { text: 'next', held: ['q1'] }), ev(36, B, 'turn-end', { stopReason: 'end_turn' }));
   await waitFor(() => row()?.unseen === 'done', 'marked when its turn ends, with a note and a paused message still held');
+});
+
+// A held message that runs a whole turn inside one read of the daemon's events ends the chat twice in that read; with
+// the window in the background that is one "<agent> finished" notice, not one per end.
+test('live store: a chat that ends twice in one read, its held message running a whole turn there, makes one finished notice', async (t) => {
+  const notes = [], was = { document: globalThis.document, Notification: globalThis.Notification };
+  globalThis.document = { hasFocus: () => false, addEventListener() {}, removeEventListener() {} };
+  globalThis.Notification = class { constructor(title) { notes.push(title); } };
+  t.after(() => { globalThis.document = was.document; globalThis.Notification = was.Notification; });
+  const b = bridge({}), store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const row = () => store.getState().chats.find(c => c.id === B);
+  b.push(ev(30, B, 'user', { text: 'first' }), ev(31, B, 'turn-end', { stopReason: 'end_turn' }), ev(32, B, 'created', { title: 'One' }));
+  await waitFor(() => row()?.title === 'One', 'the first end read');
+  assert.deepEqual(notes, ['Codex finished'], 'one end, one notice');
+  b.push(ev(33, B, 'user', { text: 'second' }), ev(34, B, 'held', { id: 'h1', text: 'third', when: 'queue' }),
+    ev(35, B, 'turn-end', { stopReason: 'end_turn' }), ev(36, B, 'user', { text: 'third', held: ['h1'] }), ev(37, B, 'turn-end', { stopReason: 'end_turn' }), ev(38, B, 'created', { title: 'Two' }));
+  await waitFor(() => row()?.title === 'Two', 'the second read');
+  assert.deepEqual(notes, ['Codex finished', 'Codex finished'], 'two ends in one read: one more notice');
 });
 
 // A send that left before the Stop and got there after it is refused turn-stopping; the messages of ours the daemon held
