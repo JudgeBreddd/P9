@@ -78,11 +78,11 @@ const editFiles = (d, tool) => {
 };
 const toolText = content => cutText(textIn(content));
 // Plan view: Claude's plan-mode plan (ExitPlanMode: the adapter's "Approve Plan" call, kind switch_mode), kept whole.
-const planText = d => d?.kind === 'switch_mode' && (d.content || []).filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(0, 200000) || undefined;
+const planText = (d, kind = d?.kind) => kind === 'switch_mode' && d.content?.filter(c => c.type === 'content' && c.content?.type === 'text').map(c => c.content.text).join('\n').slice(0, 200000) || undefined;
 // One tool_call_update on its row, the live rule. ups: the row's own updates, so Show earlier can put them on the row where
 // the call first ran, after a compaction sent it again. A run of streamed pieces is kept as one (cut as the row cuts it, grow),
 // so a noisy command keeps one update, not thousands. ponytail: other updates are kept whole while the chat is open.
-export function toolUpdate(tool, d) { if (typeof d.status === 'string') tool.status = d.status; if (d.title) tool.title = String(d.title); if (typeof d.kind === 'string') tool.kind = d.kind; tool.files = editFiles(d, tool); const input = inputText(d.rawInput); if (input) tool.input = input; if (d._meta?.['p9/append'] === true) tool.output = grow(tool.output ?? '', textIn(d.content)); else if (d.content) { tool.diff = toolDiff(d.content); tool.output = toolText(d.content); tool.images = toolImages(d.content); const plan = planText({ ...d, kind: tool.kind }); if (plan) tool.plan = plan; } const exit = exitTag(d._meta?.['p9/exit']); if (exit) tool.exit = exit; }
+export function toolUpdate(tool, d) { if (typeof d.status === 'string') tool.status = d.status; if (d.title) tool.title = String(d.title); if (typeof d.kind === 'string') tool.kind = d.kind; tool.files = editFiles(d, tool); const input = inputText(d.rawInput); if (input) tool.input = input; if (d._meta?.['p9/append'] === true) tool.output = grow(tool.output ?? '', textIn(d.content)); else if (d.content) { tool.diff = toolDiff(d.content); tool.output = toolText(d.content); tool.images = toolImages(d.content); tool.plan = planText(d, tool.kind) || tool.plan; } const exit = exitTag(d._meta?.['p9/exit']); if (exit) tool.exit = exit; }
 // Updates kept for a row not drawn yet (s.loose) go on it one by one, each under the guard every event
 // has (the caller's try), so a malformed one is skipped and the rest still apply, on this Show earlier and every later one.
 // Only one a row could take is kept (tried on a blank row), as a drawn row keeps only those (its ups, after toolUpdate).
