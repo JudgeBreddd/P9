@@ -173,7 +173,8 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // taken: null marks a /next chat, whose picks end only by the latest accepted send's record (chat-events.mjs); the old screen keeps none.
 // A sprint worker's review record and work queue, as the daemon's list carries them (the old card's sprintFields).
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
-const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
+// quiet: stopped or moved before anything was sent, so the list leaves it out until it is opened (the old panel's rule).
+const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: !c.sent && ['stopped', 'moved'].includes(c.state), agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
@@ -294,12 +295,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   globalThis.addEventListener?.('focus', onFocus);
   // Pinned first, then the last message the user sent (or when the chat was made): a send moves a row; output, a turn
   // starting or ending, and the agent asking do not, so the list holds still while chats run.
-  const order = () => [...chats.values()].filter(c => !hidden.has(c.id)).sort((a, b) => !!b.pinned - !!a.pinned || saidAt(b) - saidAt(a));
+  const order = () => [...chats.values()].filter(c => !hidden.has(c.id) && (!c.quiet || c.id === active)).sort((a, b) => !!b.pinned - !!a.pinned || saidAt(b) - saidAt(a));
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
-  const show = id => { const was = active; active = id; newSay = null; if (was !== id) drop(was); emit(); if (id && active === id) load(chats.get(id)); };
+  const show = id => { const was = active; active = id; newSay = null; if (chats.get(id)) chats.get(id).quiet = false; if (was !== id) drop(was); emit(); if (id && active === id) load(chats.get(id)); };
   // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
   // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
   // switching between two chats does not read each again.
@@ -1405,7 +1406,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const picked = await this.pickDir();
       const note = picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
       if (note) { s.swapNote = note; return emit(); }
-      if (typeof picked === 'string' && picked !== s.folder && chats.get(id) === s && fresh(s)) await replace(s, s.agent, s.profile?.model, s.profile, picked);
+      if (typeof picked !== 'string' || picked === s.folder || chats.get(id) !== s) return;
+      // A message went while the picker was open: the chat stays where it started, and the box says why.
+      if (!fresh(s)) { s.swapNote = 'This chat has a message now, so it stays in its folder.'; return emit(); }
+      await replace(s, s.agent, s.profile?.model, s.profile, picked);
     },
     // The chat's git repository folder, from the Workspace card's menu: the window's folder picker (clear: the chat's own
     // folder again), checked by the daemon as a chat folder is. A refusal is said on the line above the box (swapNote).

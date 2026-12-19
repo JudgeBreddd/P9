@@ -241,7 +241,6 @@
   "server-checks-catalog.test.mjs": 1,
   "server.test.mjs": 3,
   "session-durability.test.mjs": 16,
-  "settings-chats.test.mjs": 288,
   "settings-looks.test.mjs": 98,
   "settings-modes.test.mjs": 120,
   "settings-pages.test.mjs": 41,
