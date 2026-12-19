@@ -51,7 +51,7 @@
     "@simplewebauthn/server": "14.1.0",
     "cmdk": "^1.1.1",
     "electron-updater": "6.8.11",
-    "hono": "4.13.23",
+    "hono": "5.0.3",
     "ws": "8.23.1"
   },
   "devDependencies": {
