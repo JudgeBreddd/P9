@@ -8166,7 +8166,8 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
       usage: async () => { window.calls.push('usage'); return window.fail ? { status: 503, body: {} } : { status: 200, body }; },
       usageTurns: async days => { window.calls.push('turns ' + days); return { status: 200, body: { state: 'ok', days, since: now - days * 86400000, from: day(1 - days), to: day(0), chats: { claude: 1 },
         rows: [{ day: day(0), provider: 'claude', model: 'm', profile: false, turns: 3, measured: 3, known: { input: 3, output: 3, cacheRead: 3, cacheWrite: 3, total: 3 },
-          priced: 0, estimated: 0, input: 4000, output: 600, cacheRead: 9000, cacheWrite: 100, total: 13700, cost: null, usd: null }] } }; },
+          priced: 0, estimated: 0, input: 4000, output: 600, cacheRead: 9000, cacheWrite: 100, total: 13700, cost: null, usd: null }],
+        keySpend: { from: day(1 - days), to: day(0), gaps: [], rows: [{ day: day(0), usd: 0.42, keys: 1, partial: false, today: true, name: 'OpenRouter' }] } } }; },
       getSettings: async () => ({}),
       mission: async () => new Promise(() => {}),
       chat: async (action, b) => {
@@ -8207,6 +8208,12 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   await usage.locator('[data-uh-days="30"]').click();
   await page.waitForFunction(() => window.calls.includes('turns 30'));
   assert.equal(await usage.locator('[data-uh-days="30"]').getAttribute('aria-pressed'), 'true');
+  // Cost: the turn with no price is a dash, never $0, and the OpenRouter key spend the daemon stored shows below it.
+  await usage.getByRole('tab', { name: 'Cost' }).click();
+  const spend = usage.locator('[data-uh-spend]');
+  await spend.waitFor();
+  assert.match(await spend.innerText(), /\$0\.42\s*so far/);
+  assert.doesNotMatch(await usage.locator('.next-usage').innerText(), /\$0\.00/, 'no price is not $0');
 
   // A failed read says so instead of drawing the last numbers as if current.
   await usage.getByRole('tab', { name: 'Limits' }).click();
