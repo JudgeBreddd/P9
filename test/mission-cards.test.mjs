@@ -1,21 +1,19 @@
 // Mission M5 custom cards (threat model row M5): a space file's HTML in the chat-artifact frame, fed one script's JSON.
 // Server: the file is read inside the workspace only, the script runs under the data tile rules, any JSON comes back.
-// Screen: a probe card tries the network, P9 and the top window and gets none of them; the JSON arrives; a bad script
-// and a card that throws show their error on the card. Desktop 1280 in a dark and a light theme, the phone at 390x844.
-// Wall 4: a card's feeder script and its title-bar buttons are not rows; the buttons sit in the card's title bar.
-// Wall 15: a card opens one of its folder's files in P9's text viewer on a click; a call with no click, or a file outside
-// the folder, opens nothing. Wall 6: the folder's fix text puts Fix with Claude on the viewer; it starts a Claude chat
-// with that text and the file, read again by the daemon.
+// Screen (Bento on the desktop's /next): a probe card tries the network, P9 and the top window and gets none of them; a
+// card's script waits for Allow on the card; the JSON arrives; a script that prints no JSON and a card that throws show
+// their error on the card. Wall 15: a card opens one of its folder's files on a click; a call with no click, or a file
+// outside the folder, opens nothing. Wall 6: the folder's fix text puts Fix with Claude on the file view; it starts a
+// Claude chat on the file.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, symlink, mkdtemp, unlink, utimes } from 'node:fs/promises';
+import { mkdir, writeFile, symlink, mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { chromium, _electron } from '@playwright/test';
-import { daemon, http, authenticated, remoteDaemon, passkeyDevice, enrollDevice, root, versionSeen } from './helpers.mjs';
+import { _electron } from '@playwright/test';
+import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const node = process.execPath;
 const print = (value) => [node, '-e', `process.stdout.write(${JSON.stringify(JSON.stringify(value))})`];
@@ -151,6 +149,9 @@ test('M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a th
   await frame('Inbox').locator('#count', { hasText: '12' }).waitFor({ timeout: 20000 });
   assert.equal(await frame('Inbox').locator('#label').textContent(), '<b>not markup</b>', 'the JSON arrived as data: markup in it stays text');
   assert.equal(await frame('Inbox').locator('#label b').count(), 0);
+  // A script that prints something that is not JSON: the card says so, with what it printed, after its Allow.
+  await note('Broken script').getByRole('button', { name: 'Allow' }).click({ timeout: 15000 });
+  await note('Broken script').filter({ hasText: 'Its script printed something that is not JSON: oops, not JSON' }).waitFor({ timeout: 15000 });
   await note('Throws').filter({ hasText: 'The card stopped with an error' }).waitFor({ timeout: 15000 });
   assert.match(await note('Throws').innerText(), /card boom/);
   shot('bento-cards', await page.screenshot());

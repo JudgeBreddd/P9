@@ -127,6 +127,7 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
     if (a.json !== undefined) card.data(a.json);
     else if (a.shape !== undefined) card.data(a.shape);
     else if (a.allow) askAllow(a.allow);
+    else if (a.why) tell('Its script ' + a.why + (a.printed ? ': ' + String(a.printed).slice(0, 200) : '.')); // data.mjs's words for a data tile
     else if (a.error) tell('Its data did not load: ' + a.error);
   }) : () => {};
   let stopData = startData();
