@@ -219,7 +219,8 @@ test('a phone\'s /next keeps the last reply line in view when the pinned cards s
   await send(Array.from({ length: 60 }, (_, i) => 'line ' + (i + 1) + ' of a message taller than the phone').join('\n'), 'line 60 of a message taller than the phone');
   const scroller = page.locator('[data-slot="thread-scroll"]');
   const fromEnd = () => scroller.evaluate((b) => Math.round(b.scrollHeight - b.scrollTop - b.clientHeight));
-  const atEnd = async (what) => { for (const end = Date.now() + 5000; (await fromEnd()) > 1;) { assert.ok(Date.now() < end, what + ': ' + (await fromEnd()) + ' px from the end'); await page.waitForTimeout(100); } };
+  const frames = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+  const atEnd = async (what, ms = 5000) => { for (const end = Date.now() + ms; (await fromEnd()) > 1;) { assert.ok(Date.now() < end, what + ': ' + (await fromEnd()) + ' px from the end'); await page.waitForTimeout(100); } };
   assert.ok(await scroller.evaluate((b) => b.scrollHeight > b.clientHeight + 200), 'the chat is taller than its scroller');
   await atEnd('at the bottom before the card');
   const fold = page.locator('[data-slot="pinned-fold"]');
@@ -232,12 +233,12 @@ test('a phone\'s /next keeps the last reply line in view when the pinned cards s
   // Opened, the cards take more room; folded again, the reader is still at the bottom.
   await fold.locator('summary').click();
   await page.locator('[data-slot="pinned-card"]').waitFor();
-  await page.waitForTimeout(300);
-  await atEnd('still at the bottom with the cards open');
+  await frames(); // no new event comes to move it: the scroller's own resize must, before the next frame
+  await atEnd('still at the bottom with the cards open', 0);
   await fold.locator('summary').click();
   await page.locator('[data-slot="pinned-card"]').waitFor({ state: 'hidden' });
-  await page.waitForTimeout(300);
-  await atEnd('still at the bottom with the cards folded');
+  await frames(); // no new event comes to move it: the scroller's own resize must, before the next frame
+  await atEnd('still at the bottom with the cards folded', 0);
   assert.deepEqual(errors, []);
 });
 

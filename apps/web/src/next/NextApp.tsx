@@ -1749,6 +1749,17 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const el = threadScrollRef.current
     if (el && !page && !projectPage && chatShown) { if (followRef.current) readTopRef.current = follow(el); else { el.scrollTop = readTopRef.current; readTopRef.current = restTop(el) } }
   }, [page, projectPage, chatShown])
+  // The scroller itself got shorter (a phone's pinned cards opened above the box, the box grew): no redraw runs the follow
+  // above, so a reader at the end would sit short of the last line until the next event.
+  React.useEffect(() => {
+    const el = threadScrollRef.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(() => {
+      if (followRef.current && !page && !projectPage && chatShown && !movedUp(el)) readTopRef.current = follow(el)
+    })
+    ro.observe(el, { box: "border-box" }) // its own size; its content is the follow above's
+    return () => ro.disconnect()
+  }, [page, projectPage, chatShown, activeChat?.id]) // a phone draws the scroller once a chat opens
 
   // Keep the 760px reading column anchored to the viewport centre; the sidebar width changes its x only when free space is too small.
   // When a floating right panel overlaps it, pull ONLY the right edge in. Width animates only on panel open/close, never during a drag.
