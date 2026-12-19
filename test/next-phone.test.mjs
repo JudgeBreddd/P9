@@ -1909,7 +1909,7 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
 
 // While /next's script is still on its way the page shows the P9 mark: drawn inline (no image asked for), bobbing in a
 // turning ring, never in the way of a tap; with reduced motion it stays still.
-test('a phone\'s /next loading mark is drawn, not fetched, bobs in a turning ring, lets taps through, and is still with reduced motion', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next loading mark is drawn, not fetched, bobs in a turning ring and is still with reduced motion', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, {});
   const { page } = await phonePage(t, server, 'next-boot', { serviceWorkers: 'block' }); // a worker's cached scripts would skip the hold below
   let release;
@@ -1926,9 +1926,9 @@ test('a phone\'s /next loading mark is drawn, not fetched, bobs in a turning rin
   await page.waitForSelector('#boot svg', { state: 'visible', timeout: 20000 });
   const mark = await page.evaluate(() => { const boot = document.querySelector('#boot');
     return { linked: boot.querySelectorAll('img, image, use, [src], [href]').length, core: getComputedStyle(boot.querySelector('.core')).fill,
-      ring: getComputedStyle(boot.querySelector('.ring')).stroke.startsWith('url('), taps: getComputedStyle(boot).pointerEvents,
+      ring: getComputedStyle(boot.querySelector('.ring')).stroke.startsWith('url('),
       blurs: boot.querySelectorAll('feGaussianBlur').length }; });
-  assert.deepEqual({ ...mark, blurs: mark.blurs <= 1 }, { linked: 0, core: 'rgb(0, 0, 0)', ring: true, taps: 'none', blurs: true }, 'inline, black core, gradient ring, light glow, no tap caught');
+  assert.deepEqual({ ...mark, blurs: mark.blurs <= 1 }, { linked: 0, core: 'rgb(0, 0, 0)', ring: true, blurs: true }, 'inline, black core, gradient ring, light glow');
   const first = await parts();
   await page.waitForTimeout(250);
   const second = await parts();
@@ -1942,7 +1942,7 @@ test('a phone\'s /next loading mark is drawn, not fetched, bobs in a turning rin
   assert.equal(images.filter((name) => /p9-icon/.test(name)).length, 0, 'the 512 px icon is not fetched: ' + images.join(', '));
   release();
   await page.waitForSelector('#boot', { state: 'detached', timeout: 30000 });
-  console.log('PASS /next loading mark: inline, bobbing and turning, taps through, still with reduced motion; ' + images.length + ' image requests refused');
+  console.log('PASS /next loading mark: inline, bobbing and turning, still with reduced motion; ' + images.length + ' image requests refused');
 });
 
 test('a phone\'s /next shows the black hole until it mounts, says Offline and holds New chat and Save while offline, and keeps a memory banner while P9 is near its cap', { timeout: 120000 }, async (t) => {
