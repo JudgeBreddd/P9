@@ -2232,3 +2232,23 @@ test('O73: a message and a note another chat sent carry its id and title in the 
   assert.equal((await call(instance, `/chat/${a.conversation}/rename`, 'POST', { title: 'Renamed' })).status, 200);
   assert.equal((await of(made.chat, 'user')).find((d) => d.text === 'second').fromTitle, 'Lead "one"');
 });
+
+// The Codex default effort saved in Settings (through /start-defaults) holds over a restart and is what a Codex worker
+// an agent opens runs on, when its Delegation row leaves model and effort to the agent.
+test('O133: a saved default effort applies to a worker an agent opens, after a restart, and is still saved', { timeout: 120000 }, async (t) => {
+  let instance = await boot(t);
+  assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent', max: 1, workers: [{ agent: 'codex', model: '', effort: '' }] })).status, 200);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  // Codex's lists first, so its effort names are known.
+  const seen = (await call(instance, '/chat', 'POST', { provider: 'codex', title: 'Seen' })).body.conversation;
+  await call(instance, `/chat/${seen}/prompt`, 'POST', { text: 'hi' });
+  for (const end = Date.now() + 20000; !(await events(instance, seen)).some((e) => e.type === 'config');) { assert.ok(Date.now() < end, 'Codex\'s lists'); await pause(100); }
+  assert.equal((await call(instance, '/start-defaults', 'POST', { set: { codex: { effort: 'high' } } })).status, 200);
+  instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
+  instance = await restart(t, instance, 'state-2');
+  assert.equal((await call(instance, '/start-defaults')).body.codex.effort, 'high', 'the default survived the restart');
+  const a = await agent(t, instance, { title: 'Lead' });
+  const made = await a.tool('open_chat', { text: 'config', provider: 'codex', title: 'Review2' });
+  assert.ok(made.chat, JSON.stringify(made));
+  assert.match((await a.done(made.chat)).last, /config:model=[^,]*,effort=high,/, 'the worker ran on the saved default, not Codex\'s own');
+});

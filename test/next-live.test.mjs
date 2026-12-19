@@ -1483,8 +1483,10 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
     window.__calls = [];
     window.p9 = { chat: async (action, body) => {
       window.__calls.push([action, body]);
-      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'list') return { status: 200, body: { conversations: window.__list ?? list, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      // The live poll: answered when the test pushes events (push below), else held open as the daemon's long poll is.
+      if (action === 'events' && !body.only) return new Promise((r) => { window.__wake = r; });
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'archiveChat') return { status: 200, body: {} };
@@ -1510,6 +1512,35 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   assert.equal(await rows.nth(0).getByRole('img', { name: '1 of 3 items merged' }).count(), 1);
   assert.match(await rows.nth(1).textContent(), /0\/1Worker twoO5: a fixClaude · Fix/, 'a verdict on the commit it reported ready says Fix, though stopped');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l87-workspace-card ' + (await card.screenshot({ type: 'png' })).toString('base64'));
+  // The rows follow the daemon: a worker's events read the list again, and what it reports now is drawn, with nothing
+  // patched into the page; a field the list drops is cleared. An event pushed, then the list the daemon now answers.
+  let cur = 8;
+  const push = async (convs, events) => {
+    await page.waitForFunction(() => typeof window.__wake === 'function');
+    await page.evaluate(([convs, events]) => { if (convs) window.__list = convs; const w = window.__wake; window.__wake = null; w({ status: 200, body: { events, cursor: events.at(-1)?.cursor ?? 0 } }); },
+      [convs, events.map((e) => ({ at: T0, data: {}, ...e, cursor: ++cur }))]);
+  };
+  const statusIs = (n, want) => page.waitForFunction(([n, want]) => document.querySelectorAll('[data-slot="workspace-worker-row"]')[n]?.dataset.status === want, [n, want], { timeout: 10000 });
+  const w1 = (over) => ({ ...list[1], ...over }), note = { type: 'note', conversation: W1, data: { text: 'x' } };
+  await push([list[0], w1({ queue: { ...list[1].queue, done: 2 }, ready: { commit: 'c1', at: T0 }, verdict: { commit: 'c1', result: 'pass', at: T0 } }), list[2], list[3]], [note]);
+  await statusIs(0, 'passed');
+  assert.equal(await rows.nth(0).getByRole('img', { name: '2 of 3 items merged' }).count(), 1, 'the queue the list reports now');
+  await push([list[0], list[1], list[2], list[3]], [note]);
+  await statusIs(0, 'working'); // the list dropped ready and verdict: the row clears them
+  // An archived lead keeps its workers while one is left (as the old sprint card did); an archived worker leaves the card
+  // and comes back when it is unarchived.
+  // Landed: the page asks for the next events only once it has applied these, and two frames later they are drawn.
+  const landed = async () => { await page.waitForFunction(() => typeof window.__wake === 'function', undefined, { timeout: 5000 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); };
+  await push(null, [{ type: 'archived', conversation: A, data: { archived: true } }]);
+  await landed();
+  assert.equal(await rows.count(), 2, 'an archived lead keeps its workers');
+  await push(null, [{ type: 'archived', conversation: W1, data: { archived: true } }]);
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="workspace-worker-row"]').length === 1, undefined, { timeout: 5000 });
+  await push(null, [{ type: 'archived', conversation: W1, data: { archived: false } }]);
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="workspace-worker-row"]').length === 2, undefined, { timeout: 5000 });
+  await push(null, [{ type: 'archived', conversation: A, data: { archived: false } }]);
+  await landed();
   const menu = page.locator('[data-slot="card-sections-menu"]'), repoCalls = () => page.evaluate(() => window.__calls.filter(([a]) => a === 'repoChat').map(([, b]) => b.folder));
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
   assert.equal(await menu.getByText('Use the chat\'s folder for git').count(), 0, 'nothing to clear while none is set');

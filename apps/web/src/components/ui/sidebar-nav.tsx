@@ -182,7 +182,16 @@ export function SidebarNav({
     scrollTimer.current = window.setTimeout(() => setScrolling(false), 600)
   }
 
-  const shown = showAll ? threads : threads.filter((t, i) => i < 10 || t.state === "running" || t.state === "needs-review")
+  // The cut takes whole families (a top-level row and the workers listed under it), as the old sidebar did: a family shows when
+  // its first row is in the first 10, or a row in it is running, waits on you, is pinned or is on screen. A group is never split
+  // and a worker never shows without its lead.
+  const keep = new Set<number>()
+  if (!showAll) for (let i = 0, j = 1; i < threads.length; i = j++) {
+    while (j < threads.length && threads[j].depth) j++
+    if (i < 10 || threads.slice(i, j).some((t) => t.state === "running" || t.state === "needs-review" || t.pinned || t.id === activeId))
+      for (let k = i; k < j; k++) keep.add(k)
+  }
+  const shown = showAll ? threads : threads.filter((_, i) => keep.has(i))
   const hiddenCount = threads.length - shown.length
 
   return (
@@ -195,7 +204,7 @@ export function SidebarNav({
         className
       )}
     >
-      {/* The chats, one list (first 10 and any running or waiting on you, then Show N more) */}
+      {/* The chats, one list (first 10, the rest of a group they cut, and any running or waiting on you, then Show N more) */}
       <section data-slot="sidebar-chats" aria-label="Chats" className="flex flex-col gap-1.5">
         {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/70">No chats</div>}
         {shown.map((t) => (
