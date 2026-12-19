@@ -181,7 +181,7 @@ test('/next desktop: the model menu lists the agent\'s own models and a pick rea
 
   await box.fill('model'); await box.press('Enter');
   await page.locator('[data-slot="thread-messages"]', { hasText: 'model:opus' }).waitFor({ timeout: 20000 });
-  assert.equal((await trigger.innerText()).trim(), 'Opus · Medium', 'the menu names the model and effort now in use');
+  assert.equal((await trigger.innerText()).trim(), 'Opus · Medium (Default)', 'the menu names the model and effort now in use, the start effort marked as the old pill did');
 
   await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
   const hint = page.locator('[data-slot="start-hint"]');
