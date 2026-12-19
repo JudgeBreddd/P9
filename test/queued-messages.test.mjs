@@ -53,6 +53,9 @@ test('A message sent while the agent works on unprompted, with no turn-end, reac
   await send('second');
   await until(() => agentSaid('got:second'), 'second reached the agent past the question');
   assert.ok(await agentSaid('bg-ask:{"action":"cancel"}'), 'the agent saw the question declined');
+  // The question card goes on the answered event: one, for this question.
+  const [question] = await said(instance, id, 'question');
+  assert.deepEqual((await said(instance, id, 'answered')).map((e) => e.data.request), [question.data.request], 'the declined question is answered');
   assert.deepEqual(await users(), ['hello', 'background ask', 'first', 'second']);
   assert.equal((await said(instance, id, 'held')).length, 0, 'nothing was held for a turn end that never comes');
 });
@@ -76,7 +79,8 @@ test('An agent slow to answer steering (6 s, past the 5 s wait): the message rea
   await writeFile(path.join(instance.workspace, 'steering-refuses'), '');
   await send('slow');
   await until(async () => (await users()).length === 4 && await ends() === 2, 'second slow turn running');
-  await send('late');
+  const late = await send('late');
+  assert.ok(!late.body.held, 'late is not queued: ' + JSON.stringify(late.body));
   await until(async () => (await said(instance, id, 'steer-lost')).length === 1, 'the refusal is recorded', 20000);
   assert.deepEqual([(await said(instance, id, 'steer-lost')).map((e) => e.data.text), await agentSaid('got:late')], [['late'], false]);
   assert.equal(await ends(), 2, 'the turn still runs');
