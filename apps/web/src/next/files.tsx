@@ -636,7 +636,13 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
       return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
     },
     save: async (path, hash, content) => {
-      const r = await phoneRequest("PUT", "/files", { path, hash, content, ...(place && { root: place }) }, net)
+      // A save with no answer (lost, outcome-unknown, or a 5xx not the daemon's) keeps its ID: saving the same again is the
+      // same operation, so the daemon replays one that did land instead of calling it a changed file (the old phone page's rule).
+      const body = { path, hash, content, ...(place && { root: place }) }, key = JSON.stringify(body)
+      const op = unsureSaves.get(key) ?? crypto.randomUUID()
+      const r = await phoneRequest("PUT", "/files", body, { ...net, op })
+      if (r.body?.unsure || r.body?.error === "outcome-unknown" || (r.status >= 500 && typeof r.body?.error !== "string")) unsureSaves.set(key, op)
+      else unsureSaves.delete(key)
       // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
       if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
@@ -651,6 +657,9 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net):
     },
   }
 }
+
+// The IDs of saves still unsure, by what they carry (phoneFiles save). ponytail: kept until answered or the page goes.
+const unsureSaves = new Map<string, string>()
 
 // The old phone page's words for a refused folder.
 const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "root-refused": "Not that folder: it holds P9's own files or your home folder.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }

@@ -102,7 +102,7 @@ import {
 import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { AskBlock, type UserAsk } from "./ask-block"
-import { phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { beforeLogin, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
@@ -1223,7 +1223,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const left = () => void writeKept(draftsRef.current)
     document.addEventListener("visibilitychange", now)
     window.addEventListener("pagehide", left)
-    return () => { on = false; document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
+    // A 401 leaves for the login page: the boxes are written, a send it refused back in its box first (the next task), and
+    // the write is waited for, as a page being left may not finish it.
+    const signIn = () => new Promise((r) => setTimeout(r)).then(() => writeKept(draftsRef.current))
+    beforeLogin.add(signIn)
+    return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
     if (!keptIds || !liveReady || liveError) return
