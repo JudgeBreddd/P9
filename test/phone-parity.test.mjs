@@ -1,4 +1,4 @@
-// The old phone's kept send (O262): a send on its way or with no answer is its own record over the box, with Send again
+// The old phone's kept send: a send on its way or with no answer is its own record over the box, with Send again
 // and Take back. /next keeps a send in its stored queue instead; these stay until that choice is made, then go with /phone/.
 import test from 'node:test';
 import assert from 'node:assert/strict';
