@@ -3,10 +3,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { enrollDevice, passkeyDevice } from './helpers.mjs';
 
-// A phone-sized browser on the phone page, signed in.
-// Service workers are blocked unless a test asks for them: Playwright's page.route never sees a request that goes through a
-// service worker, and the phone's worker takes the page over at a time of its own (clients.claim), so a stubbed route
-// would sometimes be skipped and the request would reach the real daemon (O62, L1b).
 // A phone's /next, signed in with a passkey, at a phone's size; the dev space has no network, so it says online.
 export async function phoneNext(t, server) {
   const browser = await chromium.launch();
@@ -22,6 +18,10 @@ export async function phoneNext(t, server) {
   await page.reload();
   return { page, session };
 }
+// A phone-sized browser on the phone page, signed in.
+// Service workers are blocked unless a test asks for them: Playwright's page.route never sees a request that goes through a
+// service worker, and the phone's worker takes the page over at a time of its own (clients.claim), so a stubbed route
+// would sometimes be skipped and the request would reach the real daemon (O62, L1b).
 export async function phone(t, server, { touchScreen = false, serviceWorkers = 'block' } = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());

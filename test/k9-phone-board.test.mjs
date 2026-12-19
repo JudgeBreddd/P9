@@ -50,6 +50,7 @@ test('Bento on a phone\'s /next: the widget board draws after Try again and writ
   await page.waitForFunction(() => /12/.test(document.querySelector('[data-slot="phone-bento"]')?.innerText ?? ''), null, { timeout: 20000 });
   const text = await board.innerText();
   assert.match(text, /waiting/, 'Waiting on you is on the board');
+  assert.doesNotMatch(text, /Nothing (waiting|in P9's waiting folder)/, 'with its items, not the empty line');
   assert.match(text, /Say hello/, 'the space\'s section and its button are on the board');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT k9-phone-board ' + (await page.screenshot({ type: 'png', fullPage: true })).toString('base64'));
   // The desktop's tools are here: Edit layout, and a tile waiting for its OK has Allow.
