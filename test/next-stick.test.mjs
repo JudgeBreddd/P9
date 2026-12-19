@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { follow, gap, movedUp, restTop } from '../apps/web/src/next/stick.mjs';
+import { atEnd, follow, gap, movedUp, restTop } from '../apps/web/src/next/stick.mjs';
 
 // A scroller as a browser keeps it: a write clamps to the end, and a touch screen's bounce can report scrollTop past it.
 function scroller(scrollTop, scrollHeight = 2000, clientHeight = 800) {
@@ -34,4 +34,10 @@ test('stick to the bottom: a view short of the end is followed, and a real move 
   const read = scroller(900);
   assert.equal(movedUp(read, 1200), true, 'the reader scrolled up 300');
   assert.equal(gap(read), 300);
+});
+
+test('stick to the bottom: only the end itself starts the follow again, a view a little short of it does not', () => {
+  assert.equal(atEnd(scroller(1200)), true);
+  assert.equal(atEnd(scroller(1250)), true, 'a bounce past the end is the end');
+  assert.equal(atEnd(scroller(1185)), false, '15 px short is the reader\'s place');
 });

@@ -16,3 +16,6 @@ export function follow(el) {
   if (el.scrollTop < end(el)) el.scrollTop = el.scrollHeight
   return restTop(el)
 }
+// The follow starts again only at the end itself: a view a little short of it is the reader's place, even when a redraw
+// (the browser's scroll anchoring as a line above changes height) moved it down without them.
+export const atEnd = (el) => gap(el) <= 2

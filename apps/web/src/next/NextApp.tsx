@@ -102,7 +102,7 @@ import { createSeededFakeStore } from "./fake-store.mjs"
 import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import { AskBlock, type UserAsk } from "./ask-block"
 import { phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
-import { follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
+import { atEnd, follow, gap, movedUp as movedUpFrom, restTop } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
@@ -2163,6 +2163,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && going.length && { keep: { typed: trimmed, quotes: going } }), ...(how && { when: how }), ...(isPhone && { phone: true }) })
     if (!sent) return
+    followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
     sentAt.current = Date.now()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
@@ -2948,10 +2949,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               if (!boxOpenRef.current) readSel()
               const el = e.currentTarget
               if (page || projectPage || !chatShown) return // the page's own scroll is not where the chat was read
-              // The reader wins over the follow: any move up stops it, even inside the 48 px band (else the next line pulls the
-              // view back down mid-scroll and it jumps). A move up that only shrinking content made sits at the bottom, so it does not count.
+              // The reader wins over the follow: any move up stops it (else the next line pulls the view back down mid-scroll and
+              // it jumps), and only the end itself starts it again: a redraw that shifts a view short of the end down a little
+              // is not the reader going back. A move up that only shrinking content made sits at the bottom, so it does not count.
               if (movedUp(el)) followRef.current = false
-              else if (gap(el) < 48) followRef.current = true
+              else if (atEnd(el)) followRef.current = true
               readTopRef.current = restTop(el)
               if (isPhone) setFarUp(gap(el) > 400)
             }}

@@ -1829,6 +1829,17 @@ test('/next: on a phone, a scroll up during a running answer stays where the rea
   const seen = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
   await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 4, seen);
   assert.ok(Math.abs(await top() - held) < 1, 'four more lines did not pull the view back down');
+  // A redraw shifts the view down to 20 px short of the end without the reader (the browser's scroll anchoring does, as a
+  // line above changes height): still short of the end, so the next lines do not snap it to the bottom.
+  // More lines until the view is over 21 px short, so the shift below is a real move down.
+  for (let i = 0; i < 100 && await bottomGap() <= 21; i++) await page.waitForTimeout(100);
+  const nudged = await scroller.evaluate(e => { e.scrollTop = e.scrollHeight - e.clientHeight - 20; return e.scrollTop; });
+  await page.waitForTimeout(100);
+  assert.ok(nudged > held + 1, 'the shift moved the view down (a scroll event, the one the old 48 px band followed)');
+  assert.ok(await bottomGap() > 2, 'the shift left the view short of the end');
+  const seen2 = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
+  await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 4, seen2);
+  assert.ok(Math.abs(await top() - nudged) < 1, 'a shift the reader did not make does not start the follow again');
   // A big scroll up stays too.
   await page.mouse.wheel(0, -600);
   await page.waitForTimeout(200);
@@ -1841,6 +1852,15 @@ test('/next: on a phone, a scroll up during a running answer stays where the rea
   const now = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
   await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 3, now);
   assert.ok(await bottomGap() < 2, 'back at the bottom, it follows again');
+  // Scrolled up a little, the reader sends: the thread goes down to their message and follows again.
+  await page.mouse.wheel(0, -20);
+  await page.waitForTimeout(200);
+  assert.ok(await bottomGap() >= 10, 'scrolled up before the send');
+  await page.getByRole('textbox', { name: 'Message composer' }).fill('Keep going');
+  await page.keyboard.press('Enter');
+  const sentAt = await page.evaluate(() => document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0);
+  await page.waitForFunction(n => (document.body.innerText.match(/Line (\d+)\./g)?.length ?? 0) >= n + 3, sentAt);
+  assert.ok(await bottomGap() < 2, 'a send follows the thread down again');
   await page.evaluate(() => { window.streaming = false; });
   assert.deepEqual(errors, []);
 });
