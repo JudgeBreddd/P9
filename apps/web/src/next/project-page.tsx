@@ -217,10 +217,10 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     const q = pending.current
     if (q) track(q.pid, sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) }))
   }, [])
-  // P9 restarts onto the old screen, so instructions still waiting to be sent go first; a refused save stays here with its note.
-  const openSprint = async (lead: string) => {
+  // Instructions still waiting to be sent go first (the old screen's restart, or Setup here); a refused save stays here with its note.
+  const openSprint = async (lead: string, prep?: boolean) => {
     if (pending.current && !(await saveText(pending.current.v))) return
-    onOpenSprint?.(lead)
+    if (onSprint) onSprint(lead, !!prep); else onOpenSprint?.(lead)
   }
   // New sprint: a title, then the new sprint's Setup opens (nothing starts until Start sprint there). Instructions still
   // waiting to be sent go first, as the old page's kept().
@@ -466,7 +466,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 return onSprint || onOpenSprint ? (
                   <div key={sp.lead} className="flex items-center gap-1">
                     <Button type="button" variant="ghost" data-slot="project-sprint" className="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-1.5 text-left font-normal"
-                      title={onSprint ? (sp.prep ? "Open its Sprint Setup" : sp.closed ? "Open its record" : "Open its Sprint View") : sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => onSprint ? onSprint(sp.lead, sp.prep) : openSprint(sp.lead)}>{inner}</Button>
+                      title={onSprint ? (sp.prep ? "Open its Sprint Setup" : sp.closed ? "Open its record" : "Open its Sprint View") : sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => openSprint(sp.lead, sp.prep)}>{inner}</Button>
                     {scripts}
                   </div>
                 ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}{scripts}
