@@ -3325,22 +3325,24 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   const items = [
     { id: 'A1', text: 'A1: rings', role: 'builder', ticked: true, phase: 0, review: { state: 'passed', merged: true } },
     { id: 'A2', text: 'A2: chats', role: 'builder', ticked: true, phase: 0, review: { state: 'fix', fixes: 2 } },
-    { id: 'B1', text: 'B1: plan', role: 'reviewer', ticked: false, phase: 1, review: null },
+    { id: 'B1', text: 'B1: plan', role: 'reviewer', ticked: true, phase: 1, review: null },
     { id: 'O1', text: 'O1: look at the ring', role: 'owner', ticked: false, phase: 0, review: null }];
   const worker = (chat, key, model, state, more) => ({ chat, key, title: key, model, effort: 'medium', context: { used: 50000, size: 200000 }, work: { done: 1, total: 2, next: 'A2' }, task: { item: 'A2: chats' }, state, verdict: null, ...more });
   const run = { sprint: { id: 's-run', title: 'Phase 9' }, closed: null, paused: true, done: { merged: 1, ticked: 2, total: 3 }, running_ms: 3725000, items, phase_now: 0,
     owner: { total: 1, done: 0, items: [{ id: 'O1', text: 'O1: look at the ring', done: false }] },
     phases: [{ title: 'Phase 1: rings', total: 2, merged: 1, text: 'Rings and chats first.' }, { title: 'Phase 2: plan', total: 1, merged: 0 }],
     workers: [worker('A', 'builder', 'model-a', 'working', { verdict: { result: 'fix' } }), worker('B', 'reviewer', 'model-b', 'idle', { work: { done: 0, total: 1, next: 'B1' }, task: null })],
-    scripts: { running: 1, waiting: 0 } };
+    scripts: { running: 2, waiting: 1 }, prs_per_hour: 1.5, spent: { costUsd: 3 }, budget: 10 };
   const done = { ...run, sprint: { id: 's-done', title: 'Phase 8' }, closed: { at, by: 'owner' }, running_ms: 7200000, workers: [], owner: { total: 1, done: 1, items: [{ id: 'O1', text: 'O1: look at the ring', done: true }] },
-    copy: { applied: false, source: '/work/app', changes: [{ path: 'src/ring.ts', status: 'M' }, { path: 'src/new.ts', status: 'A' }], left: [], shown: 'd1', unnamed: 0 } };
+    copy: { applied: false, source: '/work/app', changes: [{ path: 'src/ring.ts', status: 'M' }, { path: 'src/new.ts', status: 'A' }, { path: 'src/old.ts', status: 'D' }], left: [], shown: 'd1', unnamed: 1 } };
   await page.addInitScript(({ project, LIST, HISTORY, run, done }) => {
     window.calls = []; window.switched = [];
     const status = { 's-run': run, 's-done': done };
     window.p9 = { nextChat: async (on) => { window.switched.push([on, localStorage.getItem('p9-open-sprint')]); return new Promise(() => {}) },
       mission: async (action, body) => {
         window.calls.push([action, body]);
+        // The folder changed after the page showed its change: refused, and the next read shows the new one.
+        if (action === 'sprintApply' && body.shown === 'd1') { status['s-done'] = { ...done, copy: { ...done.copy, changes: [...done.copy.changes, { path: 'src/late.ts', status: 'A' }], shown: 'd2' } }; return { status: 409, body: { refused: 'Your folder changed since this was shown.' } }; }
         if (action === 'sprintApply') { status['s-done'] = { ...done, copy: { applied: true, lines: [], written: ['src/ring.ts', 'src/new.ts'], rolledBack: [], left: [] } }; return { status: 200, body: {} }; }
         return new Promise(() => {});
       },
@@ -3351,7 +3353,9 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
         if (action === 'project') return { status: 200, body: { project } };
         if (action === 'sprintStatus') return { status: 200, body: status[body.sprint] };
         if (action === 'ownerDone') { const s = status[body.sprint]; status[body.sprint] = { ...s, owner: { total: 1, done: 1, items: [{ ...s.owner.items[0], done: true }] } }; return { status: 200, body: {} }; }
-        if (action === 'closeSprint') return { status: 409, body: { error: 'sprint-busy' } };
+        if (action === 'closeSprint' && !window.closeOk) return { status: 409, body: { error: 'sprint-busy' } };
+        if (action === 'closeSprint') { status['s-run'] = { ...status['s-run'], closed: { at: Date.now(), by: 'owner' } }; return { status: 200, body: {} }; }
+        if (action === 'cleanSprint') return { status: 200, body: { removed: [], kept: [] } };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -3368,6 +3372,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   const text = async (loc) => (await loc.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
   await pj.locator('[data-slot="project-sprint"]').nth(1).waitFor();
   const projectReads = await page.evaluate(() => window.calls.filter(([a]) => a === 'project').length);
+  assert.doesNotMatch(await pj.innerText(), /sprint\.md|roles\.json|# Phase/, "the project page lists none of a sprint's files");
   await row.nth(1).click();
   await sp.locator('[data-slot="sprint-done"]').waitFor();
   assert.equal(await pj.count(), 0, 'the Sprint page takes the project page\'s place');
@@ -3379,14 +3384,17 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   assert.equal(await sp.locator('[data-slot="sprint-done"]').textContent(), '1 of 3 items merged');
   assert.equal(await sp.getByRole('img', { name: '1 of 3 items merged' }).count(), 1, 'the big ring');
   assert.equal(await sp.locator('[data-slot="sprint-phase"]').textContent(), '1 of 2 steps in Phase 1: rings, 0 of 2 phases');
-  assert.deepEqual(await text(sp.locator('[data-fact]')), ['1 h 2 min', '2 of 3', '2', '1']);
+  assert.deepEqual(await text(sp.locator('dt')), ['Running', 'Ticked in the plan', 'Chats', 'Scripts', 'PRs an hour', 'Used']);
+  const fs = await text(sp.locator('[data-fact]'));
+  assert.deepEqual(fs.slice(0, 5), ['1 h 2 min', '2 of 3', '2', '2 running, 1 waiting for you', '1.5']);
+  assert.match(fs[5], /^\$3\.00 of \$10(\.00)? budget \(30%\)/);
   // Each chat: its ring, its key, model · effort · context, what it is on, and the old view's state word; Claude and Codex alike.
   assert.deepEqual(await text(sp.locator('[data-slot="sprint-chat"]')),
     ['1/2 builder model-a · medium · context 25% A2: chats Fix asked', '0/1 reviewer model-b · medium · context 25% Next: B1 Idle']);
   // The plan, grouped by phase, without the owner's line; each item with its role and its review.
   assert.deepEqual(await text(sp.locator('[data-slot="sprint-phase-items"] h4')), ['Phase 1: rings', 'Phase 2: plan']);
   assert.deepEqual(await text(sp.locator('[data-slot="sprint-item"]')),
-    ['☑ A1: rings builder Passed', '☑ A2: chats builder Fix asked · 2 fixes', '☐ B1: plan reviewer Open']);
+    ['☑ A1: rings builder Passed', '☑ A2: chats builder Fix asked · 2 fixes', '☑ B1: plan reviewer Ticked, not reviewed']);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-page ' + (await page.screenshot({ fullPage: true })).toString('base64'));
   // Your item: Close sends ownerDone and the page reads it closed.
   await sp.locator('[data-slot="owner-item"]').getByRole('button', { name: 'Close' }).click();
@@ -3395,6 +3403,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   // Close sprint asks first; Cancel sends nothing, the yes sends closeSprint and a refusal is said beside the button.
   await sp.getByRole('button', { name: 'Close sprint' }).click();
   const ask = page.getByRole('dialog', { name: 'Close this sprint?' });
+  assert.equal(await ask.getByText(/^Every chat of this sprint is stopped/).textContent(), "Every chat of this sprint is stopped, its record is kept and its scripts are turned off. Worker folders with nothing unsaved whose work is merged are removed; the rest and the sprint's files stay. A closed sprint is not started again.");
   await ask.getByRole('button', { name: 'Cancel' }).click();
   assert.deepEqual(await sent('closeSprint'), []);
   await sp.getByRole('button', { name: 'Close sprint' }).click();
@@ -3428,7 +3437,11 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   assert.equal(await sp.getByRole('button', { name: 'Close sprint' }).count(), 0);
   assert.equal(await sp.getByRole('button', { name: 'Sprint scripts' }).count(), 0, 'a closed sprint has no scripts to change');
   assert.match(await sp.locator('[data-slot="copy-ask"]').textContent(), /only in P9's copy, not in \/work\/app/);
-  assert.deepEqual(await text(sp.locator('[aria-label="Your folder"] code')), ['changed src/ring.ts', 'added src/new.ts']);
+  assert.deepEqual(await text(sp.locator('[aria-label="Your folder"] code')), ['changed src/ring.ts', 'added src/new.ts', 'removed src/old.ts']);
+  assert.match(await sp.innerText(), /The copy's main line has 1 commit since the sprint started that no review names: P9 cannot tie it to an item, so the count above leaves it out\./);
+  // Clean up on a closed sprint with nothing left to clean.
+  await sp.getByRole('button', { name: 'Clean up worker folders' }).click();
+  await sp.locator('[data-slot="sprint-cleaned"]').filter({ hasText: 'No worker folders to clean up.' }).waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-closed ' + (await page.screenshot({ fullPage: true })).toString('base64'));
   // A closed sprint's files open read only, with no Start and no roles to change.
   await sp.getByRole('button', { name: 'Files', exact: true }).click();
@@ -3441,14 +3454,26 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   await su.getByRole('button', { name: 'Sprint View' }).click();
   await sp.locator('[data-slot="copy-ask"]').waitFor();
   await sp.getByRole('button', { name: 'Yes, save to my folder' }).click();
+  await sp.locator('[data-slot="sprint-said"]').filter({ hasText: 'Not saved: Your folder changed since this was shown.' }).waitFor();
+  assert.deepEqual((await text(sp.locator('[aria-label="Your folder"] code'))).at(-1), 'added src/late.ts', 'the change as it is now');
+  await sp.getByRole('button', { name: 'Yes, save to my folder' }).click();
   await sp.locator('[data-copy="applied"]').waitFor();
-  assert.deepEqual(await sent('sprintApply'), [{ id: 's-done', shown: 'd1' }]);
+  assert.deepEqual(await sent('sprintApply'), [{ id: 's-done', shown: 'd1' }, { id: 's-done', shown: 'd2' }]);
   assert.deepEqual(await text(sp.locator('[aria-label="Your folder"] code')), ['src/ring.ts', 'src/new.ts']);
   // A chat row opens that chat.
   await sp.getByRole('button', { name: 'P9 · Event Horizon' }).click();
   await row.nth(1).click();
   await sp.locator('[data-slot="sprint-chat"]').nth(1).click();
   await page.waitForFunction(() => !document.querySelector('[data-slot="sprint-page"]'));
+  // A close P9 takes turns the open page into the closed sprint's, in place.
+  await page.getByTitle("Open this project's page").click();
+  await row.nth(1).click();
+  await sp.locator('[data-slot="sprint-done"]').waitFor();
+  await page.evaluate(() => { window.closeOk = true });
+  await sp.getByRole('button', { name: 'Close sprint' }).click();
+  await ask.getByRole('button', { name: 'Close sprint' }).click();
+  await sp.getByRole('heading', { level: 1, name: 'Closed sprint: Phase 9' }).waitFor();
+  assert.equal(await sp.getByRole('button', { name: 'Close sprint' }).count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -3498,6 +3523,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
         if (action === 'cancel') return { status: 200, body: {} };
         if (action === 'note') return { status: 200, body: {} };
         if (action === 'cleanSprint' && window.cleanFails) throw new Error('no answer');
+        if (action === 'cleanSprint' && window.cleanBusy) { window.cleanBusy = false; return { status: 409, body: { detail: 'Its lead is working' } }; }
         if (action === 'cleanSprint') return { status: 200, body: { removed: ['builder'], kept: [{ item: 'helper', why: 'unsaved', bytes: 2048 }] } };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }, { id: 'codex', name: 'Codex', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -3584,10 +3610,15 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   assert.deepEqual(await text(chat('D').getByRole('button', { name: /^tester (model|effort)$/ })), ['Not reported', 'Not reported']);
   await chat('D').locator('[data-slot="sprint-repick-btn"]').click();
 
-  // Clean up worker folders: what it removed and what it kept, with why.
+  // Clean up worker folders: refused while its lead works, said; then what it removed and what it kept, with why. It says
+  // first that a removed folder goes whole, its git-ignored files too.
+  assert.equal(await sp.locator('[data-slot="sprint-ignored"]').textContent(), "Clean up removes a finished worker's whole folder, including files git ignores, such as build output or a local .env.");
+  await page.evaluate(() => { window.cleanBusy = true });
+  await sp.getByRole('button', { name: 'Clean up worker folders' }).click();
+  await sp.locator('[data-slot="sprint-cleaned"]').filter({ hasText: 'Not cleaned: Its lead is working' }).waitFor();
   await sp.getByRole('button', { name: 'Clean up worker folders' }).click();
   await sp.locator('[data-slot="sprint-cleaned"]').filter({ hasText: 'Removed: builder. Kept: helper (unsaved, 2 KB).' }).waitFor();
-  assert.deepEqual(await sent('cleanSprint'), [{ lead: 's-run' }]);
+  assert.deepEqual(await sent('cleanSprint'), [{ lead: 's-run' }, { lead: 's-run' }]);
   await sp.locator('[data-slot="sprint-cleaned"]').scrollIntoViewIfNeeded();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-page-cleaned ' + (await page.screenshot()).toString('base64'));
   await look.locator('[data-slot="sprint-acts"]').scrollIntoViewIfNeeded();
@@ -3597,6 +3628,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   const reads = await page.evaluate(() => window.calls.filter(([x]) => x === 'sprintStatus').length);
   await page.waitForFunction((n) => window.calls.filter(([x]) => x === 'sprintStatus').length > n, reads, { timeout: 8000 });
   assert.equal(await box.inputValue(), 'half typed');
+  assert.equal(await box.evaluate(b => b === document.activeElement), true, 'and keeps its focus');
   // A narrow window draws the page again: Details and Model or effort open again there, and fit.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -3783,6 +3815,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.match(await su.locator('[data-slot="setup-scripts"]').innerText(), /Start sprint approves this script\.[\s\S]*lint \(before-merge, blocking\): pnpm lint/);
   assert.equal(await su.locator('[data-slot="sprint-start"]').textContent(), 'Start sprint');
   assert.equal(await su.locator('[data-slot="sprint-pause"]').count(), 0, 'nothing to pause before Start');
+  assert.equal(await su.getByRole('button', { name: 'Clean up worker folders' }).count(), 0, 'nothing to clean before Start');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup ' + (await page.screenshot({ fullPage: true })).toString('base64'));
   // A role: the builder runs Codex in its auto mode; roles.json keeps its other fields and the role its owns.
   await su.getByRole('button', { name: 'builder provider' }).click();

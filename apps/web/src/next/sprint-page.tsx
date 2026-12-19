@@ -210,7 +210,8 @@ export default function SprintPage({ lead, project, onBack, onOpenChat, onSetup,
         <Button type="button" variant="ghost" size="sm" title={end ? "Its files, read only." : "Its roles and files, and Start again."} onClick={onSetup}>{end ? "Files" : "Setup"}</Button>
         <Button type="button" variant="ghost" size="sm" disabled={cleaning} title="Removes this sprint's worker folders with nothing unsaved whose work is merged; the rest stay, each said with why." onClick={() => void clean()}>{cleaning ? "Cleaning…" : "Clean up worker folders"}</Button>
       </div>
-      {cleaned && <p role="status" data-slot="sprint-cleaned" className="-mt-4 text-xs text-muted-foreground">{cleaned}</p>}
+      <p data-slot="sprint-ignored" className="-mt-4 text-xs text-muted-foreground">Clean up removes a finished worker's whole folder, including files git ignores, such as build output or a local .env.</p>
+      {cleaned && <p role="status" data-slot="sprint-cleaned" className="-mt-5 text-xs text-muted-foreground">{cleaned}</p>}
 
       {err && <p role="alert" className="text-sm text-destructive">{s ? "Not read again: " : "Not read: "}{err}.</p>}
       {!s ? (!err && <p role="status" className="text-sm text-muted-foreground">Reading the sprint…</p>) : <>
