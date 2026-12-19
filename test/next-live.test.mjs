@@ -609,7 +609,7 @@ test('live store: an event that lands while a chat loads applies once, on top of
 test('live store: a chat\'s read that fails says why and reads again to the same cursor until it loads', { timeout: 30000 }, async (t) => {
   const answers = [{ status: 503, body: { error: 'daemon-unavailable', host: 'test-host' } }, { status: 404, body: { error: 'daemon-outdated' } },
     { status: 401, body: { error: 'signed-out' } }, 'throw'];
-  const b = bridge({}), reads = [];
+  const history = [...HISTORY], b = bridge({ history }), reads = [];
   const refusing = async (action, body) => {
     if (action === 'events' && body.only?.[0] === A) {
       reads.push(body.until);
@@ -622,13 +622,21 @@ test('live store: a chat\'s read that fails says why and reads again to the same
   const store = createLiveStore(createSeededFakeStore(), refusing).start();
   t.after(() => { store.stop(); b.push(); });
   const chat = () => store.getState().chats.find(c => c.id === A);
-  for (const text of ['Cannot reach test-host. Retrying…', 'P9 is out of date. Update or restart it. Retrying…',
-    'P9 refused this window (signed-out). Retrying…', 'Cannot reach P9. Retrying…']) await until(store, () => chat()?.loadError === text);
+  const texts = ['Cannot reach test-host. Retrying…', 'P9 is out of date. Update or restart it. Retrying…',
+    'P9 refused this window (signed-out). Retrying…', 'Cannot reach P9. Retrying…'];
+  await until(store, () => chat()?.loadError === texts[0]);
+  // A live event lands between the refused reads: the daemon has it after the first read's cursor, so a read that asked up
+  // to the newest cursor would bring it twice (from the history and from the buffer).
+  const live = ev(9, A, 'user', { text: 'Sent while it failed' });
+  history.push(live); b.push(live);
+  await b.polled(9);
+  for (const text of texts.slice(1)) await until(store, () => chat()?.loadError === text);
   await until(store, () => chat()?.messages.length);
   assert.equal(chat().loadError, null, 'the loaded chat says nothing more');
-  assert.ok(chat().messages.some(m => m.text === 'Read the deploy log'), 'its history');
+  assert.deepEqual(chat().messages.filter(m => m.role === 'user').map(m => m.text), ['Read the deploy log', 'Sent while it failed'],
+    'its history, then the live event once');
   assert.equal(reads.length, 5, 'four refused reads, then the one that loads');
-  assert.equal(new Set(reads).size, 1, 'every read asks up to the same cursor');
+  assert.deepEqual(reads, [8, 8, 8, 8, 8], 'every read asks up to the cursor it started at');
 });
 
 test('live store: a named title stays, a waiting or running chat is Working, notes say who sent them', async (t) => {
