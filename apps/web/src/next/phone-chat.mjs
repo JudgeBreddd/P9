@@ -27,6 +27,7 @@ export function toLogin() {
 
 // One request from a phone's /next to this origin: a write carries the CSRF token and an operation ID (op, else a new one),
 // a 401 signs in again. Answers { status, body }; no answer at all is a 503 (unsure for a write).
+/** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string }} [o] */
 export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf = csrfToken, toLogin: leave = toLogin, op } = {}) {
   const write = method !== 'GET', token = write ? csrf() : '';
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
