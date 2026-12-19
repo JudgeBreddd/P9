@@ -1370,6 +1370,17 @@ test('a phone\'s /next send box sends on one tap, steers mid-turn without a canc
   await mark('Send').click({ force: true });
   await page.waitForTimeout(500);
   assert.deepEqual(posts, [['prompt', 'one tap']], 'a tap on an empty box sends nothing');
+  // Typed while a send is on its way: the box keeps every word, whatever the send's answer does when it lands.
+  let release; const held = new Promise((r) => { release = r; });
+  await page.route((u) => u.pathname === `/chat/${chat}/prompt`, async (r) => { await held; await r.continue(); }, { times: 1 });
+  await box.fill('look');
+  await box.press('Enter');
+  await box.pressSequentially('up failed');
+  release();
+  await page.getByText('echo:look', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(300);
+  assert.equal(await box.inputValue(), 'up failed', 'nothing typed during the send is cut or lost');
+  await box.fill('');
   // Mid-turn: the mark is Stop until text is typed, then Send, and the text goes in as a steer.
   await box.fill('tools 3');
   await box.press('Enter');
@@ -1378,7 +1389,7 @@ test('a phone\'s /next send box sends on one tap, steers mid-turn without a canc
   await mark('Send').waitFor({ timeout: 5000 });
   await mark('Send').click();
   await page.getByText('got:steer me', { exact: true }).waitFor({ timeout: 30000 });
-  assert.deepEqual(posts.slice(1), [['prompt', 'tools 3'], ['prompt', 'steer me']], 'one steer, no cancel');
+  assert.deepEqual(posts.slice(2), [['prompt', 'tools 3'], ['prompt', 'steer me']], 'one steer, no cancel');
   await mark('Send').waitFor({ timeout: 30000 });
   // Stopped from the desk mid-turn: the phone's box still sends to this chat.
   await box.fill('slow');
@@ -1389,7 +1400,7 @@ test('a phone\'s /next send box sends on one tap, steers mid-turn without a canc
   await mark('Stop').click();
   await page.getByText('nudge', { exact: true }).waitFor({ timeout: 15000 });
   await page.waitForTimeout(500);
-  assert.deepEqual(posts.slice(3), [['prompt', 'slow'], ['prompt', 'nudge']], 'the tap sent the text and stopped nothing');
+  assert.deepEqual(posts.slice(4), [['prompt', 'slow'], ['prompt', 'nudge']], 'the tap sent the text and stopped nothing');
   assert.equal(await box.inputValue(), '');
   assert.equal((await server.desk(`/chat/${chat}/cancel`, 'POST', { reason: 'desk' })).status < 300, true);
   await mark('Send').waitFor({ timeout: 30000 });
