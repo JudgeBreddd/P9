@@ -50,19 +50,23 @@ export async function readKept() {
     const fr = f.openCursor();
     fr.onsuccess = () => { const c = fr.result; if (!c) return; if (Array.isArray(c.value)) (all[`\0${c.key}`] = c.value); c.continue(); };
   });
-  const out = {}, cleared = marks();
+  const out = {}, cleared = marks(), sent = [];
   for (const [id, { files: _, ...d }] of Object.entries(all)) {
     if (id.startsWith('\0')) continue;
     const own = all[`\0${id}`];
     if (own) d.files = own;
     const sig = sigOf(d);
-    if (sig && cleared[id] === markOf(sig.words, sig.files)) { last.set(id, { words: sig.words, files: sig.files }); continue; }
+    if (sig && cleared[id] === markOf(sig.words, sig.files)) { sent.push(id); continue; }
     if (cleared[id]) mark(id, null);
     out[id] = d;
     if (sig) last.set(id, { words: sig.words, files: sig.files });
   }
-  // A sent box read back is deleted again (writeKept sees it in last and not in the drafts).
-  if (Object.keys(cleared).some((id) => !out[id] && last.has(id))) void writeKept(out);
+  // A mark whose box storage no longer holds is spent: the delete landed but the page died before clearing it. Left,
+  // it would drop a later unsent box with the same words.
+  for (const id of Object.keys(cleared)) if (!(id in all)) mark(id, null);
+  // A sent box read back is deleted again, by itself: a whole writeKept here could undo a box typed while this read ran.
+  for (const id of sent) void Promise.all([store(STORE, 'readwrite', (s) => s.delete(id)), store(FILES, 'readwrite', (f) => f.delete(id))])
+    .then(([w, f]) => { if (w && f && !last.has(id)) mark(id, null); });
   return out;
 }
 

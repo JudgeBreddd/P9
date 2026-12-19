@@ -1781,6 +1781,20 @@ test('a phone\'s /next does not bring a sent box back when the page died before 
   await page.reload();
   await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
   await page.waitForFunction((el) => el.value === 'a new thought', await box.elementHandle(), { timeout: 10000 });
+  // A mark left when the page died after storage deleted the box, before the mark was cleared, is dropped on load:
+  // the same words typed later are kept.
+  await box.fill('');
+  await page.waitForTimeout(800);
+  await page.evaluate(() => { const id = document.querySelector('[data-thread-chat]').getAttribute('data-thread-chat');
+    localStorage.setItem('p9-next-drafts-cleared', JSON.stringify({ [id]: JSON.stringify(['repeat me', []]) + '[]' })); });
+  await page.reload();
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  await box.fill('repeat me');
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.getByText(/^echo:sent once/).first().waitFor({ timeout: 30000 });
+  await page.waitForFunction((el) => el.value === 'repeat me', await box.elementHandle(), { timeout: 10000 }).catch(() => assert.fail('the box equal to a spent mark was dropped'));
   assert.deepEqual(errors, []);
 });
 
