@@ -1198,14 +1198,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const r = await call('handoff', { id: chatId });
       return r?.status === 200 ? r.body ?? {} : { ...r?.body, error: r?.body?.error ?? String(r?.status ?? 'no-answer') };
     },
-    toggleThreadState(chatId) {
+    // reason: what sent the stop, written on the turn's end and said in the chat (helpers.mjs stopSaid): Escape says so.
+    toggleThreadState(chatId, reason = 'next-stop') {
       const s = chats.get(chatId);
       if (!s?.loaded || !(s.working || s.pending)) return false;
       if (stops.has(chatId)) return true;
       let end; const st = { done: new Promise(r => { end = r; }) };
       st.end = () => { if (stops.get(chatId) !== st) return; stops.delete(chatId); clearTimeout(st.t); end(); if (!stopped) emit(); };
       stops.set(chatId, st); refused.delete(chatId); emit();
-      call('cancel', { id: chatId, reason: 'next-stop' }).then(r => {
+      call('cancel', { id: chatId, reason }).then(r => {
         if (r?.status === 200) { if (stops.get(chatId) === st) st.t = setTimeout(st.end, STOP_WAIT); return; }
         if (r?.status === 409 && r.body?.error === 'no-turn') { const c = chats.get(chatId); if (c && !sending.get(chatId)) { c.working = c.prompted = false; c.turnAt = c.pending = null; } }
         else refused.set(chatId, 'Not stopped (' + (r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')) + '). The turn may still be running.');

@@ -2193,7 +2193,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0, acted: acted.current, now: Date.now() })
     if (does === "pass") return
     e.preventDefault(); e.stopPropagation()
-    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id); return }
+    if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id, "escape-key"); return }
     acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
   }
   // The turn the hint was about is over.

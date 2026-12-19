@@ -143,7 +143,7 @@ function StepGroup({
     <div data-slot="step-group" className="flex flex-col gap-1.5">
       <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className={lineClass}>
         <span className="truncate text-[12.5px]">
-          {summary ?? (running ? `Running ${steps.length} steps` : `Ran ${steps.length} steps`)}
+          {summary ?? `${running ? "Running" : "Ran"} ${steps.length} ${steps.length === 1 ? "step" : "steps"}`}
         </span>
         {stats && <DiffStats {...stats} />}
         <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />

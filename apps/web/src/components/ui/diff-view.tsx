@@ -66,7 +66,7 @@ function DiffStats({
   )
 }
 
-/** A patch as a diff: hunks with added and removed lines coloured, headers dropped. */
+/** A patch as a diff: hunks with added and removed lines coloured, headers dropped; a long line wraps, as a command or its output does. */
 function DiffView({ patch, className }: { patch: string; className?: string }) {
   const lines = patchLines(patch)
   return (
@@ -78,7 +78,7 @@ function DiffView({ patch, className }: { patch: string; className?: string }) {
         <div
           key={index}
           className={cn(
-            "min-w-fit px-3 whitespace-pre",
+            "px-3 break-words whitespace-pre-wrap",
             line.startsWith("+") && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
             line.startsWith("-") && "bg-rose-500/10 text-rose-700 dark:text-rose-300",
             line.startsWith("@@") && "mt-1 text-muted-foreground/70 first:mt-0",
