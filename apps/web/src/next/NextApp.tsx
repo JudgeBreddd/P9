@@ -438,6 +438,7 @@ function QueuedLine({ held }: { held: { at?: number }[] }) {
   return <div data-slot="queued-status" role="status" className="text-center text-xs text-muted-foreground">{held.length} queued{at < Infinity ? `, oldest waiting ${ageOf(at, now)}` : ""}</div>
 }
 // The message box in root: a window in split view has two, one in each pane's chat-main.
+const keepBoxFocus = (e: React.SyntheticEvent) => { if ((e.target as Element).closest?.('button[aria-label="Send"], button[aria-label="Stop"]')) e.preventDefault() }
 const composerIn = (root: ParentNode | null = document) => (root ?? document).querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
 
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
@@ -3449,6 +3450,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             onKeyDownCapture={onBoxKeyCapture}
             onKeyUp={onDockKey}
             onBlur={() => { plainPaste.current = false }}
+            // One tap sends with the phone's keyboard open: the send mark never takes the focus (it moves on pointer and
+            // mouse down), so the box keeps it, the keyboard stays up and the layout does not jump under the finger.
+            onPointerDownCapture={keepBoxFocus}
+            onMouseDownCapture={keepBoxFocus}
             className="shrink-0 bg-background px-3 pt-1.5 pb-3 md:px-8 md:pt-2 md:pb-4"
           >
             <div
