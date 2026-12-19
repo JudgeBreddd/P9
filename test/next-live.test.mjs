@@ -2694,7 +2694,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const D = '44444444-4444-4444-8444-444444444444';
-  const list = [...LIST, { id: D, provider: 'codex', title: 'Second in project', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle' }];
+  const list = [...LIST, { id: D, provider: 'codex', title: 'Second in project', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle', pinned: true }];
   const zebra = { id: 'p2', name: 'Zebra yard', about: '', archived: false, work: { kind: 'folder', folder: '/z' }, found: true, agentFiles: [], instructions: 'theirs', files: [], sprints: [] };
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [], sprints: [] };
   await page.addInitScript(({ list, project, zebra, HISTORY }) => {
@@ -2714,6 +2714,8 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       if (action === 'updateProject' && 'instructions' in body && window.refuseLeave > 0) { window.refuseLeave--; return { status: 409, body: { error: 'locating' } }; }
       // holdOk: the next instructions save's answer is held until land(), then saved.
       if (action === 'updateProject' && 'instructions' in body && window.holdOk) { window.holdOk = false; return new Promise(r => { window.land = () => { project.instructions = body.instructions; r({ status: 200, body: { project: { ...project } } }); }; }); }
+      // holdAbout: the next line save's answer is held until releaseAbout, and carries the project as it was when sent.
+      if (action === 'updateProject' && 'about' in body && window.holdAbout) { window.holdAbout = false; const was = structuredClone(project); project.about = body.about; return new Promise(r => { window.releaseAbout = () => r({ status: 200, body: { project: { ...was, about: body.about } } }); }); }
       if (action === 'updateProject') { if ( 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
         if ('about' in body && busy-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; const to = id === 'p2' ? zebra : project; Object.assign(to, rest); return { status: 200, body: { project: { ...to } } }; }
       if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
@@ -2795,6 +2797,21 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   assert.deepEqual((await updates()).filter(b => 'instructions' in b).map(b => b.instructions).slice(-3), ['Keep it short.x', 'Keep it short.x', 'Keep it short.'], 'the retry, then the text put back');
   await pj.getByRole('button', { name: 'Save' }).click();
   await pj.getByText('Keep it short.', { exact: true }).waitFor();
+  // A line save's answer that comes after an instructions save does not put the older instructions back.
+  await page.evaluate(() => { window.holdAbout = true; });
+  await about.fill('Held line'); await about.press('Enter');
+  await page.waitForFunction(() => typeof window.releaseAbout === 'function');
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Newer rules');
+  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.getByText('Newer rules', { exact: true }).waitFor();
+  await page.evaluate(() => window.releaseAbout());
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'updateProject').length > 0);
+  await page.waitForTimeout(300);
+  assert.equal(await pj.getByText('Newer rules', { exact: true }).count(), 1, 'the newer instructions stay');
+  assert.equal(await about.inputValue(), 'Held line');
+  // The project page marks a pinned chat.
+  assert.equal(await pj.locator('[data-slot="project-chat"]', { hasText: 'Second in project' }).locator('[data-slot="project-chat-pinned"]').count(), 1);
   // Typed, then another project opened before the autosave: the text goes to its own project, not the one now open.
   await pj.getByRole('button', { name: 'Edit' }).click();
   // In the page, so it all happens inside the 600 ms wait: type, Ctrl+K, find the project, Enter.
@@ -2906,6 +2923,16 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   assert.deepEqual([await more.innerText(), await more.getAttribute('aria-expanded')], ['Show fewer lines', 'true'], 'still open after the page drew again');
   await more.click();
   assert.equal(await pj.getByText('Five.', { exact: false }).count(), 0, 'Show fewer lines closes it');
+  await about.fill('The desktop app, closed'); await about.press('Enter');
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.about === 'The desktop app, closed'));
+  await page.waitForTimeout(300);
+  assert.equal(await more.getAttribute('aria-expanded'), 'false', 'still closed after the page drew again');
+  // Open, then away to one of its chats and back: closed again.
+  await more.click();
+  await pj.locator('[data-slot="project-chat"]', { hasText: 'Second in project' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByRole('button', { name: 'Show 2 more lines' }).waitFor();
   await more.click();
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog').locator('input').fill('Zebra');
