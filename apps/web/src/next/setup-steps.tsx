@@ -211,11 +211,12 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
       <p className="text-xs text-muted-foreground">Chats need at least one agent signed in. Sign in starts the agent's own sign-in.</p>
       {all.filter(({ id }) => shown.includes(id)).map((agent) => {
         const a = agent.id, info = notes[a]
+        const stale = setupStore.expired() === a && login[a]?.exit !== 0, signedIn = !!s![a] && !stale
         return (
-          <AgentSignIn key={a} slot="wiz-agent" agent={agent} signedIn={!!s![a]} login={login[a]} busy={busy} code={code} setCode={setCode}
+          <AgentSignIn key={a} slot="wiz-agent" agent={agent} signedIn={signedIn} expired={stale} login={login[a]} busy={busy} code={code} setCode={setCode}
             onSignIn={(what) => signIn(what, a)} info={info?.info}>
             {agent.signIn === "external" && !s![a + "Cli"] && notInstalled(agent.short)}
-            {desk && s![a + "Cli"] && !s![a] && !login[a]?.running && agent.signIn !== "external" && <div className="flex items-center gap-2">
+            {desk && s![a + "Cli"] && !signedIn && !login[a]?.running && agent.signIn !== "external" && <div className="flex items-center gap-2">
               <span className="flex-1 text-xs text-muted-foreground">Or sign in with {agent.short}'s own command in a P9 terminal.</span>
               <Button size="sm" variant="outline" aria-label={"Run " + agent.short + "'s sign-in in a terminal"} disabled={busy}
                 onClick={() => inTerminal(a, () => p9().chat("agentTerminal", { agent: a, action: "login" }), "Sign in to " + agent.short, "Follow what " + agent.short + " prints, then close this and Retry:")}>Sign in in a terminal</Button>
