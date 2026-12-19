@@ -63,7 +63,7 @@ async function open(t, turns = [], before) {
     if (!(await panel.isVisible())) await page.getByRole('button', { name: /^Artifacts \(\d+\)$/ }).click();
     return panel;
   };
-  return { app, page, shot, send, view, list, turn, extra, replies };
+  return { app, page, shot, send, view, list, turn, extra, replies, instance, id };
 }
 
 test('/next desktop: the six artifact types render in the sandboxed frame', { timeout: 120000 }, async (t) => {
@@ -268,7 +268,7 @@ test('/next desktop: an open artifact stays through replies; the user\'s Pin hol
 // focused), once; × removes only that chip; the message carries the path and the typed text. Create PR asks the agent once
 // for a double click, and leaves the box's text and chip alone.
 test('/next desktop: Send to chat adds a file chip once; Create PR asks once and leaves the box alone', { timeout: 120000 }, async (t) => {
-  const { page, shot, list, replies } = await open(t, [['mc13 writes', 'mc13 done']]);
+  const { page, shot, list, replies, instance, id } = await open(t, [['mc13 writes', 'mc13 done']]);
   const panel = await list();
   await panel.getByRole('tab', { name: /^Changes/ }).click();
   const rows = panel.locator('[data-slot="changes-list"] > div');
@@ -302,6 +302,12 @@ test('/next desktop: Send to chat adds a file chip once; Create PR asks once and
   assert.ok(sent.includes('notes.md'), sent);
   assert.ok(!sent.includes('new.md'), 'the removed chip is not sent');
   await chips.first().waitFor({ state: 'detached', timeout: 5000 }); // the chip went with the message
+  // A turn running from elsewhere (the daemon would refuse Create PR, turn-running): the button is off, and nothing more is asked.
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tool-echo slow' });
+  const running = async () => { for (let after = 0, pg; (pg = await call(instance, `/chat/events?after=${after}&only=${id}`)).events.length; after = pg.cursor) if (pg.events.some((e) => e.data?.toolCallId === 'echo-1')) return true; return false; };
+  for (const end = Date.now() + 15000; !(await running()); await sleep(200)) assert.ok(Date.now() < end, 'the slow turn started');
+  assert.equal(await panel.getByRole('button', { name: 'Create PR' }).isDisabled(), true);
+  assert.equal(await asks(), 1, 'nothing more was sent');
 });
 
 // Open in Dev on a changed file: offered only for an absolute path inside the workspace; it asks main for the file's absolute
