@@ -143,13 +143,17 @@ function Limits({ data, names }: { data: any; names: Record<string, string> }) {
   )
 }
 
+// The Tokens and Cost range and grouping the user last picked: kept while the window lives, so a reopened page keeps them
+// (the old usage window's rule). ponytail: this window's memory only; a reload starts at 7 days by model.
+const kept = { days: 7, by: "model" }
+
 export function UsagePage({ names, onClose }: { names: Record<string, string>; onClose: () => void }) {
   const api = React.useMemo(usageApi, [])
   const signIns = useSignIns()
   const [data, setData] = React.useState<any>(null)
   const [failed, setFailed] = React.useState(false)
   const [tab, setTab] = React.useState<Tab>("limits")
-  const [hist, setHist] = React.useState<{ days: number; by: string; page: any }>({ days: 7, by: "model", page: null })
+  const [hist, setHist] = React.useState<{ days: number; by: string; page: any }>({ ...kept, page: null })
   const [draw, setDraw] = React.useState<{ html?: (u: unknown, e: typeof esc, n: Record<string, string>) => string; failed?: boolean }>({})
   const usageSeq = React.useRef(0), turnsSeq = React.useRef(0)
 
@@ -198,8 +202,8 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
   // The history's own buttons (range, breakdown) are in its HTML: one click handler reads their data attributes.
   const onHistoryClick = (e: React.MouseEvent) => {
     const d = (e.target as HTMLElement).closest<HTMLElement>("[data-uh-days],[data-uh-by]")?.dataset
-    if (d?.uhDays) setHist((h) => ({ ...h, days: +d.uhDays! }))
-    if (d?.uhBy) setHist((h) => ({ ...h, by: d.uhBy! }))
+    if (d?.uhDays) setHist((h) => ({ ...h, days: (kept.days = +d.uhDays!) }))
+    if (d?.uhBy) setHist((h) => ({ ...h, by: (kept.by = d.uhBy!) }))
   }
 
   return (

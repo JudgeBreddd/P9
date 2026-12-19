@@ -101,7 +101,9 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
     runMacro: runAnswer, stopMacro: { status: 200, body: { run: { id: 'r1', macro: 'm1', state: 'ending', started: Date.now() } } }, prompt: promptAnswer,
   })[action] || null });
   const left = m => Date.now() + m * 60000;
-  const usage = async () => ({ status: 200, body: { limits: { claude: { fiveHour: { usedPercent: 40, resetsAt: left(150) }, sevenDay: { usedPercent: 10, resetsAt: left(5 * 1440) } } } } });
+  const usage = async () => ({ status: 200, body: { limits: { claude: { fiveHour: { usedPercent: 40, resetsAt: left(150) }, sevenDay: { usedPercent: 10, resetsAt: left(5 * 1440) } } },
+    // The daemon's size for this chat: Claude's auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW) caps the model's 200.
+    contexts: [{ conversation: A, provider: 'claude', used: 50, size: 100 }] } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, undefined, undefined, usage).start();
   t.after(() => { store.stop(); b.push(); });
   store.watchUsage(); // the card's usage section on screen
@@ -114,7 +116,7 @@ test('live store: the card shows the open chat\'s macros, plan windows, context,
   assert.deepEqual(s.artifacts.map(a => [a.title, a.kind, a.detail]), [['Demo page', 'HTML', 'html']]);
   assert.ok(!s.macros.some(m => m.id.startsWith('m-')), 'never the seeded macros');
   b.push(ev(10, A, 'update', { sessionUpdate: 'usage_update', used: 50, size: 200 }));
-  s = await until(store, s => s.usage.contextPercent === 25);
+  s = await until(store, s => s.usage.contextPercent === 50); // 50 of the capped 100, not of the whole 200
   assert.ok(store.toggleMacro('m1'));
   assert.equal(store.toggleMacro('m1'), false, 'a second click while the first is out sends nothing');
   s = await until(store, s => s.macros[0].running);
@@ -4607,6 +4609,21 @@ test('toMessages: asks, attachments and ages', () => {
 });
 
 
+// "(Default)" marks what a new chat starts on: the saved New chats default while the agent offers it, else the agent's
+// own start value (GET /chat's lists def); a row the agent already names its default is left as it is.
+test('live store: the model and effort menus mark the start default', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const lists = () => ({ claude: { state: 'ok', at: 1000, def: { model: 'quick', pickers: { effort: 'high' } },
+    model: { current: 'deep', options: [...o('deep', 'quick'), { value: 'auto', name: 'Auto (default)' }] }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'high', 'gone') }] } });
+  let saved = { claude: { effort: 'low', model: 'retired' } };
+  const b = bridge({ lists, act: a => a === 'newChatDefaults' ? { status: 200, body: saved } : null });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  const s = await until(store, s => s.modelMenu.efforts.some(e => e.label.includes('(Default)')));
+  assert.deepEqual(s.models.map(m => m.name), ['Deep', 'Quick (Default)', 'Auto (default)'], 'the saved model is no longer offered: the agent\'s own start value');
+  assert.deepEqual(s.modelMenu.efforts.map(e => [e.value, e.label]), [['low', 'Low (Default)'], ['high', 'High'], ['gone', 'Gone']], 'the saved effort, offered, wins over the agent\'s');
+});
+
 // The model menu reads the live lists (model-lists.mjs, shared with the old screen): the chat's agent's models and effort,
 // a pick waiting on the chat until its next send carries it, and the old screen's notes for a list loading, failed, or no
 // longer offering the chat's model. The kept lists are this test file's one copy, so each report here is newer (at).
@@ -5082,13 +5099,19 @@ test('live store: an agent with no Plan of its own shows Plan off, with why, unt
   const list = [{ id: A, provider: 'codex', title: 'No plan yet', folder: '/w', created: T0, used: T0 + 9600, state: 'idle' },
     { id: P, provider: 'claude', title: 'On a profile', folder: '/w', created: T0, used: T0 + 9500, state: 'idle', profile: { id: 'pr1', name: 'GLM', model: 'glm-5.3', gone: true } }];
   const b = bridge({ list, history: [ev(1, A, 'config', { pickers: [] })], act: a => a === 'agents' && { status: 200, body: { agents: [{ id: 'codex', name: 'Codex', first: 'Read only', modes: [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }] }] } } });
-  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  const w = { fiveHour: { usedPercent: 40, resetsAt: Date.now() + 9e6 }, sevenDay: { usedPercent: 10, resetsAt: Date.now() + 4e8 } };
+  const usage = async () => ({ status: 200, body: { limits: { codex: w, claude: w } } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, usage).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  store.watchUsage();
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3 && s.usage.windows.length === 2);
   assert.deepEqual(store.getState().modelMenu.permissions.map(p => [p.value, p.off ?? '']), [['Read only', ''], ['Workspace', ''], ['Plan', 'Codex has not offered its plan mode in this chat yet']]);
   store.selectChat(P);
   await until(store, s => s.activeChatId === P && /removed in Settings/.test(s.modelMenu.note));
   assert.match(store.getState().modelMenu.note, /^This profile was removed in Settings, so this chat can be read but not continued\.$/);
+  // A profile chat runs on another provider's plan: its card meters show Context only, never Claude's windows; it is not running.
+  assert.deepEqual(store.getState().usage.windows, [], 'no plan windows on a profile chat');
+  assert.equal(store.getState().chats.find(c => c.id === P).running, false);
 });
 
 test('live store: a chat with no mode report starts as a new chat does, Codex\'s Plan is its collaboration pick, and a changed mode list is read again', async (t) => {
