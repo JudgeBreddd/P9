@@ -54,7 +54,7 @@ test('chat-events: on next an open approval is drawn last, under later work, unt
   assert.deepEqual(toMessages(s).map((m) => m.ask ? 'ask' : m.divider ?? m.role), ['steps', 'assistant', 'Approval cancelled'], 'answered: gone, its note line in its place');
 });
 
-// O65, from the old phone's test: a Stop writes no closing update for a tool still going, so its turn-end ends it.
+// A Stop writes no closing update for a tool still going, so its turn-end ends it.
 test('chat-events: a tool still running when its turn ends stops running; a later update starts it again', () => {
   const s = chat();
   applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run the tests', kind: 'execute', status: 'in_progress' }));

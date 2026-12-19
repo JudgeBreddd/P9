@@ -128,7 +128,7 @@ export function applyEvent(s, ev, into, on = {}) {
   if (!NOT_USE.includes(ev.type)) s.used = Math.max(s.used || 0, ev.at);
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
-  // O65: a tool call still going when its turn ends (a Stop writes no closing update for it) is over too, so it stops
+  // A tool call still going when its turn ends (a Stop writes no closing update for it) is over too, so it stops
   // running; one that does go on (a background task) says so with its next update.
   const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question');
     for (const e of s.events) if (e.t === 'tool' && e.status !== 'completed' && e.status !== 'failed') e.status = 'ended'; };

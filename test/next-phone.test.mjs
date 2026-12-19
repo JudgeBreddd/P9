@@ -1755,7 +1755,7 @@ test('a phone\'s /next keeps the unsent box and its file through a reload; a sen
   assert.deepEqual(errors, []);
 });
 
-// O264, from the old phone's test: a page killed after a send, before storage deleted the sent box, must not bring the
+// A page killed after a send, before storage deleted the sent box, must not bring the
 // sent words and file back (Send would send them again). Here storage never answers after the send, as on a page killed then.
 test('a phone\'s /next does not bring a sent box back when the page died before storage deleted it', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-kept-sent');
