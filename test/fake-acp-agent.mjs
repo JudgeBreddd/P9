@@ -689,6 +689,17 @@ const connection = acp.connectAgent(stream, {
       while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 200));
       return { stopReason: 'cancelled' };
     }
+    // "steps with gaps": each step runs 400 ms, then 400 ms with none running, until Stop (a real agent between its calls).
+    if (text === 'steps with gaps') {
+      cancelled.delete(sessionId);
+      for (let i = 1; !cancelled.has(sessionId); i++) {
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'sg-' + i, title: 'Step ' + i, kind: 'execute', status: 'in_progress' } });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'sg-' + i, status: 'completed' } });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      return { stopReason: 'cancelled' };
+    }
     if (text === 'long work') {
       cancelled.delete(sessionId);
       for (let i = 1; !cancelled.has(sessionId); i++) {

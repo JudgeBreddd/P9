@@ -3385,16 +3385,17 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               className="next-col next-composer-tall mx-auto flex w-full max-w-[760px] flex-col gap-2"
             >
               {/* A phone's running turn shows its latest step over the box, one line, so a long turn reads without scrolling the
-                  chat (the old phone page's now-step). */}
+                  chat (the old phone page's now-step). It stays between steps, the spinner only while one runs: a line that
+                  went and came back at each step moved the whole chat up and down a line every few seconds. */}
               {(() => {
                 if (!isPhone || activeChat?.state !== "running") return null
                 // Only this turn's steps (after its last sent message; a held one waits behind the turn): a step a stopped turn left
                 // running is not this one's.
                 const ms = activeChat.messages, from = ms.findLastIndex((m) => m.role === "user" && !m.held)
                 const last = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps?.at(-1)
-                return last?.status === "running" ? (
-                  <div data-slot="now-step" role="status" className="truncate px-1 text-xs text-muted-foreground">
-                    <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />{last.label}
+                return last ? (
+                  <div data-slot="now-step" data-running={last.status === "running" || undefined} role="status" className="truncate px-1 text-xs text-muted-foreground">
+                    {last.status === "running" && <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />}{last.label}
                   </div>
                 ) : null
               })()}

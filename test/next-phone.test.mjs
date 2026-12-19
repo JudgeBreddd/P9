@@ -1847,6 +1847,31 @@ test('a phone\'s /next shows the running turn\'s latest step over the box, where
   assert.deepEqual(errors, []);
 });
 
+// The line stays between steps: going and coming back at each one moved the whole chat up and down a line every few
+// seconds (seen on an iPhone). The spinner shows only while a step runs.
+test('a phone\'s /next keeps the step line over the box between steps, so the chat does not jump', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-now-step-gaps');
+  const now = page.locator('[data-slot="now-step"]');
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'steps with gaps' })).status, 202);
+  await now.waitFor({ timeout: 30000 });
+  const seen = await page.evaluate(() => new Promise((done) => {
+    const dock = document.querySelector('[data-slot="dock-column"]'), out = { heights: new Set(), running: new Set(), labels: new Set(), missing: 0 };
+    const id = setInterval(() => {
+      const line = document.querySelector('[data-slot="now-step"]');
+      out.heights.add(Math.round(dock.getBoundingClientRect().height));
+      if (!line) out.missing++; else { out.running.add(line.dataset.running === 'true'); out.labels.add(line.textContent); }
+    }, 50);
+    setTimeout(() => { clearInterval(id); done({ heights: [...out.heights], running: [...out.running], labels: out.labels.size, missing: out.missing }); }, 3000);
+  }));
+  assert.equal(seen.missing, 0, 'the line never goes while the turn runs');
+  assert.deepEqual(seen.heights.length, 1, 'the box never changes height: ' + seen.heights.join(', '));
+  assert.deepEqual(seen.running.sort(), [false, true], 'seen both while a step ran and between steps');
+  assert.ok(seen.labels > 1, 'it moved on to later steps');
+  await server.desk('/chat/' + chat + '/cancel', 'POST', {});
+  await now.waitFor({ state: 'detached', timeout: 30000 });
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s model menu', { timeout: 150000 }, async (t) => {
   const { server, page, errors } = await phoneWithChat(t, 'next-profile-chat');
   const saved = await server.desk('/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: 'sk-profile-test-phone-0001' });
