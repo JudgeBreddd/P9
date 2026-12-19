@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { root, daemon, shellReady } from './helpers.mjs';
+import { root, daemon } from './helpers.mjs';
 import { EDITOR_DIR } from '../apps/desktop/editor-host.mjs';
 
 const host = process.env.P9_EDITOR_HOST ?? path.join(EDITOR_DIR, 'codium-server');
@@ -30,14 +30,16 @@ test('Phase 18: p9 edit and p9 diff open workspace files in the running app, and
   await writeFile(path.join(instance.directory, 'secret.txt'), 'outside\n');
   await symlink(path.join(instance.directory, 'secret.txt'), path.join(w, 'link.txt'));
   // No --user-data-dir: the CLI's second instance must find the same profile (HOME's), as it would for Builder.
-  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), P9_EDITOR_HOST: host }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), P9_EDITOR_HOST: host, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   let mainErr = '';
   proc.stderr.on('data', chunk => { mainErr += chunk; });
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
   const shell = await app.firstWindow();
-  await shellReady(shell);
+  // /next's focus switcher: Chat is on until the CLI asks for a file.
+  const focus = (name) => shell.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: new RegExp('^' + name + '$') });
+  await focus('Chat').waitFor({ timeout: 30000 });
   const p9 = (...args) => run(process.execPath, [path.join(root, 'scripts/p9.mjs'), '--state', instance.state, ...args], { cwd: w, env });
 
   // 1. p9 edit with the app on Chat Focus: the app switches to Dev Focus, starts the editor and opens the file at the line.
@@ -56,7 +58,7 @@ test('Phase 18: p9 edit and p9 diff open workspace files in the running app, and
   }, want, { timeout: 30000 });
   await opened('a.txt');
   assert.deepEqual(await active(), { edit: 'a.txt', line: 3 });
-  assert.equal(await shell.evaluate(() => document.querySelector('.shell').dataset.focus), 'dev');
+  await focus('Dev').waitFor({ timeout: 10000 });
 
   // p9 diff opens the diff editor; a second request reaches the same app (still one window, the CLI's own Electron exits).
   assert.deepEqual(await p9('diff', 'a.txt', path.join(w, 'b.txt')), { code: 0, stderr: '' });

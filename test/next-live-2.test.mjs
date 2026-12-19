@@ -4506,6 +4506,10 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await dock.waitFor({ state: 'detached' });
   await bar2.locator('button', { hasText: /^Chat$/ }).click();
   await dock.waitFor();
+  // On Chat the Dev pane is not mounted; main naming Dev (p9 edit, p9 diff) still opens it.
+  await page.evaluate(() => window.focusKey('dev'));
+  await pane.waitFor();
+  await bar2.locator('button[aria-pressed="true"]', { hasText: /^Dev$/ }).waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -6701,6 +6705,7 @@ test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove
   await form.waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.saves.at(-1)), { id: '11111111-1111-4111-8111-111111111111', name: 'Cloud', baseUrl: 'https://other.example/api', models: ['m1', 'm2'], key: 'sk-new' });
   await g.getByText('https://other.example/api · m1, m2 · Key saved').waitFor();
+  assert.equal((await page.content()).includes('sk-new'), false, 'the page holds no key after Save');
   // Cancel sends nothing; Remove sends the id and the row goes.
   await g.getByRole('button', { name: 'Edit' }).first().click();
   await form.getByRole('button', { name: 'Cancel' }).click();
