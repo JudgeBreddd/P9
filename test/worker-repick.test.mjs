@@ -1,6 +1,6 @@
 // I3 worker window (OPEN-ITEMS 5.5): each chat's Sprint View row has Model or effort, which moves it to another model or
 // effort from its next turn as a message the owner sends it. Here the markup statusHtml draws from the status answer and
-// the shell's agent lists; test/projects-page.test.mjs presses it in the real page.
+// the shell's agent lists.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { statusHtml } from '../apps/web/src/sprint-view.mjs';

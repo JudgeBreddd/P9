@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHooks } from '../apps/server/sprint-hooks.mjs';
 import { statusHtml } from '../apps/web/src/sprint-view.mjs';
+import { rolesWhy } from '../apps/web/src/sprint-view-rules.mjs';
 
 // The record's shape as main saved it at Close: no merged anywhere, done counted the Reviewer's passed.
 const id = '33333333-3333-4333-8333-333333333333', c1 = '44444444-4444-4444-8444-444444444444';
@@ -82,4 +83,12 @@ test('Sprint View plan view: items nest in their phase with their tick, then eac
     items: [{ ...it('O1', 0, false), role: 'owner' }], phases: [{ title: 'Phase one', merged: 0, total: 0, text: '- [ ] O1: look; role owner', truncated: false }] }, esc);
   assert.deepEqual([own.includes('data-sv-plan'), own.includes('data-sv-planview'), own.includes('data-sv-phase')], [false, false, true]);
   console.log('PASS Sprint View plan view: Phase one A1☑ A2☐, Phase two none, Outside Z1☐; two phase texts, escaped, one cut');
+});
+
+// Why a sprint's roles.json does not read, as Sprint Setup says it: missing, empty, no roles list, a row with no key, or
+// the parse error itself.
+test('rolesWhy names each way roles.json does not read', () => {
+  const why = (text) => rolesWhy({ files: text === undefined ? [] : [{ name: 'roles.json', text }] });
+  assert.deepEqual([why(undefined), why(' '), why('{"folder": "x"}'), why('{"roles": [{}]}')], ['it is missing', 'it is empty', 'it has no "roles" list', 'a row has no "key"']);
+  assert.equal(why('{"roles": '), (() => { try { JSON.parse('{"roles": '); } catch (e) { return e.message; } })());
 });

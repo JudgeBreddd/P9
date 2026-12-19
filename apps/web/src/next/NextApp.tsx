@@ -3049,6 +3049,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                     lead={sprintLead}
                     read={readProject}
                     runners={runners}
+                    titleOf={(id) => chats.find((c) => c.id === id)?.title}
                     onBack={() => setSprintOpen(sprintOpen.setup ? { lead: sprintLead, prep: false } : null)}
                     onStarted={sprintOpen.setup ? undefined : () => setSprintOpen({ lead: sprintLead, prep: false })}
                     onScripts={() => setSprintScripts({ project: projectPage, lead: sprintLead })}

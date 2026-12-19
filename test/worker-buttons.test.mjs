@@ -1,7 +1,7 @@
 // I3 worker window, part B (OPEN-ITEMS 6.5): what the owner can do to one chat from its Sprint View Details, with no lead
 // in between: steer, a message after its turn, a note, stop its turn, restart it from its notes, ask it to send for review,
 // copy its folder's path. The owner's note route (POST /chat/:id/note) against a real daemon, the markup statusHtml
-// draws, and the page's listener driven with a stand-in document; test/projects-page.test.mjs presses it in the real page.
+// draws, and the page's listener driven with a stand-in document.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { statusHtml } from '../apps/web/src/sprint-view.mjs';

@@ -16,11 +16,11 @@ import { say } from "./say"
 import { liveCall } from "../live-call.mjs"
 import { modes, LOOSE, profileModel, runnerChoices } from "../helpers.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
-import { APPROVED, HOOKS_MOVED, KEY_SAID, ROLES_CHANGED, SETUP_ABOUT, UNREAD, fileNote, pauseWords, readOnlyFile, rolesOf, scriptLine, scriptsAsk, setupFiles, startLabel, startText, startTitle, workerKey } from "../sprint-scripts-rules.mjs"
+import { APPROVED, HOOKS_MOVED, KEY_SAID, ROLES_CHANGED, SETUP_ABOUT, UNREAD, fileNote, pauseWords, readOnlyFile, rolesOf, scriptLine, scriptsAsk, setupFiles, startLabel, startText, startTitle, startedLine, workerKey } from "../sprint-scripts-rules.mjs"
 import { MERGE_LABEL, MERGE_TITLE, isWorker, roleAbout, rolesWhy } from "../sprint-view-rules.mjs"
 
 type File = { name: string; text: string; hash: string; unseen?: string; unmade?: boolean }
-export type Sprint = { lead: string; title: string; prep: boolean; paused?: boolean; merge?: boolean; started?: { at: number; scripts?: Script[] }; closed?: unknown; files: File[] }
+export type Sprint = { lead: string; title: string; prep: boolean; paused?: boolean; merge?: boolean; started?: { at: number; by?: string; plan?: string; scripts?: Script[] }; closed?: unknown; files: File[] }
 type Script = { name: string; command: string; point: string; blocking?: boolean; every?: number }
 type Role = { key: string; provider?: string; model?: string; effort?: string; mode?: string; owns?: string }
 type Answer = { status?: number; body?: any }
@@ -62,12 +62,13 @@ export function SprintControls({ sp, after }: { sp: Sprint; after: () => Promise
   )
 }
 
-export default function SprintSetup({ project, name, lead, read, runners, onBack, onStarted, onScripts }: {
+export default function SprintSetup({ project, name, lead, read, runners, titleOf, onBack, onStarted, onScripts }: {
   project: string // the project's id
   name: string // where Back goes (the project's name, or its Sprint View)
   lead: string
   read: (id: string) => Promise<{ status?: number; body?: { project?: { sprints?: Sprint[] } } }>
   runners: () => Runners
+  titleOf: (id: string) => string | undefined // a chat's title, for who pressed Start
   onBack: () => void
   onStarted?: () => void // opened before Start: once started (here or elsewhere) its Sprint page takes this place. Missing when opened on a started sprint, for Start again
   onScripts?: () => void
@@ -114,7 +115,8 @@ export default function SprintSetup({ project, name, lead, read, runners, onBack
     const t = setInterval(() => void reread(), READ_MS)
     return () => clearInterval(t)
   }, [reread])
-  React.useEffect(() => { if (sp && !sp.prep) onStarted?.() }, [sp, onStarted])
+  // Not while a file is open in the editor: that would close it on text typed and not saved yet; it goes once the editor closes.
+  React.useEffect(() => { if (sp && !sp.prep && !editing) onStarted?.() }, [sp, onStarted, editing])
   const takeFiles = (files: File[]) => { if (now.current && open.current) { taken.current = sent.current; adopt({ ...now.current, files }, true) } }
 
   // Every sprint file opens in the Files panel's editor: read from the last read, saved with P9's hash check (hash '' makes
@@ -240,6 +242,7 @@ export default function SprintSetup({ project, name, lead, read, runners, onBack
             <Button type="button" size="sm" data-slot="sprint-start" disabled={starting} title={startTitle(sp)} onClick={start}>{startLabel(sp, starting)}</Button>
             <SprintControls sp={sp} after={reread} />
           </div>
+          {sp.started?.plan && <p data-slot="sprint-started" title={sp.started.plan} className="text-xs text-muted-foreground">{startedLine(sp, titleOf)}</p>}
           {said.text && <p role={said.bad ? "alert" : "status"} data-slot="setup-said" className={"text-xs " + (said.bad ? "text-destructive" : "text-muted-foreground")}>{said.text}</p>}
           {asks!.ok.length > 0 && <div className="text-xs text-muted-foreground">{APPROVED}{scriptRows(asks!.ok)}</div>}
           {asks!.file === null ? <p role="alert" data-slot="setup-scripts" className="text-xs text-destructive">{UNREAD}</p>

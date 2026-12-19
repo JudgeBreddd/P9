@@ -1,5 +1,7 @@
 // /next's live chats (apps/web/src/next/live-store.mjs): the daemon's list, an opened chat's newest events rebuilt by
 // the shared applyEvent, live events on top, and the page drawing them when the window's bridge is there.
+import { MERGE_TITLE } from '../apps/web/src/sprint-view-rules.mjs';
+import { startTitle } from '../apps/web/src/sprint-scripts-rules.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -47,6 +49,17 @@ test('live store: the list comes in newest first, the newest open chat loads, it
 // The goal line (live-store saveGoal): one save at a time per chat. An edit back to the saved text while another save is
 // on its way still goes after it, so the box and the daemon end on the last edit; a refused draft saved again with the
 // same text is sent again, not taken as already saved.
+test('live store: Files opens on a chat\'s project, or on the chat\'s own folder when it is in no project', async (t) => {
+  const list = LIST.map(c => c.id === B ? { ...c, folder: '/w/side', state: 'idle' } : c);
+  const b = bridge({ list, projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w/app', work: { kind: 'linked', folder: 'app' } }] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  let s = await until(store, s => s.activeChatId === A && s.projects.length);
+  assert.deepEqual(s.fileRoot, { root: 'app', label: 'app' }, 'its project\'s folder');
+  store.selectChat(B);
+  s = await until(store, s => s.activeChatId === B);
+  assert.deepEqual(s.fileRoot, { root: '/w/side', label: '/w/side' }, 'no project: the chat\'s own folder');
+});
+
 test('live store: the goal line\'s last edit wins over a save on its way, and a refused draft is sent again', async (t) => {
   const held = [];
   const b = bridge({ act: (action, body) => action === 'macroRuns' ? { status: 200, body: { runs: [], goal: 'Saved' } }
@@ -2617,7 +2630,16 @@ test('/next: the breadcrumb opens the project page, with its folder, instruction
   assert.ok(before[0] && before[1], 'both columns were measured: ' + JSON.stringify(before));
   assert.deepEqual(after, before, 'the composer and the thread sit in the same column after the project page: ' + JSON.stringify({ before, after }));  // New chat starts in the project.
   await page.getByTitle("Open this project's page").click();
-  await pj.getByRole('button', { name: 'New chat' }).click();
+  // At narrow widths too, New chat fits the window and nothing lies over it.
+  const newChat = pj.getByRole('button', { name: 'New chat' });
+  for (const width of [960, 720]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForTimeout(300);
+    const free = await newChat.evaluate((b) => { const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return { fits: r.left >= 0 && r.right <= innerWidth, top: !!hit && b.contains(hit) }; });
+    assert.deepEqual(free, { fits: true, top: true }, 'New chat at ' + width);
+  }
+  await newChat.click();
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'create' && b.project === 'p1'));
   assert.equal(await pj.count(), 0, 'New chat closes the page');
   assert.deepEqual(errors, []);
@@ -2643,10 +2665,10 @@ test('/next: a project whose folder moved offers Locate…; the found folder sho
       window.p9 = { pickFolder: async () => pick, chat: async (action, body) => {
         window.calls.push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
-        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w', work: window.located ?? project.work }] } };
         if (action === 'project') return body.id === 'p1' ? { status: 200, body: { project } } : { status: 404, body: {} };
         if (action === 'locateProject' && window.calls.filter(([x]) => x === 'locateProject').length === 1) return { status: 409, body: { error: 'locating' } };
-        if (action === 'locateProject') return { status: 200, body: { project: { ...project, work: { kind: 'folder', folder: body.folder }, found: true, agentFiles: ['AGENTS.md', 'CLAUDE.md'] } } };
+        if (action === 'locateProject') { window.located = { kind: 'folder', folder: body.folder }; return { status: 200, body: { project: { ...project, work: window.located, found: true, agentFiles: ['AGENTS.md', 'CLAUDE.md'] } } }; }
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2675,6 +2697,9 @@ test('/next: a project whose folder moved offers Locate…; the found folder sho
     // The project's folder is a workspace folder, or the workspace itself: Files opens on the Workspace scope.
     assert.equal(await page.locator('[data-slot="files-where"]').innerText(), 'Workspace');
     assert.equal(await pj.count(), 1, 'the page stays beside the Files pane');
+    // Current project lists the located folder: the project list was read again after Locate.
+    await page.locator('[data-slot="files-panel"]').getByRole('button', { name: 'Current project' }).click();
+    await page.locator('[data-slot="files-where"]').getByText(shown, { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   }
 });
@@ -2691,7 +2716,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const D = '44444444-4444-4444-8444-444444444444';
-  const list = [...LIST, { id: D, provider: 'codex', title: 'Second in project', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle' }];
+  const list = [...LIST, { id: D, provider: 'codex', title: 'Second in project', folder: '/w', project: 'p1', created: T0, used: T0 + 4000, state: 'idle', pinned: true }];
   const zebra = { id: 'p2', name: 'Zebra yard', about: '', archived: false, work: { kind: 'folder', folder: '/z' }, found: true, agentFiles: [], instructions: 'theirs', files: [], sprints: [] };
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [], sprints: [] };
   await page.addInitScript(({ list, project, zebra, HISTORY }) => {
@@ -2711,6 +2736,8 @@ test('/next: the project page renames, edits its line and instructions (kept whi
       if (action === 'updateProject' && 'instructions' in body && window.refuseLeave > 0) { window.refuseLeave--; return { status: 409, body: { error: 'locating' } }; }
       // holdOk: the next instructions save's answer is held until land(), then saved.
       if (action === 'updateProject' && 'instructions' in body && window.holdOk) { window.holdOk = false; return new Promise(r => { window.land = () => { project.instructions = body.instructions; r({ status: 200, body: { project: { ...project } } }); }; }); }
+      // holdAbout: the next line save's answer is held until releaseAbout, and carries the project as it was when sent.
+      if (action === 'updateProject' && 'about' in body && window.holdAbout) { window.holdAbout = false; const was = structuredClone(project); project.about = body.about; return new Promise(r => { window.releaseAbout = () => r({ status: 200, body: { project: { ...was, about: body.about } } }); }); }
       if (action === 'updateProject') { if ( 'instructions' in body && refuse-- > 0) return { status: 409, body: { error: 'locating' } };
         if ('about' in body && busy-- > 0) return { status: 500, body: { error: 'busy' } }; const { id, ...rest } = body; const to = id === 'p2' ? zebra : project; Object.assign(to, rest); return { status: 200, body: { project: { ...to } } }; }
       if (action === 'deleteProject') { project.gone = true; return { status: 200, body: { moved: ['a', 'b'] } }; }
@@ -2792,6 +2819,21 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   assert.deepEqual((await updates()).filter(b => 'instructions' in b).map(b => b.instructions).slice(-3), ['Keep it short.x', 'Keep it short.x', 'Keep it short.'], 'the retry, then the text put back');
   await pj.getByRole('button', { name: 'Save' }).click();
   await pj.getByText('Keep it short.', { exact: true }).waitFor();
+  // A line save's answer that comes after an instructions save does not put the older instructions back.
+  await page.evaluate(() => { window.holdAbout = true; });
+  await about.fill('Held line'); await about.press('Enter');
+  await page.waitForFunction(() => typeof window.releaseAbout === 'function');
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('Newer rules');
+  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.getByText('Newer rules', { exact: true }).waitFor();
+  await page.evaluate(() => window.releaseAbout());
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'updateProject').length > 0);
+  await page.waitForTimeout(300);
+  assert.equal(await pj.getByText('Newer rules', { exact: true }).count(), 1, 'the newer instructions stay');
+  assert.equal(await about.inputValue(), 'Held line');
+  // The project page marks a pinned chat.
+  assert.equal(await pj.locator('[data-slot="project-chat"]', { hasText: 'Second in project' }).locator('[data-slot="project-chat-pinned"]').count(), 1);
   // Typed, then another project opened before the autosave: the text goes to its own project, not the one now open.
   await pj.getByRole('button', { name: 'Edit' }).click();
   // In the page, so it all happens inside the 600 ms wait: type, Ctrl+K, find the project, Enter.
@@ -2852,6 +2894,7 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await page.evaluate(() => window.land());
   await pj.getByText('Saved by the timer', { exact: true }).waitFor();
   assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved by the timer: no note');
+  assert.equal((await updates()).filter(b => b.instructions === 'Saved by the timer').length, 1, 'Done while the timer save was out sent no second save');
   // A leave-save that never answers holds the next visit about 2 s, not until P9 gives up on it.
   await page.evaluate(() => { window.holdOk = true; window.land = null; });
   await pj.getByRole('button', { name: 'Edit' }).click();
@@ -2887,6 +2930,39 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await pj.getByRole('button', { name: 'Save' }).click();
   await pj.getByText('Kept for the next visit', { exact: true }).waitFor();
   assert.equal(await pj.locator('[data-slot="project-unsent"]').count(), 0, 'saved: the note goes');
+  // Show more: five lines show three and open the rest; it stays open through a redraw (a saved line), closes on Show
+  // fewer, and is closed again after another project was shown.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await instr.fill('One.\nTwo.\nThree.\nFour.\nFive.');
+  await pj.getByRole('button', { name: 'Save' }).click();
+  const more = pj.getByRole('button', { name: /^Show (2 more lines|fewer lines)$/ });
+  await more.click();
+  await pj.getByText('Five.', { exact: false }).waitFor();
+  await about.fill('The desktop app, open');
+  await about.press('Enter');
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.about === 'The desktop app, open'));
+  await page.waitForTimeout(300);
+  assert.deepEqual([await more.innerText(), await more.getAttribute('aria-expanded')], ['Show fewer lines', 'true'], 'still open after the page drew again');
+  await more.click();
+  assert.equal(await pj.getByText('Five.', { exact: false }).count(), 0, 'Show fewer lines closes it');
+  await about.fill('The desktop app, closed'); await about.press('Enter');
+  await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'updateProject' && b.about === 'The desktop app, closed'));
+  await page.waitForTimeout(300);
+  assert.equal(await more.getAttribute('aria-expanded'), 'false', 'still closed after the page drew again');
+  // Open, then away to one of its chats and back: closed again.
+  await more.click();
+  await pj.locator('[data-slot="project-chat"]', { hasText: 'Second in project' }).click();
+  await pj.waitFor({ state: 'detached' });
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByRole('button', { name: 'Show 2 more lines' }).waitFor();
+  await more.click();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog').locator('input').fill('Zebra');
+  await page.getByRole('dialog').getByText('Zebra yard', { exact: true }).click();
+  await pj.getByText('theirs', { exact: true }).waitFor();
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByRole('button', { name: 'Show 2 more lines' }).waitFor();
+  assert.equal(await pj.getByText('Five.', { exact: false }).count(), 0, 'closed again after another project was shown');
   // Delete asks first: Cancel sends nothing; Delete project deletes and says where the chats went.
   await pj.getByRole('button', { name: 'Delete project…' }).click();
   const dlg = page.getByRole('dialog');
@@ -2919,16 +2995,19 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     const page = await browser.newPage({ viewport: { width, height: width > 400 ? 900 : 844 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(({ LIST, HISTORY, B }) => {
-      window.calls = []; let refuse = 1, nopick = 1, gone = 1; const made = [];
+      window.calls = []; let refuse = 1, gone = 1; const made = [];
       // The first pick is refused by the folder rules (null); the first move answers that the chat is gone.
-      window.p9 = { pickFolder: async () => nopick-- > 0 ? null : '/code/app', chat: async (action, body) => {
+      // Change parent… picks /code; the first Browse is refused by the folder rules (null), the next picks /code/app.
+      const picks = ['/code', null, '/code/app'];
+      window.p9 = { pickFolder: async () => picks.length ? picks.shift() : '/code/app', chat: async (action, body) => {
         window.calls.push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
-        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, ...made.map(p => ({ id: p.id, name: p.name, folder: '/code/app' }))] } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }, { id: 'p2', name: 'Card shop', folder: '/code/app', work: { kind: 'linked', folder: '/code/app' } }, ...made.map(p => ({ id: p.id, name: p.name, folder: '/code/app' }))] } };
         // The first create (a new folder) is refused as the daemon refuses a folder already there.
         if (action === 'createProject') { if (refuse-- > 0) return { status: 409, body: { error: 'folder-exists' } }; const p = { id: 'p3', name: body.name, about: body.about, work: { kind: body.work.kind, folder: body.work.folder ?? null }, found: true, instructions: '', files: [], sprints: [] }; made.push(p); return { status: 201, body: { project: p } }; }
         if (action === 'project') { const p = made.find(x => x.id === body.id); return p ? { status: 200, body: { project: p } } : { status: 404, body: {} }; }
-        if (action === 'startedIn') return { status: 200, body: { conversations: [{ id: B, title: 'Old chat', project: null }] } };
+        // A chat started there that the side bar does not list (stopped before anything was sent) is not offered.
+        if (action === 'startedIn') return { status: 200, body: { conversations: [{ id: B, title: 'Old chat', project: null }, { id: '99999999-9999-4999-8999-999999999999', title: 'Never sent', project: null }] } };
         if (action === 'moveChat') return gone-- > 0 ? { status: 404, body: { error: 'unknown-conversation' } } : { status: 200, body: {} };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -2945,6 +3024,7 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     const dlg = page.getByRole('dialog', { name: 'New project' });
     await dlg.waitFor();
     const create = dlg.getByRole('button', { name: 'Create project' });
+    assert.equal(await dlg.getByRole('radio', { name: 'In P9' }).getAttribute('aria-checked'), 'true', 'In P9 is picked to start');
     await create.click();
     await dlg.getByText('Give the project a name.').waitFor();
     await dlg.getByLabel('Name').fill('Holiday cards');
@@ -2953,6 +3033,8 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     await dlg.getByText('Pick the folder first.').waitFor();
     await dlg.getByRole('radio', { name: 'In a new folder somewhere else' }).click();
     assert.match(await dlg.locator('[data-show="new"]').innerText(), /^holiday-cards$/, 'the new folder named from the name');
+    await dlg.getByRole('button', { name: 'Change parent…' }).click();
+    await page.waitForFunction(() => document.querySelector('[data-show="new"]')?.textContent === '/code/holiday-cards');
     await create.click();
     await dlg.getByText('A folder with that name is already there. Change the name or the parent.').waitFor();
     await dlg.getByRole('radio', { name: 'In a folder I already have' }).click();
@@ -2961,6 +3043,7 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     await dlg.getByRole('button', { name: 'Browse…' }).click();
     const adopt = dlg.getByRole('checkbox', { name: '1 chat was started in this folder: “Old chat”. Add it to the project?' });
     await adopt.waitFor();
+    await dlg.getByText('Card shop already uses this folder. Two projects can share one.', { exact: true }).waitFor();
     assert.equal(await adopt.isChecked(), false, 'never ticked for you');
     await adopt.check();
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
@@ -2974,7 +3057,7 @@ test('/next: Add project on live makes a project through the daemon, with the ol
     assert.equal(await dlg.count(), 0, 'the dialog closes');
     const sent = await page.evaluate(() => window.calls.filter(([a]) => a === 'createProject' || a === 'moveChat').map(([a, { op, ...b }]) => [a, b]));
     assert.deepEqual(sent, [
-      ['createProject', { name: 'Holiday cards', about: '', work: { kind: 'new', parent: '', name: 'holiday-cards' } }],
+      ['createProject', { name: 'Holiday cards', about: '', work: { kind: 'new', parent: '/code', name: 'holiday-cards' } }],
       ['createProject', { name: 'Holiday cards', about: '', work: { kind: 'linked', folder: '/code/app' } }],
       ['moveChat', { id: B, project: 'p3' }],
     ]);
@@ -3211,6 +3294,8 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'updateProject' && body.instructions === 'too long') return { status: 400, body: { error: 'project-test-refusal' } };
+      if (action === 'updateProject' && window.holdInstr) { window.holdInstr = false; await new Promise(r => { window.releaseInstr = r; }); }
       if (action === 'updateProject') { const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
       if (action === 'sprintSettings') { if (!/^https:/.test(body.source) && body.source) return { status: 400, body: { error: 'source-refused' } }; project.sprint = { source: body.source, setup: body.setup }; return { status: 200, body: { project: { ...project } } }; }
       if (action === 'newSprint' && body.title === 'Refuse me') return { status: 400, body: { error: 'sprint-test-refusal' } };
@@ -3246,6 +3331,17 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   await sset.getByText('Saved', { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'sprintSettings').map(([, { op, ...b }]) => b)),
     [{ id: 'p1', source: 'ftp://host/a.git', setup: '' }, { id: 'p1', source: 'https://example.com/a.git', setup: 'pnpm install' }]);
+  // A refused instructions save keeps the box, its text and the page: the sprint's Setup does not open over it.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('too long');
+  await row.first().click();
+  await pj.getByRole('status').getByText('Not saved: project-test-refusal.').waitFor();
+  assert.equal(await pj.getByRole('textbox', { name: 'Instructions' }).inputValue(), 'too long', 'the text stays to fix');
+  assert.equal(await page.locator('[data-slot="sprint-setup"]').count(), 0, 'no Setup over a refused save');
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('one');
+  await pj.locator('button[type="button"]', { hasText: /^Save$/ }).click();
+  await pj.getByRole('textbox', { name: 'Instructions' }).waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.calls.length = 0; });
   // A row not started opens its Sprint Setup in the project page's place, with no restart; instructions typed a moment
   // ago are still sent, once.
   await pj.getByRole('button', { name: 'Edit' }).click();
@@ -3255,6 +3351,20 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'updateProject'));
   assert.deepEqual(await page.evaluate(() => window.switched), [], 'no restart onto the old screen');
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, b]) => b.instructions)), ['one, then two'], 'saved on leaving, once');
+  // Text typed while that save is out is no refusal: Setup still opens once it is answered, and the newer text is saved too.
+  await page.locator('[data-slot="sidebar-thread"]').first().click();
+  await page.locator('[data-slot="sprint-setup"]').waitFor({ state: 'detached' });
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await page.evaluate(() => { window.calls.length = 0; window.holdInstr = true; });
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('held');
+  await row.first().click();
+  await page.waitForFunction(() => typeof window.releaseInstr === 'function');
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('held, and more');
+  await page.evaluate(() => window.releaseInstr());
+  await page.locator('[data-slot="sprint-setup"]').waitFor({ timeout: 8000 });
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'updateProject').length === 2);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, b]) => b.instructions)), ['held', 'held, and more'], 'both sent, in order');
   // New sprint, in a project with none yet: the section is there with the hint, and makes the first. No title, no sprint;
   // a refusal says why inside the dialog and keeps the title; then its Setup opens here.
   await page.evaluate(() => localStorage.setItem('t-no-sprints', '1'));
@@ -3292,27 +3402,29 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const at = Date.UTC(2026, 11, 3, 12);
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
-    sprints: [{ lead: 's-prep', title: 'Docs prep', prep: true, files: [] }, { lead: 's-run', title: 'Phase 9', prep: false, started: { at }, files: [{ name: 'sprint.md', text: '# Phase 9\n', hash: 'p1' }, { name: 'roles.json', text: JSON.stringify({ roles: [{ key: 'lead' }, { key: 'builder', provider: 'codex' }] }), hash: 'r1' }] },
+    sprints: [{ lead: 's-prep', title: 'Docs prep', prep: true, files: [] }, { lead: 's-run', title: 'Phase 9', prep: false, started: { at, by: 'owner', plan: 'f'.repeat(64), scripts: [{ name: 'lint', command: 'pnpm lint', point: 'before-merge', blocking: true }] }, files: [{ name: 'sprint.md', text: '# Phase 9\n', hash: 'p1' }, { name: 'hooks.json', text: JSON.stringify({ scripts: [{ name: 'lint', command: 'pnpm lint', point: 'before-merge', blocking: true }, { name: 'fmt', command: 'pnpm fmt', point: 'after-merge', blocking: false }] }), hash: 'k1' }, { name: 'roles.json', text: JSON.stringify({ roles: [{ key: 'lead' }, { key: 'builder', provider: 'codex' }] }), hash: 'r1' }] },
       { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at }, files: [{ name: 'sprint.md', text: '# Phase 8\n', hash: 'p2' }] }] };
   const items = [
     { id: 'A1', text: 'A1: rings', role: 'builder', ticked: true, phase: 0, review: { state: 'passed', merged: true } },
     { id: 'A2', text: 'A2: chats', role: 'builder', ticked: true, phase: 0, review: { state: 'fix', fixes: 2 } },
-    { id: 'B1', text: 'B1: plan', role: 'reviewer', ticked: false, phase: 1, review: null },
+    { id: 'B1', text: 'B1: plan', role: 'reviewer', ticked: true, phase: 1, review: null },
     { id: 'O1', text: 'O1: look at the ring', role: 'owner', ticked: false, phase: 0, review: null }];
   const worker = (chat, key, model, state, more) => ({ chat, key, title: key, model, effort: 'medium', context: { used: 50000, size: 200000 }, work: { done: 1, total: 2, next: 'A2' }, task: { item: 'A2: chats' }, state, verdict: null, ...more });
   const run = { sprint: { id: 's-run', title: 'Phase 9' }, closed: null, paused: true, done: { merged: 1, ticked: 2, total: 3 }, running_ms: 3725000, items, phase_now: 0,
     owner: { total: 1, done: 0, items: [{ id: 'O1', text: 'O1: look at the ring', done: false }] },
     phases: [{ title: 'Phase 1: rings', total: 2, merged: 1, text: 'Rings and chats first.' }, { title: 'Phase 2: plan', total: 1, merged: 0 }],
     workers: [worker('A', 'builder', 'model-a', 'working', { verdict: { result: 'fix' } }), worker('B', 'reviewer', 'model-b', 'idle', { work: { done: 0, total: 1, next: 'B1' }, task: null })],
-    scripts: { running: 1, waiting: 0 } };
+    scripts: { running: 2, waiting: 1 }, prs_per_hour: 1.5, spent: { costUsd: 3 }, budget: 10 };
   const done = { ...run, sprint: { id: 's-done', title: 'Phase 8' }, closed: { at, by: 'owner' }, running_ms: 7200000, workers: [], owner: { total: 1, done: 1, items: [{ id: 'O1', text: 'O1: look at the ring', done: true }] },
-    copy: { applied: false, source: '/work/app', changes: [{ path: 'src/ring.ts', status: 'M' }, { path: 'src/new.ts', status: 'A' }], left: [], shown: 'd1', unnamed: 0 } };
+    copy: { applied: false, source: '/work/app', changes: [{ path: 'src/ring.ts', status: 'M' }, { path: 'src/new.ts', status: 'A' }, { path: 'src/old.ts', status: 'D' }], left: [], shown: 'd1', unnamed: 1 } };
   await page.addInitScript(({ project, LIST, HISTORY, run, done }) => {
     window.calls = []; window.switched = [];
-    const status = { 's-run': run, 's-done': done };
+    const status = window.sprintStatus = { 's-run': run, 's-done': done };
     window.p9 = { nextChat: async (on) => { window.switched.push([on, localStorage.getItem('p9-open-sprint')]); return new Promise(() => {}) },
       mission: async (action, body) => {
         window.calls.push([action, body]);
+        // The folder changed after the page showed its change: refused, and the next read shows the new one.
+        if (action === 'sprintApply' && body.shown === 'd1') { status['s-done'] = { ...done, copy: { ...done.copy, changes: [...done.copy.changes, { path: 'src/late.ts', status: 'A' }], shown: 'd2' } }; return { status: 409, body: { refused: 'Your folder changed since this was shown.' } }; }
         if (action === 'sprintApply') { status['s-done'] = { ...done, copy: { applied: true, lines: [], written: ['src/ring.ts', 'src/new.ts'], rolledBack: [], left: [] } }; return { status: 200, body: {} }; }
         return new Promise(() => {});
       },
@@ -3323,7 +3435,9 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
         if (action === 'project') return { status: 200, body: { project } };
         if (action === 'sprintStatus') return { status: 200, body: status[body.sprint] };
         if (action === 'ownerDone') { const s = status[body.sprint]; status[body.sprint] = { ...s, owner: { total: 1, done: 1, items: [{ ...s.owner.items[0], done: true }] } }; return { status: 200, body: {} }; }
-        if (action === 'closeSprint') return { status: 409, body: { error: 'sprint-busy' } };
+        if (action === 'closeSprint' && !window.closeOk) return { status: 409, body: { error: 'sprint-busy' } };
+        if (action === 'closeSprint') { status['s-run'] = { ...status['s-run'], closed: { at: Date.now(), by: 'owner' } }; return { status: 200, body: {} }; }
+        if (action === 'cleanSprint') return { status: 200, body: { removed: [], kept: [] } };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -3340,6 +3454,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   const text = async (loc) => (await loc.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
   await pj.locator('[data-slot="project-sprint"]').nth(1).waitFor();
   const projectReads = await page.evaluate(() => window.calls.filter(([a]) => a === 'project').length);
+  assert.doesNotMatch(await pj.innerText(), /sprint\.md|roles\.json|# Phase/, "the project page lists none of a sprint's files");
   await row.nth(1).click();
   await sp.locator('[data-slot="sprint-done"]').waitFor();
   assert.equal(await pj.count(), 0, 'the Sprint page takes the project page\'s place');
@@ -3351,15 +3466,21 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   assert.equal(await sp.locator('[data-slot="sprint-done"]').textContent(), '1 of 3 items merged');
   assert.equal(await sp.getByRole('img', { name: '1 of 3 items merged' }).count(), 1, 'the big ring');
   assert.equal(await sp.locator('[data-slot="sprint-phase"]').textContent(), '1 of 2 steps in Phase 1: rings, 0 of 2 phases');
-  assert.deepEqual(await text(sp.locator('[data-fact]')), ['1 h 2 min', '2 of 3', '2', '1']);
+  assert.deepEqual(await text(sp.locator('dt')), ['Running', 'Ticked in the plan', 'Chats', 'Scripts', 'PRs an hour', 'Used']);
+  const fs = await text(sp.locator('[data-fact]'));
+  assert.deepEqual(fs.slice(0, 5), ['1 h 2 min', '2 of 3', '2', '2 running, 1 waiting for you', '1.5']);
+  assert.equal(fs[5], '0 in · 0 out · 0 cached · $3.00 of $10 budget (30%)');
   // Each chat: its ring, its key, model · effort · context, what it is on, and the old view's state word; Claude and Codex alike.
   assert.deepEqual(await text(sp.locator('[data-slot="sprint-chat"]')),
     ['1/2 builder model-a · medium · context 25% A2: chats Fix asked', '0/1 reviewer model-b · medium · context 25% Next: B1 Idle']);
   // The plan, grouped by phase, without the owner's line; each item with its role and its review.
   assert.deepEqual(await text(sp.locator('[data-slot="sprint-phase-items"] h4')), ['Phase 1: rings', 'Phase 2: plan']);
   assert.deepEqual(await text(sp.locator('[data-slot="sprint-item"]')),
-    ['☑ A1: rings builder Passed', '☑ A2: chats builder Fix asked · 2 fixes', '☐ B1: plan reviewer Open']);
+    ['☑ A1: rings builder Passed', '☑ A2: chats builder Fix asked · 2 fixes', '☑ B1: plan reviewer Ticked, not reviewed']);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-page ' + (await page.screenshot({ fullPage: true })).toString('base64'));
+  // The plan changes in P9: the page follows on its next read, with no click.
+  await page.evaluate(() => { const r = window.sprintStatus['s-run']; window.sprintStatus['s-run'] = { ...r, done: { ...r.done, merged: 2 } } });
+  await sp.locator('[data-slot="sprint-done"]').filter({ hasText: '2 of 3 items merged' }).waitFor({ timeout: 8000 });
   // Your item: Close sends ownerDone and the page reads it closed.
   await sp.locator('[data-slot="owner-item"]').getByRole('button', { name: 'Close' }).click();
   await sp.locator('[data-slot="owner-item"][data-owner="closed"]').waitFor();
@@ -3367,6 +3488,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   // Close sprint asks first; Cancel sends nothing, the yes sends closeSprint and a refusal is said beside the button.
   await sp.getByRole('button', { name: 'Close sprint' }).click();
   const ask = page.getByRole('dialog', { name: 'Close this sprint?' });
+  assert.equal(await ask.getByText(/^Every chat of this sprint is stopped/).textContent(), "Every chat of this sprint is stopped, its record is kept and its scripts are turned off. Worker folders with nothing unsaved whose work is merged are removed; the rest and the sprint's files stay. A closed sprint is not started again.");
   await ask.getByRole('button', { name: 'Cancel' }).click();
   assert.deepEqual(await sent('closeSprint'), []);
   await sp.getByRole('button', { name: 'Close sprint' }).click();
@@ -3379,6 +3501,12 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   await su.locator('[data-slot="sprint-role"][data-role="builder"]').waitFor();
   assert.deepEqual(await page.evaluate(() => window.switched), [], 'Setup is not on the old screen');
   assert.equal(await su.locator('[data-slot="sprint-start"]').textContent(), 'Start again');
+  // Start's record: who pressed it and the plan it approved, its full hash on hover.
+  const rec = su.locator('[data-slot="sprint-started"]');
+  assert.match(await rec.textContent(), /^Started .+ by you: your approval of its plan, sha256 ffffffffffff\.$/);
+  assert.equal(await rec.getAttribute('title'), 'f'.repeat(64));
+  // What Start approved, and the hooks.json changed since, waiting for Start again.
+  assert.match(await su.innerText(), /Scripts you approved at Start\. P9 runs these as you, outside every agent's mode, and only these:\s*lint \(before-merge, blocking\): pnpm lint\s*hooks\.json has changed since\. Not run until you press Start again, which approves these scripts\. P9 will run them as you, outside every agent's mode:\s*lint \(before-merge, blocking\): pnpm lint\s*fmt \(after-merge\): pnpm fmt/);
   assert.deepEqual(await su.locator('[data-slot="sprint-file"]').evaluateAll(xs => xs.map(x => x.dataset.name)),
     ['sprint.md', 'roles.json', 'hooks.json', ...['builder', 'lead'].flatMap(k => ['instructions', 'rules', 'work'].map(x => `roles/${k}.${x}.md`))]);
   await su.getByRole('button', { name: 'Sprint View' }).click();
@@ -3394,7 +3522,11 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   assert.equal(await sp.getByRole('button', { name: 'Close sprint' }).count(), 0);
   assert.equal(await sp.getByRole('button', { name: 'Sprint scripts' }).count(), 0, 'a closed sprint has no scripts to change');
   assert.match(await sp.locator('[data-slot="copy-ask"]').textContent(), /only in P9's copy, not in \/work\/app/);
-  assert.deepEqual(await text(sp.locator('[aria-label="Your folder"] code')), ['changed src/ring.ts', 'added src/new.ts']);
+  assert.deepEqual(await text(sp.locator('[aria-label="Your folder"] code')), ['changed src/ring.ts', 'added src/new.ts', 'removed src/old.ts']);
+  assert.match(await sp.innerText(), /The copy's main line has 1 commit since the sprint started that no review names: P9 cannot tie it to an item, so the count above leaves it out\./);
+  // Clean up on a closed sprint with nothing left to clean.
+  await sp.getByRole('button', { name: 'Clean up worker folders' }).click();
+  await sp.locator('[data-slot="sprint-cleaned"]').filter({ hasText: 'No worker folders to clean up.' }).waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-closed ' + (await page.screenshot({ fullPage: true })).toString('base64'));
   // A closed sprint's files open read only, with no Start and no roles to change.
   await sp.getByRole('button', { name: 'Files', exact: true }).click();
@@ -3407,14 +3539,26 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   await su.getByRole('button', { name: 'Sprint View' }).click();
   await sp.locator('[data-slot="copy-ask"]').waitFor();
   await sp.getByRole('button', { name: 'Yes, save to my folder' }).click();
+  await sp.locator('[data-slot="sprint-said"]').filter({ hasText: 'Not saved: Your folder changed since this was shown.' }).waitFor();
+  assert.deepEqual((await text(sp.locator('[aria-label="Your folder"] code'))).at(-1), 'added src/late.ts', 'the change as it is now');
+  await sp.getByRole('button', { name: 'Yes, save to my folder' }).click();
   await sp.locator('[data-copy="applied"]').waitFor();
-  assert.deepEqual(await sent('sprintApply'), [{ id: 's-done', shown: 'd1' }]);
+  assert.deepEqual(await sent('sprintApply'), [{ id: 's-done', shown: 'd1' }, { id: 's-done', shown: 'd2' }]);
   assert.deepEqual(await text(sp.locator('[aria-label="Your folder"] code')), ['src/ring.ts', 'src/new.ts']);
   // A chat row opens that chat.
   await sp.getByRole('button', { name: 'P9 · Event Horizon' }).click();
   await row.nth(1).click();
   await sp.locator('[data-slot="sprint-chat"]').nth(1).click();
   await page.waitForFunction(() => !document.querySelector('[data-slot="sprint-page"]'));
+  // A close P9 takes turns the open page into the closed sprint's, in place.
+  await page.getByTitle("Open this project's page").click();
+  await row.nth(1).click();
+  await sp.locator('[data-slot="sprint-done"]').waitFor();
+  await page.evaluate(() => { window.closeOk = true });
+  await sp.getByRole('button', { name: 'Close sprint' }).click();
+  await ask.getByRole('button', { name: 'Close sprint' }).click();
+  await sp.getByRole('heading', { level: 1, name: 'Closed sprint: Phase 9' }).waitFor();
+  assert.equal(await sp.getByRole('button', { name: 'Close sprint' }).count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -3464,6 +3608,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
         if (action === 'cancel') return { status: 200, body: {} };
         if (action === 'note') return { status: 200, body: {} };
         if (action === 'cleanSprint' && window.cleanFails) throw new Error('no answer');
+        if (action === 'cleanSprint' && window.cleanBusy) { window.cleanBusy = false; return { status: 409, body: { detail: 'Its lead is working' } }; }
         if (action === 'cleanSprint') return { status: 200, body: { removed: ['builder'], kept: [{ item: 'helper', why: 'unsaved', bytes: 2048 }] } };
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }, { id: 'codex', name: 'Codex', modes: [] }] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
@@ -3550,10 +3695,15 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   assert.deepEqual(await text(chat('D').getByRole('button', { name: /^tester (model|effort)$/ })), ['Not reported', 'Not reported']);
   await chat('D').locator('[data-slot="sprint-repick-btn"]').click();
 
-  // Clean up worker folders: what it removed and what it kept, with why.
+  // Clean up worker folders: refused while its lead works, said; then what it removed and what it kept, with why. It says
+  // first that a removed folder goes whole, its git-ignored files too.
+  assert.equal(await sp.locator('[data-slot="sprint-ignored"]').textContent(), "Clean up removes a finished worker's whole folder, including files git ignores, such as build output or a local .env.");
+  await page.evaluate(() => { window.cleanBusy = true });
+  await sp.getByRole('button', { name: 'Clean up worker folders' }).click();
+  await sp.locator('[data-slot="sprint-cleaned"]').filter({ hasText: 'Not cleaned: Its lead is working' }).waitFor();
   await sp.getByRole('button', { name: 'Clean up worker folders' }).click();
   await sp.locator('[data-slot="sprint-cleaned"]').filter({ hasText: 'Removed: builder. Kept: helper (unsaved, 2 KB).' }).waitFor();
-  assert.deepEqual(await sent('cleanSprint'), [{ lead: 's-run' }]);
+  assert.deepEqual(await sent('cleanSprint'), [{ lead: 's-run' }, { lead: 's-run' }]);
   await sp.locator('[data-slot="sprint-cleaned"]').scrollIntoViewIfNeeded();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-page-cleaned ' + (await page.screenshot()).toString('base64'));
   await look.locator('[data-slot="sprint-acts"]').scrollIntoViewIfNeeded();
@@ -3563,6 +3713,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   const reads = await page.evaluate(() => window.calls.filter(([x]) => x === 'sprintStatus').length);
   await page.waitForFunction((n) => window.calls.filter(([x]) => x === 'sprintStatus').length > n, reads, { timeout: 8000 });
   assert.equal(await box.inputValue(), 'half typed');
+  assert.equal(await box.evaluate(b => b === document.activeElement), true, 'and keeps its focus');
   // A narrow window draws the page again: Details and Model or effort open again there, and fit.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -3705,24 +3856,30 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
     const sp = project.sprints[0], files = () => JSON.parse(JSON.stringify(sp.files));
     // An agent writing a sprint file in P9 meanwhile; torn: the next reads catch roles.json cut short mid-write.
     window.agentWrites = (name, text, by) => { let f = sp.files.find(x => x.name === name); if (!f) sp.files.push(f = { name }); Object.assign(f, { text, hash: 'a' + text.length, ...(by && { unseen: by }) }); };
+    window.agentDeletes = (name) => { sp.files = sp.files.filter(x => x.name !== name); };
     window.addRole = (key) => { const f = sp.files.find(x => x.name === 'roles.json'), d = JSON.parse(f.text); d.roles.push({ key }); f.text = JSON.stringify(d); f.hash = 'q' + d.roles.length; };
     window.p9 = { nextChat: async (on) => { window.switched.push([on, localStorage.getItem('p9-open-sprint')]); return new Promise(() => {}) }, chat: async (action, body) => {
       window.calls.push([action, body]);
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') { window.reads.push(Date.now()); const p = JSON.parse(JSON.stringify(project));
+        if (window.elsewhere) p.sprints[0].prep = false; // started in another window
+        if (window.closedThere) p.sprints[0].closed = { at: Date.now() }; // closed in another window
         if (window.torn > 0) { window.torn--; p.sprints[0].files.find(f => f.name === 'roles.json').text = '{"ro'; }
         return { status: 200, body: { project: p } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'default', tier: 1 }] }, { id: 'codex', name: 'Codex', modes: [{ name: 'read-only', tier: 1 }, { name: 'auto', tier: 2 }] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'g5', name: 'GPT five', models: ['big-model', 'small-model'] }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'sprintFile') { if (window.hold) await window.hold; let f = sp.files.find(x => x.name === body.name); if ((f?.hash ?? '') !== body.hash) return { status: 409, body: { error: 'sprint-file-changed', files: files() } };
+      if (action === 'sprintFile') { if (window.hold) await window.hold;
+        if (window.leadRace) { window.leadRace = false; const r = sp.files.find(x => x.name === 'roles.json'), d = JSON.parse(r.text); d.roles.find(x => x.key === 'builder').owns = 'what the lead wrote'; window.agentWrites('roles.json', JSON.stringify(d)); }
+        let f = sp.files.find(x => x.name === body.name); if ((f?.hash ?? '') !== body.hash) return { status: 409, body: { error: 'sprint-file-changed', files: files() } };
         if (!f) sp.files.push(f = { name: body.name }); f.text = body.text; f.hash = 'h' + window.calls.length; delete f.unseen; window.saved = (window.saved || 0) + 1; return { status: 200, body: { files: files() } }; }
       if (action === 'sprintSeen') { if (window.seenRace) { window.seenRace = false; window.agentWrites(body.name, 'Write all the docs.\n', 'builder'); }
         const f = sp.files.find(x => x.name === body.name); if (f?.hash !== body.hash) return { status: 409, body: { error: 'sprint-file-changed', files: files() } }; delete f.unseen; return { status: 200, body: { files: files() } }; }
       if (action === 'standingMerge') { sp.merge = body.on; return { status: 200, body: {} }; }
-      if (action === 'startSprint') { sp.prep = false; sp.started = { at: Date.now(), scripts: JSON.parse(sp.files[2].text).scripts }; return { status: 200, body: { chats: [{ key: 'lead', existing: true }, { key: 'review' }, { key: 'builder' }] } }; }
+      if (action === 'startSprint') { if (window.startHold) await window.startHold; if (window.startAns) { const a = window.startAns; window.startAns = null; return a; } sp.prep = false; sp.started = { at: Date.now(), scripts: JSON.parse(sp.files[2].text).scripts }; return { status: 200, body: { chats: [{ key: 'lead', existing: true }, { key: 'review' }, { key: 'builder' }] } }; }
       if (action === 'sprintStatus') return { status: 200, body: { ...run, standing_merge: !!sp.merge, paused: !!sp.paused } };
       if (action === 'pauseSprint') { sp.paused = true; return { status: 200, body: {} }; }
       if (action === 'resumeSprint') { sp.paused = false; return { status: 200, body: {} }; }
@@ -3740,16 +3897,22 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.deepEqual(await page.evaluate(() => window.switched), [], 'no restart onto the old screen');
   assert.equal(await su.getByRole('heading', { level: 1 }).textContent(), 'Sprint Setup: Docs prep');
   assert.deepEqual(await su.locator('[data-slot="sprint-role"]').evaluateAll(xs => xs.map(x => x.dataset.role)), ['lead', 'review', 'builder']);
-  assert.equal(await su.getByRole('button', { name: 'Remove the role lead' }).count(), 0, 'lead and review stay');
+  assert.deepEqual(await Promise.all(['lead', 'review', 'builder'].map(k => su.getByRole('button', { name: 'Remove the role ' + k }).count())), [0, 0, 1], 'lead and review stay, a worker can go');
   assert.match(await su.locator('[data-slot="setup-scripts"]').innerText(), /Start sprint approves this script\.[\s\S]*lint \(before-merge, blocking\): pnpm lint/);
   assert.equal(await su.locator('[data-slot="sprint-start"]').textContent(), 'Start sprint');
+  assert.equal(await su.locator('[data-slot="sprint-start"]').getAttribute('title'), startTitle({ prep: true }));
   assert.equal(await su.locator('[data-slot="sprint-pause"]').count(), 0, 'nothing to pause before Start');
+  assert.equal(await su.getByRole('button', { name: 'Clean up worker folders' }).count(), 0, 'nothing to clean before Start');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup ' + (await page.screenshot({ fullPage: true })).toString('base64'));
   // A role: the builder runs Codex in its auto mode; roles.json keeps its other fields and the role its owns.
   await su.getByRole('button', { name: 'builder provider' }).click();
+  await page.getByRole('menuitemradio').first().waitFor();
+  assert.deepEqual(await page.getByRole('menuitemradio').allInnerTexts(), ['Not set', 'Claude', 'Codex', 'GPT five'], 'the agents, then the saved profiles');
   await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).click();
   await page.waitForFunction(() => window.calls.filter(([a]) => a === 'sprintFile').length === 1);
   await su.getByRole('button', { name: 'builder mode', exact: true }).click();
+  await page.getByRole('menuitemradio').first().waitFor();
+  assert.deepEqual(await page.getByRole('menuitemradio').allInnerTexts(), ['Not set', 'read-only', 'auto'], "Codex's modes");
   await page.getByRole('menuitemradio', { name: 'auto', exact: true }).click();
   await page.waitForFunction(() => window.calls.filter(([a]) => a === 'sprintFile').length === 2);
   const [first] = await sent('sprintFile');
@@ -3764,6 +3927,20 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await su.getByRole('button', { name: 'Add worker' }).click();
   await su.locator('[data-slot="sprint-role"][data-role="docs"]').waitFor();
   assert.deepEqual((await rolesSent()).at(-1).roles.map(r => r.key), ['lead', 'review', 'builder', 'docs']);
+  assert.deepEqual((await su.locator('[data-slot="sprint-file"][data-name="roles/docs.work.md"]').allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim()), ['roles/docs.work.md its first message at Start · empty']);
+  // A saved profile runs a role on its first model.
+  await su.getByRole('button', { name: 'docs provider' }).click();
+  await page.getByRole('menuitemradio', { name: 'GPT five', exact: true }).click();
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'sprintFile').length === 4);
+  assert.deepEqual((await rolesSent()).at(-1).roles.at(-1), { key: 'docs', provider: 'profile:g5', model: 'big-model', effort: '' });
+  // The lead writes roles.json as a pick goes out: the pick is refused, said, and the rows show the lead's file.
+  await page.getByRole('menu').waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.leadRace = true });
+  await su.getByRole('button', { name: 'docs provider' }).click();
+  await page.getByRole('menuitemradio', { name: 'Claude', exact: true }).click();
+  await su.locator('[data-slot="setup-said"]').filter({ hasText: 'roles.json changed in P9 meanwhile (the lead or an agent wrote it).' }).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="builder owns"]')?.value === 'what the lead wrote');
+  assert.equal((await sent('sprintFile')).length, 5, 'nothing written over the lead');
   // One role's Owns saves while another's is being typed: the second box keeps its text and its focus.
   await page.evaluate(() => { window.hold = new Promise(r => { window.release = r }) });
   const saves = await page.evaluate(() => window.saved);
@@ -3777,6 +3954,27 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.equal(await su.getByRole('textbox', { name: 'docs owns' }).inputValue(), 'the docs', 'the box being typed in is not redrawn');
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'docs owns');
   assert.equal((await rolesSent()).at(-1).roles.find(r => r.key === 'builder').owns, 'the window, Settings');
+  // Two saves while the first is held: the second goes on the file the first wrote, so both reach it; emptied, Owns goes.
+  let was = await page.evaluate(() => window.saved);
+  await su.getByRole('textbox', { name: 'docs owns' }).press('Enter');
+  await page.waitForFunction((n) => window.saved === n + 1, was);
+  await page.evaluate(() => { window.hold = new Promise(r => { window.release = r }) });
+  was = await page.evaluate(() => window.saved);
+  await su.getByRole('textbox', { name: 'builder owns' }).fill('the window');
+  await su.getByRole('textbox', { name: 'builder owns' }).press('Enter');
+  await su.getByRole('textbox', { name: 'docs owns' }).fill('');
+  await su.getByRole('textbox', { name: 'docs owns' }).press('Enter');
+  await page.evaluate(() => { window.hold = null; window.release() });
+  await page.waitForFunction((n) => window.saved === n + 2, was);
+  const both = (await rolesSent()).at(-1).roles;
+  assert.equal(both.find(r => r.key === 'builder').owns, 'the window');
+  assert.equal('owns' in both.find(r => r.key === 'docs'), false, 'an emptied Owns is removed');
+  // Not set takes the mode out.
+  was = await page.evaluate(() => window.saved);
+  await su.getByRole('button', { name: 'builder mode', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Not set', exact: true }).click();
+  await page.waitForFunction((n) => window.saved === n + 1, was);
+  assert.equal('mode' in (await rolesSent()).at(-1).roles.find(r => r.key === 'builder'), false);
   // Its files: every one P9 lists (the plan, rules, roles and scripts first), and the one an agent wrote, waiting for Seen.
   const text = async (loc) => (await loc.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
   const fileRow = (n) => su.locator(`[data-slot="sprint-file"][data-name="${n}"]`);
@@ -3794,6 +3992,10 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await su.locator('[data-slot="sprint-marks"]').waitFor();
   await su.locator('[data-slot="sprint-marks"]').scrollIntoViewIfNeeded();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup-phone ' + (await page.screenshot({ fullPage: true })).toString('base64'));
+  // At 820 px every role row fits.
+  await page.setViewportSize({ width: 820, height: 900 });
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.deepEqual(await su.locator('[data-slot="sprint-role"]').evaluateAll(xs => xs.filter(x => x.scrollWidth > x.clientWidth || x.getBoundingClientRect().right > innerWidth).map(x => x.dataset.role)), []);
   await page.setViewportSize({ width: 1440, height: 900 });
   // The plan, edited in the Files panel's editor and saved with P9's hash check.
   const ed = page.locator('[data-slot="file-editor"]'), box = ed.locator('[data-slot="file-text"]');
@@ -3826,6 +4028,21 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.deepEqual((await sent('sprintFile')).slice(-2).map(b => [b.name, b.hash, b.text]), [['rules.md', '', 'Small PRs.\n'], ['rules.md', 'a8', 'Small PRs.\n']]);
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'hidden' });
+  // A file deleted in P9 while its text is open: nothing is lost; the save is the changed-in-P9 choice and makes it again.
+  await page.evaluate(() => window.agentWrites('notes.md', 'Mine.\n'));
+  await fileRow('notes.md').waitFor({ timeout: 8000 });
+  await fileRow('notes.md').click();
+  await box.waitFor();
+  await box.fill('Mine, longer.\n');
+  await page.evaluate(() => window.agentDeletes('notes.md'));
+  await box.press('Control+s');
+  await ed.locator('[data-slot="file-conflict"]').waitFor();
+  assert.equal(await box.inputValue(), 'Mine, longer.\n');
+  await ed.getByRole('button', { name: 'Save mine over it' }).click();
+  await ed.getByText('saved', { exact: true }).waitFor();
+  assert.deepEqual((await sent('sprintFile')).slice(-2).map(b => [b.name, b.hash, b.text]), [['notes.md', 'a6', 'Mine, longer.\n'], ['notes.md', '', 'Mine, longer.\n']]);
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'hidden' });
   // P9's own log opens read only.
   await fileRow('hooks.log').click();
   await box.waitFor();
@@ -3840,6 +4057,14 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await mark.getByRole('button', { name: 'Changed since: look again' }).click();
   await mark.waitFor({ state: 'detached' });
   assert.deepEqual(await sent('sprintSeen'), [{ sprint: 's-prep', name: 'roles/builder.work.md', hash: 'w1' }, { sprint: 's-prep', name: 'roles/builder.work.md', hash: 'a20' }]);
+  // A file written from outside P9's Setup tools is marked so, and stays marked through the reads until Seen.
+  await page.evaluate(() => window.agentWrites('roles/docs.rules.md', 'Be brief.\n', "someone outside P9's Setup tools"));
+  await mark.filter({ hasText: "Written by someone outside P9's Setup tools" }).waitFor({ timeout: 8000 });
+  const r0 = await page.evaluate(() => window.reads.length);
+  await page.waitForFunction((n) => window.reads.length > n, r0, { timeout: 8000 });
+  assert.deepEqual(await text(mark), ["roles/docs.rules.md Written by someone outside P9's Setup tools · not seen Seen"]);
+  await mark.getByRole('button', { name: 'Seen' }).click();
+  await mark.waitFor({ state: 'detached' });
   // A roles.json read mid-write keeps the rows as they were and is read again every half second, not at the next 5 s read.
   await page.evaluate(() => { window.sawBad = false; new MutationObserver(() => { if (document.querySelector('[data-slot="roles-bad"]')) window.sawBad = true }).observe(document.body, { childList: true, subtree: true }) });
   const before = await page.evaluate(() => { window.addRole('qa'); window.torn = 2; return window.reads.length });
@@ -3859,6 +4084,8 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'hidden' });
   await su.locator('[data-slot="roles-bad"]').waitFor({ timeout: 1500 });
+  const parseWhy = await page.evaluate(() => { try { JSON.parse('{"roles": ['); } catch (e) { return e.message; } });
+  assert.match(await su.locator('[data-slot="roles-bad"]').innerText(), new RegExp('^roles\\.json does not read: ' + parseWhy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.'), 'says why');
   await fileRow('roles.json').click();
   await box.waitFor();
   assert.equal(await box.inputValue(), '{"roles": [');
@@ -3867,13 +4094,66 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await ed.getByText('saved', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await su.locator('[data-slot="sprint-role"][data-role="qa"]').waitFor({ timeout: 1500 });
+  // Closed elsewhere while plan.md has typed text open: the box turns read only and keeps the text; Start and the roles go.
+  await fileRow('plan.md').click();
+  await box.waitFor();
+  const planBefore = await box.inputValue();
+  await box.press('Control+End'); await box.type('kept');
+  let m = await page.evaluate(() => { window.closedThere = true; return window.reads.length });
+  await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"] [data-slot="file-text"]')?.readOnly);
+  assert.equal(await box.inputValue(), planBefore + 'kept', 'the typed text stays');
+  await page.keyboard.type('more');
+  assert.equal(await box.inputValue(), planBefore + 'kept', 'nothing more can be typed');
+  assert.deepEqual([await su.locator('[data-slot="sprint-start"]').count(), await su.locator('[data-slot="sprint-role"]').count()], [0, 0], 'no Start and no roles on a closed sprint');
+  m = await page.evaluate(() => { window.closedThere = false; return window.reads.length });
+  await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
+  await page.waitForFunction(() => !document.querySelector('[data-slot="file-editor"] [data-slot="file-text"]')?.readOnly);
+  await box.fill(planBefore);
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'hidden' });
+  // Started elsewhere while plan.md has typed text open: the editor stays, with the text, and Save still saves it.
+  await fileRow('plan.md').click();
+  await box.waitFor();
+  const planWas = await box.inputValue();
+  await box.press('Control+End'); await box.type('typed');
+  let n = await page.evaluate(() => { window.elsewhere = true; return window.reads.length });
+  await page.waitForFunction((n) => window.reads.length > n, n, { timeout: 8000 });
+  await page.waitForTimeout(300);
+  assert.equal(await box.inputValue(), planWas + 'typed', 'the editor and its typed text stay');
+  assert.equal(await sp.count(), 0, 'the Sprint page waits for the editor');
+  assert.equal(await su.locator('[data-slot="sprint-start"]').getAttribute('title'), startTitle({ prep: false }), 'not prep and not started (a chat made a sprint): Start keeps the chat as the lead');
+  await box.press('Control+s');
+  await ed.getByText('saved', { exact: true }).waitFor();
+  assert.equal((await sent('sprintFile')).at(-1).text, planWas + 'typed');
+  n = await page.evaluate(() => { window.elsewhere = false; return window.reads.length });
+  await page.waitForFunction((n) => window.reads.length > n, n, { timeout: 8000 });
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'hidden' });
+  // Start refused because hooks.json moved; a held press says Starting… and a second press sends nothing; a press that
+  // stopped halfway says what it made.
+  const startBtn = su.locator('[data-slot="sprint-start"]'), setupSaid = su.locator('[data-slot="setup-said"]');
+  await page.evaluate(() => { window.startAns = { status: 409, body: { error: 'hooks-changed' } } });
+  await startBtn.click();
+  await setupSaid.filter({ hasText: 'Not started: hooks.json changed before your press went out.' }).waitFor();
+  await page.evaluate(() => { window.startHold = new Promise(r => { window.startGo = r }); window.startAns = { status: 500, body: { error: 'chat-failed', chats: [{ key: 'lead' }] } } });
+  await startBtn.click();
+  await startBtn.filter({ hasText: 'Starting…' }).waitFor();
+  assert.equal(await startBtn.isDisabled(), true);
+  await startBtn.click({ force: true });
+  await page.evaluate(() => { window.startHold = null; window.startGo() });
+  await setupSaid.filter({ hasText: 'Not started: chat-failed Made so far: lead.' }).waitFor();
+  assert.equal(await startBtn.textContent(), 'Start sprint');
+  assert.equal((await sent('startSprint')).length, 2, 'the press while one was out sent nothing');
   // The owner's merge switch, then Start: the press carries the hooks.json it showed, and the Sprint page takes its place.
+  assert.equal(await su.locator('[data-slot="sprint-merge"]').getAttribute('title'), MERGE_TITLE, 'what the switch does, on hover');
   await su.locator('[data-slot="sprint-merge"]').getByRole('checkbox').click();
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'standingMerge'));
   assert.deepEqual(await sent('standingMerge'), [{ sprint: 's-prep', on: true }]);
   await su.locator('[data-slot="sprint-start"]').click();
   await sp.locator('[data-slot="sprint-done"]').waitFor();
-  assert.deepEqual(await sent('startSprint'), [{ sprint: 's-prep', hooks: 'a'.repeat(64) }]);
+  assert.deepEqual(await sent('startSprint'), Array(3).fill({ sprint: 's-prep', hooks: 'a'.repeat(64) }));
+  await page.getByText('Started: lead (kept), review, builder.').waitFor();
   assert.deepEqual(await page.evaluate(() => window.switched), [], 'still no restart');
   // Pause and Resume on the running sprint's page, each read back from P9.
   const pause = sp.locator('[data-slot="sprint-pause"]');
@@ -3886,6 +4166,10 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await pause.filter({ hasText: 'Pause sprint' }).waitFor();
   assert.deepEqual(await sent('pauseSprint'), [{ sprint: 's-prep' }]);
   assert.deepEqual(await sent('resumeSprint'), [{ sprint: 's-prep' }]);
+  // A chat picked in the side panel leaves the sprint for that chat.
+  await page.locator('[data-slot="sidebar-thread"]').first().click();
+  await sp.waitFor({ state: 'detached' });
+  assert.equal(await pj.count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -3903,18 +4187,29 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   const at = Date.UTC(2026, 11, 3, 12), lint = { name: 'lint', command: 'pnpm lint', point: 'before-merge', blocking: true }, fmt = { name: 'fmt', command: 'pnpm fmt', point: 'before-ready' };
   const hooks = (rows) => [{ name: 'hooks.json', text: JSON.stringify({ scripts: rows }) }];
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
-    sprints: [{ lead: 's-run', title: 'Phase 9', prep: false, started: { at, scripts: [lint] }, files: hooks([lint, fmt]) }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at }, files: [] }] };
+    sprints: [{ lead: 's-run', title: 'Phase 9', prep: false, started: { at, scripts: [lint] }, files: hooks([lint, fmt]) }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at }, files: [] },
+      { lead: 's-prep', title: 'Phase 10', prep: true, files: hooks([lint]) }] };
   await page.addInitScript(({ project, LIST, HISTORY, lint, fmt }) => {
     window.calls = []; window.libDown = 1; // the window's first read of what stands gets no answer
-    const st = { library: [{ name: 'backup', command: '/usr/bin/backup now', point: 'after-close' }], allowed: false, additional: [], waiting: [fmt], hash: 'h1' };
+    const st = { library: [{ name: 'backup', command: '/usr/bin/backup now', point: 'after-close' }, { name: 'tick', command: 'pnpm tick', point: 'every', every: 15 }], allowed: false, additional: [], waiting: [fmt], hash: 'h1' };
     const points = ['before-start', 'before-new-worker', 'before-merge', 'before-close', 'sprint-start', 'before-ready', 'every'];
     window.p9 = { chat: async (action, body) => {
       window.calls.push([action, body]);
       const sp = project.sprints[0], file = () => JSON.parse(sp.files[0].text).scripts;
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
-      if (action === 'project') return window.down ? { status: 500, body: {} } : { status: 200, body: { project } };
-      if (action === 'scriptLibrary') return window.libDown-- > 0 ? { status: 500, body: {} } : { status: 200, body: { ...st, points, blocking: points.slice(0, 4) } };
+      if (action === 'project') return window.down ? { status: 500, body: {} } : { status: 200, body: { project: structuredClone(project) } }; // a fresh copy each read, as over the wire
+      if (action === 'scriptLibrary') return window.libDown-- > 0 ? { status: 500, body: {} } : { status: 200, body: structuredClone({ ...st, points, blocking: points.slice(0, 4) }) };
+      // P9's own refusals: a bad name, an Every outside 10 to 120 minutes.
+      if (action === 'saveScript' && (/\s/.test(body.script.name) || body.script.every < 10 || body.script.every > 120)) return { status: 400, body: { detail: 'every is 10 to 120 minutes, and a name has no spaces' } };
+      if (action === 'saveScript' && !body.sprint) { st.library = [...st.library.filter(l => l.name !== body.script.name), body.script]; return { status: 200, body: { library: st.library } }; }
+      if (action === 'addScript') { const row = st.library.find(l => l.name === body.name); sp.files[0].text = JSON.stringify({ scripts: [...file(), row] }); st.waiting.push(row); return { status: 200, body: { pending: true } }; }
+      if (action === 'removeScript' && body.sprint) { sp.files[0].text = JSON.stringify({ scripts: file().filter(r => r.name !== body.name) }); return { status: 200, body: {} }; }
+      if (action === 'removeScript') { st.library = st.library.filter(l => l.name !== body.name); return { status: 200, body: { library: st.library } }; }
+      if (action === 'allowScripts') { st.allowed = body.on; return { status: 200, body: {} }; }
+      // An agent adds a row between the read and the press: the old hash is refused.
+      if (action === 'approveScripts' && window.raceOnce) { window.raceOnce = false; st.waiting.push({ name: 'r2', command: 'pnpm r2', point: 'before-close' }); st.hash = 'h9'; }
+      if (action === 'approveScripts' && body.hash !== st.hash) return { status: 409, body: { detail: 'The list changed since you read it' } };
       if (action === 'approveScripts') { const got = st.waiting.filter(w => !body.names || body.names.includes(w.name)); st.waiting = st.waiting.filter(w => !got.includes(w)); st.additional.push(...got); st.hash = 'h2'; return { status: 200, body: { approved: got } }; }
       if (action === 'saveScript' && body.sprint) { sp.files[0].text = JSON.stringify({ scripts: [...file(), body.script] }); st.waiting.push(body.script); return { status: 200, body: { pending: true } }; }
       if (action === 'runSprintScript') return { status: 200, body: { exit: 0, ms: 12, line: 'ok' } };
@@ -3925,7 +4220,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
       return new Promise(() => {});
     } };
     // An agent's sprint_script_save in the daemon: hooks.json and what waits change, and no event says so.
-    window.agentSaves = (row) => { const sp = project.sprints[0]; sp.files[0].text = JSON.stringify({ scripts: [...JSON.parse(sp.files[0].text).scripts, row] }); st.waiting.push(row); st.hash = 'h3'; };
+    window.agentSaves = (row) => { const sp = project.sprints[0]; sp.files[0].text = JSON.stringify({ scripts: [...JSON.parse(sp.files[0].text).scripts, row] }); (st.allowed ? st.additional : st.waiting).push(row); st.hash = 'h3'; };
     window.dropSprint = () => { project.sprints = project.sprints.slice(1); };
   }, { project, LIST, HISTORY, lint, fmt });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
@@ -3933,8 +4228,8 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   await page.getByTitle("Open this project's page").click();
   const pj = page.locator('[data-slot="project-page"]');
   await pj.locator('[data-slot="project-sprint"]').first().waitFor();
-  assert.equal(await pj.getByRole('button', { name: 'Sprint scripts' }).count(), 1, 'a closed sprint has no scripts to change');
-  await pj.getByRole('button', { name: 'Sprint scripts' }).click();
+  assert.equal(await pj.getByRole('button', { name: 'Sprint scripts' }).count(), 2, 'a closed sprint has no scripts to change');
+  await pj.getByRole('button', { name: 'Sprint scripts' }).first().click();
   const dlg = page.getByRole('dialog', { name: 'Sprint scripts: Phase 9' });
   const rows = (where) => dlg.locator(`[data-slot="script-row"][data-where="${where}"] .font-mono`).allInnerTexts();
   const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, { op, ...b }]) => b), a);
@@ -3946,7 +4241,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   assert.deepEqual(await rows('approved'), ['lint (before-merge, blocking): pnpm lint']);
   assert.deepEqual(await rows('waiting'), ['fmt (before-ready): pnpm fmt']);
   assert.deepEqual(await rows('sprint'), ['lint (before-merge, blocking): pnpm lint', 'fmt (before-ready): pnpm fmt'], 'hooks.json, in the shared scriptLine words');
-  assert.deepEqual(await rows('library'), ['backup (after-close): /usr/bin/backup now']);
+  assert.deepEqual(await rows('library'), ['backup (after-close): /usr/bin/backup now', 'tick (repeats every 15 minutes): pnpm tick']);
   // Approve: the hash it was read with goes back; the row moves to Running.
   await dlg.locator('[data-where="waiting"]').getByRole('button', { name: 'Approve' }).click();
   await said.filter({ hasText: 'Approved: fmt. It runs at its point from now on.' }).waitFor();
@@ -3989,9 +4284,70 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   const before = await reads(); await page.evaluate(() => { window.down = true; });
   await page.waitForFunction((n) => window.calls.filter(([x]) => x === 'project').length > n + 1, before, { timeout: 15000 });
   assert.deepEqual(await rows('sprint'), ['lint (before-merge, blocking): pnpm lint', 'fmt (before-ready): pnpm fmt', 'smoke (repeats every 30 minutes): pnpm smoke', 'docs (before-close): pnpm docs']);
+  await page.evaluate(() => { window.down = false; });
+  // Approve on a list that changed since the read: refused, said, and the list as it is now is drawn; Approve all takes both.
+  await page.evaluate(() => { window.raceOnce = true; window.agentSaves({ name: 'r1', command: 'pnpm r1', point: 'before-close' }); });
+  await dlg.locator('[data-where="waiting"]', { hasText: 'r1' }).waitFor({ timeout: 10000 });
+  await dlg.locator('[data-where="waiting"]', { hasText: 'r1' }).getByRole('button', { name: 'Approve' }).click();
+  await said.filter({ hasText: 'Not done: The list changed since you read it' }).waitFor();
+  assert.deepEqual(await rows('waiting'), ['smoke (repeats every 30 minutes): pnpm smoke', 'r1 (before-close): pnpm r1', 'r2 (before-close): pnpm r2']);
+  await dlg.getByRole('button', { name: 'Approve all' }).click();
+  await said.filter({ hasText: 'Approved: smoke, r1, r2. They run at their points from now on.' }).waitFor();
+  assert.deepEqual((await sent('approveScripts')).at(-1), { sprint: 's-run', hash: 'h9' }, 'all: no names, the hash it read');
+  // Allow additional scripts: Turn on after the warning; an agent's row then runs with no Approve. Its name is text, not markup.
+  await dlg.getByRole('checkbox', { name: 'Allow additional scripts' }).click();
+  assert.equal(await dlg.locator('[data-slot="scripts-warn"] p').textContent(), 'With this on, any script an agent adds to a started sprint runs as you, outside every agent\'s mode, without asking you first. It holds for every sprint until you turn it off.');
+  await dlg.getByRole('button', { name: 'Turn on' }).click();
+  await said.filter({ hasText: 'Allow additional scripts is on, for every sprint.' }).waitFor();
+  await page.evaluate(() => window.agentSaves({ name: '<b>x</b>', command: 'echo <i>', point: 'before-close' }));
+  await dlg.locator('[data-where="additional"]', { hasText: '<b>x</b> (before-close): echo <i>' }).waitFor({ timeout: 10000 });
+  assert.equal(await dlg.locator('[data-where="waiting"]', { hasText: '<b>x</b>' }).count(), 0, 'on: it runs, nothing to approve');
+  assert.equal(await dlg.locator('[data-slot="script-row"] b, [data-slot="script-row"] i').count(), 0);
+  // Off is not asked; a row added after waits again.
+  await dlg.getByRole('checkbox', { name: 'Allow additional scripts' }).click();
+  await said.filter({ hasText: 'Allow additional scripts is off.' }).waitFor();
+  assert.equal(await dlg.locator('[data-slot="scripts-warn"]').count(), 0);
+  assert.deepEqual(await sent('allowScripts'), [{ on: true }, { on: false }]);
+  await page.evaluate(() => window.agentSaves({ name: 'w2', command: 'pnpm w2', point: 'before-close' }));
+  await dlg.locator('[data-where="waiting"]', { hasText: 'w2' }).waitFor({ timeout: 10000 });
+  // The library: a sprint row saved to it; Edit fills the form, minutes too; an Every outside 10 to 120 is P9's refusal, saved nowhere.
+  const footer = said.locator('..');
+  await dlg.locator('[data-where="sprint"]', { hasText: 'fmt' }).getByRole('button', { name: 'Save to library' }).click();
+  await said.filter({ hasText: 'In your library: fmt.' }).waitFor();
+  assert.deepEqual((await rows('library')).at(-1), 'fmt (before-ready): pnpm fmt');
+  await dlg.locator('[data-where="library"]', { hasText: 'tick' }).getByRole('button', { name: 'Edit' }).click();
+  assert.deepEqual([await dlg.getByRole('textbox', { name: 'Name' }).inputValue(), await dlg.getByRole('textbox', { name: 'Command' }).inputValue(), await dlg.getByRole('spinbutton', { name: 'Every (minutes)' }).inputValue()], ['tick', 'pnpm tick', '15']);
+  await dlg.getByRole('spinbutton', { name: 'Every (minutes)' }).fill('5');
+  const lib0 = await rows('library'), file0 = await rows('sprint');
+  await footer.getByRole('button', { name: 'Save to library' }).click();
+  await said.filter({ hasText: 'Not done: every is 10 to 120 minutes, and a name has no spaces' }).waitFor();
+  assert.equal(await said.getAttribute('role'), 'alert');
+  await footer.getByRole('button', { name: 'Save to sprint' }).click();
+  await said.filter({ hasText: 'Not done: every is 10 to 120 minutes' }).waitFor();
+  assert.deepEqual([await rows('library'), await rows('sprint')], [lib0, file0], 'a refused row is saved nowhere');
+  assert.equal(await dlg.getByRole('textbox', { name: 'Name' }).inputValue(), 'tick', 'and the form keeps it');
+  // Add to sprint from the library, then Remove from the sprint and from the library.
+  await dlg.locator('[data-where="library"]', { hasText: 'backup' }).getByRole('button', { name: 'Add to sprint' }).click();
+  await said.filter({ hasText: 'In this sprint: backup. It waits under Added after Start until you approve it.' }).waitFor();
+  assert.deepEqual((await rows('sprint')).at(-1), 'backup (after-close): /usr/bin/backup now');
+  await dlg.locator('[data-where="sprint"]', { hasText: 'backup' }).getByRole('button', { name: 'Remove' }).click();
+  await said.filter({ hasText: 'Removed from this sprint: backup. An approved copy still runs until you press Start sprint again.' }).waitFor();
+  assert.equal(await dlg.locator('[data-where="sprint"]', { hasText: 'backup' }).count(), 0);
+  await dlg.locator('[data-where="library"]', { hasText: 'tick' }).getByRole('button', { name: 'Remove' }).click();
+  await said.filter({ hasText: 'Removed from your library: tick. Sprints that took a copy keep it.' }).waitFor();
+  assert.deepEqual(await sent('removeScript'), [{ name: 'backup', sprint: 's-run' }, { name: 'tick' }]);
+  assert.deepEqual(await rows('library'), ['backup (after-close): /usr/bin/backup now', 'fmt (before-ready): pnpm fmt']);
   // The sprint leaves the project while the window is open: the window says so instead of going blank.
-  await page.evaluate(() => { window.down = false; window.dropSprint(); });
+  await page.evaluate(() => { window.dropSprint(); });
   await page.locator('[data-slot="scripts-said"]', { hasText: "This sprint's scripts did not load: the sprint is gone." }).waitFor({ timeout: 10000 });
+  // A sprint not started yet: nothing approved, so no Run now and no Added after Start.
+  await page.keyboard.press('Escape');
+  await pj.locator('[data-slot="project-sprint"]', { hasText: 'Phase 10' }).locator('..').getByRole('button', { name: 'Sprint scripts' }).click();
+  const prep = page.getByRole('dialog', { name: 'Sprint scripts: Phase 10' });
+  await prep.locator('[data-where="sprint"]').first().waitFor();
+  assert.match(await prep.getByRole('region', { name: 'Approved at Start' }).innerText(), /None yet: nothing is approved before Start sprint\./);
+  assert.equal(await prep.getByRole('button', { name: 'Run now' }).count(), 0);
+  assert.equal(await prep.getByRole('region', { name: 'Added after Start' }).count(), 0);
   assert.deepEqual(errors, []);
 });
 

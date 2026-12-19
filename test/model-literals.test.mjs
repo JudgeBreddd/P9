@@ -22,7 +22,7 @@ const ALLOW = {
   'test/fake-acp-agent.mjs': 10, 'test/fake-acp-v2-agent.mjs': 2, 'test/mc16-phone-default.test.mjs': 12,
   'test/mission-checklist.test.mjs': 1, 'test/model-lists.test.mjs': 12, 'test/next-chats-daemon.test.mjs': 7, 'test/o214-v2-delivered.test.mjs': 2,
   'test/o274-small-fixes.test.mjs': 2, 'test/phone-parity.test.mjs': 65, 'test/phone-projects.test.mjs': 3,
-  'test/profiles.test.mjs': 3, 'test/projects-page.test.mjs': 8,
+  'test/profiles.test.mjs': 3,
   'test/ready-row.test.mjs': 1, 'test/sample-data.mjs': 4,
   'test/script-say.test.mjs': 3,
   'test/sprint-done-merged.test.mjs': 1, 'test/sprint-hooks.test.mjs': 45, 'test/sprint-lead-start.test.mjs': 2,

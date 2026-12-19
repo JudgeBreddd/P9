@@ -1,6 +1,6 @@
 import * as React from "react"
 import { lazy } from "./lazy"
-import { AlertTriangleIcon, FileIcon, FolderIcon, PlusIcon, XIcon } from "lucide-react"
+import { AlertTriangleIcon, FileIcon, FolderIcon, PinIcon, PlusIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -31,7 +31,7 @@ type Project = {
   sprints?: { lead: string; title: string; prep: boolean; paused?: boolean; started?: { at: number }; closed?: { at: number } }[]
   sprint?: { source: string; setup: string } // every sprint's Clone from and Setup command (desktop-only settings)
 }
-type Row = { id: string; title: string; updated: string; state: string; archived: boolean; projectId: string | null }
+type Row = { id: string; title: string; updated: string; state: string; archived: boolean; projectId: string | null; pinned?: boolean }
 type Read = { status?: number; body?: { project?: Project; error?: string; moved?: string[]; files?: Project["files"] } }
 
 // What the daemon's refusals mean, in the old page's words.
@@ -167,6 +167,9 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   }, [id, read, tries])
   const p = got?.id === id ? got.project : undefined
   const adopt = (project: Project) => setGot((g) => (g?.id === project.id ? { ...g, project } : g))
+  // A save's answer takes only the field it saved: an answer that comes late carries the other fields as they were when
+  // it was sent, and would put back instructions (or a name) saved since.
+  const adoptKey = (project: Project, k: "name" | "about" | "instructions") => setGot((g) => (g?.id === project.id && g.project ? { ...g, project: { ...g.project, [k]: project[k] } } : g))
   const said = (r: Read) => { const plain = (ERR as Record<string, string>)[r?.body?.error ?? ""]
     return plain ? `Not saved. ${plain}` : `Not saved: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.` }
 
@@ -182,7 +185,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     if (!p || (key === "name" && !v)) return false
     if (v === (p[key] ?? "") && !out.current[key]) return true
     const r = await send(p.id, { [key]: v })
-    if (r?.status === 200 && r.body?.project) { setNote(""); adopt(r.body.project); return true }
+    if (r?.status === 200 && r.body?.project) { setNote(""); adoptKey(r.body.project, key); return true }
     setNote(said(r)); return false
   }
   // Saves what is in the box; true when nothing is left unsaved. Text typed while a save is out stays a draft.
@@ -194,7 +197,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     const r = await track(p.id, send(p.id, { instructions: v }))
     if (r?.status !== 200 || !r.body?.project) { setNote(said(r)); return false }
     if (drafts.get(p.id) === v) drafts.delete(p.id)
-    setNote(""); adopt(r.body.project); setSaved(true); setTimeout(() => setSaved(false), 1500)
+    setNote(""); adoptKey(r.body.project, "instructions"); setSaved(true); setTimeout(() => setSaved(false), 1500)
     return !drafts.has(p.id)
   }
   const textRef = React.useRef(saveText)
@@ -214,10 +217,12 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     const q = pending.current
     if (q) track(q.pid, sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) }))
   }, [])
-  // P9 restarts onto the old screen, so instructions still waiting to be sent go first; a refused save stays here with its note.
-  const openSprint = async (lead: string) => {
-    if (pending.current && !(await saveText(pending.current.v))) return
-    onOpenSprint?.(lead)
+  // Instructions still waiting to be sent go first (the old screen's restart, or Setup here); a refused save stays here with its note.
+  // Text typed while that save was out is no refusal: the sprint opens, and the newer text's own timer saves it.
+  const openSprint = async (lead: string, prep?: boolean) => {
+    const v = pending.current?.v
+    if (v !== undefined && p && !(await saveText(v)) && drafts.get(p.id) === v) return
+    if (onSprint) onSprint(lead, !!prep); else onOpenSprint?.(lead)
   }
   // New sprint: a title, then the new sprint's Setup opens (nothing starts until Start sprint there). Instructions still
   // waiting to be sent go first, as the old page's kept().
@@ -433,6 +438,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             {kids.length ? kids.map((c) => (
               <Button key={c.id} type="button" variant="ghost" data-slot="project-chat" className="h-auto justify-start gap-3 px-2 py-1.5 text-left font-normal" onClick={() => onOpenChat(c.id)}>
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">{c.title}</span>
+                {c.pinned && <PinIcon data-slot="project-chat-pinned" className="size-3 shrink-0 text-muted-foreground/80" aria-label="Pinned" />}
                 {STATE[c.state] && <span className="shrink-0 text-xs text-muted-foreground">{STATE[c.state]}</span>}
                 <span className="shrink-0 text-xs text-muted-foreground">{c.updated}</span>
               </Button>
@@ -462,7 +468,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 return onSprint || onOpenSprint ? (
                   <div key={sp.lead} className="flex items-center gap-1">
                     <Button type="button" variant="ghost" data-slot="project-sprint" className="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-1.5 text-left font-normal"
-                      title={onSprint ? (sp.prep ? "Open its Sprint Setup" : sp.closed ? "Open its record" : "Open its Sprint View") : sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => onSprint ? onSprint(sp.lead, sp.prep) : openSprint(sp.lead)}>{inner}</Button>
+                      title={onSprint ? (sp.prep ? "Open its Sprint Setup" : sp.closed ? "Open its record" : "Open its Sprint View") : sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => openSprint(sp.lead, sp.prep)}>{inner}</Button>
                     {scripts}
                   </div>
                 ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}{scripts}

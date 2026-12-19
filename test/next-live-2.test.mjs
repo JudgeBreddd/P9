@@ -1771,6 +1771,18 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await menu('Deploy check', 'Open to questions');
   assert.deepEqual(await sent('askableChat'), { id: A, on: true });
   await note().getByText('Deploy check is open to questions from other chats in its project. It answers them read-only.').waitFor();
+  await menu('Deploy check', 'Close to questions');
+  assert.deepEqual(await sent('askableChat', 2), { id: A, on: false });
+  await note().getByText('Deploy check no longer takes questions from other chats.').waitFor();
+  // Archived, then brought back from the Archived list's own row menu.
+  await menu('Deploy check', 'Archive');
+  await sent('archiveChat', 3);
+  const shelf = page.locator('[data-slot="sidebar-archived-group"]');
+  await shelf.getByRole('button', { name: /^Archived/ }).click();
+  await shelf.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).waitFor();
+  await menu('Deploy check', 'Unarchive');
+  assert.deepEqual(await sent('archiveChat', 4), { id: A, archived: false });
+  await shelf.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).waitFor({ state: 'detached' });
 
   // Hand off to Remote Control: only a Claude chat's menu has it. No terminal: the command to run by hand; else its terminal opens.
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).hover();
@@ -7269,6 +7281,18 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await page.evaluate(() => { window.__disk['proj/README.md'] = { content: 'an agent wrote this', hash: 'h6' }; });
   await panel.locator('[data-file="proj/README.md"]').click();
   await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'an agent wrote this');
+  // Reopened when its re-read fails: it says Not readable, with no text box holding the copy read before.
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.__gone = window.__disk['proj/README.md']; delete window.__disk['proj/README.md']; });
+  await panel.locator('[data-file="proj/README.md"]').click();
+  await ed.getByText('Not readable: not-found', { exact: true }).waitFor();
+  assert.equal(await text.count(), 0, 'no text box with the old copy');
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.__disk['proj/README.md'] = window.__gone; });
+  await panel.locator('[data-file="proj/README.md"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'an agent wrote this');
   // A save's answer that lands after another file opened stays off that file: no bar, and its draft is kept.
   await page.evaluate(() => window.__answers.push('hold'));
   await text.fill('late');
@@ -7319,6 +7343,16 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   assert.equal(await text.getAttribute('readonly'), '', 'a project file is read-only');
   assert.ok(await foot.getByText('Read-only', { exact: true }).isVisible());
   await ed.getByText('plan.md', { exact: true }).first().waitFor();
+  // Switching chats switches Current project both ways: back to the folder project's chat, then again to the P9 one.
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  await where.getByText('proj', { exact: true }).waitFor();
+  await panel.locator('[data-file="proj/README.md"]').waitFor();
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  await where.getByText('Plans / files', { exact: true }).waitFor();
+  await panel.locator(`[data-file=":project-files/${P3}/plan.md"]`).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'the plan');
   // At phone width the panel is in the cards' drawer, and the editor opens over it.
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
