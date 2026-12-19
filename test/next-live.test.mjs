@@ -3849,6 +3849,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') { window.reads.push(Date.now()); const p = JSON.parse(JSON.stringify(project));
         if (window.elsewhere) p.sprints[0].prep = false; // started in another window
+        if (window.closedThere) p.sprints[0].closed = { at: Date.now() }; // closed in another window
         if (window.torn > 0) { window.torn--; p.sprints[0].files.find(f => f.name === 'roles.json').text = '{"ro'; }
         return { status: 200, body: { project: p } }; }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'default', tier: 1 }] }, { id: 'codex', name: 'Codex', modes: [{ name: 'read-only', tier: 1 }, { name: 'auto', tier: 2 }] }] } };
@@ -4078,6 +4079,24 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await ed.getByText('saved', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await su.locator('[data-slot="sprint-role"][data-role="qa"]').waitFor({ timeout: 1500 });
+  // Closed elsewhere while plan.md has typed text open: the box turns read only and keeps the text; Start and the roles go.
+  await fileRow('plan.md').click();
+  await box.waitFor();
+  const planBefore = await box.inputValue();
+  await box.press('Control+End'); await box.type('kept');
+  let m = await page.evaluate(() => { window.closedThere = true; return window.reads.length });
+  await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"] [data-slot="file-text"]')?.readOnly);
+  assert.equal(await box.inputValue(), planBefore + 'kept', 'the typed text stays');
+  await page.keyboard.type('more');
+  assert.equal(await box.inputValue(), planBefore + 'kept', 'nothing more can be typed');
+  assert.deepEqual([await su.locator('[data-slot="sprint-start"]').count(), await su.locator('[data-slot="sprint-role"]').count()], [0, 0], 'no Start and no roles on a closed sprint');
+  m = await page.evaluate(() => { window.closedThere = false; return window.reads.length });
+  await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
+  await page.waitForFunction(() => !document.querySelector('[data-slot="file-editor"] [data-slot="file-text"]')?.readOnly);
+  await box.fill(planBefore);
+  await page.keyboard.press('Escape');
+  await ed.waitFor({ state: 'hidden' });
   // Started elsewhere while plan.md has typed text open: the editor stays, with the text, and Save still saves it.
   await fileRow('plan.md').click();
   await box.waitFor();
