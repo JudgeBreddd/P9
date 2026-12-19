@@ -22,5 +22,11 @@
     "name": "Settings > Notices (O197 gaps): a failed or hung first read says so and offers Try again",
     "row": "O433",
     "since": "2026-12-17"
+  },
+  {
+    "file": "test/open-on.test.mjs",
+    "name": "Open P9 on: Where it was last (as before), This computer or a remote; kept in p9-server.json for the next start; an unreachable remote keeps connecting as Connect does",
+    "row": "O449",
+    "since": "2026-12-19"
   }
 ]
