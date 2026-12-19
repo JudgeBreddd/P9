@@ -3849,6 +3849,12 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   const both = (await rolesSent()).at(-1).roles;
   assert.equal(both.find(r => r.key === 'builder').owns, 'the window');
   assert.equal('owns' in both.find(r => r.key === 'docs'), false, 'an emptied Owns is removed');
+  // Not set takes the mode out.
+  was = await page.evaluate(() => window.saved);
+  await su.getByRole('button', { name: 'builder mode', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Not set', exact: true }).click();
+  await page.waitForFunction((n) => window.saved === n + 1, was);
+  assert.equal('mode' in (await rolesSent()).at(-1).roles.find(r => r.key === 'builder'), false);
   // Its files: every one P9 lists (the plan, rules, roles and scripts first), and the one an agent wrote, waiting for Seen.
   const text = async (loc) => (await loc.allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
   const fileRow = (n) => su.locator(`[data-slot="sprint-file"][data-name="${n}"]`);
@@ -3866,6 +3872,10 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await su.locator('[data-slot="sprint-marks"]').waitFor();
   await su.locator('[data-slot="sprint-marks"]').scrollIntoViewIfNeeded();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-setup-phone ' + (await page.screenshot({ fullPage: true })).toString('base64'));
+  // At 820 px every role row fits.
+  await page.setViewportSize({ width: 820, height: 900 });
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.deepEqual(await su.locator('[data-slot="sprint-role"]').evaluateAll(xs => xs.filter(x => x.scrollWidth > x.clientWidth || x.getBoundingClientRect().right > innerWidth).map(x => x.dataset.role)), []);
   await page.setViewportSize({ width: 1440, height: 900 });
   // The plan, edited in the Files panel's editor and saved with P9's hash check.
   const ed = page.locator('[data-slot="file-editor"]'), box = ed.locator('[data-slot="file-text"]');
@@ -3927,6 +3937,14 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await mark.getByRole('button', { name: 'Changed since: look again' }).click();
   await mark.waitFor({ state: 'detached' });
   assert.deepEqual(await sent('sprintSeen'), [{ sprint: 's-prep', name: 'roles/builder.work.md', hash: 'w1' }, { sprint: 's-prep', name: 'roles/builder.work.md', hash: 'a20' }]);
+  // A file written from outside P9's Setup tools is marked so, and stays marked through the reads until Seen.
+  await page.evaluate(() => window.agentWrites('roles/docs.rules.md', 'Be brief.\n', "someone outside P9's Setup tools"));
+  await mark.filter({ hasText: "Written by someone outside P9's Setup tools" }).waitFor({ timeout: 8000 });
+  const r0 = await page.evaluate(() => window.reads.length);
+  await page.waitForFunction((n) => window.reads.length > n, r0, { timeout: 8000 });
+  assert.deepEqual(await text(mark), ["roles/docs.rules.md Written by someone outside P9's Setup tools · not seen Seen"]);
+  await mark.getByRole('button', { name: 'Seen' }).click();
+  await mark.waitFor({ state: 'detached' });
   // A roles.json read mid-write keeps the rows as they were and is read again every half second, not at the next 5 s read.
   await page.evaluate(() => { window.sawBad = false; new MutationObserver(() => { if (document.querySelector('[data-slot="roles-bad"]')) window.sawBad = true }).observe(document.body, { childList: true, subtree: true }) });
   const before = await page.evaluate(() => { window.addRole('qa'); window.torn = 2; return window.reads.length });
@@ -4008,6 +4026,10 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await pause.filter({ hasText: 'Pause sprint' }).waitFor();
   assert.deepEqual(await sent('pauseSprint'), [{ sprint: 's-prep' }]);
   assert.deepEqual(await sent('resumeSprint'), [{ sprint: 's-prep' }]);
+  // A chat picked in the side panel leaves the sprint for that chat.
+  await page.locator('[data-slot="sidebar-thread"]').first().click();
+  await sp.waitFor({ state: 'detached' });
+  assert.equal(await pj.count(), 0);
   assert.deepEqual(errors, []);
 });
 
