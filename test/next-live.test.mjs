@@ -3327,7 +3327,7 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   assert.equal(await pj.getByRole('textbox', { name: 'Instructions' }).inputValue(), 'too long', 'the text stays to fix');
   assert.equal(await page.locator('[data-slot="sprint-setup"]').count(), 0, 'no Setup over a refused save');
   await pj.getByRole('textbox', { name: 'Instructions' }).fill('one');
-  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.locator('button[type="button"]', { hasText: /^Save$/ }).click();
   await pj.getByRole('textbox', { name: 'Instructions' }).waitFor({ state: 'detached' });
   await page.evaluate(() => { window.calls.length = 0; });
   // A row not started opens its Sprint Setup in the project page's place, with no restart; instructions typed a moment
