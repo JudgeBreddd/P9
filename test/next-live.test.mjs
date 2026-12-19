@@ -1165,9 +1165,13 @@ test('live store: a held send is drawn as waiting, and what the daemon hands bac
   b.push(ev(20, A, 'held', { id: 'h1', text: 'after this', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'from a worker', when: 'queue', from: B }));
   const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'after this'))).chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:'));
   assert.deepEqual(held.map(m => [m.text, m.author]), [['after this', 'Waiting for this turn to end'], ['from a worker', 'Waiting for this turn to end']]);
-  b.push(ev(22, A, 'unheld', { id: 'h1', text: 'after this', why: 'cancelled' }), ev(23, A, 'unheld', { id: 'h2', text: 'from a worker', why: 'cancelled', from: B }));
-  await b.polled(23);
+  b.push(ev(22, A, 'unheld', { id: 'h1', text: 'after this', why: 'cancelled' }), ev(23, A, 'unheld', { id: 'h2', text: 'from a worker', why: 'cancelled', from: B }),
+    ev(24, A, 'held', { id: 'h3', text: 'resumed one', when: 'queue', from: B }), ev(25, A, 'unheld', { id: 'h3', text: 'resumed one', why: 'resumed', from: B }));
+  await b.polled(25);
   assert.deepEqual(back, [[A, 'after this']], 'only the user\'s own goes back, once');
+  // Another chat's message handed back is said in the chat; the user's own (in the box) and a Resume-sent one are not.
+  const notes = store.getState().chats.find(c => c.id === A).messages.filter(m => /^Not sent/.test(m.divider ?? '')).map(m => m.divider);
+  assert.deepEqual(notes, ['Not sent (cancelled): from a worker']);
   assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:')).length, 0, 'no longer waiting');
 });
 
