@@ -1831,6 +1831,8 @@ test('/next: on a phone, a scroll up during a running answer stays where the rea
   assert.ok(Math.abs(await top() - held) < 1, 'four more lines did not pull the view back down');
   // A redraw shifts the view down to 20 px short of the end without the reader (the browser's scroll anchoring does, as a
   // line above changes height): still short of the end, so the next lines do not snap it to the bottom.
+  // More lines until the view is over 21 px short, so the shift below is a real move down.
+  for (let i = 0; i < 100 && await bottomGap() <= 21; i++) await page.waitForTimeout(100);
   const nudged = await scroller.evaluate(e => { e.scrollTop = e.scrollHeight - e.clientHeight - 20; return e.scrollTop; });
   await page.waitForTimeout(100);
   assert.ok(nudged > held + 1, 'the shift moved the view down (a scroll event, the one the old 48 px band followed)');
