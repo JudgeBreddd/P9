@@ -1948,3 +1948,21 @@ test('a phone\'s /next opens the Chats list on a swipe right from the left half,
   await shot(page, 'phone-next-edge-swipe');
   assert.deepEqual(errors, []);
 });
+
+// The bar: nobody is sent to a terminal (ported from phone-no-terminal.test.mjs, the old phone page). tmux missing where P9
+// runs: the phone cannot carry the admin password, so its Terminal says in words that this step is finished in the P9
+// desktop app on a computer: no command, no terminal button, no Copy. The daemon's /terminals answers tmux-not-found (routed).
+test('tmux missing: a phone\'s /next Terminal says to finish setup in the P9 desktop app, with no command, terminal button or Copy', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-no-tmux');
+  await page.route(/\/terminals(\?.*)?$/, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'tmux-not-found' }) }));
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
+  const note = page.locator('[data-slot="dev-terminal-note"]');
+  await note.waitFor({ timeout: 20000 });
+  assert.equal(await note.innerText(), 'Terminals need tmux, and the computer P9 runs on does not have it. Installing it needs an admin password, so finish this step in the P9 desktop app on a computer: Settings → Setup → Terminal. Then press Refresh.');
+  assert.equal(await page.locator('[data-slot="dev-terminal-state"]').innerText(), 'tmux not found', 'the bar is one short line');
+  const shown = await page.locator('body').innerText();
+  assert.doesNotMatch(shown, /sudo|apt|dnf|pacman|zypper|install tmux/, 'no command on the page');
+  assert.doesNotMatch(shown, /Run in a terminal|\bCopy\b/, 'no terminal button, no Copy');
+  await shot(page, 'phone-next-no-tmux');
+  assert.deepEqual(errors, []);
+});
