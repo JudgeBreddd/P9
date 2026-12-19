@@ -225,7 +225,10 @@ test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in
   const target = '=p9-' + fresh.id + ':';
   const width = () => Number(tmux('display-message', '-p', '-t', target, '#{pane_width}').trim());
   const rows = view.locator('.xterm-rows > div');
-  await rows.filter({ hasText: /claude\sauth\s/ }).first().waitFor({ timeout: 10000 }); // the narrow terminal may wrap the rest; xterm spaces with U+00A0
+  // The typed command, read across rows: a long prompt (CI's workspace path) can wrap it mid-word. xterm spaces with U+00A0.
+  const screen = async () => (await rows.allTextContents()).join('').replace(/\s+/g, ' ');
+  for (const end = Date.now() + 10000; Date.now() < end && !(await screen()).includes('claude auth'); await wait(200));
+  assert.ok((await screen()).includes('claude auth'), 'the terminal shows the typed command: ' + JSON.stringify(await screen()));
   const cols = width();
   // One URL the terminal wraps, one broken into full rows by the program (as Claude Code prints its sign-in URL).
   const soft = 'https://example.com/d17/soft?' + 'a'.repeat(cols + 20), hard = 'https://example.com/d17/hard?' + 'b'.repeat(cols + 20);
