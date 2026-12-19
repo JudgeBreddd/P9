@@ -963,7 +963,9 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   const W = '44444444-4444-4444-8444-444444444444';
   const live = [...LIST.map(c => (c.id === A ? { ...c, state: 'running' } : c)), { id: W, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: A }];
   // The last reply before the page opened holds an artifact.
-  const history = [...HISTORY.slice(0, -1), ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n```html artifact Old page\n<p>old</p>\n```\n' }, messageId: 'm2' }), HISTORY.at(-1), ev(9, W, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
+  // An approval reads exactly as sent: two spaces inside a quoted argument stay two, and each line is its own.
+  const SPACED = 'Run a command in this chat\'s folder.\nCommand: ' + JSON.stringify('cp "two  spaces.txt" "/tmp/out  dir/"') + '\nFolder: "/tmp"';
+  const history = [...HISTORY.slice(0, -1), ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n```html artifact Old page\n<p>old</p>\n```\n' }, messageId: 'm2' }), HISTORY.at(-1), ev(9, W, 'approval', { request: 'r7', toolCall: { title: SPACED }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     let queue = [], wake = null;
     window.push = (...e) => { queue.push(...e); HISTORY.push(...e); wake?.(); }; // a chat read again has what was sent
@@ -986,6 +988,7 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   // The worker's open approval, drawn in the chat that started it.
   await page.getByText('Asked by the worker “Worker one”. Your answer goes to it.', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await page.getByText('Worker needs approval', { exact: true }).count(), 1);
+  assert.equal(await page.locator('[data-msg$=":ask:r7"] p.whitespace-pre-wrap').first().innerText(), SPACED, 'the approval does not read exactly as sent');
   assert.equal(await page.getByText('Sending a message declines this', { exact: false }).count(), 0, 'a send here does not decline the worker\'s ask');
   // The card's Waiting on you (the old card's sprint asks): the worker's open ask, how long it has waited, and a press goes to it.
   const waiting = page.locator('[data-slot="workspace-worker-asks"]');
