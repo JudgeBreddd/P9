@@ -5,7 +5,7 @@ import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { remoteDaemon } from './helpers.mjs';
 import { phoneNext } from './phone-c16-helpers.mjs';
 
-// O181: the line under each waiting row in a phone's /next review list shows the project a waiting item came from, not the waiting
+// The line under each waiting row in a phone's /next review list shows the project a waiting item came from, not the waiting
 // file's own name. A waiting item says its project with a "**Project:** <name>" line in the file; one that does
 // not say it shows only its age, never a file slug.
 const shots = process.env.P9_SCREENSHOTS || '/tmp';
