@@ -181,7 +181,8 @@ const PAGE = 500;
 // The old screen's words for a read P9 refused or never answered.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
-  : r?.body?.error ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
+  : r?.body?.host ? `Cannot reach ${r.body.host}. Retrying…`
+  : r?.body?.error && r.body.error !== 'daemon-unavailable' ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
 
 // sendCap: how long a send keeps asking under its one ID (liveCall); a source checkout's test run can shorten it.
 // usage: the plan windows' read (window.p9.usage) for the card (live-card.mjs). pickFolder: the window's folder picker.

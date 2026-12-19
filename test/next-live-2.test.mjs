@@ -2743,6 +2743,15 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await layer.getByText('Connecting stopped before the password was typed. Press Try again when you are ready.', { exact: true }).waitFor();
   await layer.getByRole('button', { name: 'Try again' }).click();
   assert.deepEqual((await calls(page)).at(-1), ['server', 'box']);
+  // Main stops waiting for a password (the login timed out): its window goes without an answer, and the layer with Try
+  // again is back.
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-login-needed', sshAsk: { id: 3, prompt: 'me@box password:' } });
+  await ssh.getByText('Password for box', { exact: true }).waitFor();
+  const answered = (await calls(page)).length;
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-failed' });
+  await ssh.waitFor({ state: 'detached' });
+  await layer.getByRole('button', { name: 'Try again' }).waitFor();
+  assert.equal((await calls(page)).length, answered, 'no answer goes to main');
 
   // The install's admin step: the window opens once with what is missing and the command; the password goes once.
   await set(page, { status: 'unavailable', ...box, error: 'server-no-p9', install: { phase: 'admin', need: ['git: to fetch P9'], command: 'sudo apt-get install -y git', started: 1 } });

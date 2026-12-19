@@ -419,18 +419,26 @@ test('live store: only a send moves a chat up; a turn end, a question, an approv
 test('live store: a full page of live events catches up from the current state, Reload reads it again, the page shown again polls again at once', async (t) => {
   const doc = Object.assign(new EventTarget(), { hidden: false }), had = Object.hasOwn(globalThis, 'document');
   globalThis.document = doc;
-  const history = [...HISTORY], list = LIST.map(c => ({ ...c })), b = bridge({ history, list, act: a => a === 'macroRuns' && { status: 200, body: { runs: [] } } });
+  // Other: a second chat working beside A, stopped while away.
+  const history = [...HISTORY], list = [...LIST.map(c => ({ ...c })), { id: 'chat-other', provider: 'claude', title: 'Other', folder: '/w', created: T0, used: T0 + 7000, state: 'idle' }];
+  const b = bridge({ history, list, act: a => a === 'macroRuns' && { status: 200, body: { runs: [] } } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   // The agents' model lists are shared by every store (module state): this test's late config would hide the next test's.
   t.after(() => { store.stop(); b.push(); if (!had) delete globalThis.document; for (const o of [lastModels, lastPickers, listsAt]) for (const k in o) delete o[k]; });
   await until(store, s => s.chats.find(c => c.id === A)?.messages.length);
   const heads = () => b.calls.filter(([a, body]) => a === 'events' && body.only?.length === 0).length, polls = () => b.calls.filter(([a, body]) => a === 'events' && !body.only).length;
   assert.equal(heads(), 1);
-  // While away: 500 events in A (its reply going on), and B renamed; the list says so.
+  assert.equal(store.getState().chats.find(c => c.id === 'chat-other')?.state, 'idle');
+  // While away: 500 events in A (its reply going on), B renamed, A pinned, Other stopped and a chat made. Their own events are
+  // in the skipped gap: only the list the catch-up reads says so.
   const away = Array.from({ length: 500 }, (_, i) => chunk(9 + i, A, i === 499 ? ' Last piece.' : ' x'));
-  history.push(...away); list[1].title = 'Renamed while away';
+  history.push(...away); list[1].title = 'Renamed while away'; list[0].pinned = true; list[3].state = 'stopped';
+  list.push({ id: 'chat-made-away', provider: 'claude', title: 'Made away', folder: '/w', created: T0 + 9500, used: T0 + 9500, state: 'idle' });
   b.push(...away);
   let s = await until(store, s => s.chats.find(c => c.id === B)?.title === 'Renamed while away');
+  assert.equal(s.chats.find(c => c.id === A)?.pinned, true, 'the pin made while away');
+  assert.equal(s.chats.find(c => c.id === 'chat-other')?.state, 'stopped', 'the chat stopped while away');
+  assert.equal(s.chats.find(c => c.id === 'chat-made-away')?.title, 'Made away', 'the chat made while away has its row');
   assert.equal(heads(), 2, 'the full page read the head again');
   s = await until(store, s => s.chats.find(c => c.id === A)?.messages.at(-1)?.text?.endsWith(' Last piece.'));
   assert.equal(s.activeChatId, A, 'the open chat stays open');
@@ -467,7 +475,7 @@ test('live store: ready waits for the first list, offline follows the daemon bef
   t.after(() => { store.stop(); b.push(); });
   let s = await until(store, s => s.live.offline);
   assert.equal(s.live.ready, false, 'no list yet: still loading');
-  assert.match(s.live.error, /daemon-unavailable/);
+  assert.equal(s.live.error, 'Cannot reach P9. Retrying…');
   b.fail.delete('list');
   s = await until(store, s => s.live.ready);
   assert.equal(s.live.offline, false, 'the list came: online');
@@ -712,7 +720,7 @@ test('live store: deleting the open chat opens the next one not archived; projec
   let s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).loading === false);
   assert.ok(!s.chats.some(c => c.id === A));
   b.fail.add('poll'); b.push();
-  s = await until(store, s => s.live.error === 'Cannot load chats (daemon-unavailable). Retrying…');
+  s = await until(store, s => s.live.error === 'Cannot reach P9. Retrying…');
   b.fail.delete('poll'); b.push(ev(11, B, 'renamed', { title: 'Back' }));
   await until(store, s => s.live.error === null);
 });
@@ -745,7 +753,7 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   b.fail.add('history');
   store.showEarlier(A);
   await until(store, () => a().earlierError);
-  assert.equal(a().earlierError, 'Cannot load chats (daemon-unavailable). Press Show earlier to try again.');
+  assert.equal(a().earlierError, 'Cannot reach P9. Press Show earlier to try again.');
   assert.deepEqual(shown(), [399, 'm51', 'm450', true], 'a failed read keeps the transcript and the button');
   // Review #707 (split) r1 #4: a send is what the line under the box is about now; the old failure goes.
   const back = [], keep = { what: 'the screen\'s own' };

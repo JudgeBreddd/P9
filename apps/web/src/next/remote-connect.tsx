@@ -59,6 +59,8 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
     need: i?.need ?? [], command: i?.command ?? "", ok: "Install", error: i?.error === "wrong-password" ? WRONG : "" }, (pw) => p9!.remoteAdmin!(pw))
 
   React.useEffect(() => {
+    // Main stopped waiting for the password (the login timed out or ended): its window goes, and the layer comes back.
+    if (ssh && r.sshAsk?.id !== ssh.id) setSsh(null)
     if (ok) {
       // The first answer in this window: the chat store's retry goes at once instead of waiting out its pause.
       if (shown.current !== host) dispatchEvent(new Event("p9:remote-up"))

@@ -1,7 +1,6 @@
 // Attempt 2 items 1-3 (threat model row 78): a remote with no ssh key asks for the password in P9's own window, once, and
-// connects, on /next (P9_NEXT=1) as the window opens after flip day. The wrong password, the setup wizard and the key
-// checkbox's no and failure are checked on /next against a stand-in bridge (next-live-2's remote connect, setup wizard and
-// Settings → Remote Connect tests); here main and the real ssh path.
+// connects, on /next (P9_NEXT=1) as the window opens after flip day: main and the real ssh path. The setup wizard is
+// checked on /next against a stand-in bridge (next-live-2's setup wizard test).
 // The stand-in ssh (fake-ssh.mjs) refuses key-only login to a host named password*, as OpenSSH does. Row 79: after a
 // password login P9 offers its own key; a stand-in ssh-keygen beside the stand-in ssh makes it, and home/ plays the remote's home.
 import test from 'node:test';
@@ -154,6 +153,72 @@ test('Key checkbox ticked: Done makes P9\'s key, adds one line to the remote, an
   await keyBox(page).check();
   await keepAsk(page).getByRole('button', { name: 'Done' }).click();
   assert.equal((await keyLines(s, 1)).length, 1);
+});
+
+test('No ssh key, wrong password: the window says it did not work, Cancel stops, Try again asks again; nothing keeps it', { skip, timeout: 120000 }, async (t) => {
+  const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
+  await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host' }));
+  const page = await launch(t, s, local);
+  const dialog = sshAsk(page);
+  await dialog.waitFor({ timeout: 30000 });
+  await dialog.locator('input').fill('not it');
+  await dialog.getByRole('button', { name: 'Connect' }).click();
+  await dialog.getByRole('alert').getByText('That password did not work. Check it and try again.', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await dialog.locator('input').inputValue(), '', 'the field starts empty again');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await layer(page).getByRole('button', { name: 'Try again' }).waitFor({ timeout: 15000 });
+  assert.match(await said(layer(page)), /Connecting stopped before the password was typed/);
+  const status = await page.evaluate(() => window.p9.getStatus());
+  assert.equal(status.error, 'ssh-cancelled');
+  assert.equal(status.sshAsk, undefined);
+  assert.deepEqual(await filesHolding(s.directory, 'not it'), [], 'the wrong password is in no file, the ssh log included');
+  // No timer asks again by itself; Try again does.
+  await page.waitForTimeout(3000);
+  assert.equal(await asks(s), 2);
+  await layer(page).getByRole('button', { name: 'Try again' }).click();
+  await dialog.waitFor({ timeout: 30000 });
+  assert.equal(await dialog.getByRole('alert').count(), 0);
+});
+
+// Left unticked (Done) or closed with Esc, the key checkbox is a no: nothing made or added, remembered, not offered at the
+// next password login. Settings' Offer again is next-live-2's Settings → Remote Connect test.
+for (const how of ['Done', 'Escape']) test('Key checkbox ' + (how === 'Done' ? 'unticked' : 'and Esc') + ': nothing is made or added, and the next password login offers nothing', { skip, timeout: 120000 }, async (t) => {
+  const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
+  await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host', remotes: ['password-host'] }));
+  const page = await launch(t, s, local);
+  await typePassword(page);
+  await keyWindow(page);
+  if (how === 'Done') await keepAsk(page).getByRole('button', { name: 'Done' }).click(); else await page.keyboard.press('Escape');
+  await keepAsk(page).waitFor({ state: 'hidden', timeout: 5000 });
+  for (const end = Date.now() + 10000; Date.now() < end && !(await page.evaluate(() => window.p9.server())).noKey?.length;) await page.waitForTimeout(250);
+  assert.deepEqual((await page.evaluate(() => window.p9.server())).noKey, ['password-host'], 'the no is remembered');
+  await assert.rejects(stat(path.join(s.profile, 'ssh', 'p9_ed25519')), 'no key made');
+  await assert.rejects(stat(s.keys), 'nothing added to the remote');
+  await rm(s.master, { force: true });
+  await reconnect(page);
+  await typePassword(page);
+  await connected(page);
+  await page.waitForTimeout(6000); // more than one status poll
+  assert.equal(await keepAsk(page).count(), 0, 'not offered again');
+});
+
+// This computer cannot make the key (ssh-keygen fails): the title bar's note says so in plain words, and nothing is added.
+test('Key checkbox ticked but the key cannot be made: the note says so, nothing reaches the remote', { skip, timeout: 120000 }, async (t) => {
+  const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
+  await writeFile(path.join(s.directory, 'ssh-keygen'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host' }));
+  const page = await launch(t, s, local);
+  await typePassword(page);
+  await keyWindow(page);
+  await keyBox(page).check();
+  await keepAsk(page).getByRole('button', { name: 'Done' }).click();
+  await keepAsk(page).waitFor({ state: 'hidden', timeout: 5000 });
+  const note = page.locator('[data-slot="keep-note"]');
+  await note.getByText('This computer could not make the key, so P9 asks for your password on password-host next time', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await note.getByRole('button').count(), 0, 'nothing to press');
+  await shot(page, 'u6-key-not-made', note);
+  await assert.rejects(stat(path.join(s.profile, 'ssh', 'p9_ed25519.pub')), 'no key');
+  await assert.rejects(stat(s.keys), 'nothing added to the remote');
 });
 
 test('A dropped connection to a password-only remote says it dropped and asks for the password again', { skip, timeout: 120000 }, async (t) => {
