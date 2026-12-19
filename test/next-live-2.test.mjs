@@ -7133,6 +7133,8 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await text.fill('late');
   await text.press('Control+s');
   await page.waitForFunction(() => window.__release);
+  // A save on its way cannot be called back, so Discard waits for it.
+  assert.equal(await foot.getByRole('button', { name: 'Discard' }).isDisabled(), true, 'Discard is disabled while a save is on its way');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'detached' });
   await panel.locator('[data-file="proj/src/a.txt"]').click();
