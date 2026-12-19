@@ -57,7 +57,7 @@ export default function Anymouse({ open, close, page }: { open: boolean; close: 
               <Button key={k} type="button" role="radio" aria-checked={kind === k} variant={kind === k ? "default" : "outline"} onClick={() => { kept.kind = k; setKind(k) }}>{label}</Button>
             ))}
           </div>
-          <Textarea aria-label="Your note" placeholder="What should we know?" rows={6} value={text} aria-invalid={over} onChange={(e) => put(e.currentTarget.value)} autoFocus />
+          <Textarea aria-label="Your note" placeholder="What should we know?" rows={6} className="max-h-60" value={text} aria-invalid={over} onChange={(e) => put(e.currentTarget.value)} autoFocus />
           <p aria-live="polite" className={"text-xs " + (over ? "text-destructive" : "text-muted-foreground")}>
             {over ? en(n) + " / 50,000: " + en(n - MAX) + " too many. Your text is kept; shorten it to send." : en(n) + " / 50,000"}
           </p>
