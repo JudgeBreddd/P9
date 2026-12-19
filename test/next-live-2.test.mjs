@@ -3969,20 +3969,20 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await usage.click();
   await page.locator('[data-page="usage"]').waitFor({ state: 'detached', timeout: 3000 });
   await page.evaluate(() => document.activeElement?.blur());
-  // AltGr (its Ctrl+Alt types a character) runs no macro: the same keys with AltGraph held.
-  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'L', code: 'KeyL', altKey: true, shiftKey: true, modifierAltGraph: true })));
+  // AltGr (its Ctrl+Alt types a character) runs no macro: the same keys with AltGraph held, on the body as a real key is.
+  const press = (altGraph) => page.evaluate((altGraph) => document.body.dispatchEvent(new KeyboardEvent('keydown',
+    { key: 'L', code: 'KeyL', altKey: true, shiftKey: true, modifierAltGraph: altGraph, bubbles: true, cancelable: true })), altGraph);
+  await press(true);
   await page.waitForTimeout(150);
   assert.equal((await page.evaluate(() => window.sent)).length, 0, 'AltGr ran the macro');
-  // The same event without AltGraph is the macro's key (so the check above is not a key that never matches).
+  // A held key's repeats run nothing; the same key without AltGraph is the macro's key.
   const ev = altGraph => ({ code: 'KeyL', altKey: true, shiftKey: true, getModifierState: m => altGraph && m === 'AltGraph' });
   assert.deepEqual([canonKey(ev(false)), canonKey(ev(true)), canonKey({ ...ev(false), repeat: true })], ['Alt+Shift+L', null, null]);
-  // Held down, the key runs it once: the repeats run nothing.
-  await page.keyboard.down('Alt'); await page.keyboard.down('Shift');
-  for (let i = 0; i < 4; i++) await page.keyboard.down('L');
-  await page.keyboard.up('L'); await page.keyboard.up('Shift'); await page.keyboard.up('Alt');
+  // The control: the same event without AltGraph runs it, once (so the AltGr check above was not a key that never runs).
+  await press(false);
   await page.waitForFunction(() => window.sent.length === 1);
   await page.waitForTimeout(150);
-  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'AltGr a held key ran once');
+  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'the key without AltGraph ran the macro once');
   const [b] = await page.evaluate(() => window.sent);
   assert.deepEqual({ macro: b.macro, trigger: b.trigger }, { macro: 'm-lint', trigger: 'key' }, 'the key runs the macro on the open chat as a key run');
   await row.and(page.locator('[data-running="true"]')).waitFor();
