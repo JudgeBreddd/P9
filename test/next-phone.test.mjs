@@ -1780,6 +1780,18 @@ test('a phone\'s /next Back on a chat opens the Chats list; Back from the list l
   const { page, errors } = await phoneWithChat(t, 'next-back-list');
   const drawer = page.getByRole('dialog', { name: 'Chats' });
   assert.equal(await drawer.count(), 0);
+  // The entry Back takes is added at the first tap, not on load: Safari skips one a page added before any (an iPhone's Back
+  // left P9 and loaded it again). Playwright's goBack does not skip it, so the test reads the entry itself.
+  assert.equal(await page.evaluate(() => !!history.state?.p9chat), false, 'no entry before a tap');
+  // A touchend or click that the browser does not count as a gesture (a scroll's end, Escape) does not add it either.
+  // Chromium under test counts every synthetic touch, so the browser's word is stubbed for this part.
+  await page.evaluate(() => { window.gesture = false; Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ hasBeenActive: window.gesture }) });
+    window.dispatchEvent(new Event('touchend')); window.dispatchEvent(new Event('click')); });
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => !!history.state?.p9chat), false, 'no entry after a touch that was no gesture');
+  await page.evaluate(() => { delete navigator.userActivation; });
+  await page.locator('[data-slot="thread-scroll"]').click({ position: { x: 20, y: 20 } });
+  await page.waitForFunction(() => history.state?.p9chat === true, null, { timeout: 5000 });
   await page.goBack();
   await drawer.waitFor({ timeout: 10000 });
   assert.equal(new URL(page.url()).pathname, '/next/', 'still in P9');
@@ -1911,25 +1923,27 @@ async function drag(page, from, to) {
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
-test('a phone\'s /next opens the Chats list on a swipe right from the left edge, and not on one from the middle or a mostly-down one', { timeout: 120000 }, async (t) => {
+// The left half, not the edge: the outer strip is iOS Safari's own Back swipe.
+test('a phone\'s /next opens the Chats list on a swipe right from the left half, and not from the right half, the outer edge or a mostly-down one', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-edge-swipe', { hasTouch: true });
   const chats = page.getByRole('dialog', { name: 'Chats' });
   const y = 300;
-  await drag(page, { x: 150, y }, { x: 300, y });
-  await drag(page, { x: 8, y }, { x: 50, y: y + 140 });
+  await drag(page, { x: 210, y }, { x: 380, y });
+  await drag(page, { x: 8, y }, { x: 200, y });
+  await drag(page, { x: 60, y }, { x: 110, y: y + 140 });
   await page.waitForTimeout(300);
-  assert.equal(await chats.count(), 0, 'a swipe from the middle, and one more down than right, leave the chat');
+  assert.equal(await chats.count(), 0, 'a swipe from the right half, from the outer 20 px, and one more down than right, leave the chat');
   // A window open over the page (an ask, a menu): a swipe on its backdrop at the edge, outside the window itself, leaves it.
   await page.evaluate(() => { const d = document.createElement('div'); d.id = 'over'; d.setAttribute('role', 'alertdialog'); d.style.cssText = 'position:fixed;left:40px;top:100px;width:200px;height:100px'; document.body.append(d); });
-  await drag(page, { x: 8, y }, { x: 200, y: y + 10 });
+  await drag(page, { x: 60, y }, { x: 250, y: y + 10 });
   // Something scrolled sideways under the finger (a code block): the drag scrolls it back, the list stays shut.
   await page.evaluate(() => { document.getElementById('over').remove(); const w = document.createElement('div'); w.id = 'wide';
     w.style.cssText = 'position:fixed;left:0;top:250px;width:300px;height:120px;overflow-x:auto'; w.innerHTML = '<div style="width:900px;height:100px"></div>'; document.body.append(w); w.scrollLeft = 100; });
-  await drag(page, { x: 8, y }, { x: 200, y: y + 10 });
+  await drag(page, { x: 60, y }, { x: 250, y: y + 10 });
   await page.waitForTimeout(300);
   assert.equal(await chats.count(), 0, 'not with a window open, nor on something scrolled sideways');
   await page.evaluate(() => document.getElementById('wide').remove());
-  await drag(page, { x: 8, y }, { x: 200, y: y + 10 });
+  await drag(page, { x: 150, y }, { x: 300, y: y + 10 });
   await chats.waitFor({ timeout: 5000 });
   await shot(page, 'phone-next-edge-swipe');
   assert.deepEqual(errors, []);

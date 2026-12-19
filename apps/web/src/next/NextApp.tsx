@@ -743,10 +743,19 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     window.addEventListener("popstate", pop)
     return () => window.removeEventListener("popstate", pop)
   }, [phoneBack])
+  // The entry is added once the page has had a tap: Safari and Chrome skip, on Back, an entry a page added before any, so
+  // Back left /next and loaded it again (seen on an iPhone).
   React.useEffect(() => {
-    if (phoneBack && !navOpen && !history.state?.p9chat) history.pushState({ ...(history.state ?? {}), p9chat: true }, "")
+    if (!phoneBack || navOpen) return
+    const add = () => { if (!history.state?.p9chat) history.pushState({ ...(history.state ?? {}), p9chat: true }, "") }
+    // Not every touchend, click or key is a gesture (a scroll's end, Escape): wait for one that is.
+    const active = () => (navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive ?? true
+    if (active()) { add(); return }
+    const on = ["touchend", "click", "keydown"], once = () => { if (!active()) return; on.forEach((n) => window.removeEventListener(n, once, true)); add() }
+    on.forEach((n) => window.addEventListener(n, once, true))
+    return () => on.forEach((n) => window.removeEventListener(n, once, true))
   }, [phoneBack, navOpen])
-  // On a phone in Chat Focus, a swipe right from the left edge opens the Chats list. Not while a window is over the page (a
+  // On a phone in Chat Focus, a swipe right from the left half of the screen opens the Chats list (edge-swipe.mjs). Not while a window is over the page (a
   // picture, a menu, an ask: its backdrop reaches the edge too), nor on something scrolled sideways (a code block, a table:
   // the drag scrolls it back).
   const chatFocus = snap.focus === "chat"
@@ -757,11 +766,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
       const t = e.touches[0]
       let sideways = false
       for (let el = e.target as Element | null; el && !sideways; el = el.parentElement) sideways = el.scrollLeft > 0
-      start = e.touches.length === 1 && fromEdge(t.clientX) && !sideways && !document.querySelector("[role=dialog],[role=alertdialog],[role=menu]") ? { x: t.clientX, y: t.clientY } : null
+      start = e.touches.length === 1 && fromEdge(t.clientX, window.innerWidth) && !sideways && !document.querySelector("[role=dialog],[role=alertdialog],[role=menu]") ? { x: t.clientX, y: t.clientY } : null
     }
     const move = (e: TouchEvent) => {
       const t = e.touches[0]
-      if (start && t && isEdgeSwipe(start, { x: t.clientX, y: t.clientY })) { start = null; setMobileDrawer("nav") }
+      // A drag that grows a text selection is not a swipe.
+      if (start && t && isEdgeSwipe(start, { x: t.clientX, y: t.clientY }, window.innerWidth) && document.getSelection()?.isCollapsed !== false) { start = null; setMobileDrawer("nav") }
     }
     const up = () => { start = null }
     window.addEventListener("touchstart", down, { passive: true })
