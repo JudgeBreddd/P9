@@ -60,7 +60,7 @@ test('A message sent while the agent works on unprompted, with no turn-end, reac
   await until(async () => await ends() === 1, 'hello answered');
   let { app, page } = await launch(), chat = await open(page);
   // The turn ends, then the agent works on unprompted (each background task's report wakes it) and never reports an end.
-  await chat.send('background');
+  await chat.send('background ask');
   await until(async () => await ends() === 2 && (await said(instance, id, 'update')).some((e) => e.data.toolCallId === 'bg-1'), 'unprompted work started');
   await chat.send('first');
   await until(() => agentSaid('got:first'), 'first reached the unprompted work');
@@ -71,7 +71,7 @@ test('A message sent while the agent works on unprompted, with no turn-end, reac
   await until(() => agentSaid('got:second'), 'second reached the agent past the question');
   assert.ok(await agentSaid('bg-ask:{"action":"cancel"}'), 'the agent saw the question declined');
   await until(async () => (await chat.pane.locator('[data-question]').count()) === 0, 'the question card went');
-  assert.deepEqual([await users(), await chat.queued()], [['hello', 'background', 'first', 'second'], []]);
+  assert.deepEqual([await users(), await chat.queued()], [['hello', 'background ask', 'first', 'second'], []]);
   // A window restart resends nothing.
   await app.close();
   ({ app, page } = await launch()); chat = await open(page);

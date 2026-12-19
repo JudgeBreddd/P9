@@ -305,7 +305,7 @@ export function http({ socketPath, port, route = '/health', method = 'GET', head
       res.on('close', () => reject(new Error('response closed before end')));
     });
     req.on('error', reject);
-    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('timeout', () => req.destroy(new Error(`timeout: ${method} ${route} had no answer in ${timeout} ms`)));
     req.end(body);
   });
 }
