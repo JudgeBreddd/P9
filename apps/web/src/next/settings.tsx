@@ -114,6 +114,7 @@ function General({ back, follow, runners, close, stop, show, updates }: { back: 
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
+  const [want, setWant] = React.useState<boolean>() // the value being saved, shown until the daemon answers
   const [tab, setTab] = React.useState<{ on: boolean; busy: boolean; failed: boolean }>({ on: true, busy: true, failed: false })
   React.useEffect(() => {
     p9()?.terminal?.("greeting", {}).then((r: any) => setGreet(r?.status === 200 ? r.body.show : null), () => setGreet(null))
@@ -121,9 +122,9 @@ function General({ back, follow, runners, close, stop, show, updates }: { back: 
       () => setTab({ on: true, busy: false, failed: true }))
   }, [])
   const greeting = async (show: boolean) => {
-    setGreet(undefined)
+    setGreet(undefined); setWant(show)
     const r = await p9().terminal("greeting", { show }).catch(() => null)
-    setGreet(r?.status === 200 ? r.body.show : null)
+    setGreet(r?.status === 200 ? r.body.show : null); setWant(undefined)
   }
   // One change at a time: the box is off until the daemon answers, so two quick changes cannot land out of order.
   const usageTabs = async (show: boolean) => {
@@ -162,7 +163,7 @@ function General({ back, follow, runners, close, stop, show, updates }: { back: 
         </Row>
       )}
       {p9()?.terminal && (
-        <Box title="Show the shell's welcome message in terminals" on={greet !== false} busy={greet == null}
+        <Box title="Show the shell's welcome message in terminals" on={want ?? greet !== false} busy={greet == null}
           note={greet === null ? "P9 did not answer; try again in a moment." : "Off: new terminals skip the greeting and get P9_NO_GREETING=1 for your shell config. Terminals already open keep theirs."}
           change={greeting} />
       )}
