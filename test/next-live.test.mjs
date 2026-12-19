@@ -13,7 +13,7 @@ import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../ap
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { lastModels, lastPickers, listsAt, listState, listDef } from '../apps/web/src/model-lists.mjs';
-import { startMode } from '../apps/web/src/security.mjs';
+import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
@@ -1302,12 +1302,15 @@ test('live store: a held send is drawn as waiting, and what the daemon hands bac
   const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'after this'))).chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:'));
   assert.deepEqual(held.map(m => [m.text, m.author]), [['after this', 'Waiting for this turn to end'], ['from a worker', 'Waiting for this turn to end']]);
   b.push(ev(22, A, 'unheld', { id: 'h1', text: 'after this', why: 'cancelled' }), ev(23, A, 'unheld', { id: 'h2', text: 'from a worker', why: 'cancelled', from: B }),
-    ev(24, A, 'held', { id: 'h3', text: 'resumed one', when: 'queue', from: B }), ev(25, A, 'unheld', { id: 'h3', text: 'resumed one', why: 'resumed', from: B }));
-  await b.polled(25);
+    ev(24, A, 'held', { id: 'h3', text: 'resumed one', when: 'queue', from: B }), ev(25, A, 'unheld', { id: 'h3', text: 'resumed one', why: 'resumed', from: B }),
+    // A newer message took its place (replaced) or another sender's was taken off the queue (removed): neither is a failure.
+    ev(26, A, 'unheld', { id: 'h4', text: 'older words', why: 'replaced', from: 'p9' }), ev(27, A, 'unheld', { id: 'h5', text: 'taken off', why: 'removed', from: B }),
+    ev(28, A, 'unheld', { id: 'h6', text: 'from another chat', why: 'stopped', from: 'p9' }));
+  await b.polled(28);
   assert.deepEqual(back, [[A, 'after this']], 'only the user\'s own goes back, once');
   // Another chat's message handed back is said in the chat; the user's own (in the box) and a Resume-sent one are not.
   const notes = store.getState().chats.find(c => c.id === A).messages.filter(m => /^Not sent/.test(m.divider ?? '')).map(m => m.divider);
-  assert.deepEqual(notes, ['Not sent (cancelled): from a worker']);
+  assert.deepEqual(notes, ['Not sent (cancelled): from a worker', 'Not sent (stopped): from another chat']);
   assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:')).length, 0, 'no longer waiting');
 });
 
@@ -5336,4 +5339,19 @@ test('live store: a send still unknown at its cap says it may have arrived, neve
   assert.match(s.chats.find(c => c.id === A).sendError, /^Still not sure your message arrived: P9 has not finished it after \d+ seconds/);
   const ops = new Set(b.calls.filter(([a]) => a === 'prompt').map(([, x]) => x.op));
   assert.equal(ops.size, 1, 'every try carried the one operation ID');
+});
+
+// A malformed GET /agents answer (modes not a list, a mode with no name) offers none of those modes and stops nothing:
+// the agents after it still get theirs, both can start a chat, and a send still goes.
+test('live store: a malformed GET /agents answer offers no modes and keeps every agent, its name and the chat', async (t) => {
+  const A = 'chat-m18';
+  const list = [{ id: A, provider: 'eighteenth', title: 'Eighteenth chat', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const agents = [{ id: 'eighteenth', name: 'Broken', modes: 'not a list' }, { id: 'nineteenth', name: 'Nineteenth', modes: [null, { tier: 1 }, { name: 'free', tier: 4 }] }];
+  const b = bridge({ list, history: [], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.chats.find(c => c.id === A).loading === false && LOOSEST.nineteenth === 'free');
+  assert.equal(LOOSEST.eighteenth, undefined);
+  assert.deepEqual(store.startable(), [{ id: 'eighteenth', name: 'Broken' }, { id: 'nineteenth', name: 'Nineteenth' }]);
+  assert.equal(await store.sendMessage(A, 'still sends'), null);
 });
