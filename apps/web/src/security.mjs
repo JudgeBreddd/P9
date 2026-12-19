@@ -49,12 +49,12 @@ export const fillAgents = (agents, ours = true) => {
   }
 };
 // The warnings are on while any loosened mode still asks ("Don't show again" not set for it).
-export const warnsLoose = () => Object.keys(LOOSE).some((m) => !localStorage.getItem('p9-mode-ok:' + m));
+export const warnsLoose = () => Object.keys(LOOSE).some((m) => !ls('p9-mode-ok:' + m));
 export const setWarnsLoose = (on) => Object.keys(LOOSE).forEach((m) => on ? localStorage.removeItem('p9-mode-ok:' + m) : localStorage.setItem('p9-mode-ok:' + m, '1'));
 // startKey: where this device keeps the mode a new chat starts in (the desktop's p9-mode-default:, the phone's p9-mode:).
 // Off removes only the loosest mode, so a mode picked by hand stays.
 export const setStarts = (on, startKey) => Object.entries(LOOSEST).forEach(([a, m]) => on ? localStorage.setItem(startKey + a, m)
-  : localStorage.getItem(startKey + a) === m && localStorage.removeItem(startKey + a));
+  : ls(startKey + a) === m && localStorage.removeItem(startKey + a));
 // Review 12: Unrestricted mode switches new chats to each agent's loosest mode, so with none known (GET /agents not read, or
 // it lists none) the switch is off and cannot be turned on: it never turns the lock and File protection off by itself.
 // Review 13: known means from the daemon in use (CATALOG.ours). The warning switch is disabled by the same test.
