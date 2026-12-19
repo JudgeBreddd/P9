@@ -11,7 +11,6 @@ import { crc32, deflateSync } from 'node:zlib';
 import { _electron } from '@playwright/test';
 import { daemon, root } from './helpers.mjs';
 
-const fake = path.join(root, 'test/fake-acp-agent.mjs');
 // A real 64x48 PNG: a diagonal two-colour gradient.
 const png = (() => {
   const chunk = (type, data) => { const out = Buffer.alloc(12 + data.length); out.writeUInt32BE(data.length, 0); out.write(type, 4, 'latin1'); data.copy(out, 8);
@@ -25,10 +24,7 @@ const png = (() => {
 test('Workspace images through main: GET /files/image sends only real images inside the workspace, with row 27\'s checks', { timeout: 180000, skip: process.platform !== 'linux' && 'the FIFO and link cases are Linux' }, async (t) => {
   const instance = await daemon(t, undefined, false, async (paths) => {
     const w = paths.workspace, pics = path.join(w, 'proj/pics');
-    for (const dir of ['_tyler', 'hub', 'proj', 'proj/pics/folder.png', '_' + 'private']) await mkdir(path.join(w, dir), { recursive: true });
-    await writeFile(path.join(w, 'hub/registry.json'), JSON.stringify({ scripts: [], apps: [], pages: [] }));
-    await writeFile(path.join(w, 'AGENTS.md'), '# Projects\n\n**Main project: Proj** (`proj/`)\n');
-    await writeFile(path.join(w, '_tyler/question.md'), '# Question\n\nA.\n');
+    for (const dir of ['proj', 'proj/pics/folder.png', '_' + 'private']) await mkdir(path.join(w, dir), { recursive: true });
     await writeFile(path.join(pics, 'dot.png'), png);
     await writeFile(path.join(pics, 'photo.jpg'), Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60)]));
     await writeFile(path.join(pics, 'notes.png'), 'secret text named like an image\n');
@@ -39,8 +35,7 @@ test('Workspace images through main: GET /files/image sends only real images ins
     await writeFile(path.join(paths.directory, 'outside.png'), png); await link(path.join(paths.directory, 'outside.png'), path.join(pics, 'hard.png'));
     execFileSync('mkfifo', [path.join(pics, 'pipe.png')]);
     await writeFile(path.join(w, '_' + 'private', 'locked.png'), png);
-    await writeFile(path.join(paths.directory, 'settings.json'), JSON.stringify({ waiting: '_tyler', registry: 'hub/registry.json', primary: 'AGENTS.md' }));
-    return { args: ['--acp-override', fake, '--settings', path.join(paths.directory, 'settings.json')] };
+    return {};
   });
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-img-')), 'profile');
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;

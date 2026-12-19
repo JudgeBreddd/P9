@@ -57,6 +57,8 @@ test('File protection: refused while on, a native warning before off, kept acros
     globalThis.asked = [];
     dialog.showMessageBox = async (_window, options) => { globalThis.asked.push(options); return { response: list.shift() ?? 0 }; };
   }, list);
+  // Main's warning is shown after the click; the switch is already on before it, so wait for the warning itself.
+  const shown = async (n) => { for (const end = Date.now() + 10000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await app.evaluate(() => globalThis.asked.length) >= n) return; assert.fail('main showed no warning'); };
   const asked = () => app.evaluate(() => globalThis.asked.map(({ type, title, buttons, defaultId, cancelId, detail }) => ({ type, title, buttons, defaultId, cancelId, detail })));
   // Case: anything but one boolean from the shell's own frame is refused.
   const refused = await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
@@ -73,6 +75,7 @@ test('File protection: refused while on, a native warning before off, kept acros
   await answers([0]);
   // Keep answers leave the switch on: /next shows what main answered.
   await protect.click();
+  await shown(1);
   await settled('true');
   const [warning] = await asked();
   assert.deepEqual({ ...warning, detail: undefined }, { type: 'warning', title: 'Turn off file protection?',

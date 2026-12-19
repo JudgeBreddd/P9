@@ -43,6 +43,10 @@ test('File save from the window: main refuses bad input before the daemon, the d
   assert.equal(await disk('_' + 'private/secret.md'), 'secret\n'); assert.equal(await disk('proj/notes.md'), 'project notes\n');
   const wrong = await ask('save', { path: 'proj/notes.md', hash: '0'.repeat(64), content: 'blind\n' });
   assert.equal(wrong.status, 409, 'a stale hash is a conflict'); assert.equal(await disk('proj/notes.md'), 'project notes\n');
+  // A valid save goes through main to the daemon and lands; the old hash is stale after it.
+  const ok = await ask('save', { path: 'proj/notes.md', hash, content: 'saved through main\n' });
+  assert.equal(ok.status, 200, JSON.stringify(ok)); assert.equal(await disk('proj/notes.md'), 'saved through main\n');
+  assert.equal((await ask('save', { path: 'proj/notes.md', hash, content: 'again\n' })).status, 409, 'the hash before the save is stale now');
   await assert.rejects(ask('write', { path: 'proj/notes.md', content: 'x' }), /ipc-sender-refused/);
   // (A third argument never reaches main: the frozen preload forwards the action and the payload only; main's args.length check is a second lock.)
 });
