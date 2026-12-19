@@ -3392,7 +3392,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 // Only this turn's steps (after its last sent message; a held one waits behind the turn): a step a stopped turn left
                 // running is not this one's.
                 const ms = activeChat.messages, from = ms.findLastIndex((m) => m.role === "user" && !m.held)
-                const last = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps?.at(-1)
+                // A step still running wins over a later one that already ended (calls made side by side).
+                const steps = ms.slice(from + 1).findLast((m) => m.role === "steps")?.steps
+                const last = steps?.findLast((s) => s.status === "running") ?? steps?.at(-1)
                 return last ? (
                   <div data-slot="now-step" data-running={last.status === "running" || undefined} role="status" className="truncate px-1 text-xs text-muted-foreground">
                     {last.status === "running" && <Loader2Icon className="mr-1.5 inline size-3 animate-spin align-[-2px] text-ring" aria-hidden="true" />}{last.label}
