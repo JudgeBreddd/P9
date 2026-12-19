@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { root, daemon, shellReady } from './helpers.mjs';
+import { root, daemon } from './helpers.mjs';
 import { installEditorHost, editorDownload, EDITOR_DOWNLOADS, EDITOR_COMMIT } from '../apps/desktop/editor-host.mjs';
 
 const linux = process.platform === 'linux';
@@ -111,7 +111,7 @@ test('D5: Dev Focus without the editor server names it and installs it with one 
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-d5-home-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const good = await standIn(t), served = await serve(t, good.bytes);
-  const env = { ...process.env, HOME: home, P9_EDITOR_SERVER_URL: served.url, P9_EDITOR_SERVER_SHA256: good.sha256 };
+  const env = { ...process.env, P9_NEXT: '1', HOME: home, P9_EDITOR_SERVER_URL: served.url, P9_EDITOR_SERVER_SHA256: good.sha256 };
   delete env.ELECTRON_RUN_AS_NODE; delete env.P9_EDITOR_HOST;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
@@ -122,7 +122,7 @@ test('D5: Dev Focus without the editor server names it and installs it with one 
   };
   const nextPage = () => app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: left() });
   const shell = await app.firstWindow();
-  await shellReady(shell, { timeout: left() });
+  await shell.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: left() });
   let page = nextPage();
   await shell.keyboard.press('Control+2');
   let dev = await page;
@@ -132,7 +132,7 @@ test('D5: Dev Focus without the editor server names it and installs it with one 
   assert.equal(await dev.locator('#install').innerText(), 'Install the editor server');
   await shot('d5-dev-focus-install-prompt', dev);
 
-  // The IPC takes no arguments and only the Dev Focus page: the shell's page and an extra argument are refused.
+  // The IPC takes no arguments and only the Dev Focus page: the window's own page (/next) and an extra argument are refused.
   const refused = await app.evaluate(async ({ ipcMain, webContents, BrowserWindow }) => {
     const handler = ipcMain._invokeHandlers.get('p9dev:install-editor'), results = [];
     const shellContents = BrowserWindow.getAllWindows()[0].webContents, devContents = webContents.getAllWebContents().find(c => c.getURL().startsWith('p9://dev/'));

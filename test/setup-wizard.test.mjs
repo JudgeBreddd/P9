@@ -499,7 +499,7 @@ test('Setup wizard workspace change: only through the picker, never home or P9 s
   await writeFile(path.join(bin, 'systemctl'), '#!' + process.execPath + '\n' + SYSTEMCTL);
   await chmod(path.join(bin, 'systemctl'), 0o755);
   await writeFile(path.join(home, 'a-file'), '');
-  const env = { ...process.env, HOME: home, XDG_RUNTIME_DIR: run, PATH: bin + ':' + process.env.PATH }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1', HOME: home, XDG_RUNTIME_DIR: run, PATH: bin + ':' + process.env.PATH }; delete env.ELECTRON_RUN_AS_NODE;
   const installed = spawnSync(process.execPath, [path.join(root, 'scripts/install-service.mjs'), first], { env, encoding: 'utf8' });
   t.after(() => spawnSync(path.join(bin, 'systemctl'), ['--user', 'disable', '--now', 'p9-foundation.service'], { env }));
   assert.match(installed.stdout, /P9_SERVICE_INSTALLED/, installed.stderr);
@@ -517,9 +517,11 @@ test('Setup wizard workspace change: only through the picker, never home or P9 s
     return page.evaluate(() => window.p9.workspaceChange());
   };
   // 016 item 5: the window's chat list keeps up across the daemon restart a move makes, with no reload.
-  await page.locator('#dataNote', { hasText: 'Chat live' }).waitFor({ timeout: 20000 });
+  const row = (title) => page.locator('[data-slot="sidebar-thread"]', { hasText: title });
+  await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 20000 });
+  const origin = await page.evaluate(() => performance.timeOrigin);
   const made = (await daemonRequest(state, 'POST', '/chat', { provider: 'claude', title: 'Before move' })).body.conversation;
-  await page.locator('#nav .row[data-chat="' + made + '"]').waitFor({ timeout: 10000 });
+  await row('Before move').waitFor({ timeout: 10000 });
   const before = await readFile(unitFile, 'utf8');
   for (const folder of [home, path.join(home, '.local'), path.join(home, '.local/state/p9-foundation'), path.join(home, '.local/state/p9-foundation/conflicts'),
     state, run, '/', path.join(home, 'a-file')]) assert.deepEqual(await change(folder), { error: 'workspace-refused', workspace: first }, folder);
@@ -530,7 +532,8 @@ test('Setup wizard workspace change: only through the picker, never home or P9 s
   assert.equal(moved, before.replace('"' + first + '"', '"' + second + '"'), 'only --workspace changed');
   assert.equal((await health(state)).workspace, second);
   const after = (await daemonRequest(state, 'POST', '/chat', { provider: 'claude', title: 'After move' })).body.conversation;
-  for (const id of [made, after]) await page.locator('#nav .row[data-chat="' + id + '"]').waitFor({ timeout: 20000 });
+  for (const title of ['Before move', 'After move']) await row(title).waitFor({ timeout: 20000 });
+  assert.equal(await page.evaluate(() => performance.timeOrigin), origin, 'the list kept up with no reload');
   const back = await change(refused);
   assert.equal(back.error, 'workspace-not-started');
   assert.equal(back.workspace, second, 'rolled back to the folder it was on');

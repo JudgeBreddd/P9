@@ -1,5 +1,5 @@
 // O135: an update left the service on an older daemon (a drop-in named a source copy) and the window still said
-// Daemon connected. Now the status bar names the daemon's version and where it runs from. A stand-in daemon on the
+// Daemon connected. Now /next's status bar names the daemon's version and where it runs from. A stand-in daemon on the
 // socket answers /health only, so its version can differ from this checkout's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,14 +22,14 @@ async function standIn(t, answer) {
   await new Promise(resolve => server.listen(path.join(state, 'daemon.sock'), resolve));
   t.after(() => server.close());
   const profile = await mkdtemp(path.join(os.tmpdir(), 'p9-o135-profile-'));
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; delete env.P9_SAMPLE_DATA;
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE; delete env.P9_SAMPLE_DATA;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
   return app.firstWindow();
 }
 const label = async (page, text) => {
-  const status = page.locator('#daemonStatus', { hasText: text });
+  const status = page.locator('[data-slot="daemon-status"]', { hasText: text });
   await status.waitFor({ timeout: 15000 });
   return [await status.textContent(), await status.getAttribute('title')];
 };

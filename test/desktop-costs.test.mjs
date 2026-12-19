@@ -33,13 +33,13 @@ test('Desktop costs, app: Dev Focus opens with no editor server, the pets list, 
     await writeFile(path.join(folder, 'spritesheet.png'), Buffer.concat([PNG, Buffer.alloc((8 << 20) - 1024)]));
   }
   // An editor server that is not there: every Dev Focus open fails to start it, which is the path items 22 and 24 name.
-  const env = { ...process.env, P9_EDITOR_HOST: path.join(profile, 'no-editor-server') }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1', P9_EDITOR_HOST: path.join(profile, 'no-editor-server') }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 30000 });
   const proc = app.process(), pid = proc.pid;
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow({ timeout: 30000 });
   await page.waitForURL(/^p9:\/\/app\//, { timeout: 30000 });
-  await page.locator('#rChat').waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: 30000 });
 
   // Items 22 and 24: Dev Focus shown, hidden and shown again; each show after a failed start opens it again.
   await app.evaluate(({ app }) => { globalThis.p9CostLoads = 0; app.on('web-contents-created', (_event, contents) => contents.on('did-finish-load', () => { globalThis.p9CostLoads++; })); });
