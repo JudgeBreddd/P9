@@ -89,4 +89,16 @@ test('O205: /next Settings lists a waiting phone (code, lapse time) and a signed
   await page.waitForTimeout(1000);
   await nav.getByRole('button', { name: 'Remote Connect' }).click();
   await list.getByRole('button', { name: 'Refuse Desk phone' }).waitFor({ timeout: 8000 });
+  // Settings closed for over 5 s and opened again: a request refused from the desk meanwhile is gone, a new one shows.
+  await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached', timeout: 5000 });
+  await page.waitForTimeout(6000);
+  await server.desk('/devices/enrollments/' + (await server.desk('/devices')).body.enrollments.find((e) => e.name === 'Laptop browser').id + '/refuse', 'POST');
+  await askEnrollment(server, 'Car tablet');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await nav.getByRole('button', { name: 'Remote Connect' }).click();
+  await list.getByRole('button', { name: 'Refuse Car tablet' }).waitFor({ timeout: 8000 });
+  assert.equal(await list.getByRole('button', { name: 'Refuse Laptop browser' }).count(), 0);
+  // Left open, the list keeps reading: a phone that asks now shows within the 5 s refresh.
+  await askEnrollment(server, 'Hall tablet');
+  await list.getByRole('button', { name: 'Refuse Hall tablet' }).waitFor({ timeout: 8000 });
 });
