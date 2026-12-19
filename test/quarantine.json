@@ -4,11 +4,5 @@
     "name": "runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool",
     "row": "O423",
     "since": "2026-12-12"
-  },
-  {
-    "file": "test/open-on.test.mjs",
-    "name": "Open P9 on: Where it was last (as before), This computer or a remote; kept in p9-server.json for the next start; an unreachable remote keeps connecting as Connect does",
-    "row": "O449",
-    "since": "2026-12-19"
   }
 ]
