@@ -6,7 +6,11 @@ import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL, NEED_TMUX } from '../macro-words.mjs';
 import { keyHint } from '../macro-rules.mjs';
-import { artifactsIn, artSig, KIND_NAMES } from '../artifact.mjs';
+import { artifactsIn, artSig as sigNow, KIND_NAMES } from '../artifact.mjs';
+// Kept per object (an artifact is never changed once parsed): the list and the turn-end check ask it on every draw. Here,
+// not in artifact.mjs, so the old shell page's JS does not grow.
+const sigOf = new WeakMap();
+export const artSig = a => sigOf.get(a) ?? sigOf.set(a, sigNow(a)).get(a);
 import { kindOf, linesOf, fwd, diffText } from '../chat-files.mjs';
 import { prFor, prMark, prRow, viewPr } from '../git-state.mjs';
 const DAMAGED = 'Some entries in this project\'s macros file could not be read. The others still run.'; // the old card's words

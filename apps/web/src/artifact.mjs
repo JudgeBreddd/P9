@@ -8,9 +8,7 @@ const KINDS = { html: 'html', svg: 'svg', mermaid: 'mermaid', jsx: 'react', tsx:
 export const ART_MODES = ['panel', 'pinned', 'full'];
 export const noteKind = k => k === 'plan' ? 'markdown' : k; // #614: the Plan and a Markdown copy of it share one comment state (the reuse checks)
 // One artifact version's identity: two sends of the same title differ by it.
-// Kept per object (an artifact is never changed once parsed): the list and the turn-end check ask it on every draw.
-const sigOf = new WeakMap();
-export const artSig = a => sigOf.get(a) ?? sigOf.set(a, JSON.stringify([a.kind, a.lang, a.title, a.src])).get(a);
+export const artSig = a => JSON.stringify([a.kind, a.lang, a.title, a.src]);
 export const KIND_NAMES = { html: 'HTML', svg: 'SVG', mermaid: 'Mermaid', react: 'React', markdown: 'Markdown', plan: 'Markdown', code: 'Code', image: 'Image', diff: 'Diff' };
 export function artifactInfo(info) {
   const w = String(info ?? '').trim().split(/\s+/);
