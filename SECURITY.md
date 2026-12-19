@@ -2046,7 +2046,10 @@ answers whichever screen the window loaded (https or http only).
 - **Desktop only.** `GET` and `POST /chat/:id/git` are refused 403 on the phone listener. No MCP tool, agent, macro or
   hook starts one: only a click on the card or the command list, which go through the desktop window's own bridge.
 - **Which folder.** The chat's id must be a UUID of a chat P9 knows; the folder is that chat's own (`link.cwd`, the one
-  a macro run uses), never a path from the request. Git runs from that folder's repository top folder
+  a macro run uses), never a path from the request, or the git repository folder the user set for the chat
+  (`link.gitCwd`). That one is set only from the desktop (`POST /chat/:id/repo`, 403 on the phone listener) and checked
+  like a chat folder when set and at every use (workspace-relative, or absolute only in Unrestricted mode); a gone or
+  refused one answers 409 `folder-unavailable`, never the chat folder's repository in its place. Git runs from that folder's repository top folder
   (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
   repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,

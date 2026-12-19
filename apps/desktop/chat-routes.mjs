@@ -69,6 +69,7 @@ export const NEXT_ACTIONS = [
   'moveChat',
   'renameChat',
   'pinChat',
+  'repoChat',
   'archiveChat',
   'askableChat',
   'gitAct',

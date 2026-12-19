@@ -159,6 +159,34 @@ test('live store: an empty chat outside a project starts again in a picked folde
   assert.equal(asked, 5, 'no picker for either');
 });
 
+test('live store: a chat\'s git repository folder: picked in the window, sent to the daemon, kept on the chat; a refusal says so; cleared sends null; a cancel sends nothing; one set elsewhere arrives as an event', async (t) => {
+  const R = 'chat-r1', list = [{ id: R, provider: 'codex', title: 'Repo', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const answers = ['/code/app', undefined, null, '/code/app', '/gone'], kinds = []; let asked = 0;
+  const b = bridge({ list, history: [], act: (a, body) => a === 'repoChat' && (body.folder === '/gone' ? { status: 409, body: { error: 'folder-unavailable' } } : { status: 200, body: { folder: body.folder } }) });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, undefined, async (kind) => (asked++, kinds.push(kind), answers.shift())).start();
+  t.after(() => { store.stop(); b.push(); });
+  const chat = () => store.getState().chats.find(c => c.id === R), sent = () => b.calls.filter(([a]) => a === 'repoChat').map(([, x]) => x.folder);
+  await until(store, s => s.activeChatId === R && chat().loading === false);
+  assert.equal(chat().repo ?? null, null);
+  await store.pickRepo(R);
+  assert.deepEqual([chat().repo, sent()], ['/code/app', ['/code/app']]);
+  await store.pickRepo(R); // cancelled
+  await store.pickRepo(R); // refused by the window's folder rules
+  assert.match(chat().pickNote, /P9 cannot use that folder for git/);
+  assert.deepEqual(sent(), ['/code/app'], 'a cancel and a refusal by the window send nothing');
+  await store.pickRepo(R); // the same folder again
+  assert.deepEqual(sent(), ['/code/app'], 'the folder it already has sends nothing');
+  assert.ok(!chat().pickNote, 'a new pick clears the last refusal');
+  await store.pickRepo(R); // refused by the daemon
+  assert.match(chat().pickNote, /P9 cannot use that folder for git/);
+  assert.equal(chat().repo, '/code/app', 'a refused folder changes nothing');
+  await store.pickRepo(R, true);
+  assert.deepEqual([chat().repo, sent().at(-1), asked], [null, null, 5], 'cleared: no picker, null sent');
+  assert.deepEqual([...new Set(kinds)], ['repo'], 'the window\'s picker is asked for a git repository folder, not a new chat\'s');
+  b.push(ev(40, R, 'repo', { folder: '/other' })); await b.polled(40); // set from another window
+  await until(store, () => chat().repo === '/other');
+});
+
 test('live store: an agent change on an empty project chat in the workspace itself keeps that folder', async (t) => {
   const E = 'chat-s14';
   const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '', project: 'p1', created: T0, used: T0, state: 'idle' }] });

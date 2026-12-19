@@ -1420,7 +1420,7 @@ test('/next opens an edit to its diff and its output, a removed "-- " line kept,
 
 // L87: on a live chat the Workspace card lists its background tasks (no per-task Stop: no agent takes one) and its workers,
 // the chats it started; a row opens its chat, a stopped one clears (archives).
-test('/next: the live Workspace card lists the chat\'s background tasks and its workers; a worker opens, a stopped one clears', { timeout: 60000 }, async (t) => {
+test('/next: the live Workspace card lists the chat\'s background tasks and its workers; a worker opens, a stopped one clears; its menu sets and clears the git repository folder', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
@@ -1447,8 +1447,9 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
       if (action === 'archiveChat') return { status: 200, body: {} };
+      if (action === 'repoChat') return { status: 200, body: { folder: body.folder } };
       return new Promise(() => {});
-    } };
+    }, pickFolder: async () => '/code/app' };
   }, { list, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
@@ -1468,6 +1469,17 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   assert.equal(await rows.nth(0).getByRole('img', { name: '1 of 3 items merged' }).count(), 1);
   assert.match(await rows.nth(1).textContent(), /0\/1Worker twoO5: a fixClaude · Fix/, 'a verdict on the commit it reported ready says Fix, though stopped');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT l87-workspace-card ' + (await card.screenshot({ type: 'png' })).toString('base64'));
+  const menu = page.locator('[data-slot="card-sections-menu"]'), repoCalls = () => page.evaluate(() => window.__calls.filter(([a]) => a === 'repoChat').map(([, b]) => b.folder));
+  await card.click({ button: 'right', position: { x: 40, y: 20 } });
+  assert.equal(await menu.getByText('Use the chat\'s folder for git').count(), 0, 'nothing to clear while none is set');
+  await menu.getByText('Different git repository folder…').click();
+  await page.waitForFunction(() => window.__calls.some(([a]) => a === 'repoChat'));
+  await card.click({ button: 'right', position: { x: 40, y: 20 } });
+  await menu.getByText('Git repository: /code/app. Change…').waitFor(); // the menu names the folder set
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT repo-menu ' + (await page.screenshot()).toString('base64'));
+  await menu.getByText('Use the chat\'s folder for git').click();
+  await page.waitForFunction(() => window.__calls.filter(([a]) => a === 'repoChat').length === 2);
+  assert.deepEqual(await repoCalls(), ['/code/app', null]);
   assert.equal(await rows.nth(0).getByRole('button', { name: /^Clear/ }).count(), 0, 'a working one has no Clear');
   await card.getByRole('button', { name: 'Clear Worker two' }).click();
   await page.waitForFunction(id => window.__calls.some(([a, b]) => a === 'archiveChat' && b.id === id && b.archived === true), W2);

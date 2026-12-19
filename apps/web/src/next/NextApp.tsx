@@ -501,6 +501,7 @@ type ChatThread = {
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
+  repo?: string | null // live: the git repository folder the user set for it, when not its own folder
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   sprint?: WorkerSprint // live: a worker's review record and work queue, for its row on the card
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
@@ -2448,6 +2449,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     const asksShown = shows("asks", askOpen > 0)
     const macrosShown = shows("macros", snap.macros.some((m: { running?: boolean }) => m.running))
     const showUsage = on("usage") || on("context")
+    const repoSet = typeof activeChat?.repo === "string"
+    const pickRepo = (clear?: boolean) => void (store as { pickRepo?: (id: string, clear?: boolean) => Promise<void> }).pickRepo?.(snap.activeChatId!, clear)
     // One checklist, opened by right-clicking the card or by the button in its header (keyboard users).
     const cardChecklist = (M: {
       Group: React.ElementType
@@ -2475,6 +2478,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         <M.Item onClick={() => setCardHidden([])} className="text-[12.5px]">
           Reset to default
         </M.Item>
+        {/* The chat's git repository, when the one P9's git rows and the agent should use is not the chat's folder. */}
+        {isLive && snap.activeChatId && !isPhone && (
+          <>
+            <M.Separator />
+            <M.Item onClick={() => pickRepo()} className="text-xs">
+              {repoSet ? `Git repository: ${activeChat!.repo || "Workspace"}. Change…` : "Different git repository folder…"}
+            </M.Item>
+            {repoSet && (
+              <M.Item onClick={() => pickRepo(true)} className="text-xs">
+                Use the chat's folder for git
+              </M.Item>
+            )}
+          </>
+        )}
       </>
     )
 
