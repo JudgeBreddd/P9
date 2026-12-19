@@ -380,12 +380,12 @@ test('W1 in the window: the app raises the two-versions box on connect; Not now 
   const ssh = path.join(directory, 'ssh');
   await sh(ssh, `FAKE_RUNTIME='${runtime}' FAKE_SSH_LOG='${path.join(directory, 'ssh.log')}' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`);
   // P9_PACKAGED: the build kind that needs no git checkout to know its version (the staged copy has none).
-  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: here, P9_PACKAGED: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: here, P9_PACKAGED: '1', P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   let page = await app.firstWindow();
-  await page.locator('#rChat').waitFor();
+  await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
   await app.evaluate(({ dialog }) => { globalThis.asked = []; dialog.showMessageBox = async (...args) => { globalThis.asked.push(args.at(-1)); return { response: 0 }; }; });
   // A switch is the IPC reaching the app. A call that fails may never have left the window (one still loading); swallowed,
   // the wait below passed on the connection already up and the update status never came (O95). So a failed call is made
@@ -457,12 +457,12 @@ test('O95: a second switch to the same host while the first still connects leave
   await sh(ssh, `if mv '${at('hold')}' '${at('held')}' 2>/dev/null; then echo $$ > '${at('held.pid')}'; while [ ! -e '${at('go')}' ]; do sleep 0.05; done; touch '${at('released')}'; fi\n`
     + `FAKE_RUNTIME='${runtime}' FAKE_SSH_LOG='${at('ssh.log')}' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`);
   await writeFile(at('hold'), '');
-  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: here }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: here, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await writeFile(at('go'), ''); await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await page.locator('#rChat').waitFor();
+  await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
   const gone = (pid) => { try { process.kill(pid, 0); return false; } catch { return true; } };
   await page.evaluate(() => window.p9.server('test-host')).catch(() => {});
   const first = await until(() => readFile(at('held.pid'), 'utf8').then(Number, () => 0), 'the first connection held at its first ssh call');

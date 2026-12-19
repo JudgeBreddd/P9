@@ -17,21 +17,18 @@ import { PINS_BYTES } from '../packages/protocol/index.mjs';
 const k9 = path.join(root, 'apps/web/src/k9'), gs = path.join(root, 'node_modules/gridstack/dist/gridstack-all.js');
 const proto = path.join(root, 'packages/protocol/index.mjs'); // ekiben.mjs reads its limits from here
 const gsCss = path.join(root, 'node_modules/gridstack/dist/gridstack.css');
-// The real P9 app on a daemon instance, on a fresh profile, with Bento turned on in Settings; closed before the daemon stops.
+// The real P9 app (/next) on a daemon instance, on a fresh profile; closed before the daemon stops.
 async function bentoApp(instance) {
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-bento-')), 'profile');
   await mkdir(profile, { recursive: true }); await versionSeen(profile);
-  const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   instance.beforeStop(() => closeApp(app));
   const win = await app.firstWindow();
-  await win.locator('#rChat').waitFor();
-  await win.keyboard.press('Escape');
-  await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
-  await win.locator('#setF-bento').evaluate((e) => { e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); });
-  await win.click('#setClose');
+  await bentoButton(win).waitFor({ timeout: 30000 });
   return win;
 }
+const bentoButton = (win) => win.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Bento', exact: true });
 async function serve(t) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x').pathname;
@@ -424,21 +421,6 @@ test('Bento names: Makunouchi, Tezukuri and Ekiben in the Add panel, Share to Ek
   const d = shareDraft({ title: 'Mine', text: 'One of my widgets.', html: '<p>mine</p>' });
   assert.match(d.title, /^Ekiben: add the Mine widget/);
   assert.match(chatTitle('show the moon'), /^Omakase: /);
-
-  // The real app's status bar: with Bento on it says "Bento live"; turned off, it keeps "Mission Control live".
-  const instance = await daemon(t);
-  const win = await bentoApp(instance);
-  const note = win.locator('#dataNote');
-  const bento = async (on) => {
-    await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
-    await win.locator('#setF-bento').evaluate((e, on) => { e.checked = on; e.dispatchEvent(new Event('change', { bubbles: true })); }, on);
-    await win.click('#setClose');
-  };
-  await note.filter({ hasText: /^Bento live/ }).waitFor({ timeout: 20000 }).catch(() => {});
-  assert.match(await note.textContent(), /^Bento live/, 'Bento on: the status bar says Bento');
-  await bento(false);
-  await note.filter({ hasText: /^Mission Control live/ }).waitFor({ timeout: 20000 }).catch(() => {});
-  assert.match(await note.textContent(), /^Mission Control live/, 'Bento off: the status bar keeps Mission Control');
 });
 
 // A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it
@@ -1125,29 +1107,18 @@ test('Bento views: a file that already holds views marks this browser\'s views a
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.dataset.view), 'exp');
 });
 
-// "Set up this space" in the real app: the setup is Mission Control's, so with Mission Control turned off the button says
-// so in place (it used to do nothing), and with it on the button opens Mission Control's setup.
-test('Bento empty space in P9: Set up this space opens Mission Control\'s setup, and with Mission Control off says how to reach it', { timeout: 120000 }, async (t) => {
+// "Set up this space" in the real app: P9 has no setup screen for a space, so the button says where a space is set up,
+// in its place, and keyboard focus moves to those words.
+test('Bento empty space in P9: Set up this space says where a space is set up', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t);
   const win = await bentoApp(instance);
-  const focusSet = async (id, on) => {
-    await win.click('#setBtn'); await win.click('[data-set-page="Mission Control"]');
-    await win.locator('#' + id).evaluate((e, on) => { e.checked = on; e.dispatchEvent(new Event('change', { bubbles: true })); }, on);
-    await win.click('#setClose');
-  };
-  await win.locator('#rBento').click();
+  await bentoButton(win).click();
   const setUp = win.locator('.k9-empty-note').getByRole('button', { name: 'Set up this space' });
   await setUp.click({ timeout: 20000 });
-  await win.locator('#fMission [data-onboard]').waitFor({ timeout: 15000 });
-  await focusSet('setF-mission', false);
-  await win.waitForFunction(() => document.querySelector('[data-focus-btn="mission"]')?.hidden, null, { timeout: 10000 });
-  await win.locator('#rBento').click();
-  await setUp.click({ timeout: 10000 });
-  const said = 'The setup is in Bento list, which is turned off. Turn it on in Settings, Focus modes, to set up this space.';
+  const said = "Pick this space's files in Settings, on the Bento page, or ask a chat to build it with the P9 tools.";
   await win.locator('.k9-empty-note').filter({ hasText: said }).waitFor({ timeout: 5000 });
   assert.equal(await setUp.count(), 0, 'the words take the button\'s place');
   assert.equal(await win.evaluate(() => document.activeElement?.textContent), said, 'keyboard focus moves to the words, not the page');
-  assert.equal(await win.locator('#fMission').isVisible(), false, 'still in Bento');
 });
 
 // A quiet save (a fold) in flight when an Edit layout change is made: File protection refusing the fold says Not saved,
@@ -1361,7 +1332,7 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   const win = await bentoApp(instance);
   const item = win.locator(`.k9-add-item[data-key="${KEY}"]`);
   const openAdd = async () => {
-    await win.locator('#rBento').click();
+    await bentoButton(win).click();
     await win.locator('.k9-bar [data-k9="edit"]').click({ timeout: 20000 });
     await win.locator('.k9-bar [data-k9="add"]').click();
     await item.waitFor({ timeout: 15000 });
@@ -1385,8 +1356,6 @@ test('Bento in P9: a community widget that does not come with P9, added from the
   assert.deepEqual([kept?.commit, kept?.tree, kept?.html], [commit, tree, '<p>tide</p>'], 'the space file keeps the copy at that commit');
 
   await win.reload();
-  await win.locator('#rChat').waitFor();
-  await win.keyboard.press('Escape');
   await openAdd();
   await pinned.waitFor({ timeout: 10000 });
   assert.equal(await win.evaluate((key) => [...document.querySelectorAll('.grid-stack-item')].some((e) => e.gridstackNode?.id === key), KEY), true, 'on the board after a reload');
