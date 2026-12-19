@@ -3337,7 +3337,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
     copy: { applied: false, source: '/work/app', changes: [{ path: 'src/ring.ts', status: 'M' }, { path: 'src/new.ts', status: 'A' }, { path: 'src/old.ts', status: 'D' }], left: [], shown: 'd1', unnamed: 1 } };
   await page.addInitScript(({ project, LIST, HISTORY, run, done }) => {
     window.calls = []; window.switched = [];
-    const status = { 's-run': run, 's-done': done };
+    const status = window.status = { 's-run': run, 's-done': done };
     window.p9 = { nextChat: async (on) => { window.switched.push([on, localStorage.getItem('p9-open-sprint')]); return new Promise(() => {}) },
       mission: async (action, body) => {
         window.calls.push([action, body]);
@@ -3396,6 +3396,9 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   assert.deepEqual(await text(sp.locator('[data-slot="sprint-item"]')),
     ['☑ A1: rings builder Passed', '☑ A2: chats builder Fix asked · 2 fixes', '☑ B1: plan reviewer Ticked, not reviewed']);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-page ' + (await page.screenshot({ fullPage: true })).toString('base64'));
+  // The plan changes in P9: the page follows on its next read, with no click.
+  await page.evaluate(() => { const r = window.status['s-run']; window.status['s-run'] = { ...r, done: { ...r.done, merged: 2 } } });
+  await sp.locator('[data-slot="sprint-done"]').filter({ hasText: '2 of 3 items merged' }).waitFor({ timeout: 8000 });
   // Your item: Close sends ownerDone and the page reads it closed.
   await sp.locator('[data-slot="owner-item"]').getByRole('button', { name: 'Close' }).click();
   await sp.locator('[data-slot="owner-item"][data-owner="closed"]').waitFor();
