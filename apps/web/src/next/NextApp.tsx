@@ -748,8 +748,10 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   React.useEffect(() => {
     if (!phoneBack || navOpen) return
     const add = () => { if (!history.state?.p9chat) history.pushState({ ...(history.state ?? {}), p9chat: true }, "") }
-    if ((navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive ?? true) { add(); return }
-    const on = ["touchend", "click", "keydown"], once = () => { on.forEach((n) => window.removeEventListener(n, once, true)); add() }
+    // Not every touchend, click or key is a gesture (a scroll's end, Escape): wait for one that is.
+    const active = () => (navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive ?? true
+    if (active()) { add(); return }
+    const on = ["touchend", "click", "keydown"], once = () => { if (!active()) return; on.forEach((n) => window.removeEventListener(n, once, true)); add() }
     on.forEach((n) => window.addEventListener(n, once, true))
     return () => on.forEach((n) => window.removeEventListener(n, once, true))
   }, [phoneBack, navOpen])
@@ -768,7 +770,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     }
     const move = (e: TouchEvent) => {
       const t = e.touches[0]
-      if (start && t && isEdgeSwipe(start, { x: t.clientX, y: t.clientY }, window.innerWidth)) { start = null; setMobileDrawer("nav") }
+      // A drag that grows a text selection is not a swipe.
+      if (start && t && isEdgeSwipe(start, { x: t.clientX, y: t.clientY }, window.innerWidth) && document.getSelection()?.isCollapsed !== false) { start = null; setMobileDrawer("nav") }
     }
     const up = () => { start = null }
     window.addEventListener("touchstart", down, { passive: true })

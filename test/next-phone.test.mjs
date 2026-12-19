@@ -1783,6 +1783,13 @@ test('a phone\'s /next Back on a chat opens the Chats list; Back from the list l
   // The entry Back takes is added at the first tap, not on load: Safari skips one a page added before any (an iPhone's Back
   // left P9 and loaded it again). Playwright's goBack does not skip it, so the test reads the entry itself.
   assert.equal(await page.evaluate(() => !!history.state?.p9chat), false, 'no entry before a tap');
+  // A touchend or click that the browser does not count as a gesture (a scroll's end, Escape) does not add it either.
+  // Chromium under test counts every synthetic touch, so the browser's word is stubbed for this part.
+  await page.evaluate(() => { window.gesture = false; Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ hasBeenActive: window.gesture }) });
+    window.dispatchEvent(new Event('touchend')); window.dispatchEvent(new Event('click')); });
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => !!history.state?.p9chat), false, 'no entry after a touch that was no gesture');
+  await page.evaluate(() => { delete navigator.userActivation; });
   await page.locator('[data-slot="thread-scroll"]').click({ position: { x: 20, y: 20 } });
   await page.waitForFunction(() => history.state?.p9chat === true, null, { timeout: 5000 });
   await page.goBack();
