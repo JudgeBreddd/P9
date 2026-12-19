@@ -1876,3 +1876,36 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   assert.deepEqual(kept, { [chat.id]: 'for the far cloud' }, 'kept under the new chat only');
   assert.deepEqual(errors, []);
 });
+
+// A touch drag drawn as the screen sends one: start, a few moves, end.
+async function drag(page, from, to) {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (x, y) => ({ touchPoints: [{ x, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', ...at(from.x, from.y) });
+  for (let i = 1; i <= 5; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', ...at(from.x + (to.x - from.x) * i / 5, from.y + (to.y - from.y) * i / 5) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+test('a phone\'s /next opens the Chats list on a swipe right from the left edge, and not on one from the middle or a mostly-down one', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-edge-swipe', { hasTouch: true });
+  const chats = page.getByRole('dialog', { name: 'Chats' });
+  const y = 300;
+  await drag(page, { x: 150, y }, { x: 300, y });
+  await drag(page, { x: 8, y }, { x: 50, y: y + 140 });
+  await page.waitForTimeout(300);
+  assert.equal(await chats.count(), 0, 'a swipe from the middle, and one more down than right, leave the chat');
+  // A window open over the page (an ask, a menu): a swipe on its backdrop at the edge, outside the window itself, leaves it.
+  await page.evaluate(() => { const d = document.createElement('div'); d.id = 'over'; d.setAttribute('role', 'alertdialog'); d.style.cssText = 'position:fixed;left:40px;top:100px;width:200px;height:100px'; document.body.append(d); });
+  await drag(page, { x: 8, y }, { x: 200, y: y + 10 });
+  // Something scrolled sideways under the finger (a code block): the drag scrolls it back, the list stays shut.
+  await page.evaluate(() => { document.getElementById('over').remove(); const w = document.createElement('div'); w.id = 'wide';
+    w.style.cssText = 'position:fixed;left:0;top:250px;width:300px;height:120px;overflow-x:auto'; w.innerHTML = '<div style="width:900px;height:100px"></div>'; document.body.append(w); w.scrollLeft = 100; });
+  await drag(page, { x: 8, y }, { x: 200, y: y + 10 });
+  await page.waitForTimeout(300);
+  assert.equal(await chats.count(), 0, 'not with a window open, nor on something scrolled sideways');
+  await page.evaluate(() => document.getElementById('wide').remove());
+  await drag(page, { x: 8, y }, { x: 200, y: y + 10 });
+  await chats.waitFor({ timeout: 5000 });
+  await shot(page, 'phone-next-edge-swipe');
+  assert.deepEqual(errors, []);
+});
