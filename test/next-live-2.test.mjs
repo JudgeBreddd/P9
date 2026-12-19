@@ -1870,6 +1870,11 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   await page.locator('[data-slot="daemon-status"]', { hasText: /^Daemon connected$/ }).waitFor({ timeout: 15000 });
   // The Usage page's Tokens and Cost read the history through main, which answers /next as it does the old screen.
   assert.equal(await page.evaluate(() => window.p9.usageTurns(7).then(() => 'answered', e => e.message)), 'answered', 'usageTurns is not refused on /next');
+  // Main passes only a days count that is one of the route's ranges; anything else is refused before the daemon is asked.
+  for (const bad of [[5], ['7'], [null], []]) {
+    const refused = await page.evaluate((args) => window.p9.usageTurns(...args).then(() => 'answered', (e) => String(e.message)), bad);
+    assert.match(refused, /ipc-sender-refused/, 'refused: ' + JSON.stringify(bad));
+  }
   // A message typed in /next's box goes to the real agent and its answer is drawn (PR 3); starting chats is not wired yet.
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('second from next');
