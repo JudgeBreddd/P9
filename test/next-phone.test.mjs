@@ -1364,6 +1364,34 @@ test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops termi
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s /next part whose code did not load says so in its place with Try again, and the rest of the window stays', { timeout: 120000 }, async (t) => {
+  // The service worker would serve the chunk past page.route.
+  const { page } = await phoneWithChat(t, 'next-part-failed', { serviceWorkers: 'block' });
+  const chunk = /\/phone-board[-.][^/]*\.js(\?.*)?$/;
+  await page.route(chunk, (route) => route.abort());
+  const nav = page.locator('[data-slot="phone-nav"]');
+  await nav.getByRole('button', { name: 'Bento', exact: true }).click();
+  const failed = page.locator('[data-slot="part-failed"]');
+  await failed.waitFor({ timeout: 15000 });
+  assert.equal(await failed.getAttribute('role'), 'alert');
+  assert.match(await failed.innerText(), /^This part of P9 did not load\.\s*Try again$/);
+  assert.ok(await nav.isVisible(), 'the bottom nav is still there');
+  await shot(page, 'phone-next-part-failed');
+  // Try again while it still fails: the line stays, and its button comes back.
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await page.waitForTimeout(500);
+  assert.ok(await failed.getByRole('button', { name: 'Try again' }).isEnabled());
+  // Back on the network: Try again loads it, and the next visit has it at once.
+  await page.unrouteAll();
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
+  assert.equal(await failed.count(), 0);
+  await nav.getByRole('button', { name: 'Chat', exact: true }).click();
+  await nav.getByRole('button', { name: 'Bento', exact: true }).click();
+  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
+  assert.equal(await failed.count(), 0, 'a later visit gets the loaded part');
+});
+
 test('a phone\'s /next bottom nav fits its five tabs at 360 px, no label clipped or wrapped', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-nav-360');
   await page.setViewportSize({ width: 360, height: 780 });

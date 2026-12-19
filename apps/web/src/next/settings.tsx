@@ -2,6 +2,7 @@
 // settings come from main (p9:settings); a save sends the whole object back, so the fields this window does not draw
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
+import { lazy } from "./lazy"
 import { ChevronDownIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -20,15 +21,15 @@ import { FILE_PROTECTION_RISK } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 
-const ChatFocusPage = React.lazy(() => import("./settings-chat"))
-const PhoneAsks = React.lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
-const GitPage = React.lazy(() => import("./settings-git"))
-const RemotePage = React.lazy(() => import("./settings-remote"))
-const Skills = React.lazy(() => import("./project-skills"))
-const Profiles = React.lazy(() => import("./settings-profiles"))
-const Pets = React.lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
-const BentoPage = React.lazy(() => import("./settings-bento"))
-const Sessions = React.lazy(() => import("./session-controls"))
+const ChatFocusPage = lazy(() => import("./settings-chat"))
+const PhoneAsks = lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
+const GitPage = lazy(() => import("./settings-git"))
+const RemotePage = lazy(() => import("./settings-remote"))
+const Skills = lazy(() => import("./project-skills"))
+const Profiles = lazy(() => import("./settings-profiles"))
+const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
+const BentoPage = lazy(() => import("./settings-bento"))
+const Sessions = lazy(() => import("./session-controls"))
 // Mission Control's page is Bento's on /next (Bento replaces Mission): its switch and its files (settings-view.mjs missionGroup).
 export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
 // Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).

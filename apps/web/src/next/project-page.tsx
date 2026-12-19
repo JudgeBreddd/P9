@@ -1,4 +1,5 @@
 import * as React from "react"
+import { lazy } from "./lazy"
 import { AlertTriangleIcon, FileIcon, FolderIcon, PlusIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -10,8 +11,8 @@ import { askText, sprintAsk } from "../phone-projects.mjs"
 import { ERR } from "../project-rules.mjs"
 import type { Skill, SkillsApi } from "./project-skills"
 
-const FolderSprints = React.lazy(() => import("./folder-sprints"))
-const ProjectSkills = React.lazy(() => import("./project-skills"))
+const FolderSprints = lazy(() => import("./folder-sprints"))
+const ProjectSkills = lazy(() => import("./project-skills"))
 
 // A project's page on /next: its name and line, where its chats start, its instructions and its chats. The daemon's
 // record (GET /projects/:id) as the old page reads it (projects-view.mjs openProject); the chats are the store's own

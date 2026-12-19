@@ -1,4 +1,5 @@
 import * as React from "react"
+import { lazy } from "./lazy"
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -129,11 +130,11 @@ import type { MoveBus, MoveEvent, MoveStore } from "./move"
 // Send to chat from the editor: main's listener is added once for the page's life, and always calls the newest handler.
 type ToChat = { path: string; lines?: string; text?: string }
 let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired = false
-const RemoteConnect = React.lazy(() => import("./remote-connect"))
-const RemoteFolders = React.lazy(() => import("./remote-folders"))
-const ServerMenu = React.lazy(() => import("./server-menu"))
-const NewProject = React.lazy(() => import("./new-project"))
-const GitActions = React.lazy(() => import("./git-actions"))
+const RemoteConnect = lazy(() => import("./remote-connect"))
+const RemoteFolders = lazy(() => import("./remote-folders"))
+const ServerMenu = lazy(() => import("./server-menu"))
+const NewProject = lazy(() => import("./new-project"))
+const GitActions = lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
 import { MODAL } from "./over-view"
@@ -144,28 +145,28 @@ import { Box, MAINTAIN, SettingsWindow, focusOn, settings, zoomNow, zoomTo, type
 import { MAINTENANCE } from "../maintenance.mjs"
 import { tellMode } from "./session-mode"
 import { readKept, writeKept } from "./kept-drafts.mjs"
-const ChatPet = React.lazy(() => import("./pets"))
+const ChatPet = lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
-const MacroForm = React.lazy(() => import("./macro-form"))
-const ScheduleDialog = React.lazy(() => import("./schedule"))
-const ScheduledSection = React.lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
-const SprintScripts = React.lazy(() => import("./sprint-scripts"))
-const SprintPage = React.lazy(() => import("./sprint-page"))
-const SprintSetup = React.lazy(() => import("./sprint-setup"))
-const MacroInputs = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
-const MacroOutput = React.lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
-const PreviewPanel = React.lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
+const MacroForm = lazy(() => import("./macro-form"))
+const ScheduleDialog = lazy(() => import("./schedule"))
+const ScheduledSection = lazy(() => import("./schedule").then((m) => ({ default: m.ScheduledSection })))
+const SprintScripts = lazy(() => import("./sprint-scripts"))
+const SprintPage = lazy(() => import("./sprint-page"))
+const SprintSetup = lazy(() => import("./sprint-setup"))
+const MacroInputs = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroInputs })))
+const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
+const PreviewPanel = lazy(() => import("./preview").then((m) => ({ default: m.PreviewPanel })))
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
-const DevFocus = React.lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
-const LiveFiles = React.lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
-const PhoneFiles = React.lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
-const Terminal = React.lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
-const PhoneBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
-const DeskBento = React.lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
-const ReplyFile = React.lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
-const Anymouse = React.lazy(() => import("./anymouse"))
-const CommandListDialog = React.lazy(() => import("./command-list"))
+const DevFocus = lazy(() => import("./dev").then((m) => ({ default: m.DevFocus })))
+const LiveFiles = lazy(() => import("./files").then((m) => ({ default: m.LiveFiles })))
+const PhoneFiles = lazy(() => import("./files").then((m) => ({ default: m.PhoneFiles })))
+const Terminal = lazy(() => import("./dev").then((m) => ({ default: m.TerminalDrawer })))
+const PhoneBento = lazy(() => import("./phone-board").then((m) => ({ default: m.PhoneBento })))
+const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.DeskBento })))
+const ReplyFile = lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
+const Anymouse = lazy(() => import("./anymouse"))
+const CommandListDialog = lazy(() => import("./command-list"))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
