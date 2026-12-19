@@ -6,12 +6,6 @@
     "since": "2026-12-12"
   },
   {
-    "file": "test/open-on.test.mjs",
-    "name": "Open P9 on: Where it was last (as before), This computer or a remote; kept in p9-server.json for the next start; an unreachable remote keeps connecting as Connect does",
-    "row": "O449",
-    "since": "2026-12-19"
-  },
-  {
     "file": "test/shell-resized.test.mjs",
     "name": "Shell: text starts on the first row after another client sized the same shell",
     "row": "O454",
