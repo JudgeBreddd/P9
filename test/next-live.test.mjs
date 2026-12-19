@@ -12,7 +12,7 @@ import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
-import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
+import { lastModels, lastPickers, listsAt, listState, listDef } from '../apps/web/src/model-lists.mjs';
 import { startMode } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
@@ -4618,7 +4618,8 @@ test('live store: the model and effort menus mark the start default', async (t) 
   let saved = { claude: { effort: 'low', model: 'retired' } };
   const b = bridge({ lists, act: a => a === 'newChatDefaults' ? { status: 200, body: saved } : null });
   const store = await opened(b);
-  t.after(() => { store.stop(); b.push(); });
+  // The kept lists are the file's one copy: this report's newer at and its def would hide the next tests' reports.
+  t.after(() => { store.stop(); b.push(); for (const k of [lastModels, lastPickers, listsAt, listState, listDef]) delete k.claude; });
   const s = await until(store, s => s.modelMenu.efforts.some(e => e.label.includes('(Default)')));
   assert.deepEqual(s.models.map(m => m.name), ['Deep', 'Quick (Default)', 'Auto (default)'], 'the saved model is no longer offered: the agent\'s own start value');
   assert.deepEqual(s.modelMenu.efforts.map(e => [e.value, e.label]), [['low', 'Low (Default)'], ['high', 'High'], ['gone', 'Gone']], 'the saved effort, offered, wins over the agent\'s');
