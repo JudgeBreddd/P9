@@ -380,12 +380,13 @@ test('W1 in the window: the app raises the two-versions box on connect; Not now 
   const ssh = path.join(directory, 'ssh');
   await sh(ssh, `FAKE_RUNTIME='${runtime}' FAKE_SSH_LOG='${path.join(directory, 'ssh.log')}' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`);
   // P9_PACKAGED: the build kind that needs no git checkout to know its version (the staged copy has none).
-  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: here, P9_PACKAGED: '1', P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: here, P9_PACKAGED: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   let page = await app.firstWindow();
-  await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
+  // Only the app's IPC is driven here; a packaged build ignores P9_NEXT, so no page is named.
+  await page.waitForFunction(() => !!window.p9?.server, null, { timeout: 30000 });
   await app.evaluate(({ dialog }) => { globalThis.asked = []; dialog.showMessageBox = async (...args) => { globalThis.asked.push(args.at(-1)); return { response: 0 }; }; });
   // A switch is the IPC reaching the app. A call that fails may never have left the window (one still loading); swallowed,
   // the wait below passed on the connection already up and the update status never came (O95). So a failed call is made
