@@ -3627,8 +3627,9 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           className="max-w-72 rounded-md border-border bg-card text-[11.5px]"
                         >
                           <span className="flex min-w-0 items-center">
-                          {q.file ? (
-                            // A file from Send to chat: its name, its path on hover; there is no reply to show.
+                          {q.file && (q.text === q.file || q.text.startsWith(q.file + "\n")) ? (
+                            // A file from Send to chat (its text starts with its path): its name, its path on hover; there is
+                            // no reply to show. A quote that only names its file (the old screen's) shows its words.
                             <span title={q.file} className="min-w-0 truncate">{`${fwd(q.file, { ws }).split("/").pop()}${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}</span>
                           ) : (
                           <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 shrink truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
