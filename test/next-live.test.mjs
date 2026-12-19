@@ -4083,10 +4083,11 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   const at = Date.UTC(2026, 11, 3, 12), lint = { name: 'lint', command: 'pnpm lint', point: 'before-merge', blocking: true }, fmt = { name: 'fmt', command: 'pnpm fmt', point: 'before-ready' };
   const hooks = (rows) => [{ name: 'hooks.json', text: JSON.stringify({ scripts: rows }) }];
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
-    sprints: [{ lead: 's-run', title: 'Phase 9', prep: false, started: { at, scripts: [lint] }, files: hooks([lint, fmt]) }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at }, files: [] }] };
+    sprints: [{ lead: 's-run', title: 'Phase 9', prep: false, started: { at, scripts: [lint] }, files: hooks([lint, fmt]) }, { lead: 's-done', title: 'Phase 8', prep: false, started: { at }, closed: { at }, files: [] },
+      { lead: 's-prep', title: 'Phase 10', prep: true, files: hooks([lint]) }] };
   await page.addInitScript(({ project, LIST, HISTORY, lint, fmt }) => {
     window.calls = []; window.libDown = 1; // the window's first read of what stands gets no answer
-    const st = { library: [{ name: 'backup', command: '/usr/bin/backup now', point: 'after-close' }], allowed: false, additional: [], waiting: [fmt], hash: 'h1' };
+    const st = { library: [{ name: 'backup', command: '/usr/bin/backup now', point: 'after-close' }, { name: 'tick', command: 'pnpm tick', point: 'every', every: 15 }], allowed: false, additional: [], waiting: [fmt], hash: 'h1' };
     const points = ['before-start', 'before-new-worker', 'before-merge', 'before-close', 'sprint-start', 'before-ready', 'every'];
     window.p9 = { chat: async (action, body) => {
       window.calls.push([action, body]);
@@ -4095,6 +4096,16 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') return window.down ? { status: 500, body: {} } : { status: 200, body: { project } };
       if (action === 'scriptLibrary') return window.libDown-- > 0 ? { status: 500, body: {} } : { status: 200, body: { ...st, points, blocking: points.slice(0, 4) } };
+      // P9's own refusals: a bad name, an Every outside 10 to 120 minutes.
+      if (action === 'saveScript' && (/\s/.test(body.script.name) || body.script.every < 10 || body.script.every > 120)) return { status: 400, body: { detail: 'every is 10 to 120 minutes, and a name has no spaces' } };
+      if (action === 'saveScript' && !body.sprint) { st.library = [...st.library.filter(l => l.name !== body.script.name), body.script]; return { status: 200, body: { library: st.library } }; }
+      if (action === 'addScript') { const row = st.library.find(l => l.name === body.name); sp.files[0].text = JSON.stringify({ scripts: [...file(), row] }); st.waiting.push(row); return { status: 200, body: { pending: true } }; }
+      if (action === 'removeScript' && body.sprint) { sp.files[0].text = JSON.stringify({ scripts: file().filter(r => r.name !== body.name) }); return { status: 200, body: {} }; }
+      if (action === 'removeScript') { st.library = st.library.filter(l => l.name !== body.name); return { status: 200, body: { library: st.library } }; }
+      if (action === 'allowScripts') { st.allowed = body.on; return { status: 200, body: {} }; }
+      // An agent adds a row between the read and the press: the old hash is refused.
+      if (action === 'approveScripts' && window.raceOnce) { window.raceOnce = false; st.waiting.push({ name: 'r2', command: 'pnpm r2', point: 'before-close' }); st.hash = 'h9'; }
+      if (action === 'approveScripts' && body.hash !== st.hash) return { status: 409, body: { detail: 'The list changed since you read it' } };
       if (action === 'approveScripts') { const got = st.waiting.filter(w => !body.names || body.names.includes(w.name)); st.waiting = st.waiting.filter(w => !got.includes(w)); st.additional.push(...got); st.hash = 'h2'; return { status: 200, body: { approved: got } }; }
       if (action === 'saveScript' && body.sprint) { sp.files[0].text = JSON.stringify({ scripts: [...file(), body.script] }); st.waiting.push(body.script); return { status: 200, body: { pending: true } }; }
       if (action === 'runSprintScript') return { status: 200, body: { exit: 0, ms: 12, line: 'ok' } };
@@ -4105,7 +4116,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
       return new Promise(() => {});
     } };
     // An agent's sprint_script_save in the daemon: hooks.json and what waits change, and no event says so.
-    window.agentSaves = (row) => { const sp = project.sprints[0]; sp.files[0].text = JSON.stringify({ scripts: [...JSON.parse(sp.files[0].text).scripts, row] }); st.waiting.push(row); st.hash = 'h3'; };
+    window.agentSaves = (row) => { const sp = project.sprints[0]; sp.files[0].text = JSON.stringify({ scripts: [...JSON.parse(sp.files[0].text).scripts, row] }); (st.allowed ? st.additional : st.waiting).push(row); st.hash = 'h3'; };
     window.dropSprint = () => { project.sprints = project.sprints.slice(1); };
   }, { project, LIST, HISTORY, lint, fmt });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
@@ -4113,8 +4124,8 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   await page.getByTitle("Open this project's page").click();
   const pj = page.locator('[data-slot="project-page"]');
   await pj.locator('[data-slot="project-sprint"]').first().waitFor();
-  assert.equal(await pj.getByRole('button', { name: 'Sprint scripts' }).count(), 1, 'a closed sprint has no scripts to change');
-  await pj.getByRole('button', { name: 'Sprint scripts' }).click();
+  assert.equal(await pj.getByRole('button', { name: 'Sprint scripts' }).count(), 2, 'a closed sprint has no scripts to change');
+  await pj.getByRole('button', { name: 'Sprint scripts' }).first().click();
   const dlg = page.getByRole('dialog', { name: 'Sprint scripts: Phase 9' });
   const rows = (where) => dlg.locator(`[data-slot="script-row"][data-where="${where}"] .font-mono`).allInnerTexts();
   const sent = (a) => page.evaluate((a) => window.calls.filter(([x]) => x === a).map(([, { op, ...b }]) => b), a);
@@ -4126,7 +4137,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   assert.deepEqual(await rows('approved'), ['lint (before-merge, blocking): pnpm lint']);
   assert.deepEqual(await rows('waiting'), ['fmt (before-ready): pnpm fmt']);
   assert.deepEqual(await rows('sprint'), ['lint (before-merge, blocking): pnpm lint', 'fmt (before-ready): pnpm fmt'], 'hooks.json, in the shared scriptLine words');
-  assert.deepEqual(await rows('library'), ['backup (after-close): /usr/bin/backup now']);
+  assert.deepEqual(await rows('library'), ['backup (after-close): /usr/bin/backup now', 'tick (repeats every 15 minutes): pnpm tick']);
   // Approve: the hash it was read with goes back; the row moves to Running.
   await dlg.locator('[data-where="waiting"]').getByRole('button', { name: 'Approve' }).click();
   await said.filter({ hasText: 'Approved: fmt. It runs at its point from now on.' }).waitFor();
@@ -4169,9 +4180,70 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   const before = await reads(); await page.evaluate(() => { window.down = true; });
   await page.waitForFunction((n) => window.calls.filter(([x]) => x === 'project').length > n + 1, before, { timeout: 15000 });
   assert.deepEqual(await rows('sprint'), ['lint (before-merge, blocking): pnpm lint', 'fmt (before-ready): pnpm fmt', 'smoke (repeats every 30 minutes): pnpm smoke', 'docs (before-close): pnpm docs']);
+  await page.evaluate(() => { window.down = false; });
+  // Approve on a list that changed since the read: refused, said, and the list as it is now is drawn; Approve all takes both.
+  await page.evaluate(() => { window.raceOnce = true; window.agentSaves({ name: 'r1', command: 'pnpm r1', point: 'before-close' }); });
+  await dlg.locator('[data-where="waiting"]', { hasText: 'r1' }).waitFor({ timeout: 10000 });
+  await dlg.locator('[data-where="waiting"]', { hasText: 'r1' }).getByRole('button', { name: 'Approve' }).click();
+  await said.filter({ hasText: 'Not done: The list changed since you read it' }).waitFor();
+  assert.deepEqual(await rows('waiting'), ['r1 (before-close): pnpm r1', 'r2 (before-close): pnpm r2']);
+  await dlg.getByRole('button', { name: 'Approve all' }).click();
+  await said.filter({ hasText: 'Approved: r1, r2. They run at their points from now on.' }).waitFor();
+  assert.deepEqual((await sent('approveScripts')).at(-1), { sprint: 's-run', hash: 'h9' }, 'all: no names, the hash it read');
+  // Allow additional scripts: Turn on after the warning; an agent's row then runs with no Approve. Its name is text, not markup.
+  await dlg.getByRole('checkbox', { name: 'Allow additional scripts' }).click();
+  assert.equal(await dlg.locator('[data-slot="scripts-warn"] p').textContent(), 'With this on, any script an agent adds to a started sprint runs as you, outside every agent\'s mode, without asking you first. It holds for every sprint until you turn it off.');
+  await dlg.getByRole('button', { name: 'Turn on' }).click();
+  await said.filter({ hasText: 'Allow additional scripts is on, for every sprint.' }).waitFor();
+  await page.evaluate(() => window.agentSaves({ name: '<b>x</b>', command: 'echo <i>', point: 'before-close' }));
+  await dlg.locator('[data-where="additional"]', { hasText: '<b>x</b> (before-close): echo <i>' }).waitFor({ timeout: 10000 });
+  assert.equal(await dlg.locator('[data-where="waiting"]', { hasText: '<b>x</b>' }).count(), 0, 'on: it runs, nothing to approve');
+  assert.equal(await dlg.locator('[data-slot="script-row"] b, [data-slot="script-row"] i').count(), 0);
+  // Off is not asked; a row added after waits again.
+  await dlg.getByRole('checkbox', { name: 'Allow additional scripts' }).click();
+  await said.filter({ hasText: 'Allow additional scripts is off.' }).waitFor();
+  assert.equal(await dlg.locator('[data-slot="scripts-warn"]').count(), 0);
+  assert.deepEqual(await sent('allowScripts'), [{ on: true }, { on: false }]);
+  await page.evaluate(() => window.agentSaves({ name: 'w2', command: 'pnpm w2', point: 'before-close' }));
+  await dlg.locator('[data-where="waiting"]', { hasText: 'w2' }).waitFor({ timeout: 10000 });
+  // The library: a sprint row saved to it; Edit fills the form, minutes too; an Every outside 10 to 120 is P9's refusal, saved nowhere.
+  const footer = said.locator('..');
+  await dlg.locator('[data-where="sprint"]', { hasText: 'fmt' }).getByRole('button', { name: 'Save to library' }).click();
+  await said.filter({ hasText: 'In your library: fmt.' }).waitFor();
+  assert.deepEqual((await rows('library')).at(-1), 'fmt (before-ready): pnpm fmt');
+  await dlg.locator('[data-where="library"]', { hasText: 'tick' }).getByRole('button', { name: 'Edit' }).click();
+  assert.deepEqual([await dlg.getByRole('textbox', { name: 'Name' }).inputValue(), await dlg.getByRole('textbox', { name: 'Command' }).inputValue(), await dlg.getByRole('spinbutton', { name: 'Every (minutes)' }).inputValue()], ['tick', 'pnpm tick', '15']);
+  await dlg.getByRole('spinbutton', { name: 'Every (minutes)' }).fill('5');
+  const lib0 = await rows('library'), file0 = await rows('sprint');
+  await footer.getByRole('button', { name: 'Save to library' }).click();
+  await said.filter({ hasText: 'Not done: every is 10 to 120 minutes, and a name has no spaces' }).waitFor();
+  assert.equal(await said.getAttribute('role'), 'alert');
+  await footer.getByRole('button', { name: 'Save to sprint' }).click();
+  await said.filter({ hasText: 'Not done: every is 10 to 120 minutes' }).waitFor();
+  assert.deepEqual([await rows('library'), await rows('sprint')], [lib0, file0], 'a refused row is saved nowhere');
+  assert.equal(await dlg.getByRole('textbox', { name: 'Name' }).inputValue(), 'tick', 'and the form keeps it');
+  // Add to sprint from the library, then Remove from the sprint and from the library.
+  await dlg.locator('[data-where="library"]', { hasText: 'backup' }).getByRole('button', { name: 'Add to sprint' }).click();
+  await said.filter({ hasText: 'In this sprint: backup. It waits under Added after Start until you approve it.' }).waitFor();
+  assert.deepEqual((await rows('sprint')).at(-1), 'backup (after-close): /usr/bin/backup now');
+  await dlg.locator('[data-where="sprint"]', { hasText: 'backup' }).getByRole('button', { name: 'Remove' }).click();
+  await said.filter({ hasText: 'Removed from this sprint: backup. An approved copy still runs until you press Start sprint again.' }).waitFor();
+  assert.equal(await dlg.locator('[data-where="sprint"]', { hasText: 'backup' }).count(), 0);
+  await dlg.locator('[data-where="library"]', { hasText: 'tick' }).getByRole('button', { name: 'Remove' }).click();
+  await said.filter({ hasText: 'Removed from your library: tick. Sprints that took a copy keep it.' }).waitFor();
+  assert.deepEqual(await sent('removeScript'), [{ name: 'backup', sprint: 's-run' }, { name: 'tick' }]);
+  assert.deepEqual(await rows('library'), ['backup (after-close): /usr/bin/backup now', 'fmt (before-ready): pnpm fmt']);
   // The sprint leaves the project while the window is open: the window says so instead of going blank.
-  await page.evaluate(() => { window.down = false; window.dropSprint(); });
+  await page.evaluate(() => { window.dropSprint(); });
   await page.locator('[data-slot="scripts-said"]', { hasText: "This sprint's scripts did not load: the sprint is gone." }).waitFor({ timeout: 10000 });
+  // A sprint not started yet: nothing approved, so no Run now and no Added after Start.
+  await page.keyboard.press('Escape');
+  await pj.getByRole('button', { name: 'Sprint scripts' }).click();
+  const prep = page.getByRole('dialog', { name: 'Sprint scripts: Phase 10' });
+  await prep.locator('[data-where="sprint"]').first().waitFor();
+  assert.match(await prep.getByRole('region', { name: 'Approved at Start' }).innerText(), /None yet: nothing is approved before Start sprint\./);
+  assert.equal(await prep.getByRole('button', { name: 'Run now' }).count(), 0);
+  assert.equal(await prep.getByRole('region', { name: 'Added after Start' }).count(), 0);
   assert.deepEqual(errors, []);
 });
 
