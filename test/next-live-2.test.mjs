@@ -1745,6 +1745,18 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await menu('Deploy check', 'Open to questions');
   assert.deepEqual(await sent('askableChat'), { id: A, on: true });
   await note().getByText('Deploy check is open to questions from other chats in its project. It answers them read-only.').waitFor();
+  await menu('Deploy check', 'Close to questions');
+  assert.deepEqual(await sent('askableChat', 2), { id: A, on: false });
+  await note().getByText('Deploy check no longer takes questions from other chats.').waitFor();
+  // Archived, then brought back from the Archived list's own row menu.
+  await menu('Deploy check', 'Archive');
+  await sent('archiveChat', 3);
+  const shelf = page.locator('[data-slot="sidebar-archived-group"]');
+  await shelf.getByRole('button', { name: /^Archived/ }).click();
+  await shelf.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).waitFor();
+  await menu('Deploy check', 'Unarchive');
+  assert.deepEqual(await sent('archiveChat', 4), { id: A, archived: false });
+  await shelf.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).waitFor({ state: 'detached' });
 
   // Hand off to Remote Control: only a Claude chat's menu has it. No terminal: the command to run by hand; else its terminal opens.
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).hover();
