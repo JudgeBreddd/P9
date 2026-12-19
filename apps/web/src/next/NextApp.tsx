@@ -113,12 +113,12 @@ import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, c
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
-import { changeDiff } from "./live-card.mjs"
-import { wsPath, prText } from "../chat-files.mjs"
+import { artSig, changeDiff } from "./live-card.mjs"
+import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-import { mountFrame, KIND_NAMES, commentsText, noteKind, artSig } from "../artifact.mjs"
+import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
 import { commands } from "../commands.mjs"
@@ -1390,6 +1390,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (overCap([...quotes, { text }], draft.trim())) return setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
     patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg: "", text, comment: "", file }] }))
     setAttachSay(null)
+    requestAnimationFrame(() => composerBox()?.focus())
   }
   // Open in Dev Focus: the chat's folder becomes Dev's folder (the desktop's Open Folder checks), then Dev shows. Without the
   // bridge (the browser, the samples) it only switches; a cancelled outside-folder ask stays put.
@@ -1417,14 +1418,16 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [prSay, setPrSay] = React.useState<string | null>(null)
   const prChat = React.useRef<string | null>(null)
   React.useEffect(() => { prChat.current = activeChat?.id ?? null; setPrSay(null) }, [activeChat?.id])
+  const prBusy = React.useRef(false) // a double click asks once
   const createPr = async (list: Change[]) => {
     const id = activeChat?.id
-    if (!id) return
+    if (!id || prBusy.current) return
     const t = prText(list)
     if (t.length > MAX_TEXT) return setPrSay(`Not sent: the list of ${list.length} files is ${t.length.toLocaleString()} characters, over the ${MAX_TEXT.toLocaleString()} one message can hold.`)
     setPrSay(null)
+    prBusy.current = true
     const r = store.sendMessage(id, t, "user", { when: "idle" }) as Promise<string | null> | null
-    const code = r ? await r : "no-messages"
+    const code = r ? await r.finally(() => { prBusy.current = false }) : (prBusy.current = false, "no-messages")
     if (!code || prChat.current !== id) return
     setPrSay(code === "no-messages" ? "Not sent: this chat takes no messages."
       : code === "turn-running" || code === "sprint-paused" ? "Not sent: the chat is working. Press Create PR when it is done."
@@ -1893,9 +1896,12 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const openArtifact = (a: Artifact, list?: boolean) => {
     const chat = activeChat?.id ?? "", key = `${chat}\n${noteKind(a.kind)}\n${a.src}`
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
+    // Pinned shows in the side cards, so they open as Pin's button opens them.
+    if (a.mode === "pinned" && !(artifact?.open && artifact.chat === chat && artifact.a.title === a.title)) setCardsPref(true)
     setArtifact((v) => {
       const same = !!v?.open && v.chat === chat && v.a.title === a.title // still open: a version step, or its chip while pinned
-      return { a, chat, open: true, pinned: same && v.pinned, full: same && v.full, list: list ?? (same && v.list) }
+      // A new one opens in the mode its fence names (panel, pinned or full), as the old screen did; a version step keeps the view.
+      return { a, chat, open: true, pinned: same ? !!v.pinned : a.mode === "pinned", full: same ? !!v.full : a.mode === "full", list: list ?? (same && v.list) }
     })
   }
   // The Plan view: kind plan is Markdown whose finished entries are struck (artifact.mjs), sharing a Markdown copy's comments.
@@ -1919,7 +1925,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits). Each artifact
   // opens once: every other time the chat is looked at (opened, its history read, a turn ending off screen) its artifacts
   // count as seen, but those of a turn still going (running or waiting on an answer). An open artifact view is left as it
-  // is (its comments not sent yet stay); the new one waits as a chip.
+  // is (its comments not sent yet stay); the new one waits as a chip. A new version of the open one (a checklist re-sent each
+  // turn) takes its place in the same mode, the user's Pin kept, unless comments wait to be sent.
   const turnSeen = React.useRef<{ id?: string; going?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
   React.useEffect(() => {
     const c = activeChat, was = turnSeen.current, going = !!c && !["idle", "stopped"].includes(c.state)
@@ -1932,7 +1939,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (!chatShown || was.id !== c.id || !was.going || going) return void arts(going ? msgs.slice(0, from) : msgs).forEach((a) => seen.add(artSig(a)))
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
-    if (found.length && !artifact?.open) openArtifact(found.at(-1)!)
+    const last = found.at(-1), mine = artifact?.open && artifact.chat === c.id
+    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) openArtifact(last)
   }, [activeChat?.id, activeChat?.state, activeChat?.loading]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {
@@ -2805,11 +2813,11 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                       <PanelRow title={`Show the changes to ${c.name} (read-only)`} className="items-center justify-between gap-2 py-1.5"
                         onClick={() => openArtifact({ kind: "diff", lang: "diff", mode: "panel", title: c.name, src: changeDiff(c.diffs) })}>
                         <span className="flex min-w-0 items-center gap-2">
-                          <Tag>Diff</Tag>
+                          <Tag className="shrink-0">Diff</Tag>
                           <span className="truncate text-sm font-medium">{c.name}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
-                          {(c.add > 0 || c.del > 0) && <span title={`${c.add} added, ${c.del} removed`}><span className="text-success">+{c.add}</span> <span className="text-destructive">-{c.del}</span></span>}
+                          {(c.add > 0 || c.del > 0) && <span title={`${c.add} line${c.add === 1 ? "" : "s"} added, ${c.del} removed, over ${c.diffs.length} write${c.diffs.length === 1 ? "" : "s"} in this chat`}><span className="text-success">+{c.add}</span> <span className="text-destructive">-{c.del}</span></span>}
                           <Tag>{c.kind}</Tag>
                         </span>
                       </PanelRow>
@@ -2832,7 +2840,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 </div>
               ) : (
               <div role="tabpanel" className="flex flex-col gap-1 px-3 pt-1 pb-3">
-                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string; open?: Artifact }) => (
+                {snap.artifacts.map((art: { id: string; title: string; kind: string; detail: string; open?: Artifact; versions?: Artifact[] }) => (
                   // A live chat's row opens its artifact, as its chip in the reply does; a sample row attaches a chip.
                   <PanelRow
                     key={art.id}
@@ -2842,6 +2850,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                     <span className="flex min-w-0 items-center gap-2">
                       <FileTextIcon className="size-3.5 shrink-0 text-ring" />
                       <span className="truncate text-[12.5px] font-medium">{art.title}</span>
+                      {(art.versions?.length ?? 0) > 1 && <span className="shrink-0 text-xs text-muted-foreground">· {art.versions!.length} versions</span>}
                     </span>
                     <span className="flex shrink-0 items-center gap-1">
                       <Tag className="text-[10.5px]">{art.kind}</Tag>
@@ -3618,9 +3627,15 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                           className="max-w-72 rounded-md border-border bg-card text-[11.5px]"
                         >
                           <span className="flex min-w-0 items-center">
+                          {q.file && (q.text === q.file || q.text.startsWith(q.file + "\n")) ? (
+                            // A file from Send to chat (its text starts with its path): its name, its path on hover; there is
+                            // no reply to show. A quote that only names its file (the old screen's) shows its words.
+                            <span title={q.file} className="min-w-0 truncate">{`${fwd(q.file, { ws }).split("/").pop()}${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}</span>
+                          ) : (
                           <Button type="button" variant="ghost" size="xs" title="Show the quoted reply" onClick={() => jumpTo(q)} className="block h-auto min-w-0 shrink truncate p-0 text-[11.5px] font-normal hover:bg-transparent">
                             {`“${q.text.replace(/\s+/g, " ").trim().slice(0, 60)}”${q.comment ? ` · ${q.comment.replace(/\s+/g, " ")}` : ""}`}
                           </Button>
+                          )}
                           <QuoteBox box={composerBox}
                             start={q.comment}
                             onAdd={(c) => editQuote(q.key, c)}

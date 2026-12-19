@@ -1156,7 +1156,7 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   assert.deepEqual(online(errors), []);
 }));
 
-// #606 r1 #7 (O293): Changes > Open in Dev through the desktop's own handler (not a stand-in, as test/artifacts.test.mjs's
+// Changes > Open in Dev through the desktop's own handler (not a stand-in, as test/next-artifacts-desktop.test.mjs's
 // path-and-line checks use): from Chat Focus the shell goes to Dev, and the editor's active tab is the file with the cursor on
 // the asked line, also when the file is already open at another line.
 test('F10 B: Open in Dev leaves the file the active tab with the cursor on the asked line', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {

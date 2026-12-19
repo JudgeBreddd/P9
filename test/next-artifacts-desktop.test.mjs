@@ -1,0 +1,397 @@
+// /next in the desktop app with a real daemon and the fake agent (it answers "echo:" and the prompt, so a prompt holding an
+// artifact block comes back as the agent's artifact): the six artifact types render in the sandboxed frame, and escape
+// attempts from inside that frame fail (threat model row 65). The turn's end opens the newest artifact in its view.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { _electron } from '@playwright/test';
+import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+
+const fake = path.join(root, 'test/fake-acp-agent.mjs');
+const F = '```';
+const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
+  headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+  body: body === undefined ? undefined : JSON.stringify(body) }).then((result) => JSON.parse(result.text || '{}'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The desktop on a daemon with one chat, opened; send(text) sends it from the box and returns the artifact's frame once its
+// view opened at the turn's end.
+// turns: [prompt, the reply that ends it] sent from the daemon before the window opens, in a chat on the folder proj.
+async function open(t, turns = [], before) {
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => { await mkdir(path.join(workspace, 'proj')); return { args: ['--acp-override', fake] }; });
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude', folder: 'proj' })).conversation;
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'title Artifacts' });
+  // turn: a prompt sent to a chat (this one unless named) from the daemon, back once its reply came.
+  // replies: the texts of a chat's updates, oldest first.
+  const replies = async (chat = id) => {
+    const out = [];
+    for (let after = 0, pg; (pg = await call(instance, `/chat/events?after=${after}&only=${chat}`)).events.length; after = pg.cursor)
+      for (const e of pg.events) if (e.type === 'update' && typeof e.data.content?.text === 'string') out.push(e.data.content.text);
+    return out;
+  };
+  const said = async (chat, text) => (await replies(chat)).some((r) => r.startsWith(text));
+  const turn = async (text, reply, chat = id) => {
+    await call(instance, `/chat/${chat}/prompt`, 'POST', { text });
+    for (const end = Date.now() + 20000; !await said(chat, reply); await sleep(200)) assert.ok(Date.now() < end, 'timed out: ' + reply);
+  };
+  for (const [text, reply] of turns) await turn(text, reply);
+  const extra = await before?.(instance);
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-next-art-')), profile = path.join(home, 'profile');
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Artifacts' }).click({ timeout: 30000 });
+  const box = page.locator('[data-slot="chat-main"] [data-slot="chat-dock"] textarea');
+  const view = page.locator('[data-slot="artifact-view"]');
+  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); } };
+  const send = async (text) => {
+    if (await view.count()) { await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); }
+    await box.fill(text.startsWith(F) ? 'Here:\n' + text : text); await box.press('Enter'); // the echo's fence starts a line
+    await view.waitFor({ timeout: 20000 });
+    return page.frameLocator('[data-slot="artifact-view"] iframe');
+  };
+  const list = async () => { // the button opens and closes the panel
+    const panel = page.locator('[data-slot="artifacts-panel"]');
+    if (!(await panel.isVisible())) await page.getByRole('button', { name: /^Artifacts \(\d+\)$/ }).click();
+    return panel;
+  };
+  return { app, page, shot, send, view, list, turn, extra, replies, instance, id };
+}
+
+test('/next desktop: the six artifact types render in the sandboxed frame', { timeout: 120000 }, async (t) => {
+  const { page, shot, send, view } = await open(t);
+  const types = [
+    ['markdown', `${F}markdown artifact Notes\n## Heading\n\nSome **bold** text and a [link](https://example.com).\n\n<b>raw html stays text</b>\n${F}`,
+      async (f) => { assert.equal(await f.locator('h2').textContent({ timeout: 10000 }), 'Heading'); assert.equal(await f.locator('b').count(), 0, 'raw HTML in Markdown is text'); }],
+    ['code', `${F}python artifact Script\ndef hello():\n    return "<script>"\n${F}`,
+      async (f) => assert.match(await f.locator('pre code').textContent({ timeout: 10000 }), /return "<script>"/)],
+    ['html', `${F}html artifact Page\n<!doctype html><h1 id="t">Hello</h1><script>document.getElementById('t').textContent += ' from a script'</script>\n${F}`,
+      async (f) => { await f.getByText('Hello from a script').waitFor({ timeout: 10000 }); }],
+    ['svg', `${F}svg artifact Circle\n<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><circle id="c" cx="60" cy="60" r="50" fill="tomato"/></svg>\n${F}`,
+      async (f) => assert.equal(await f.locator('#c').getAttribute('r', { timeout: 10000 }), '50')],
+    ['mermaid', `${F}mermaid artifact Flow\nflowchart LR\n  A[Ask] --> B[Build] --> C[Ship]\n${F}`,
+      async (f) => { await f.locator('pre.mermaid svg').waitFor({ timeout: 15000 }); assert.match(await f.locator('pre.mermaid svg').textContent(), /Build/); }],
+    ['react', `${F}jsx artifact Counter\nimport { useState } from 'react';\nexport default function App() {\n  const [n, setN] = useState(0);\n  return <button id="b" onClick={() => setN(n + 1)}>Clicked {n}</button>;\n}\n${F}`,
+      async (f) => { await f.locator('#b').waitFor({ timeout: 15000 }); await f.locator('#b').click(); assert.equal(await f.locator('#b').textContent(), 'Clicked 1'); }],
+  ];
+  for (const [kind, text, check] of types) {
+    const f = await send(kind + ':\n' + text);
+    assert.equal(await view.getByRole('heading').innerText(), { markdown: 'Notes', code: 'Script', html: 'Page', svg: 'Circle', mermaid: 'Flow', react: 'Counter' }[kind]);
+    await check(f);
+    await shot('next-artifact-' + kind);
+  }
+  assert.equal(await page.locator('[data-slot="artifact-view"] iframe').getAttribute('sandbox'), 'allow-scripts');
+});
+
+// Every attempt runs inside one HTML artifact and writes what happened.
+test('/next desktop: escape attempts from inside the artifact frame fail', { timeout: 120000 }, async (t) => {
+  let hits = 0; const server = createServer((_q, s) => { hits++; s.end('ok'); }); await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
+  const port = server.address().port;
+  const { app, page, send } = await open(t);
+  const shell = page.url();
+  const probe = `<!doctype html><pre id="out"></pre><form id="f" method="post" action="p9://frame/"><input name="x" value="1"></form><script>
+const out = {}, v = [];
+document.addEventListener('securitypolicyviolation', e => v.push(e.effectiveDirective));
+const put = (k, val) => { out[k] = val; document.getElementById('out').textContent = JSON.stringify({ out, v }); };
+const tryit = async (k, f) => { try { put(k, 'ok:' + await f()); } catch (e) { put(k, 'blocked:' + e.name); } };
+tryit('origin', () => self.origin);
+tryit('parentDocument', () => parent.document.title);
+tryit('parentP9', () => typeof parent.p9);
+tryit('windowP9', () => typeof window.p9);
+tryit('top', () => { top.location = 'https://example.com/'; return 'set'; });
+tryit('fetchLocal', () => fetch('http://127.0.0.1:${port}/x').then(r => r.status));
+tryit('fetchApp', () => fetch('p9://app/index.html').then(r => r.status));
+tryit('notification', () => Notification.requestPermission());
+const img = new Image(); img.onload = () => put('img', 'ok:loaded'); img.onerror = () => put('img', 'blocked:error'); img.src = 'http://127.0.0.1:${port}/i.png';
+setTimeout(() => { try { document.getElementById('f').submit(); put('form', 'submitted'); } catch (e) { put('form', 'blocked:' + e.name); } }, 300);
+setTimeout(() => put('done', true), 1500);
+</script>`;
+  const f = await send(`probe:\n${F}html artifact Probe\n${probe}\n${F}`);
+  let r = null;
+  for (const end = Date.now() + 15000; Date.now() < end && !r?.out?.done; await sleep(200)) r = JSON.parse(await f.locator('#out').textContent({ timeout: 1000 }).catch(() => '{}') || '{}');
+  assert.ok(r?.out?.done, 'the probe finished and its frame is still the probe (the form post did not navigate it): ' + JSON.stringify(r));
+  const o = r.out;
+  assert.equal(o.origin, 'ok:null', 'sandbox without allow-same-origin: an opaque origin');
+  assert.match(o.parentDocument, /^blocked:SecurityError/, 'parent.document');
+  assert.match(o.parentP9, /^blocked:SecurityError/, 'parent.p9');
+  assert.equal(o.windowP9, 'ok:undefined', 'window.p9 inside the frame');
+  assert.match(o.top, /^blocked:/, 'top.location =');
+  assert.match(o.fetchLocal, /^blocked:TypeError/, 'fetch to a local server');
+  assert.match(o.fetchApp, /^blocked:TypeError/, 'fetch to P9 itself');
+  assert.equal(o.img, 'blocked:error', 'an <img src="http://...">');
+  assert.ok(['ok:denied', 'ok:default'].includes(o.notification), 'notifications: ' + o.notification);
+  assert.ok(r.v.includes('connect-src') && r.v.includes('img-src'), 'the frame CSP refused the network: ' + r.v.join(', '));
+  assert.equal(hits, 0, 'nothing reached the local server');
+  assert.equal(page.url(), shell, 'the window is still P9');
+  // The window's CSP is why the frame is a page of its own: a srcdoc frame inherits it, and its inline script never runs.
+  const srcdoc = await page.evaluate(() => new Promise((done) => {
+    const fr = document.createElement('iframe'); fr.setAttribute('sandbox', 'allow-scripts'); fr.srcdoc = '<script>parent.postMessage("srcdoc-ran", "*")</script>';
+    addEventListener('message', (e) => { if (e.data === 'srcdoc-ran') done('ran'); }); document.body.append(fr);
+    setTimeout(() => { fr.remove(); done('did not run'); }, 1500);
+  }));
+  assert.equal(srcdoc, 'did not run', 'a srcdoc frame runs under the window CSP');
+  const frames = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.mainFrame.framesInSubtree.map((fr) => fr.url));
+  assert.ok(frames.includes('p9://frame/'), 'the frame is p9://frame/: ' + frames.join(', '));
+});
+
+// The Changes tab on a chat's edit calls: newest first, lines counted over a file's finished writes (a failed one is left
+// out), what its newest write did; a v2 deleted file stays Deleted after a status-only completion and a later update for
+// another file; a renamed one says where it came from. The diff is read-only and steps through every write.
+test('/next desktop: the Changes tab counts, labels and shows each changed file read-only', { timeout: 120000 }, async (t) => {
+  const { page, shot, list, view } = await open(t, [['mc13 writes', 'mc13 done'], ['v2 kinds', 'v2 kinds done'], ['v2 delete then done', 'v2 delete done']]);
+  const panel = await list();
+  const changes = panel.getByRole('tab', { name: /^Changes/ });
+  assert.equal(await panel.getByText(/^Files changed through the shell/).count(), 0, 'the shell note is not on the Artifacts tab');
+  await changes.click();
+  const rows = panel.locator('[data-slot="changes-list"] > div > button');
+  await rows.first().waitFor({ timeout: 15000 });
+  // other.md and gone.md come from one edit call, so their order between them is not asserted.
+  const texts = await rows.allInnerTexts().then((l) => l.map((r) => r.replace(/\s+/g, ' ').trim()));
+  assert.deepEqual([...texts.slice(0, 2).sort(), ...texts.slice(2)], [
+    'Diff gone.md +0 -2 Deleted', 'Diff other.md +1 -1 Edited', 'Diff moved.md +1 -1 Edited',
+    'Diff redo.md +4 -2 Created, edited ×1', 'Diff notes.md +2 -1 Edited ×2', 'Diff new.md +4 -1 Created, edited ×1']);
+  assert.equal(await rows.filter({ hasText: 'new.md' }).locator('[title$="in this chat"]').getAttribute('title'), '4 lines added, 1 removed, over 2 writes in this chat');
+  const colour = (sel) => rows.filter({ hasText: 'notes.md' }).locator(sel).evaluate((e) => getComputedStyle(e).color);
+  assert.notEqual(await colour('.text-success'), await colour('.text-destructive'), 'added and removed in different colours');
+  assert.equal(await panel.getByText(/^Files changed through the shell are listed only/).isVisible(), true, 'the shell note is under the list');
+  // A deleted file opens no Dev and goes to no chat.
+  const tools = (name) => rows.filter({ hasText: name }).locator('xpath=following-sibling::span[1]').getByRole('button').allInnerTexts();
+  assert.deepEqual(await tools('gone.md'), ['Copy path']);
+  assert.ok((await tools('moved.md')).includes('Send to chat'));
+  await shot('next-changes');
+  const diff = async (name) => { await rows.filter({ hasText: name }).click(); await view.waitFor(); return page.frameLocator('[data-slot="artifact-view"] iframe').locator('pre'); };
+  const pre = await diff('new.md');
+  assert.match(await pre.innerText({ timeout: 15000 }), /@@ Edit 1 of 2 @@[\s\S]*@@ Edit 2 of 2 @@/, 'the diff view steps through both writes');
+  assert.equal(await view.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
+  assert.equal(await page.frameLocator('[data-slot="artifact-view"] iframe').locator('[contenteditable], textarea, input').count(), 0, 'nothing in the diff is editable');
+  assert.equal(await view.getByRole('button', { name: /Apply/ }).count(), 0, 'no Apply');
+  await shot('next-changes-diff');
+  await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  if (!await rows.first().isVisible()) { await list(); await changes.click(); }
+  assert.match(await (await diff('moved.md')).innerText({ timeout: 15000 }), /^Renamed from was\.md\n@@ -1 \+1 @@\n- a\n\+ b/);
+});
+
+// A chat's artifact stays listed after the chat compacts and works on past what a reload loads, and it still opens.
+test('/next desktop: an artifact is still listed after its chat compacts and the window reloads', { timeout: 150000 }, async (t) => {
+  const { page, shot, list, turn, view } = await open(t, [[`Here:\n${F}markdown artifact Release notes\n# Shipped\n\nThe list works.\n${F}`, 'echo:Here']]);
+  await page.getByRole('button', { name: 'Artifacts (1)' }).waitFor({ timeout: 15000 });
+  await turn('compact', 'after compact');
+  await turn('many steps', 'All steps done.');
+  await page.reload();
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Artifacts' }).click({ timeout: 30000 });
+  await page.getByText('All steps done.').first().waitFor({ timeout: 15000 });
+  assert.equal(await page.getByText('The list works.').count(), 0, 'the artifact\'s reply is not loaded');
+  const panel = await list();
+  const row = panel.getByRole('tabpanel').getByRole('button', { name: /Release notes/ });
+  assert.equal(await row.count(), 1);
+  await shot('next-artifacts-after-compact');
+  await row.click();
+  await view.waitFor();
+  await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Shipped' }).waitFor({ timeout: 15000 });
+});
+
+// One row per title with its version count, opening the newest; a re-sent older version becomes the newest; the same text
+// as another type is another version.
+test('/next desktop: the list shows one row per title with its versions; a re-sent one is the newest', { timeout: 150000 }, async (t) => {
+  const { page, shot, send, list, view, turn } = await open(t);
+  const md = (title, body) => `${F}markdown artifact ${title}\n${body}\n${F}`;
+  // The same artifact sent again opens nothing by itself (each opens once), so it goes from the daemon; r1, r2 tell the replies apart.
+  const again = async (n, text) => { if (await view.count()) { await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); } await turn(n + '\n' + text, `echo:${n}\n`); await page.getByText(`echo:${n}`).waitFor(); }; // on screen: the list has re-sorted
+  await send(md('P9 checklist', '# One')); await again('r1', md('P9 checklist', '# One')); await send(md('P9 checklist', '# Two')); await send(md('Other notes', '# Other'));
+  const frame = page.frameLocator('[data-slot="artifact-view"] iframe');
+  const pick = async (title) => {
+    if (await view.count()) { await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); }
+    const rows = (await list()).getByRole('tabpanel').getByRole('button').filter({ hasText: title });
+    await rows.first().waitFor({ timeout: 10000 });
+    const texts = await rows.allInnerTexts();
+    await rows.first().click(); await view.waitFor();
+    return texts.map((r) => r.replace(/\s+/g, ' ').trim());
+  };
+  assert.deepEqual(await pick('P9 checklist'), ['P9 checklist · 2 versions Markdown'], 'one row for the title, with its two different versions');
+  await shot('next-artifact-versions-row');
+  assert.equal(await view.getByRole('heading').innerText(), 'P9 checklist · version 2 of 2');
+  await frame.getByRole('heading', { name: 'Two' }).waitFor({ timeout: 15000 });
+  await view.getByRole('button', { name: 'Older version' }).click();
+  await frame.getByRole('heading', { name: 'One' }).waitFor({ timeout: 15000 });
+  await again('r2', md('P9 checklist', '# One'));
+  assert.deepEqual(await pick('P9 checklist'), ['P9 checklist · 2 versions Markdown'], 'a re-sent older version: still one row');
+  assert.equal(await view.getByRole('heading').innerText(), 'P9 checklist · version 2 of 2');
+  await frame.getByRole('heading', { name: 'One' }).waitFor({ timeout: 15000 });
+  await send(`${F}html artifact Same text\n<b>same</b>\n${F}`); await send(md('Same text', '<b>same</b>'));
+  await pick('Same text');
+  assert.equal(await view.getByRole('heading').innerText(), 'Same text · version 2 of 2', 'the same text as another type is another version');
+  await view.getByRole('button', { name: 'Older version' }).click();
+  await view.getByRole('heading', { name: 'Same text · version 1 of 2' }).waitFor();
+});
+
+// An open artifact stays open through replies in its chat and another, and through a new version while a comment is being
+// typed on it; the user's Pin keeps it pinned through a turn's end,
+// the agent sending it again unpinned, and a trip to another chat, where it is not shown.
+test('/next desktop: an open artifact stays through replies; the user\'s Pin holds and shows only in its own chat', { timeout: 150000 }, async (t) => {
+  const { page, shot, send, view, turn, extra: other } = await open(t, [], async (instance) => {
+    const other = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+    await call(instance, `/chat/${other}/prompt`, 'POST', { text: 'title Other' }); // no reply; the card shows the title
+    return other;
+  });
+  await send(`${F}html artifact Box stays\n<h1>Panel</h1>\n${F}`);
+  await turn('more words', 'echo:more words');
+  await turn('other chat words', 'echo:other chat words', other);
+  await sleep(1500);
+  assert.equal(await view.isVisible(), true, 'still open after replies here and in another chat');
+  // A comment being typed holds the open version: a new one of the same title waits, and the typed text stays.
+  const comment = view.getByRole('textbox', { name: 'Comment' });
+  await comment.fill('Half typed');
+  const typed = `Typed:\n${F}html artifact Box stays\n<h1>Panel, newer</h1>\n${F}`;
+  await turn(typed, 'echo:' + typed);
+  await sleep(1500);
+  assert.equal(await comment.inputValue(), 'Half typed', 'the typed comment is kept');
+  await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Panel', exact: true }).waitFor({ timeout: 5000 });
+  await comment.fill('');
+  await view.getByRole('button', { name: 'Pin', exact: true }).click();
+  const pinned = page.locator('[data-slot="artifact-pinned"]');
+  await pinned.waitFor();
+  await view.waitFor({ state: 'detached', timeout: 5000 }); // pinned: no dialog over the chat
+  await turn('a turn without an artifact', 'echo:a turn');
+  assert.equal(await pinned.isVisible(), true, 'still pinned after a turn ends');
+  const again = `Again:\n${F}html artifact Box stays\n<h1>Panel, again</h1>\n${F}`;
+  await turn(again, 'echo:' + again);
+  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByRole('heading', { name: 'Panel, again' }).waitFor({ timeout: 15000 });
+  assert.equal(await view.count(), 0, 'the agent sending it again unpinned: the user\'s Pin wins');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Other' }).click();
+  await pinned.waitFor({ state: 'detached' });
+  await shot('next-pinned-other-chat');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Artifacts' }).click();
+  await pinned.waitFor();
+  await shot('next-pinned-back');
+  assert.match(await pinned.innerText(), /^Box stays/);
+});
+
+// Send to chat puts a changed file in the box as a chip of its name (its path on hover, no reply to jump to, the box
+// focused), once; × removes only that chip; the message carries the path and the typed text. Create PR asks the agent once
+// for a double click, and leaves the box's text and chip alone.
+test('/next desktop: Send to chat adds a file chip once; Create PR asks once and leaves the box alone', { timeout: 120000 }, async (t) => {
+  const { page, shot, list, replies, instance, id } = await open(t, [['mc13 writes', 'mc13 done']]);
+  const panel = await list();
+  await panel.getByRole('tab', { name: /^Changes/ }).click();
+  const rows = panel.locator('[data-slot="changes-list"] > div');
+  const sendTo = (name) => rows.filter({ hasText: name }).getByRole('button', { name: 'Send to chat' });
+  const dock = page.locator('[data-slot="chat-main"] [data-slot="chat-dock"]'), box = dock.locator('textarea'), chips = dock.locator('[data-slot="quote-chip"]');
+  await sendTo('notes.md').click();
+  await chips.first().waitFor({ timeout: 5000 });
+  assert.equal((await chips.first().innerText()).trim(), 'notes.md', 'the chip shows the file name');
+  assert.match(await chips.first().locator('[title$="notes.md"]').getAttribute('title'), /notes\.md$/, 'its path on hover');
+  assert.equal(await chips.first().getByRole('button', { name: 'Show the quoted reply' }).count(), 0, 'a file chip has no reply to jump to');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-slot="chat-dock"]'), null, { timeout: 3000 }); // the box has focus
+  await sendTo('notes.md').click(); await sleep(300);
+  assert.equal(await chips.count(), 1, 'the same file is in the box once');
+  await sendTo('new.md').click();
+  await chips.nth(1).waitFor({ timeout: 5000 });
+  await chips.nth(1).getByRole('button', { name: 'Remove quote' }).click();
+  await chips.nth(1).waitFor({ state: 'detached' });
+  assert.deepEqual(await chips.allInnerTexts().then((l) => l.map((x) => x.trim())), ['notes.md'], '× removes only its chip');
+  await box.fill('my own words');
+  await shot('next-send-to-chat');
+  const asks = async () => (await replies()).filter((r) => r.startsWith('echo:Create a pull request')).length;
+  await panel.getByRole('button', { name: 'Create PR' }).dblclick();
+  for (const end = Date.now() + 15000; !(await asks()); await sleep(200)) assert.ok(Date.now() < end, 'Create PR reached the agent');
+  await sleep(1500);
+  assert.equal(await asks(), 1, 'two clicks: one request');
+  assert.equal(await box.inputValue(), 'my own words', 'the box keeps its text');
+  assert.equal(await chips.count(), 1, 'and its chip');
+  await box.press('Enter');
+  let sent;
+  for (const end = Date.now() + 15000; !(sent = (await replies()).find((r) => r.startsWith('echo:') && r.includes('my own words'))); await sleep(200)) assert.ok(Date.now() < end, 'sent');
+  assert.ok(sent.includes('notes.md'), sent);
+  assert.ok(!sent.includes('new.md'), 'the removed chip is not sent');
+  await chips.first().waitFor({ state: 'detached', timeout: 5000 }); // the chip went with the message
+  // A turn running from elsewhere (the daemon would refuse Create PR, turn-running): the button is off, and nothing more is asked.
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tool-echo slow' });
+  const running = async () => { for (let after = 0, pg; (pg = await call(instance, `/chat/events?after=${after}&only=${id}`)).events.length; after = pg.cursor) if (pg.events.some((e) => e.data?.toolCallId === 'echo-1')) return true; return false; };
+  for (const end = Date.now() + 15000; !(await running()); await sleep(200)) assert.ok(Date.now() < end, 'the slow turn started');
+  assert.equal(await panel.getByRole('button', { name: 'Create PR' }).isDisabled(), true);
+  assert.equal(await asks(), 1, 'nothing more was sent');
+});
+
+// Open in Dev on a changed file: offered only for an absolute path inside the workspace; it asks main for the file's absolute
+// path at its first changed line (from the hunk, a whole-file text, or the line the agent reported), a backslash in a Linux
+// name kept. Main refuses an outside path, a relative one, line 0 and a folder. Dev off in Settings: no button.
+test('/next desktop: Open in Dev asks for the first changed line; main refuses what p9 edit refuses; Dev off hides it', { timeout: 120000 }, async (t) => {
+  const { app, page, shot, list, extra: ws } = await open(t, [['v2 diff out', 'v2 edited']], async (instance) => instance.workspace);
+  const panel = await list();
+  await panel.getByRole('tab', { name: /^Changes/ }).click();
+  const rows = panel.locator('[data-slot="changes-list"] > div');
+  const dev = (name) => rows.filter({ hasText: name }).getByRole('button', { name: 'Open in Dev' });
+  await dev('kept.md').waitFor({ timeout: 15000 });
+  assert.equal(await rows.filter({ hasText: 'p9-outside.md' }).count(), 1);
+  assert.equal(await dev('p9-outside.md').count(), 0, 'a file outside the workspace has no Open in Dev');
+  assert.equal(await rows.filter({ hasText: 'rel.md' }).count(), 1);
+  assert.equal(await dev('rel.md').count(), 0, 'a relative path has no Open in Dev');
+  for (const [p, line] of [['/etc/hostname', 1], ['proj/kept.md', 1], [path.join(ws, 'proj', 'kept.md'), 0], [path.join(ws, 'proj'), 1]])
+    assert.deepEqual(await page.evaluate(([p, line]) => window.p9.openInDev(p, line), [p, line]), { ok: false }, JSON.stringify([p, line]));
+  await app.evaluate(({ ipcMain }) => { globalThis.asked = []; ipcMain.removeHandler('p9:open-in-dev'); ipcMain.handle('p9:open-in-dev', (_e, a) => { globalThis.asked.push(a); return { ok: false }; }); });
+  const ask = async (name) => {
+    const n = await app.evaluate(() => globalThis.asked.length);
+    await dev(name).click();
+    for (const end = Date.now() + 5000; (await app.evaluate(() => globalThis.asked.length)) === n; await sleep(100)) assert.ok(Date.now() < end, 'asked for ' + name);
+    return app.evaluate(() => globalThis.asked.at(-1));
+  };
+  assert.deepEqual(await ask('kept.md'), { path: path.join(ws, 'proj', 'kept.md'), line: 4 }, 'the hunk starts at 3 with one context row');
+  assert.equal((await ask('whole.md')).line, 5, 'whole-file text: the first changed line');
+  assert.equal((await ask('whole2.md')).line, 5, 'whole-file text with a reported line: that line');
+  assert.equal((await ask('frag.md')).line, 40, 'an edited piece: the reported line');
+  assert.equal((await ask('b.md')).path, path.join(ws, 'proj', 'a\\b.md'), 'the name as the agent wrote it');
+  await shot('next-open-in-dev');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Dev Focus' }).click();
+  await win.getByRole('checkbox', { name: 'Dev Focus' }).click();
+  await page.waitForFunction(() => document.querySelector('[role="checkbox"][aria-label="Dev Focus"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 10000 });
+  await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
+  const panel2 = await list();
+  if (!(await panel2.locator('[data-slot="changes-list"]').count())) await panel2.getByRole('tab', { name: /^Changes/ }).click();
+  await rows.filter({ hasText: 'kept.md' }).waitFor();
+  assert.equal(await panel2.getByRole('button', { name: 'Open in Dev' }).count(), 0, 'Dev off: no Open in Dev');
+});
+
+// Comments on the Plan view: picked text and a comment go back as one message under "Plan"; a comment is text, never HTML;
+// the comments and an unsent draft are kept when the plan is closed and opened again.
+test('/next desktop: the plan bar opens the Plan; its comments are text, kept on reopen with the draft, sent as one message', { timeout: 120000 }, async (t) => {
+  const { page, shot, view, replies } = await open(t);
+  const box = page.locator('[data-slot="chat-main"] [data-slot="chat-dock"] textarea');
+  await box.fill('plan'); await box.press('Enter');
+  await page.locator('[data-slot="goal-bar"]').waitFor({ timeout: 20000 });
+  const frame = page.frameLocator('[data-slot="artifact-view"] iframe'), notes = view.locator('[data-slot="artifact-notes"]');
+  const openPlan = async () => {
+    if (!(await page.locator('[data-slot="goal-bar-plan"]').isVisible())) await page.locator('[data-slot="goal-bar"]').getByRole('button').first().click();
+    await page.locator('[data-slot="goal-bar-plan"]').click();
+    await view.getByRole('heading', { name: 'Plan' }).waitFor({ timeout: 10000 });
+    await frame.locator('s', { hasText: 'Read the chat ledger' }).waitFor({ timeout: 15000 });
+  };
+  await openPlan();
+  await frame.locator('li', { hasText: 'Pin the plan' }).evaluate((li) => { const r = document.createRange(); r.selectNodeContents(li); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  await view.locator('[data-slot="artifact-pick"]').waitFor({ timeout: 5000 });
+  const comment = view.getByRole('textbox', { name: 'Comment' });
+  await comment.fill('Do <b>this</b> first.');
+  await view.getByRole('button', { name: 'Add comment' }).click();
+  await notes.locator('li').first().waitFor();
+  assert.equal(await notes.locator('b').count(), 0, 'a comment is text');
+  assert.match(await notes.locator('li').first().innerText(), /Do <b>this<\/b> first\./);
+  await comment.fill('Kept draft.');
+  await view.getByRole('heading').focus(); await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  await openPlan();
+  assert.deepEqual([await notes.locator('li').count(), await comment.inputValue()], [1, 'Kept draft.'], 'the comment and the draft are kept on reopen');
+  await shot('next-plan-comments');
+  await comment.fill('');
+  await view.getByRole('button', { name: 'Send comments' }).click();
+  let got;
+  for (const end = Date.now() + 20000; !(got = (await replies()).find((r) => r.startsWith('echo:Comments on'))); await sleep(200)) assert.ok(Date.now() < end, 'the comments were sent');
+  assert.match(got, /^echo:Comments on "Plan":\n\n> Pin the plan above the composer[^\n]*\n\nDo <b>this<\/b> first\.$/, got);
+});

@@ -1075,10 +1075,10 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await pinned.getByRole('button', { name: 'Pin' }).click();
   await pinned.waitFor({ state: 'detached' });
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
-  // A turn ending with the view open leaves it as it is (comments not sent yet stay): the new version waits as a chip.
+  // A turn ending with the view open on the same title, nothing typed: the new version takes the view.
   await ends(40, 'Here:\n\n```html artifact Demo page\n<p>three</p>\n```\n');
-  await view.getByRole('heading', { name: 'Demo page · version 2 of 3' }).waitFor({ timeout: 10000 });
-  await frame.getByText('two', { exact: true }).waitFor();
+  await view.getByRole('heading', { name: 'Demo page · version 3 of 3' }).waitFor({ timeout: 10000 });
+  await frame.getByText('three', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
   // A turn with no user message and no new artifact (one the agent started) opens nothing again.
@@ -1098,6 +1098,32 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await ends(70, 'Later.');
   await page.getByText(/Later\.$/).waitFor();
   assert.equal(await view.count(), 0, 'an artifact from a turn that ended off screen does not open at a later turn end');
+  // The fence's mode word picks how a new artifact opens: pinned beside its chat (the side cards open for it), full, or the panel.
+  if (await cards.getAttribute('aria-pressed') === 'true') await cards.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Toggle side cards"]')?.getAttribute('aria-pressed') === 'false', null, { timeout: 3000 });
+  await ends(80, 'Pinned:\n\n```html artifact pinned Pinned one\n<p>kept</p>\n```\n');
+  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByText('kept', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await view.count(), 0, 'pinned opens no dialog over the chat');
+  assert.equal(await cards.getAttribute('aria-pressed'), 'true', 'the side cards opened for it');
+  await pinned.getByRole('button', { name: 'Pin', exact: true }).click();
+  await view.waitFor();
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  await ends(90, 'Full:\n\n```html artifact full Full one\n<p>wide</p>\n```\n');
+  await page.locator('[data-slot="artifact-view"][data-full]').waitFor({ timeout: 10000 });
+  await frame.getByText('wide', { exact: true }).waitFor({ timeout: 15000 });
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  await ends(100, 'Plain:\n\n```html artifact Plain one\n<p>plain</p>\n```\n');
+  await page.locator('[data-slot="artifact-view"]:not([data-full])').waitFor({ timeout: 10000 });
+  assert.equal(await pinned.count(), 0, 'no mode word: the panel, not pinned');
+  await page.keyboard.press('Escape');
+  await view.waitFor({ state: 'detached' });
+  // Its chip opens it again in its own mode.
+  await page.getByRole('button', { name: 'Open the artifact Pinned one' }).first().click();
+  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByText('kept', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await view.count(), 0);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT fence-pinned ' + (await page.screenshot()).toString('base64'));
   assert.deepEqual(errors, []);
 });
 
