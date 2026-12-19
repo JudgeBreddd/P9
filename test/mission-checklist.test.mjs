@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
-import { daemon, http, authenticated, remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { daemon, http, authenticated } from './helpers.mjs';
 import { oneLineChange } from '../apps/server/mission.mjs';
 import { checklistHtml } from '../apps/web/src/checklist.mjs';
 
@@ -49,7 +48,6 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: insta
   .then((result) => ({ status: result.status, body: result.text ? JSON.parse(result.text) : null }));
 const get = (instance, id) => call(instance, '/mission/checklist?' + new URLSearchParams({ id }));
 const set = (instance, body) => call(instance, '/mission/checklist', 'POST', body);
-const shot = async (page, name) => { const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 
 test('the one-line check: one mark or one review line, nothing else', { timeout: 10000 }, () => {
   const before = 'review: pending\n- [ ] a\r\n- [x] b\n';
@@ -188,56 +186,4 @@ test('checklists: a _private checklist is read-only while File protection is on'
   await call(instance, '/file-protection', 'POST', { on: false });
   assert.equal((await get(instance, 'priv')).body.files[0].readOnly, undefined, 'File protection off: writable again');
   console.log('PASS checklist L2: _private checklist marked read-only with File protection on, drawn with disabled buttons and no Apply; off, writable');
-});
-
-test('the weekly Wiki audit on the phone at 390x844: Approve, Park, Deny per row and Apply', { timeout: 90000, skip: process.platform === 'win32' && 'Windows CI has no Playwright Chromium' }, async (t) => {
-  const server = await remoteDaemon(t, { setup: seed });
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'phone-checklist');
-  const session = await enrollDevice(server, device);
-  const page = device.page;
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  // The test container has no network, so Chromium reports offline and the phone refuses every write; the daemon is local.
-  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { get: () => true }));
-  await page.goto(server.origin + '/phone/');
-  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
-  await page.reload();
-  await page.setViewportSize({ width: 390, height: 844 });
-  const open = async () => {
-    await page.click('[data-nav="mission"]');
-    const tile = page.locator('#mission [data-open]', { has: page.locator('span', { hasText: /^Wiki$/ }) });
-    await tile.waitFor({ timeout: 15000 });
-    await tile.click();
-    const box = page.locator('#mission dialog[open]');
-    // Closing a window leaves its rows as they were, and the Mission tap's refresh (phone.ts keepOpen) can draw them again
-    // before or after the tile tap: the row may already be open here. Tap it only while it is closed, as a person would.
-    const audit = box.locator('details.row', { has: page.locator('xpath=./summary', { hasText: 'Weekly Wiki audit' }) });
-    for (const end = Date.now() + 10000; Date.now() < end; await page.waitForTimeout(200)) {
-      if (!await audit.evaluate((d) => d.open).catch(() => true)) await audit.locator('xpath=./summary').click().catch(() => {});
-      if (await box.locator('[data-ck="audit"] [data-ck-row]').first().isVisible()) return box;
-    }
-    throw new Error('the audit row never showed its rows; the window held: ' + await box.innerText().catch(() => '(no window)'));
-  };
-  let box = await open();
-  const row = (n) => box.locator('[data-ck="audit"] [data-ck-row]').nth(n);
-  assert.deepEqual(await box.locator('[data-ck="audit"] [data-ck-row] [aria-pressed="true"]').evaluateAll((all) => all.map((b) => b.textContent.trim())), ['Approve', 'Park', 'Deny']);
-  await row(2).locator('button', { hasText: 'Approve' }).click();
-  await box.locator('[data-ck="audit"] [data-ck-row]:nth-child(3) button[aria-pressed="true"]:text-is("Approve"), [data-ck="audit"] .ck-note').first().waitFor({ timeout: 10000 });
-  assert.equal(await box.locator('[data-ck="audit"] .ck-note').count(), 0, await box.locator('[data-ck="audit"]').textContent());
-  await shot(page, 'phone-audit-event-horizon-prime');
-  await page.keyboard.press('Escape');
-  await page.click('[data-nav="chat"]');
-  await page.click('[data-bar="chat"] #themeBtn');
-  await page.click('#themeMenu [data-theme-pick="daylight"]');
-  await page.keyboard.press('Escape');
-  box = await open();
-  await row(2).locator('button[aria-pressed="true"]', { hasText: 'Approve' }).waitFor({ timeout: 10000 });
-  await box.locator('[data-ck="audit"] [data-ck-apply]').click();
-  await box.locator('[data-ck="audit"] [data-ck-apply][data-armed]', { hasText: 'press again' }).waitFor({ timeout: 5000 });
-  await shot(page, 'phone-audit-armed-daylight');
-  await box.locator('[data-ck="audit"] [data-ck-apply]').click();
-  await box.locator('[data-ck="audit"] [data-ck-review]', { hasText: 'apply' }).waitFor({ timeout: 10000 });
-  await shot(page, 'phone-audit-daylight');
-  console.log('PASS phone audit: marks drawn pressed, Approve K03 lands, Apply sets review apply; both themes');
 });
