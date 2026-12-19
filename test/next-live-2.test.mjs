@@ -2174,7 +2174,10 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   t.after(() => release());
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
-  const early = store.addChat({ projectId: 'p1' });
+  // Pressed twice while connecting (nothing seemed to happen): the newer press is kept, and one chat is made.
+  const first = store.addChat({ projectId: 'p1' }), early = store.addChat({ projectId: 'p1' });
+  assert.equal(await first, null, 'the first press gives way to the second');
+  assert.equal(store.getState().live.error, 'Connecting to the P9 daemon. Your new chat opens once it answers.', 'the wait is said');
   await waitFor(() => b.calls.some(([a]) => a === 'list'), 'the first list read');
   assert.equal(creates().length, 0, 'nothing is made before the daemon answers');
   b.fail.delete('list');

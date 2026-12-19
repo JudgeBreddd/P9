@@ -1,8 +1,23 @@
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
-import { enrollDevice } from './helpers.mjs';
+import { enrollDevice, passkeyDevice } from './helpers.mjs';
 
+// A phone's /next, signed in with a passkey, at a phone's size; the dev space has no network, so it says online.
+export async function phoneNext(t, server) {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const device = await passkeyDevice(browser, server, 'next-' + Math.random().toString(36).slice(2, 7), { serviceWorkers: 'block' }); // so page.route sees every request
+  const session = await enrollDevice(server, device);
+  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = device;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  return { page, session };
+}
 // A phone-sized browser on the phone page, signed in.
 // Service workers are blocked unless a test asks for them: Playwright's page.route never sees a request that goes through a
 // service worker, and the phone's worker takes the page over at a time of its own (clients.claim), so a stubbed route

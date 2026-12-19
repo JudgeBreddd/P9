@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Textarea } from "@/components/ui/textarea"
 import { say } from "./say"
 import { settings } from "./settings"
+import { phoneRequest } from "./phone-chat.mjs"
 
 export type Item = { name: string; title: string; project: string; age: string; hash: string; content: string }
 type State = { queue: Item[]; dir: string | null; quiet: Set<string>; seen: boolean }
@@ -15,11 +16,15 @@ let state: State = { queue: [], dir: null, quiet: new Set(), seen: false }
 const listeners = new Set<() => void>()
 const set = (s: Partial<State>) => { state = { ...state, ...s }; listeners.forEach((fn) => fn()) }
 const p9 = () => (window as any).p9
+// A phone's /next has no desktop bridge: it reads and answers through the daemon's phone routes (k9-board PHONE_ROUTES).
+const mission = (action: "overview" | "answer", body?: object): Promise<any> => p9()?.mission ? p9().mission(action, body)
+  : !document.querySelector('meta[name="p9-remote"]') ? Promise.resolve(null)
+  : action === "overview" ? phoneRequest("GET", "/mission") : phoneRequest("POST", "/mission/answer", body)
 
 // ponytail: the queue rides on the whole Mission overview, read every 20 s while the page is shown (the old screen
 // read it on Mission's own poll); a queue-only route would be lighter.
 async function load() {
-  const r = await p9()?.mission?.("overview").catch(() => null)
+  const r = await mission("overview").catch(() => null)
   if (r?.status !== 200) return
   const queue: Item[] = r.body.queue ?? []
   const quiet = state.seen ? state.quiet : new Set(queue.map((q) => q.name))
@@ -62,7 +67,7 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
     const answer = (drafts.get(it.name) ?? "").split("\n").map((l) => l.trim()).filter(Boolean).join(" ")
     const file = folder + "/" + it.name
     if (!answer) return say({ kind: "not saved", txt: "Write an answer first.", level: "warn" }, true)
-    const res = await p9().mission("answer", { name: it.name, hash: it.hash, answer }).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
+    const res = await mission("answer", { name: it.name, hash: it.hash, answer }).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
     if (res.status === 200) {
       say({ kind: "saved", txt: "Answer saved to " + file, level: "ok" }, true)
       drafts.delete(it.name)
