@@ -11,17 +11,23 @@ const refused = { status: 400, body: { error: 'request-refused' } };
 const DESKTOP_READS = { setup: { status: 404, body: { error: 'not-found' } }, gitStatus: { status: 403, body: { error: 'desktop-only' } }, gitPr: { status: 403, body: { error: 'desktop-only' } } };
 
 // Leaving for the login page throws the page away, so what is unsaved is kept first: each function in beforeLogin runs
-// (files.tsx keeps the editor's drafts), as the old phone page's toLogin() does.
+// (files.tsx keeps the editor's drafts, NextApp the message boxes), as the old phone page's toLogin() does; one that
+// answers a promise (a storage write) is waited for, so the write is not cut off by the page going.
 export const beforeLogin = new Set();
 // The chat on screen (NextApp sets it): the login page hands it back (#chat=<uuid>), so the sign-in returns to it.
 export const shownChat = /** @type {{ id: string | null }} */ ({ id: null });
 export function toLogin() {
-  for (const keep of beforeLogin) try { keep(); } catch {}
-  location.replace('/login' + (/^[0-9a-f-]{36}$/i.test(shownChat.id ?? '') ? '#chat=' + shownChat.id : ''));
+  const chat = shownChat.id;
+  return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {
+    // The login page says the sign-in ended (p9-ended), and the token kept for a reopened app goes with the session (csrf.mjs).
+    try { sessionStorage.setItem('p9-ended', '1'); localStorage.removeItem('p9-csrf'); } catch {}
+    location.replace('/login' + (/^[0-9a-f-]{36}$/i.test(chat ?? '') ? '#chat=' + chat : ''));
+  });
 }
 
 // One request from a phone's /next to this origin: a write carries the CSRF token and an operation ID (op, else a new one),
 // a 401 signs in again. Answers { status, body }; no answer at all is a 503 (unsure for a write).
+/** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string }} [o] */
 export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf = csrfToken, toLogin: leave = toLogin, op } = {}) {
   const write = method !== 'GET', token = write ? csrf() : '';
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
@@ -36,7 +42,8 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
     // A write that may have gone out is unsure: liveCall asks again under its ID, and the daemon replays it.
     return { status: 503, body: { error: 'daemon-unavailable', ...(write && { unsure: true }) } };
   }
-  if (response.status === 401) leave();
+  // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
+  if (response.status === 401) setTimeout(leave);
   return { status: response.status, body: answer };
 }
 

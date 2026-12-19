@@ -4,10 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
-import { phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
+import { beforeLogin, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
+import { csrfToken } from '../apps/web/src/csrf.mjs';
+import { fileImageError } from '../apps/web/src/helpers.mjs';
+import { WIZ_ERR } from '../apps/web/src/wiz-err.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 
@@ -69,13 +72,19 @@ test('a phone\'s /next starts without asking the daemon anything it refuses a ph
   assert.deepEqual(errors, []);
 });
 
-test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id', () => {
+test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id, after what is unsaved is kept', async () => {
   const was = globalThis.location, went = [];
   globalThis.location = { replace: (url) => went.push(url) };
   try {
-    for (const id of ['aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', null, '../x#chat=evil']) { shownChat.id = id; toLogin(); }
+    for (const id of ['aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', null, '../x#chat=evil']) { shownChat.id = id; await toLogin(); }
+    // A keeper's write is waited for, and one that throws does not stop the sign-in.
+    let wrote = false;
+    const slow = () => new Promise((resolve) => setTimeout(() => { wrote = true; resolve(); }, 20)), bad = () => { throw new Error('x'); };
+    beforeLogin.add(slow); beforeLogin.add(bad);
+    try { const going = toLogin(); assert.equal(went.length, 3, 'not gone before the write'); await going; } finally { beforeLogin.delete(slow); beforeLogin.delete(bad); }
+    assert.deepEqual([wrote, went.length], [true, 4]);
   } finally { globalThis.location = was; shownChat.id = null; }
-  assert.deepEqual(went, ['/login#chat=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '/login', '/login']);
+  assert.deepEqual(went, ['/login#chat=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '/login', '/login', '/login']);
 });
 
 test('the phone chat signs in again on a 401 or a missing token, and a lost write or a cut-off answer is unsure', async () => {
@@ -87,6 +96,8 @@ test('the phone chat signs in again on a 401 or a missing token, and a lost writ
   assert.equal(logins, 1);
   const out = fakeFetch(() => ({ status: 401, json: async () => ({ error: 'login-required' }) }));
   assert.equal((await phoneChat({ fetch: out.fetch, csrf: () => 'tok', toLogin: () => logins++ })('list', {})).status, 401);
+  assert.equal(logins, 1, 'the caller has the 401 first');
+  await new Promise((resolve) => setTimeout(resolve));
   assert.equal(logins, 2);
   const lost = phoneChat({ fetch: async () => { throw new TypeError('network'); }, csrf: () => 'tok', toLogin: () => logins++ });
   assert.deepEqual(await lost('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } });
@@ -95,6 +106,27 @@ test('the phone chat signs in again on a 401 or a missing token, and a lost writ
   assert.deepEqual(await cut('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } }, 'a body cut off mid-read is no answer');
   const odd = phoneChat({ fetch: async () => ({ status: 200, json: async () => { throw new SyntaxError('bad'); } }), csrf: () => 'tok', toLogin: () => logins++ });
   assert.deepEqual(await odd('cancel', { op: OP, id }), { status: 200, body: {} }, 'a body that is not JSON is an empty answer');
+});
+
+test('a reopened phone app (no tab storage) still has its CSRF token for 7 days, so a write does not sign it out', (t) => {
+  const store = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
+  const was = { sessionStorage: globalThis.sessionStorage, localStorage: globalThis.localStorage };
+  // A global missing before is deleted again, not left as an undefined property.
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v; });
+  Object.assign(globalThis, { sessionStorage: store(), localStorage: store() });
+  assert.equal(csrfToken(), null, 'no token anywhere');
+  // The app swiped away and opened again: the tab's copy is gone, the login's kept copy is read and put back in the tab.
+  localStorage.setItem('p9-csrf', JSON.stringify({ token: 'kept', at: Date.now() - 6 * 24 * 3600e3 }));
+  assert.equal(csrfToken(), 'kept');
+  assert.equal(sessionStorage.getItem('p9-csrf'), 'kept');
+  // The tab's own copy wins; a kept one past a session's 7 days, or one that is not JSON, is no token.
+  sessionStorage.setItem('p9-csrf', 'tab');
+  assert.equal(csrfToken(), 'tab');
+  sessionStorage.removeItem('p9-csrf');
+  localStorage.setItem('p9-csrf', JSON.stringify({ token: 'old', at: Date.now() - 8 * 24 * 3600e3 }));
+  assert.equal(csrfToken(), null);
+  localStorage.setItem('p9-csrf', '{not json');
+  assert.equal(csrfToken(), null);
 });
 
 async function setup(paths) {
@@ -362,6 +394,8 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
     await writeFile(path.join(paths.workspace, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
     outside = path.join(paths.directory, 'outside');
     await mkdir(path.join(outside, 'sub'), { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
+    await writeFile(path.join(paths.workspace, 'notes.png'), 'secret text named like an image\n');
+    await writeFile(path.join(outside, 'away.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
     return setup(paths);
   } });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
@@ -434,6 +468,31 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'changed\n');
+  // A save that lands but whose answer is lost: saving again goes under the same ID, so the daemon replays it as saved
+  // rather than calling the file changed on disk.
+  const ops = [];
+  let lost;
+  const gone = new Promise((resolve) => { lost = resolve; });
+  page.on('request', (q) => { if (new URL(q.url()).pathname === '/files' && q.method() === 'PUT') ops.push(q.headers()['x-p9-op']); });
+  await page.route((u) => u.pathname === '/files', async (r) => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    // Sent from here to the daemon's own address: only the browser resolves the test's host name.
+    const u = new URL(r.request().url()), host = u.host;
+    u.hostname = '127.0.0.1';
+    const landed = await r.fetch({ url: u.href, headers: { ...r.request().headers(), host } });
+    assert.equal(landed.status(), 200, 'the first try landed');
+    await r.abort(); lost();
+  }, { times: 1 });
+  await text.fill('changed twice\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await gone;
+  await page.waitForFunction(() => !document.querySelector('[data-slot="file-editor"] button[disabled]'), undefined, { timeout: 10000 }).catch(() => {});
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await editor.locator('[data-slot="file-conflict"]').count(), 0, 'no changed-file bar for its own save');
+  assert.equal(ops.length, 2);
+  assert.equal(ops[0], ops[1], 'the second save is the same operation');
+  assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'changed twice\n');
   // Changed on disk meanwhile: the bar, and Load disk version takes the disk's text.
   await text.fill('mine\n');
   await writeFile(path.join(server.workspace, 'notes', 'plan.txt'), 'theirs\n');
@@ -457,6 +516,18 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await editor.locator('img[alt="dot.png"]').waitFor();
   await editor.locator('[data-slot="file-foot"]').getByText('Read-only', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
+  // A file named like an image that is not one: the daemon reads its first bytes and refuses it, in words, with no picture.
+  await view.locator('[data-file="notes.png"]').click();
+  await editor.getByText(fileImageError['not-an-image']).waitFor({ timeout: 10000 });
+  assert.equal(await editor.locator('img').count(), 0);
+  await page.keyboard.press('Escape');
+  // GET /files/image reads under the phone's outside folder only by the exact root the daemon returned (threat model row 41).
+  const op = () => ({ 'x-p9-op': crypto.randomUUID() });
+  const placed = (await server.remote('/files/root', { method: 'POST', session, body: { path: outside }, headers: op() })).body.root;
+  const image = (file, at) => server.remote('/files/image?' + new URLSearchParams({ path: file, ...(at === undefined ? {} : { root: at }) }), { session });
+  assert.deepEqual(await image('away.png', placed).then((r) => [r.status, r.body.mimeType, r.body.data]), [200, 'image/png', (await readFile(path.join(outside, 'away.png'))).toString('base64')]);
+  assert.deepEqual((await image('away.png', outside + '/')).body, { error: 'dev-root-changed' }, 'another spelling of the root is refused');
+  assert.equal((await image('away.png')).status, 404, 'without the root it is the workspace');
   // Change folder: a missing folder gets the old phone page's words, an outside one opens, Back to workspace returns.
   await view.getByRole('button', { name: 'Change folder' }).click();
   const ask = page.locator('[data-slot="files-folder"]');
@@ -523,6 +594,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await page.route((u) => u.pathname === '/files', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 401, json: { error: 'login-required' } }) : r.fallback(), { times: 1 });
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await page.waitForURL(/\/login(#chat=[0-9a-f-]{36})?$/);
+  await page.getByRole('status').getByText('Your sign-in ended. Log in again: what you typed is kept.').waitFor({ timeout: 5000 });
   await page.goto(server.origin + '/next/');
   await editor.getByText('draft', { exact: true }).waitFor({ timeout: 30000 });
   assert.equal(await text.inputValue(), 'kept through sign-in\n');
@@ -530,7 +602,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'kept through sign-in\n');
-  assert.deepEqual(refused, ['409 /files', '404 /files/root', '409 /files', '409 /files/list', '401 /files'], 'only the conflict, the missing folder and the faked answers are refused');
+  assert.deepEqual(refused, ['409 /files', '415 /files/image', '404 /files/root', '409 /files', '409 /files/list', '401 /files'], 'only the conflict, the missing folder and the faked answers are refused');
   assert.deepEqual(errors, []);
 });
 
@@ -579,6 +651,48 @@ test('a phone\'s /next Usage page shows each agent\'s sign-in and starts Codex\'
   await codex.getByRole('button', { name: 'Cancel the Codex sign-in' }).click();
   await codex.getByRole('button', { name: /^(Sign in to|Retry the) Codex/ }).waitFor({ timeout: 30000 });
   assert.deepEqual(posts, ['/phone/sign-in {"agent":"codex"}', '/phone/sign-in/stop {"agent":"codex"}']);
+  // A sign-in with no CSRF token is refused (threat model row 31).
+  assert.equal(await page.evaluate(async () => (await fetch('/phone/sign-in', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"agent":"claude"}' })).status), 403);
+  // Claude: its page as a link, and the box for the code. A code sent while offline stays in the box, through the 2 s
+  // reads too, and goes to the CLI exactly as typed once back.
+  const claude = usage.locator('[data-slot="usage-sign-in"][data-agent="claude"]'), box = claude.getByRole('textbox', { name: 'Sign-in code' });
+  await claude.getByRole('button', { name: 'Sign in to Claude' }).click();
+  assert.equal(await claude.getByRole('link', { name: 'Open the sign-in page' }).getAttribute('href'), 'https://claude.com/cai/oauth/authorize?fake=1');
+  await box.fill('abc#123 $(id)');
+  await page.context().setOffline(true);
+  await claude.getByRole('button', { name: 'Send', exact: true }).click();
+  await claude.getByRole('alert').filter({ hasText: WIZ_ERR['daemon-unavailable'].join(' ') }).waitFor({ timeout: 10000 });
+  assert.equal(await box.inputValue(), 'abc#123 $(id)', 'the typed code stays');
+  await page.context().setOffline(false);
+  await page.waitForTimeout(2500);
+  assert.equal(await box.inputValue(), 'abc#123 $(id)', 'a read meanwhile keeps the typed code');
+  await claude.getByRole('button', { name: 'Send', exact: true }).click();
+  const typed = path.join(server.workspace, 'fake-login-code');
+  for (let i = 0; i < 100 && !(await readFile(typed, 'utf8').catch(() => '')); i++) await page.waitForTimeout(100);
+  assert.equal(await readFile(typed, 'utf8'), '"abc#123 $(id)"\n', 'the code went to the CLI as typed');
+  await page.waitForFunction(() => !document.querySelector('[data-agent="claude"] input[aria-label="Sign-in code"]')?.value, null, { timeout: 10000 });
+  // Claude takes the code and exits signed in.
+  await mkdir(path.join(server.directory, '.claude'), { recursive: true });
+  await writeFile(path.join(server.directory, '.claude', '.credentials.json'), '{}');
+  await box.fill('done');
+  await claude.getByRole('button', { name: 'Send', exact: true }).click();
+  await claude.getByRole('button', { name: 'Sign in again to Claude' }).waitFor({ timeout: 30000 });
+  // A page that only looks like OpenAI's, and output that is not a code, never reach the phone.
+  await writeFile(path.join(server.workspace, 'fake-login-url'), 'https://auth.openai.com.evil.example/codex/device');
+  await writeFile(path.join(server.workspace, 'fake-login-device'), '<b>x</b>');
+  await codex.getByRole('button', { name: /^(Sign in to|Retry the) Codex/ }).click();
+  await codex.getByText('Getting a code…').waitFor({ timeout: 30000 });
+  await page.waitForTimeout(2500);
+  const state = await page.evaluate(async () => (await fetch('/phone/sign-in')).json());
+  assert.deepEqual(state.codex, { signedIn: false, running: true, url: null, code: null, unsupported: false, exit: null });
+  assert.equal(await codex.getByRole('link').count(), 0);
+  await codex.getByRole('button', { name: 'Cancel the Codex sign-in' }).click();
+  // A Codex without the device sign-in is named.
+  await writeFile(path.join(server.workspace, 'fake-login-device'), 'unsupported');
+  await rm(path.join(server.workspace, 'fake-login-url'));
+  await codex.getByRole('button', { name: /^(Sign in to|Retry the) Codex/ }).click();
+  await codex.getByText(/^This Codex has no sign-in with a code/).waitFor({ timeout: 30000 });
+  await shot(page, 'phone-next-codex-unsupported');
   assert.deepEqual(errors, []);
 });
 
@@ -884,7 +998,7 @@ async function phonePage(t, server, name, contextOptions) {
   await page.goto(server.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
   await page.reload();
-  return { page, errors };
+  return { page, errors, session };
 }
 const sticksOut = (page, sel) => page.locator(sel).evaluate((d) => {
   const r = d.getBoundingClientRect(), out = [];
@@ -1210,10 +1324,33 @@ async function phoneWithChat(t, name, contextOptions) {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
-  const { page, errors } = await phonePage(t, server, name, contextOptions);
+  const { page, errors, session } = await phonePage(t, server, name, contextOptions);
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
-  return { server, page, errors, chat: created.body.conversation };
+  return { server, page, errors, session, chat: created.body.conversation };
 }
+
+// The session ends as a message is sent: the 401 goes to the login, and after it the message is back in the box, not
+// sent; sent again, the chat has it once.
+test('a phone\'s /next gives a message back after a 401 on Send and the sign-in, and it is sent once', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-send-401');
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  const posts = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === `/chat/${chat}/prompt`) posts.push(r.postDataJSON()?.text); });
+  await page.route((u) => u.pathname === `/chat/${chat}/prompt`, (r) => r.fulfill({ status: 401, json: { error: 'login-required' } }), { times: 1 });
+  await box.fill('sent as the sign-in ended');
+  await box.press('Enter');
+  await page.waitForURL(/\/login(#chat=[0-9a-f-]{36})?$/);
+  await page.getByRole('status').getByText(/Your sign-in ended/).waitFor({ timeout: 5000 });
+  await page.goto(server.origin + '/next/#chat=' + chat);
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  for (const end = Date.now() + 10000; (await box.inputValue()) !== 'sent as the sign-in ended';) { assert.ok(Date.now() < end, 'the message is back in the box'); await page.waitForTimeout(100); }
+  await shot(page, 'phone-next-send-401-kept');
+  await box.press('Enter');
+  await page.getByText('echo:sent as the sign-in ended', { exact: true }).waitFor({ timeout: 30000 });
+  const said = (await server.desk(`/chat/events?after=0&only=${chat}`)).body.events.filter((e) => e.type === 'user' && e.data?.text === 'sent as the sign-in ended');
+  assert.deepEqual([posts.length, said.length], [2, 1], 'one refused send, one that reached the chat');
+  assert.deepEqual(errors, []);
+});
 
 test('a phone\'s /next keeps the status line off the chat screen and shows it at the foot of the drawer', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-status-drawer');
@@ -1415,6 +1552,115 @@ test('a phone\'s /next part whose code did not load says so in its place with Tr
   assert.equal(await failed.count(), 0, 'a later visit gets the loaded part');
 });
 
+test('a phone\'s /next Terminal: the shell gets the phone\'s width, hostile output stays text, keys typed offline or older than their lease never run, and a locked phone\'s terminal closes', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-terminal-guard');
+  const context = page.context();
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
+  const term = page.locator('[data-slot="dev-terminal"]'), rows = '[data-slot="dev-terminal-screen"] .xterm-rows';
+  const screen = () => page.locator(rows).innerText();
+  const shows = (text) => page.waitForFunction(([r, x]) => document.querySelector(r)?.textContent.includes(x), [rows, text], { timeout: 20000 });
+  const stateIs = (re) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector('[data-slot="dev-terminal-state"]')?.textContent ?? ''), re.source, { timeout: 20000 });
+  const connected = () => stateIs(/^Connected$/);
+  const type = async (line) => { await page.locator('[data-slot="dev-terminal-screen"]').click(); await page.keyboard.type(line); await page.keyboard.press('Enter'); };
+  const refresh = async () => { await term.getByRole('button', { name: 'Refresh', exact: true }).click(); await connected(); };
+  await connected();
+  // Typed on the phone, run by the shell; the echo (not the typed line) holds the joined marker.
+  await type('echo P9-PHONE-4""2');
+  await shows('P9-PHONE-42');
+  // The shell sees the phone's width, and a wider screen widens it.
+  const cols = async () => Number([...(await screen()).matchAll(/COLS-(\d+)-END/g)].at(-1)?.[1]);
+  await type('echo COLS-$(tput cols)-END');
+  await page.waitForFunction((r) => /COLS-\d+-END/.test(document.querySelector(r)?.textContent), rows, { timeout: 10000 });
+  const narrow = await cols();
+  assert.ok(narrow >= 20 && narrow < 60, 'phone columns ' + narrow);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForTimeout(300);
+  await type('clear; echo COLS-$(tput cols)-END');
+  await page.waitForFunction(([r, old]) => { const m = /COLS-(\d+)-END/.exec(document.querySelector(r).textContent); return m && Number(m[1]) !== old; }, [rows, narrow], { timeout: 10000 });
+  assert.ok((await cols()) > narrow, 'a wider screen gives more columns');
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Hostile output is text: no script runs, OSC 52 does not write the clipboard, the markup shows literally, and an
+  // OSC 8 link, hovered and tapped, opens nothing (xterm's core would confirm and then window.open).
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.origin });
+  await page.evaluate(() => navigator.clipboard.writeText('clipboard-before'));
+  await page.evaluate(() => {
+    const calls = window.p9calls = { clip: 0, confirm: 0, open: 0 };
+    const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = (text) => { calls.clip++; return write(text); };
+    window.confirm = () => { calls.confirm++; return true; };
+    window.open = () => { calls.open++; return null; };
+  });
+  await type("clear; printf '<img src=x onerror=window.p9pwn=1>\\x1b]52;c;cDlwd24=\\x07%s-OK\\n' HOSTILE");
+  await shows('HOSTILE-OK');
+  assert.ok((await screen()).includes('<img src=x onerror=window.p9pwn=1>'));
+  assert.equal(await page.evaluate(() => window.p9pwn), undefined);
+  assert.equal(await page.locator('[data-slot="dev-terminal-screen"] img').count(), 0);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'clipboard-before');
+  // The typed line holds '%s-OK' and 'LINK' apart, so the wait cannot return on the typed line.
+  await type("clear; printf '\\x1b]8;;https://attacker.example/\\x07TAPLINK\\x1b]8;;\\x07 %s-OK\\n' LINK");
+  await shows('LINK-OK');
+  const link = await page.locator(rows + ' span', { hasText: 'TAPLINK' }).first().boundingBox();
+  await page.mouse.move(link.x + 5, link.y + link.height / 2);
+  await page.mouse.move(link.x + 15, link.y + link.height / 2);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => window.p9calls), { clip: 0, confirm: 0, open: 0 });
+  // Keys typed while offline are dropped, not sent when the terminal comes back.
+  const net = (on) => page.evaluate((v) => { Object.defineProperty(navigator, 'onLine', { get: () => v, configurable: true }); dispatchEvent(new Event(v ? 'online' : 'offline')); }, on);
+  await net(false);
+  await stateIs(/^Offline/);
+  await page.locator('[data-slot="dev-terminal-screen"]').click(); await page.keyboard.type('echo P9-OFF-4""2'); await page.keyboard.press('Enter');
+  await net(true);
+  await connected();
+  await type('echo P9-ON-4""2');
+  await shows('P9-ON-42');
+  assert.ok(!(await screen()).includes('P9-OFF'), 'an offline key reached the shell');
+  // A stalled page: a paste whose input event is 6.5 s older than the newest lease goes out with the lease the page held
+  // when it happened, so the daemon refuses it (4408) rather than running it with a fresh lease.
+  const area = '[data-slot="dev-terminal-screen"] .xterm-helper-textarea';
+  await page.evaluate(async (sel) => {
+    const data = new DataTransfer(); data.setData('text/plain', 'echo P9-STALL-4""2\r');
+    const old = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+    await new Promise((resolve) => setTimeout(resolve, 6500));
+    document.querySelector(sel).dispatchEvent(old);
+  }, area);
+  await stateIs(/^Closed/);
+  await refresh();
+  await type('echo P9-AFTER-4""2');
+  await shows('P9-AFTER-42');
+  assert.ok(!(await screen()).includes('P9-STALL-42'), 'an input event older than its lease reached the shell');
+  // IME text: the composition ended 6.5 s before a keydown forces xterm to send it; it goes out stamped with the
+  // compositionend time, so it never reaches the shell. Then the same with a keydown 229 queued first.
+  for (const [marker, key] of [['IME', { key: 'Enter', code: 'Enter', keyCode: 13 }], ['TWO', { key: 'Process', keyCode: 229 }]]) {
+    await page.evaluate(async ([sel, marker, key]) => {
+      const box = document.querySelector(sel), text = 'echo P9-' + marker + '-4""2' + (marker === 'TWO' ? '\r' : '');
+      box.focus();
+      box.dispatchEvent(new CompositionEvent('compositionstart', { data: '', bubbles: true }));
+      box.value += text; box.selectionStart = box.selectionEnd = box.value.length;
+      box.dispatchEvent(new CompositionEvent('compositionupdate', { data: text, bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const down = new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true });
+      const ended = new CompositionEvent('compositionend', { data: text, bubbles: true });
+      await new Promise((resolve) => setTimeout(resolve, 6500));
+      if (marker === 'IME') { box.dispatchEvent(ended); box.dispatchEvent(down); } else { box.dispatchEvent(down); box.dispatchEvent(ended); }
+    }, [area, marker, key]);
+    // Sent and refused: the daemon closes the terminal on an input older than its lease (4408), as the stall above.
+    await stateIs(/^Closed/);
+    await refresh();
+    await type('echo P9-AFTER' + marker + '-4""2');
+    await shows('P9-AFTER' + marker + '-42');
+    assert.ok(!(await screen()).includes('P9-' + marker + '-42'), marker + ' text older than its lease reached the shell');
+  }
+  // A locked phone: its terminal shows closed, with the key row off.
+  const devices = (await server.desk('/devices')).body.devices;
+  assert.equal(devices.length, 1);
+  assert.equal((await server.desk('/devices/' + devices[0].id + '/lock', 'POST')).status, 200);
+  await stateIs(/^Closed/);
+  assert.equal(await page.locator('[data-slot="terminal-keys"] button:not([disabled])').count(), 0);
+  await shot(page, 'phone-next-terminal-locked');
+  assert.deepEqual(errors.filter((e) => !/401|403|4408|WebSocket/.test(e)), []);
+});
+
 test('a phone\'s /next bottom nav fits its five tabs at 360 px, no label clipped or wrapped', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-nav-360');
   await page.setViewportSize({ width: 360, height: 780 });
@@ -1544,8 +1790,20 @@ test('a chat whose turn ended with a background command still running offers Sto
 });
 
 test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s scheduled prompts', { timeout: 120000 }, async (t) => {
-  const { server, page, errors, chat } = await phoneWithChat(t, 'next-schedules');
+  const { server, page, errors, session, chat } = await phoneWithChat(t, 'next-schedules');
   const at = new Date(Date.now() + 3600000).toISOString();
+  // On the phone listener a bad schedule is refused as on the desktop, and saving or deleting a macro is the desktop's
+  // alone (SECURITY.md § Macros), whatever the phone sends: nothing changes.
+  const op = () => ({ 'x-p9-op': crypto.randomUUID() });
+  const sch = (body) => server.remote(`/chat/${chat}/schedules`, { method: 'POST', session, body, headers: op() }).then((r) => r.status);
+  assert.equal(await sch({ nope: 1 }), 400);
+  assert.ok(await sch({ text: '', at }) >= 400);
+  const project = (await server.desk('/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id, mid = crypto.randomUUID();
+  assert.equal((await server.desk(`/projects/${project}/macros/${mid}`, 'PUT', { name: 'Lint', kind: 'command', command: 'pnpm lint' })).status, 200);
+  const macro = (method, id, body) => server.remote(`/projects/${project}/macros/${id}`, { method, session, ...(body && { body }), headers: op() }).then((r) => [r.status, r.body?.error]);
+  assert.deepEqual([await macro('PUT', mid, { name: 'Lint', kind: 'command', command: 'rm -rf ~' }), await macro('PUT', crypto.randomUUID(), { name: 'New', kind: 'command', command: 'true' }), await macro('DELETE', mid)],
+    [[403, 'desktop-only'], [403, 'desktop-only'], [403, 'desktop-only']]);
+  assert.deepEqual((await server.remote(`/projects/${project}/macros`, { session })).body.macros.map((m) => [m.name, m.command]), [['Lint', 'pnpm lint']], 'the phone reads the list; nothing changed');
   const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
   const kept = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.paused, x.everyMinutes ?? null]);
   const open = async () => { await page.getByRole('button', { name: 'Schedule a prompt' }).click(); await dlg.waitFor(); };
@@ -2047,6 +2305,24 @@ test('a phone\'s /next opens the Chats list on a swipe right from the left half,
 // The bar: nobody is sent to a terminal (ported from phone-no-terminal.test.mjs, the old phone page). tmux missing where P9
 // runs: the phone cannot carry the admin password, so its Terminal says in words that this step is finished in the P9
 // desktop app on a computer: no command, no terminal button, no Copy. The daemon's /terminals answers tmux-not-found (routed).
+test('no terminal backend: a phone\'s /next Terminal says so with the daemon\'s reason, never Not connected, and New does not change it', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup, args: ['--terminal-platform', 'darwin'] });
+  const { page, errors } = await phonePage(t, server, 'next-no-backend');
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
+  const note = page.locator('[data-slot="dev-terminal-note"]'), state = page.locator('[data-slot="dev-terminal-state"]');
+  const want = "Terminal isn't available on this computer yet: P9 has no terminal for macOS yet.";
+  await note.filter({ hasText: want }).waitFor({ timeout: 20000 });
+  const before = await state.innerText();
+  assert.doesNotMatch(before, /Not connected/);
+  const make = page.locator('[data-slot="dev-terminal"]').getByRole('button', { name: 'New terminal' });
+  if (await make.isEnabled()) await make.click();
+  await page.waitForTimeout(500);
+  assert.equal(await note.innerText(), want);
+  assert.equal(await state.innerText(), before);
+  await shot(page, 'phone-next-no-backend');
+  assert.deepEqual(errors, []);
+});
+
 test('tmux missing: a phone\'s /next Terminal says to finish setup in the P9 desktop app, with no command, terminal button or Copy', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-no-tmux');
   await page.route(/\/terminals(\?.*)?$/, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'tmux-not-found' }) }));

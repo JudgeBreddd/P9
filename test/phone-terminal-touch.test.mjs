@@ -3,18 +3,18 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { mkdir } from 'node:fs/promises';
-import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, enrollDevice, passkeyDevice } from './helpers.mjs';
 
-const evidence = process.env.P9_SCREENSHOTS || path.join(os.tmpdir(), 'p9-phone-c16');
+const evidence = process.env.P9_SCREENSHOTS || path.join(os.tmpdir(), 'p9-phone-terminal-touch');
 
-// A phone-sized touch browser on the phone page, signed in, with every frame the page sends on a socket recorded
-// (the bytes after the 8-byte lease, as text) so a test reads exactly what reached the terminal.
-async function phone(t, server, { touchScreen = true, serviceWorkers = 'allow' } = {}) {
+// A phone-sized touch browser on /next, signed in, on its Terminal tab, with every frame the page sends on a socket
+// recorded (the bytes after the 8-byte lease, as text) so a test reads exactly what reached the terminal.
+async function phone(t, server, { serviceWorkers = 'allow', open = true } = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext({ hasTouch: touchScreen, viewport: { width: 390, height: 844 }, serviceWorkers });
+  const device = await passkeyDevice(browser, server, 'phone-terminal-touch', { hasTouch: true, viewport: { width: 390, height: 844 }, serviceWorkers });
+  const { page, context } = device;
   await context.addInitScript(() => {
     window.p9sent = [];
     const send = WebSocket.prototype.send;
@@ -23,26 +23,23 @@ async function phone(t, server, { touchScreen = true, serviceWorkers = 'allow' }
       return send.call(this, data);
     };
   });
-  const page = await context.newPage();
-  const cdp = await context.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal',
-    hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
-  await page.goto(server.origin + '/login');
-  const session = await enrollDevice(server, { name: 'phone-terminal-touch', page, context });
+  const session = await enrollDevice(server, device);
   await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await page.goto(server.origin + '/phone/');
+  // ponytail: the dev space runs tests with no network, so Chromium says navigator.onLine is false and /next keeps the
+  // terminal closed; say online here rather than change the sandbox (same as the other phone terminal tests).
+  await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  await page.goto(server.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
   await page.reload();
-  // ponytail: the dev space runs tests with no network, so Chromium says navigator.onLine is false and the phone keeps
-  // New terminal disabled; say online here rather than change the sandbox (same as the other phone terminal tests).
-  await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
-  await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); dispatchEvent(new Event('online')); });
+  const cdp = await context.newCDPSession(page);
   const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  if (open) await openTerminal(page);
   return { page, cdp, touch, session, context };
 }
+const SCREEN = '[data-slot="dev-terminal-screen"]';
+const openTerminal = (page) => page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
 
-const connected = (page) => page.waitForFunction(() => document.querySelector('#termState').textContent === 'Connected', null, { timeout: 15000 });
+const connected = (page) => page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-state"]')?.textContent === 'Connected', null, { timeout: 20000 });
 // The dev space keeps no files: pictures go out in the log as "P9_SHOT <name> <base64>".
 const shot = async (page, name, options = {}) => { const png = await page.screenshot(options); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 const sent = (page) => page.evaluate(() => window.p9sent.join(''));
@@ -60,13 +57,10 @@ test('T1: a touch scroll on the phone terminal never sends NaN or out-of-range b
   await mkdir(evidence, { recursive: true });
   const server = await remoteDaemon(t, {});
   const { page, touch } = await phone(t, server);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.click('[data-nav="terminal"]');
-  await page.click('#newTerminal');
   await connected(page);
-  await page.click('#screen'); await page.keyboard.type('seq 1 300'); await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('#screen .xterm-rows')?.textContent.includes('300'), null, { timeout: 10000 });
-  const box = await page.locator('#screen').boundingBox();
+  await page.click(SCREEN); await page.keyboard.type('seq 1 300'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes('300'), null, { timeout: 10000 });
+  const box = await page.locator(SCREEN).boundingBox();
   const x = box.x + box.width / 2, y0 = box.y + box.height * 0.3, y1 = box.y + box.height * 0.8;
   // 1. No mouse mode (a shell): xterm turns a drag into cursor keys, never a mouse report, never a bad number.
   let mark = (await sent(page)).length;
@@ -76,8 +70,8 @@ test('T1: a touch scroll on the phone terminal never sends NaN or out-of-range b
   assert.ok(!/NaN|undefined|Infinity|\0/.test(plain) && /^(\x1b[\[O][AB])*$/.test(plain), 'a drag in a shell sent ' + JSON.stringify(plain));
   // 2. The program asked for mouse reports (Claude Code does; so does tmux with mouse on in a normal window): the scroll
   // is wheel reports, numbers on the screen, nothing else. Raw printf: control mode hands the pane's own output through.
-  await page.click('#screen'); await page.keyboard.type("printf '\\033[?1000h\\033[?1006h'"); await page.keyboard.press('Enter');
-  await page.waitForSelector('#screen .enable-mouse-events', { timeout: 10000 });
+  await page.click(SCREEN); await page.keyboard.type("printf '\\033[?1000h\\033[?1006h'"); await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-slot="dev-terminal-screen"] .enable-mouse-events', { timeout: 10000 });
   await page.screenshot({ path: path.join(evidence, 'phone-terminal-before-scroll.png') });
   mark = (await sent(page)).length;
   // Finger down the screen = older lines (the page scrolls up), a few times, so enough distance for several reports.
@@ -90,7 +84,7 @@ test('T1: a touch scroll on the phone terminal never sends NaN or out-of-range b
   assert.ok(!/NaN|undefined|Infinity/.test(gesture), 'a touch scroll sent ' + JSON.stringify(gesture));
   const reports = [...gesture.matchAll(/\x1b\[<(\d+);(\d+);(\d+)M/g)];
   assert.ok(reports.length > 0, 'the scroll sent no wheel reports; sent ' + JSON.stringify(gesture));
-  const rows = await page.evaluate(() => document.querySelector('#screen .xterm-rows').children.length);
+  const rows = await page.evaluate(() => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows').children.length);
   for (const [, button, col, row] of reports) {
     assert.ok(button === '64' || button === '65', 'a scroll sent a non-wheel report ' + button);
     assert.ok(Number(col) >= 1 && Number(col) <= 500 && Number(row) >= 1 && Number(row) <= rows, `wheel report at ${col};${row} is off the screen`);
@@ -103,7 +97,7 @@ test('T1: a touch scroll on the phone terminal never sends NaN or out-of-range b
   await page.mouse.wheel(0, -100);
   await page.waitForFunction((n) => window.p9sent.join('').length > n, mark, { timeout: 5000 });
   const wheel = (await sent(page)).slice(mark);
-  const cell = await page.evaluate(() => { const r = document.querySelector('#screen .xterm-screen').getBoundingClientRect(), row = document.querySelector('#screen .xterm-rows > div').getBoundingClientRect(); return { w: r.width, h: row.height, left: r.left, top: r.top }; });
+  const cell = await page.evaluate(() => { const r = document.querySelector('[data-slot="dev-terminal-screen"] .xterm-screen').getBoundingClientRect(), row = document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows > div').getBoundingClientRect(); return { w: r.width, h: row.height, left: r.left, top: r.top }; });
   const m = /^\x1b\[<64;(\d+);(\d+)M$/.exec(wheel);
   assert.ok(m, 'a mouse wheel sent ' + JSON.stringify(wheel));
   assert.equal(Number(m[2]), Math.floor((box.y + 100 - cell.top) / cell.h) + 1, 'the dock-style wheel report moved to row ' + m[2]);
@@ -119,13 +113,11 @@ test('T2: a tap on the phone terminal focuses a writable input and typing reache
   await mkdir(evidence, { recursive: true });
   const server = await remoteDaemon(t, {});
   const { page, touch } = await phone(t, server);
-  await page.click('[data-nav="terminal"]');
-  await page.click('#newTerminal');
   await connected(page);
   await page.evaluate(() => document.activeElement?.blur());
-  const focus = () => page.evaluate(() => { const a = document.activeElement; return { tag: a?.tagName, cls: a?.className, readOnly: a?.readOnly, disabled: a?.disabled, inScreen: !!a?.closest('#screen') }; });
+  const focus = () => page.evaluate(() => { const a = document.activeElement; return { tag: a?.tagName, cls: a?.className, readOnly: a?.readOnly, disabled: a?.disabled, inScreen: !!a?.closest('[data-slot="dev-terminal-screen"]') }; });
   assert.equal((await focus()).inScreen, false, 'the focus should start outside the terminal');
-  const box = await page.locator('#screen').boundingBox();
+  const box = await page.locator(SCREEN).boundingBox();
   // A scroll drag is not a tap: it must not raise the keyboard over the screen being read.
   await drag(page, touch, [box.x + box.width / 2, box.y + box.height * 0.7], [box.x + box.width / 2, box.y + box.height * 0.3]);
   await page.waitForTimeout(300);
@@ -147,14 +139,12 @@ test('Item 4: Paste wraps in the bracketed-paste markers only when the program t
   await mkdir(evidence, { recursive: true });
   const server = await remoteDaemon(t, {});
   const { page } = await phone(t, server);
-  await page.click('[data-nav="terminal"]');
-  await page.click('#newTerminal');
   await connected(page);
   const clip = (text) => page.evaluate((value) => { navigator.clipboard.readText = async () => value; }, text);
   const pasted = async (text) => {
     await clip(text);
     const mark = (await sent(page)).length;
-    await page.click('[data-key="paste"]');
+    await page.locator('[data-slot="terminal-keys"]').getByRole('button', { name: 'Paste', exact: true }).click();
     // xterm hands a paste to the socket as one frame: wait for it (bounded), not a fixed time.
     await page.waitForFunction((n) => window.p9sent.join('').length > n, mark, { timeout: 5000 });
     return (await sent(page)).slice(mark);
@@ -168,7 +158,7 @@ test('Item 4: Paste wraps in the bracketed-paste markers only when the program t
   // instrumented. Either way the fix is the same: EOF ends cat with no signal and no flush, and the prompt-at-the-bottom
   // wait is what says the shell is reading again.
   const prompt = () => page.waitForFunction(() => {
-    const rows = [...document.querySelectorAll('#screen .xterm-rows > div')];
+    const rows = [...document.querySelectorAll('[data-slot="dev-terminal-screen"] .xterm-rows > div')];
     for (let i = rows.length - 1; i >= 0; i--) { const text = rows[i].textContent; if (text.trim()) return /\$$/.test(text.trim()); }
     return false;
   }, null, { timeout: 10000 });
@@ -176,15 +166,15 @@ test('Item 4: Paste wraps in the bracketed-paste markers only when the program t
     if (escape) {
       // Twice: in canonical mode the first Ctrl+D only delivers the paste's last, unterminated line to cat; the second,
       // on an empty line, is the EOF that ends it. (An extra Ctrl+D when nothing is pending is just EOF again.)
-      await page.click('#screen'); await page.keyboard.press('Control+d'); await page.keyboard.press('Control+d');
+      await page.click(SCREEN); await page.keyboard.press('Control+d'); await page.keyboard.press('Control+d');
       await prompt();
     }
-    await page.click('#screen');
+    await page.click(SCREEN);
     // PD-1 (c): the mode is on only once the screen has read the printf; a fixed wait may have lost that race in CI (belief
     // from 2 logs, not reproduced: the paste came back whole but plain). The marker is printed after the mode and is not in the typed line (%s), so seeing it means
     // the terminal has the mode.
     await page.keyboard.type("printf '\\033[?2004" + mode + "p9%s\\n' mode-" + mode + "; cat"); await page.keyboard.press('Enter');
-    await page.waitForFunction((m) => document.querySelector('#screen .xterm-rows')?.textContent.includes('p9mode-' + m), mode, { timeout: 10000 });
+    await page.waitForFunction((m) => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes('p9mode-' + m), mode, { timeout: 10000 });
   };
   const two = 'first line\nsecond line';
   await program('l');
@@ -196,35 +186,34 @@ test('Item 4: Paste wraps in the bracketed-paste markers only when the program t
   console.log('PASS Item 4: mode off sent ' + JSON.stringify('first line\rsecond line') + '; mode on wrapped it in 200~/201~; an embedded end marker was dropped');
 });
 
-test('P13, P14: a press and hold or a double tap opens the terminal text to copy; not connected is red and written over the screen', { timeout: 120000 }, async (t) => {
+test('P13, P14: a press and hold or a double tap opens the terminal text to copy; a closed terminal says so in the warning colour with Refresh', { timeout: 120000 }, async (t) => {
   await mkdir(evidence, { recursive: true });
   const server = await remoteDaemon(t, {});
   const { page, touch } = await phone(t, server);
-  await page.click('[data-nav="terminal"]');
-  await page.click('#newTerminal');
   await connected(page);
-  await page.click('#screen'); await page.keyboard.type('echo held-c23'); await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('#screen .xterm-rows')?.textContent.includes('held-c23'), null, { timeout: 10000 });
-  // P14: the colour of the state line, against the theme's red.
-  const stateIsRed = () => page.evaluate(() => { const probe = document.createElement('i'); probe.style.color = getComputedStyle(document.body).getPropertyValue('--red').trim(); document.body.append(probe);
-    const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(document.querySelector('#termState')).color === want; });
-  assert.equal(await stateIsRed(), false, 'Connected is shown in red');
-  const box = await page.locator('#screen').boundingBox(), at = [box.x + box.width / 2, box.y + box.height / 2];
-  const sheetText = () => page.waitForFunction(() => document.querySelector('dialog[open] #sheetTitle')?.textContent === 'Copy from terminal' && document.querySelector('#sheetBody .termcopy')?.textContent.includes('held-c23'), null, { timeout: 5000 });
+  await page.click(SCREEN); await page.keyboard.type('echo held-c23'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes('held-c23'), null, { timeout: 10000 });
+  // P14: the state line's colour, against /next's warning colour.
+  const stateIsWarning = () => page.evaluate(() => { const probe = document.createElement('i'); probe.className = 'text-warning'; document.body.append(probe);
+    const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(document.querySelector('[data-slot="dev-terminal-state"]')).color === want; });
+  assert.equal(await stateIsWarning(), false, 'Connected is shown as a warning');
+  const box = await page.locator(SCREEN).boundingBox(), at = [box.x + box.width / 2, box.y + box.height / 2];
+  const sheet = page.getByRole('dialog', { name: 'Copy from terminal' });
+  const sheetText = async () => { await sheet.waitFor({ timeout: 5000 }); assert.match(await sheet.locator('pre').innerText(), /held-c23/); };
   // A press and hold (half a second).
   await touch('touchStart', [at]); await page.waitForTimeout(700); await touch('touchEnd', []);
   await sheetText();
   await shot(page, 'c23-phone-terminal-copy');
-  await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
   // A double tap.
   for (let i = 0; i < 2; i++) { await touch('touchStart', [at]); await touch('touchEnd', []); await page.waitForTimeout(80); }
   await sheetText();
-  await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('dialog[open]'));
-  // P14: the shell exits, the socket closes: the state is red and the screen says it is not connected.
-  await page.click('#screen'); await page.keyboard.type('exit'); await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('section[data-view="terminal"]')?.dataset.live === 'no', null, { timeout: 10000 });
-  assert.equal(await stateIsRed(), true, 'the state is not red');
-  assert.match(await page.evaluate(() => getComputedStyle(document.querySelector('#screen'), '::after').content), /Not connected/);
+  await page.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+  // P14: the shell exits, the socket closes: the state says so in the warning colour, with Refresh beside it.
+  await page.click(SCREEN); await page.keyboard.type('exit'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /^Closed/.test(document.querySelector('[data-slot="dev-terminal-state"]')?.textContent), null, { timeout: 10000 });
+  assert.equal(await stateIsWarning(), true, 'Closed is not in the warning colour');
+  assert.ok(await page.locator('[data-slot="dev-terminal"]').getByRole('button', { name: 'Refresh', exact: true }).isVisible(), 'no Refresh beside Closed');
   await shot(page, 'c23-phone-terminal-off');
   console.log('PASS P13 P14');
 });
@@ -232,7 +221,7 @@ test('P13, P14: a press and hold or a double tap opens the terminal text to copy
 // O179: the terminal fills its box: whatever the box's height, the band left under the last row is less than one row.
 test('O179: the phone terminal leaves no empty band taller than one row under its last line', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, {});
-  const { page } = await phone(t, server, { serviceWorkers: 'block' }); // the service worker would serve the font past page.route
+  const { page } = await phone(t, server, { serviceWorkers: 'block', open: false }); // the service worker would serve the font past page.route
   // O179-FLAKE: CI (2 logs, both at 844) had 45 rows of 17 px in a box that holds 40. JetBrains Mono (font-display swap)
   // was still loading when xterm opened, so xterm measured the fallback font's 15 px rows; the font arrived before the
   // socket opened; fit() on open read the stale 15 px row, asked for 45 rows, and that resize made xterm measure again
@@ -240,18 +229,17 @@ test('O179: the phone terminal leaves no empty band taller than one row under it
   // held every run: the font waits until xterm has opened, the socket's open waits until the font is in.
   let release; const held = new Promise((done) => { release = done; });
   await page.route(/jetbrains-mono/, async (route) => { await held; await route.continue(); });
-  await page.reload({ waitUntil: 'domcontentloaded' }); // the phone page has already loaded the font; routing turns the cache off
+  await page.reload({ waitUntil: 'domcontentloaded' }); // /next has already loaded the font; routing turns the cache off
   await page.evaluate(() => {
     window.p9open = new Promise((done) => { window.p9opened = done; });
     const set = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'onopen').set;
     Object.defineProperty(WebSocket.prototype, 'onopen', { configurable: true, set(fn) { set.call(this, (event) => window.p9open.then(() => fn.call(this, event))); } });
   });
-  await page.click('[data-nav="terminal"]');
-  await page.click('#newTerminal');
-  await page.waitForSelector('#screen .xterm-rows > div');
-  const lateFont = await page.evaluate(() => !document.fonts.check('13px "JetBrains Mono"'));
+  await openTerminal(page);
+  await page.waitForSelector('[data-slot="dev-terminal-screen"] .xterm-rows > div');
+  const lateFont = await page.evaluate(() => !document.fonts.check('13px "JetBrains Mono Variable"'));
   release();
-  await page.evaluate(() => document.fonts.load('13px "JetBrains Mono"'));
+  await page.evaluate(() => document.fonts.load('13px "JetBrains Mono Variable"'));
   await page.evaluate(() => window.p9opened());
   await connected(page);
   const seen = [{ lateFont }];
@@ -259,9 +247,9 @@ test('O179: the phone terminal leaves no empty band taller than one row under it
     await page.setViewportSize({ width: 390, height });
     await page.waitForTimeout(400); // fit() runs on resize; xterm draws on the next frame
     const m = await page.evaluate(() => {
-      const screen = document.querySelector('#screen'), box = screen.getBoundingClientRect(), pad = parseFloat(getComputedStyle(screen).paddingBottom);
-      const rows = document.querySelector('#screen .xterm-rows').children, last = rows[rows.length - 1].getBoundingClientRect();
-      const row = last.height, drawn = document.querySelector('#screen .xterm-screen').getBoundingClientRect();
+      const screen = document.querySelector('[data-slot="dev-terminal-screen"]'), box = screen.getBoundingClientRect(), pad = parseFloat(getComputedStyle(screen).paddingBottom);
+      const rows = document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows').children, last = rows[rows.length - 1].getBoundingClientRect();
+      const row = last.height, drawn = document.querySelector('[data-slot="dev-terminal-screen"] .xterm-screen').getBoundingClientRect();
       return { rows: rows.length, row: +row.toFixed(2), band: +(box.bottom - pad - drawn.bottom).toFixed(2), clipped: +(drawn.bottom - (box.bottom - pad)).toFixed(2) };
     });
     seen.push({ height, ...m });

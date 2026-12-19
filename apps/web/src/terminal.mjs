@@ -6,6 +6,9 @@
 // event happened, so a stalled page cannot stamp an old key with a newer lease. No lease yet, no keys.
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+// /next loads JetBrains Mono as "JetBrains Mono Variable" (fontsource), the old pages as "JetBrains Mono": the terminal
+// and its measuring probe name both, or /next's terminal drew in the system's monospace.
+const FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
 
 // xterm sends some typed text a tick later, on a timer: an IME result after compositionend (or sooner, if a keydown
 // forces it out first) and the text after a keydown 229. Until that timer has run, any data is stamped no later than
@@ -78,7 +81,7 @@ export function createTerminal({ screen, state, connect, open = null }) {
   function fit() {
     const view = term.view; if (!view?.element) return;
     const probe = document.createElement('span');
-    probe.textContent = 'W'.repeat(40); probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:13px "JetBrains Mono",ui-monospace,monospace';
+    probe.textContent = 'W'.repeat(40); probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:13px ' + FONT;
     document.body.append(probe); const cell = probe.getBoundingClientRect(); probe.remove();
     // O179: the box's own padding (the phone's 4px 6px, the window's 6px 0 0 10px), not a fixed 10 px: the phone lost a
     // row to 2 px, leaving a band taller than a row under the last line. A drawn row's height is xterm's own, used once there.
@@ -125,7 +128,7 @@ export function createTerminal({ screen, state, connect, open = null }) {
   function attach(id) {
     close();
     if (!term.view) {
-      term.view = new Terminal({ fontSize: 13, fontFamily: '"JetBrains Mono", ui-monospace, monospace', scrollback: 2000, theme: { background: '#0d131c', foreground: '#edf3fb', cursor: '#6ee7f2' },
+      term.view = new Terminal({ fontSize: 13, fontFamily: FONT, scrollback: 2000, theme: { background: '#0d131c', foreground: '#edf3fb', cursor: '#6ee7f2' },
         // xterm opens OSC 8 links in its core (confirm, then window.open); surface 13 says links do not open.
         linkHandler: { activate() {} } });
       term.view.open(screen);
