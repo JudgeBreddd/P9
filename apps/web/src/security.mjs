@@ -40,7 +40,7 @@ export const fillAgents = (agents, ours = true) => {
   NO_MOVE.clear();
   for (const a of agents) {
     // An older server's GET /agents names none, and a malformed answer is not a list: no modes offered, nothing thrown.
-    const all = (Array.isArray(a.modes) ? a.modes : []).filter((m) => typeof m?.name === 'string');
+    const all = [a.modes].flat().filter((m) => m?.name); // a string or none is no list, a mode with no name is none
     modes[a.id] = all.map((m) => m.name);
     if (a.first ?? a.auto) AUTO[a.id] = a.first ?? a.auto; // r4 1: the window's first mode (the catalog's first, else its auto)
     if (a.moves === false) NO_MOVE.add(a.id);
