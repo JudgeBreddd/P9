@@ -13,7 +13,7 @@ import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
 import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
-import { TAIL_MAX } from '../packages/protocol/index.mjs';
+import { TAIL_MAX, canonKey } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
 import { A, B, C, HISTORY, LIST, LONG, MIME, N0, N1, T0, bridge, chunk, distDir, ev, mine, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
@@ -963,7 +963,9 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   const W = '44444444-4444-4444-8444-444444444444';
   const live = [...LIST.map(c => (c.id === A ? { ...c, state: 'running' } : c)), { id: W, provider: 'codex', title: 'Worker one', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: A }];
   // The last reply before the page opened holds an artifact.
-  const history = [...HISTORY.slice(0, -1), ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n```html artifact Old page\n<p>old</p>\n```\n' }, messageId: 'm2' }), HISTORY.at(-1), ev(9, W, 'approval', { request: 'r7', toolCall: { title: 'Edit server.ts' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
+  // An approval reads exactly as sent: two spaces inside a quoted argument stay two, and each line is its own.
+  const SPACED = 'Run a command in this chat\'s folder.\nCommand: ' + JSON.stringify('cp "two  spaces.txt" "/tmp/out  dir/"') + '\nFolder: "/tmp"';
+  const history = [...HISTORY.slice(0, -1), ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n```html artifact Old page\n<p>old</p>\n```\n' }, messageId: 'm2' }), HISTORY.at(-1), ev(9, W, 'approval', { request: 'r7', toolCall: { title: SPACED }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     let queue = [], wake = null;
     window.push = (...e) => { queue.push(...e); HISTORY.push(...e); wake?.(); }; // a chat read again has what was sent
@@ -986,6 +988,7 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   // The worker's open approval, drawn in the chat that started it.
   await page.getByText('Asked by the worker “Worker one”. Your answer goes to it.', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await page.getByText('Worker needs approval', { exact: true }).count(), 1);
+  assert.equal(await page.locator('[data-msg$=":ask:r7"] p.whitespace-pre-wrap').first().innerText(), SPACED, 'the approval does not read exactly as sent');
   assert.equal(await page.getByText('Sending a message declines this', { exact: false }).count(), 0, 'a send here does not decline the worker\'s ask');
   // The card's Waiting on you (the old card's sprint asks): the worker's open ask, how long it has waited, and a press goes to it.
   const waiting = page.locator('[data-slot="workspace-worker-asks"]');
@@ -3966,8 +3969,20 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await usage.click();
   await page.locator('[data-page="usage"]').waitFor({ state: 'detached', timeout: 3000 });
   await page.evaluate(() => document.activeElement?.blur());
-  await page.keyboard.press('Alt+Shift+L');
+  // AltGr (its Ctrl+Alt types a character) runs no macro: the same keys with AltGraph held.
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'L', code: 'KeyL', altKey: true, shiftKey: true, modifierAltGraph: true })));
+  await page.waitForTimeout(150);
+  assert.equal((await page.evaluate(() => window.sent)).length, 0, 'AltGr ran the macro');
+  // The same event without AltGraph is the macro's key (so the check above is not a key that never matches).
+  const ev = altGraph => ({ code: 'KeyL', altKey: true, shiftKey: true, getModifierState: m => altGraph && m === 'AltGraph' });
+  assert.deepEqual([canonKey(ev(false)), canonKey(ev(true)), canonKey({ ...ev(false), repeat: true })], ['Alt+Shift+L', null, null]);
+  // Held down, the key runs it once: the repeats run nothing.
+  await page.keyboard.down('Alt'); await page.keyboard.down('Shift');
+  for (let i = 0; i < 4; i++) await page.keyboard.down('L');
+  await page.keyboard.up('L'); await page.keyboard.up('Shift'); await page.keyboard.up('Alt');
   await page.waitForFunction(() => window.sent.length === 1);
+  await page.waitForTimeout(150);
+  assert.equal((await page.evaluate(() => window.sent)).length, 1, 'AltGr a held key ran once');
   const [b] = await page.evaluate(() => window.sent);
   assert.deepEqual({ macro: b.macro, trigger: b.trigger }, { macro: 'm-lint', trigger: 'key' }, 'the key runs the macro on the open chat as a key run');
   await row.and(page.locator('[data-running="true"]')).waitFor();
