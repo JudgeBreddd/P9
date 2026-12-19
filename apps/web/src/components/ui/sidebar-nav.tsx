@@ -182,7 +182,9 @@ export function SidebarNav({
     scrollTimer.current = window.setTimeout(() => setScrolling(false), 600)
   }
 
-  const shown = showAll ? threads : threads.filter((t, i) => i < 10 || t.state === "running" || t.state === "needs-review")
+  // An open worker group is never split by the cut: a worker under a row that shows, shows too (the old sidebar's rule).
+  let kept = false
+  const shown = showAll ? threads : threads.filter((t, i) => (kept = i < 10 || t.state === "running" || t.state === "needs-review" || (!!t.depth && kept)))
   const hiddenCount = threads.length - shown.length
 
   return (
@@ -195,7 +197,7 @@ export function SidebarNav({
         className
       )}
     >
-      {/* The chats, one list (first 10 and any running or waiting on you, then Show N more) */}
+      {/* The chats, one list (first 10, the rest of a group they cut, and any running or waiting on you, then Show N more) */}
       <section data-slot="sidebar-chats" aria-label="Chats" className="flex flex-col gap-1.5">
         {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/70">No chats</div>}
         {shown.map((t) => (

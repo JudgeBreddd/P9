@@ -1663,7 +1663,7 @@ test('projects: Sprint Setup roles come in when their late chunk lands, a focuse
   const prep = await call(instance, '/projects/' + p.id + '/sprints', 'POST', { title: 'Held prep' });
   await writeFile(path.join(prep.folder, 'roles.json'), JSON.stringify({ folder: 'held', roles: [{ key: 'lead', provider: 'claude', model: '', effort: '' }, { key: 'review', provider: 'codex', model: '', effort: '' }] }, null, 2));
   const { page, app } = await launch(t, instance);
-  // The chunk is held until the test lets it go (the way sprint-copy-late.test.mjs holds its own); everything else loads.
+  // The chunk is held until the test lets it go; everything else loads.
   await app.evaluate(({ session }) => {
     globalThis.held = []; globalThis.release = () => { globalThis.held.splice(0).forEach((go) => go({})); };
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => { if (/\/sprint-view[.-]/.test(details.url)) globalThis.held.push(callback); else callback({}); });
