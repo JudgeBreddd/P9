@@ -3295,6 +3295,7 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') return { status: 200, body: { project } };
       if (action === 'updateProject' && body.instructions === 'too long') return { status: 400, body: { error: 'project-test-refusal' } };
+      if (action === 'updateProject' && window.holdInstr) { window.holdInstr = false; await new Promise(r => { window.releaseInstr = r; }); }
       if (action === 'updateProject') { const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
       if (action === 'sprintSettings') { if (!/^https:/.test(body.source) && body.source) return { status: 400, body: { error: 'source-refused' } }; project.sprint = { source: body.source, setup: body.setup }; return { status: 200, body: { project: { ...project } } }; }
       if (action === 'newSprint' && body.title === 'Refuse me') return { status: 400, body: { error: 'sprint-test-refusal' } };
@@ -3350,6 +3351,20 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   await page.waitForFunction(() => window.calls.some(([a]) => a === 'updateProject'));
   assert.deepEqual(await page.evaluate(() => window.switched), [], 'no restart onto the old screen');
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, b]) => b.instructions)), ['one, then two'], 'saved on leaving, once');
+  // Text typed while that save is out is no refusal: Setup still opens once it is answered, and the newer text is saved too.
+  await page.locator('[data-slot="sidebar-thread"]').first().click();
+  await page.locator('[data-slot="sprint-setup"]').waitFor({ state: 'detached' });
+  await page.getByTitle("Open this project's page").click();
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await page.evaluate(() => { window.calls.length = 0; window.holdInstr = true; });
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('held');
+  await row.first().click();
+  await page.waitForFunction(() => typeof window.releaseInstr === 'function');
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('held, and more');
+  await page.evaluate(() => window.releaseInstr());
+  await page.locator('[data-slot="sprint-setup"]').waitFor({ timeout: 8000 });
+  await page.waitForFunction(() => window.calls.filter(([a]) => a === 'updateProject').length === 2);
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'updateProject').map(([, b]) => b.instructions)), ['held', 'held, and more'], 'both sent, in order');
   // New sprint, in a project with none yet: the section is there with the hint, and makes the first. No title, no sprint;
   // a refusal says why inside the dialog and keeps the title; then its Setup opens here.
   await page.evaluate(() => localStorage.setItem('t-no-sprints', '1'));
