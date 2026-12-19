@@ -1,4 +1,4 @@
-// O128: the phone sends its own uncaught errors to the daemon, which writes one
+// The phone's /next sends its own uncaught errors to the daemon, which writes one
 // P9_PHONE_ERROR line each to its journal (stderr). Threat model row O128. The real phone page through the real remote
 // listener; the errors are raised in the page itself.
 import test from 'node:test';
@@ -10,7 +10,7 @@ async function signedInPage(browser, server, name) {
   const device = await passkeyDevice(browser, server, name);
   const session = await enrollDevice(server, device);
   await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.page.goto(server.origin + '/phone/');
+  await device.page.goto(server.origin + '/next/');
   // The dev space has no network, so Chromium thinks it is offline: the CDP conditions set navigator.onLine (see phone.test).
   const cdp = await device.context.newCDPSession(device.page);
   const setOffline = async (offline) => {
@@ -37,7 +37,7 @@ test('O128: the phone sends the structure of its uncaught errors, rejections and
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const phone = await signedInPage(browser, server, 'o128-phone');
-  await phone.page.locator('body').waitFor();
+  await phone.page.locator('[data-slot]').first().waitFor({ state: 'attached', timeout: 20000 }); // /next has drawn
   const device = phone.session.device;
   // A script of P9's own origin that throws, rejects with an Error and rejects with a plain string, each carrying
   // unquoted private text. The query keeps it off the service worker, so the test serves it.
@@ -57,7 +57,7 @@ test('O128: the phone sends the structure of its uncaught errors, rejections and
   const info = JSON.stringify({ thrown, rejected, plain, missing });
   for (const line of [thrown, rejected, plain, missing]) {
     assert.deepEqual(Object.keys(line).sort(), ['app', 'device', 'file', 'frames', 'kind', 'name', 'page', 'sw'], 'no text field ' + info);
-    assert.equal(line.page, '/phone/', info);
+    assert.equal(line.page, '/next/', info);
     assert.match(line.app, /\.js$/, 'the app build: its own file name ' + info);
     assert.ok(Array.isArray(line.frames) && line.frames.length <= 5, info);
   }
