@@ -2630,7 +2630,16 @@ test('/next: the breadcrumb opens the project page, with its folder, instruction
   assert.ok(before[0] && before[1], 'both columns were measured: ' + JSON.stringify(before));
   assert.deepEqual(after, before, 'the composer and the thread sit in the same column after the project page: ' + JSON.stringify({ before, after }));  // New chat starts in the project.
   await page.getByTitle("Open this project's page").click();
-  await pj.getByRole('button', { name: 'New chat' }).click();
+  // At narrow widths too, New chat fits the window and nothing lies over it.
+  const newChat = pj.getByRole('button', { name: 'New chat' });
+  for (const width of [960, 720]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForTimeout(300);
+    const free = await newChat.evaluate((b) => { const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return { fits: r.left >= 0 && r.right <= innerWidth, top: !!hit && b.contains(hit) }; });
+    assert.deepEqual(free, { fits: true, top: true }, 'New chat at ' + width);
+  }
+  await newChat.click();
   await page.waitForFunction(() => window.calls.some(([a, b]) => a === 'create' && b.project === 'p1'));
   assert.equal(await pj.count(), 0, 'New chat closes the page');
   assert.deepEqual(errors, []);
