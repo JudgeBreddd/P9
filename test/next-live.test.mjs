@@ -3283,6 +3283,7 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
       if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'updateProject' && body.instructions === 'too long') return { status: 400, body: { error: 'project-test-refusal' } };
       if (action === 'updateProject') { const { id, ...rest } = body; Object.assign(project, rest); return { status: 200, body: { project: { ...project } } }; }
       if (action === 'sprintSettings') { if (!/^https:/.test(body.source) && body.source) return { status: 400, body: { error: 'source-refused' } }; project.sprint = { source: body.source, setup: body.setup }; return { status: 200, body: { project: { ...project } } }; }
       if (action === 'newSprint' && body.title === 'Refuse me') return { status: 400, body: { error: 'sprint-test-refusal' } };
@@ -3318,6 +3319,17 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
   await sset.getByText('Saved', { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'sprintSettings').map(([, { op, ...b }]) => b)),
     [{ id: 'p1', source: 'ftp://host/a.git', setup: '' }, { id: 'p1', source: 'https://example.com/a.git', setup: 'pnpm install' }]);
+  // A refused instructions save keeps the box, its text and the page: the sprint's Setup does not open over it.
+  await pj.getByRole('button', { name: 'Edit' }).click();
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('too long');
+  await row.first().click();
+  await pj.getByRole('status').getByText('Not saved: project-test-refusal.').waitFor();
+  assert.equal(await pj.getByRole('textbox', { name: 'Instructions' }).inputValue(), 'too long', 'the text stays to fix');
+  assert.equal(await page.locator('[data-slot="sprint-setup"]').count(), 0, 'no Setup over a refused save');
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('one');
+  await pj.getByRole('button', { name: 'Save' }).click();
+  await pj.getByRole('textbox', { name: 'Instructions' }).waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.calls.length = 0; });
   // A row not started opens its Sprint Setup in the project page's place, with no restart; instructions typed a moment
   // ago are still sent, once.
   await pj.getByRole('button', { name: 'Edit' }).click();
