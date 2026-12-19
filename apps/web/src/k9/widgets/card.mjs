@@ -124,8 +124,9 @@ export function frameWithData(el, box, { page, title, html, dataId, bridge, view
     card.data({ asks: a.on === true ? list(a.asks).filter((x) => x.state !== 'delivering').map(askOf) : [] }); // one being answered is not offered again
   });
   const startData = () => asks ? startAsks() : dataId ? poll(el, () => bridge.mission('data', { id: dataId }), (a) => {
-    if (a.json !== undefined) card.data(a.json);
-    else if (a.shape !== undefined) card.data(a.shape);
+    const fresh = () => { if (/^Its (script|data did not load)/.test(note?.textContent ?? '')) tell(''); }; // a script that recovered drops its old reason
+    if (a.json !== undefined) { fresh(); card.data(a.json); }
+    else if (a.shape !== undefined) { fresh(); card.data(a.shape); }
     else if (a.allow) askAllow(a.allow);
     else if (a.why) tell('Its script ' + a.why + (a.printed ? ': ' + String(a.printed).slice(0, 200) : '.')); // data.mjs's words for a data tile
     else if (a.error) tell('Its data did not load: ' + a.error);

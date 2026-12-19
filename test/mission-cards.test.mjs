@@ -20,7 +20,8 @@ const print = (value) => [node, '-e', `process.stdout.write(${JSON.stringify(JSO
 const SCRIPTS = [
   // hub/nums.json, when the test writes it, is a changed answer from the same allowed script (O45).
   { id: 'nums', title: 'Numbers', cmd: [node, '-e', `const f = require('fs'), n = 'hub/nums.json'; process.stdout.write(f.existsSync(n) ? f.readFileSync(n, 'utf8') : ${JSON.stringify(JSON.stringify({ count: 12, label: '<b>not markup</b>' }))})`] },
-  { id: 'oops', title: 'Broken', cmd: [node, '-e', 'process.stdout.write("oops, not JSON")'] },
+  // hub/fixed.json, when the test writes it, is the same script printing JSON again.
+  { id: 'oops', title: 'Broken', cmd: [node, '-e', `const f = require('fs'), n = 'hub/fixed.json'; process.stdout.write(f.existsSync(n) ? f.readFileSync(n, 'utf8') : 'oops, not JSON')`] },
 ];
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
 const CARD = `<!doctype html><style>body{font:14px system-ui;margin:0;padding:4px 0;color:CanvasText}b{font-size:28px}</style>
@@ -129,7 +130,8 @@ test('M5 cards (server): the HTML file is read inside the workspace only; the sc
 test('M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a throw shows on the card, p9open needs a click and Fix starts a chat', { timeout: 180000 }, async (t) => {
   let hits = 0; const other = createServer((_q, s) => { hits++; s.end('ok'); }); await new Promise((r) => other.listen(0, '127.0.0.1', r)); t.after(() => other.close());
   const port = other.address().port;
-  const instance = await daemon(t, undefined, false, async (paths) => { const f = await files(paths, port); return { ...f, args: [...f.args, '--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }; });
+  let ws = '';
+  const instance = await daemon(t, undefined, false, async (paths) => { ws = paths.workspace; const f = await files(paths, port); return { ...f, args: [...f.args, '--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }; });
   // Allowed here for all but the inbox, whose Allow is clicked on its card below.
   for (const id of ['probe', 'throws', 'tall', 'logs']) assert.equal((await call(instance, '/mission/data/allow', 'POST', { id })).status, 200);
   const profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-cards-next-')), 'profile');
@@ -152,6 +154,8 @@ test('M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a th
   // A script that prints something that is not JSON: the card says so, with what it printed, after its Allow.
   await note('Broken script').getByRole('button', { name: 'Allow' }).click({ timeout: 15000 });
   await note('Broken script').filter({ hasText: 'Its script printed something that is not JSON: oops, not JSON' }).waitFor({ timeout: 15000 });
+  // The script prints JSON again; checked below, after its next read (the daemon and the card each ask again after 30 s).
+  await writeFile(path.join(ws, 'hub/fixed.json'), JSON.stringify({ count: 3, label: 'fixed' }));
   await note('Throws').filter({ hasText: 'The card stopped with an error' }).waitFor({ timeout: 15000 });
   assert.match(await note('Throws').innerText(), /card boom/);
   shot('bento-cards', await page.screenshot());
@@ -188,6 +192,9 @@ test('M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a th
   await view.getByText(/^Could not read it \(/).waitFor({ timeout: 10000 });
   assert.equal(await view.getByRole('button', { name: 'Fix with Claude' }).count(), 0, 'no Fix for a file it could not read');
   await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  // The script that printed no JSON prints JSON now: the card draws it and its old reason goes.
+  await frame('Broken script').locator('#count', { hasText: '3' }).waitFor({ timeout: 75000 });
+  assert.equal(await note('Broken script').isHidden(), true, 'the old "not JSON" reason is gone once the script prints JSON');
   await frame('Logs').locator('#a').click();
   await view.getByRole('button', { name: 'Fix with Claude' }).click({ timeout: 10000 });
   await view.waitFor({ state: 'detached' });
