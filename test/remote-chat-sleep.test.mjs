@@ -83,11 +83,11 @@ test('remote chat survives a dropped-then-restored tunnel without switching mode
   const page = await app.firstWindow();
   const row = (title) => page.locator('[data-slot="sidebar-thread"]', { hasText: title });
   const dock = page.locator('[data-slot="chat-dock"]'), box = dock.locator('textarea');
-  // Send is on with words in the box: this chat takes a message again.
-  const sendable = async (why) => {
-    await box.fill('x');
-    assert.equal(await dock.getByRole('button', { name: 'Send', exact: true }).isDisabled(), false, why);
-    await box.fill('');
+  // A message sent now gets its reply: this chat works again.
+  const answered = async (text) => {
+    await box.fill(text);
+    await dock.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.locator('[data-msg]').getByText('echo:' + text, { exact: true }).waitFor({ timeout: 30000 });
   };
   await row('Open chat').click({ timeout: 45000 });
   await page.locator('[data-msg]').getByText('echo:before sleep', { exact: true }).waitFor({ timeout: 45000 });
@@ -103,7 +103,9 @@ test('remote chat survives a dropped-then-restored tunnel without switching mode
   assert.ok(tunnelEntry?.pid, 'found active fake-ssh tunnel pid');
   try { process.kill(tunnelEntry.pid, 'SIGTERM'); } catch {}
 
-  // Open the stopped chat while the tunnel is down: it says it cannot reach the remote instead of loading forever.
+  // Open the stopped chat while the tunnel is down: the window says it cannot reach the remote instead of loading forever
+  // (the live poll and the chat's read both fail; which one's words show is the dock's choice, each read's own words are
+  // next-live's "a chat's read that fails says why").
   await row('Stopped chat').click({ timeout: 10000 });
   await dock.getByText('Cannot reach test-host. Retrying…', { exact: true }).waitFor({ timeout: 15000 });
 
@@ -114,10 +116,10 @@ test('remote chat survives a dropped-then-restored tunnel without switching mode
   // Restore the tunnel: both chats recover on their retry timers without switching modes or reloading.
   await unlink(downMarker);
   await page.locator('[data-msg]').getByText('echo:stub message', { exact: true }).waitFor({ timeout: 30000 });
-  await sendable('Send is enabled on the recovered stopped chat');
+  await answered('stopped chat back');
   await row('Open chat').click({ timeout: 10000 });
   await page.locator('[data-msg]').getByText('echo:after sleep', { exact: true }).waitFor({ timeout: 20000 });
-  await sendable('Send is enabled after recovery');
+  await answered('open chat back');
   const finalOrigin = await page.evaluate(() => performance.timeOrigin);
   assert.equal(finalOrigin, initialOrigin, 'window recovered in place without reloading or switching modes');
 });

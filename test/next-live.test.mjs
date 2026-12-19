@@ -605,6 +605,32 @@ test('live store: an event that lands while a chat loads applies once, on top of
   assert.deepEqual(users, ['Read the deploy log', 'And the tag?']);
 });
 
+// A chat's read P9 refuses or never answers says why in its own words, and asks again up to the same cursor until it loads.
+test('live store: a chat\'s read that fails says why and reads again to the same cursor until it loads', { timeout: 30000 }, async (t) => {
+  const answers = [{ status: 503, body: { error: 'daemon-unavailable', host: 'test-host' } }, { status: 404, body: { error: 'daemon-outdated' } },
+    { status: 401, body: { error: 'signed-out' } }, 'throw'];
+  const b = bridge({}), reads = [];
+  const refusing = async (action, body) => {
+    if (action === 'events' && body.only?.[0] === A) {
+      reads.push(body.until);
+      const a = answers.shift();
+      if (a === 'throw') throw new Error('no answer');
+      if (a) return a;
+    }
+    return b.bridge(action, body);
+  };
+  const store = createLiveStore(createSeededFakeStore(), refusing).start();
+  t.after(() => { store.stop(); b.push(); });
+  const chat = () => store.getState().chats.find(c => c.id === A);
+  for (const text of ['Cannot reach test-host. Retrying…', 'P9 is out of date. Update or restart it. Retrying…',
+    'P9 refused this window (signed-out). Retrying…', 'Cannot reach P9. Retrying…']) await until(store, () => chat()?.loadError === text);
+  await until(store, () => chat()?.messages.length);
+  assert.equal(chat().loadError, null, 'the loaded chat says nothing more');
+  assert.ok(chat().messages.some(m => m.text === 'Read the deploy log'), 'its history');
+  assert.equal(reads.length, 5, 'four refused reads, then the one that loads');
+  assert.equal(new Set(reads).size, 1, 'every read asks up to the same cursor');
+});
+
 test('live store: a named title stays, a waiting or running chat is Working, notes say who sent them', async (t) => {
   const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555';
   const list = [{ ...LIST[0], title: 'My name', named: true, waiting: true }, LIST[1], { id: D, provider: 'codex', title: 'Bg', folder: '/w', created: T0, used: T0, state: 'running', unprompted: true },
