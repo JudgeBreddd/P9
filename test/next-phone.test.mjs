@@ -912,9 +912,10 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
     manifest: document.querySelector('link[rel="manifest"]')?.getAttribute('href'),
     theme: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
     touch: document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href'),
+    served: await fetch('/p9-touch-icon.png').then((r) => r.status + ' ' + r.headers.get('content-type')),
     start: (await (await fetch('/manifest.webmanifest')).json()).start_url,
   }));
-  assert.deepEqual(head, { manifest: '/manifest.webmanifest', theme: '#080b10', touch: '/p9-icon.png', start: '/next/' });
+  assert.deepEqual(head, { manifest: '/manifest.webmanifest', theme: '#080b10', touch: '/p9-touch-icon.png', served: '200 image/png', start: '/next/' });
   const worker = page.context().serviceWorkers()[0] ?? await page.context().waitForEvent('serviceworker', { timeout: 20000 });
   assert.match(worker.url(), /\/sw\.js\?v=/);
 

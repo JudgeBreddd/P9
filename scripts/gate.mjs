@@ -184,7 +184,7 @@ export async function mutationInventory(directory, files) {
       if (dataExtensions.has(extension) || specialFiles.has(relative)) continue;
       // Release images (README, icons) are binary and live only in docs/brand/, plus the phone's icon and the top bar's mark
       // in apps/web/public/ and the bundled default pet's sheet.
-      if ((relative.startsWith('docs/brand/') || relative === 'apps/web/public/p9-icon.png' || relative === 'apps/web/public/p9-mark.png' || relative === 'apps/desktop/pets/skipper/spritesheet.png') && ['.png', '.jpg', '.ico'].includes(extension)) continue;
+      if ((relative.startsWith('docs/brand/') || relative === 'apps/web/public/p9-icon.png' || relative === 'apps/web/public/p9-touch-icon.png' || relative === 'apps/web/public/p9-mark.png' || relative === 'apps/desktop/pets/skipper/spritesheet.png') && ['.png', '.jpg', '.ico'].includes(extension)) continue;
       // The stands-alone check's baseline, plain rows of counts (data).
       if (relative === 'scripts/stands-alone-baseline.txt') continue;
       // pnpm patches to a dependency (pnpm-workspace.yaml patchedDependencies): a diff read at install, reviewed in its PR.
