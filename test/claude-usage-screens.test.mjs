@@ -19,7 +19,7 @@ const until = async (check, what, ms) => {
   assert.fail('timed out: ' + what);
 };
 const fresh = (text) => text.includes('37%') && text.includes('63%');
-// O191 (phone read): one provider profile chat as /usage reports it (test/server.test.mjs), and the line drawn for it.
+// The phone read: one provider profile chat as /usage reports it (test/server.test.mjs), and the line drawn for it.
 const FAR = { id: 'p1', name: 'Far <b>Cloud</b>', inputTokens: 1000, outputTokens: 500, cachedTokens: 200, costUsd: 47.42, turns: 1 };
 const PROFILE_LINE = 'Far <b>Cloud</b> (profile): 1,000 input · 500 output tokens · 1 turn · $47.42 estimated at Claude prices, not billed by Claude';
 
