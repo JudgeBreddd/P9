@@ -14,8 +14,7 @@ import { root } from './helpers.mjs';
 const ALLOW = {
   // App: the price table (one row per model id), the new-session menu's and the model picker's sample models, and the
   // delegate tool's description ("such as Fable's").
-  'apps/server/delegate.mjs': 1, 'apps/server/usage-turns.mjs': 5, 'apps/web/src/chat-view.mjs': 2,
-  'apps/web/src/controller.mjs': 2,
+  'apps/server/delegate.mjs': 1, 'apps/server/usage-turns.mjs': 5,
   // Tests and the recorded agent fixtures, as of 2026-11-28.
   'test/acp-v2.test.mjs': 2, 'test/chat-bar.test.mjs': 99, 'test/chat-o267.test.mjs': 41, 'test/chat.test.mjs': 64,
   'test/delegate-schedule.test.mjs': 1, 'test/delegate.test.mjs': 19,
