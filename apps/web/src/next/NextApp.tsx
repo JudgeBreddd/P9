@@ -684,7 +684,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const [isPhone] = React.useState(onPhone)
   const store = storeRef.current
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
-  React.useEffect(() => { if (!pane) try { performance.mark("p9-next-usable") } catch {} }, [])
+  React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
 
   const [snap, setSnap] = React.useState(() => store.getState())
   React.useEffect(() => {
