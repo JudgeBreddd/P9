@@ -122,13 +122,15 @@ test('/next desktop: pets refused, picked, shown per chat and kept; the top bar 
   await page.waitForFunction(() => window.p9.getSettings().then((s) => s.pet.chat.agy === 'good-pet'), null, { timeout: 5000 });
   // On disk the settings file keeps the shape older P9 versions read; AGY's pet sits in p9-pets.json, which they never read.
   const onDisk = async () => [JSON.parse(await readFile(path.join(profile, 'p9-settings.json'), 'utf8')), await readFile(path.join(profile, 'p9-pets.json'), 'utf8').then(JSON.parse, (e) => e.code)];
-  let [file, side] = await onDisk();
+  // The pets file is written after the settings read answers, so wait for it to say what is expected.
+  const settled = async (want) => { let got; for (let i = 0; i < 50; i++) { got = await onDisk(); if (JSON.stringify(got[1]) === JSON.stringify(want)) break; await sleep(100); } return got; };
+  let [file, side] = await settled({ chat: { agy: 'good-pet' } });
   assert.ok(oldPetsOk(file), 'an older P9 still reads the settings file: ' + JSON.stringify(file.pet));
   assert.deepEqual(side, { chat: { agy: 'good-pet' } });
   // Cleared, no AGY key is left anywhere; picked again, it is kept across the restart below.
   await pick('AGY', 'Same as System');
   await page.waitForFunction(() => window.p9.getSettings().then((s) => !s.pet.chat.agy), null, { timeout: 5000 });
-  [file, side] = await onDisk();
+  [file, side] = await settled({});
   assert.ok(oldPetsOk(file), 'cleared: ' + JSON.stringify(file.pet));
   assert.deepEqual(side, {});
   await pick('AGY', PIP);
@@ -222,7 +224,8 @@ test('/next desktop: pets refused, picked, shown per chat and kept; the top bar 
   assert.equal((await linkSeen()).length, 3);
   assert.deepEqual(await reply.evaluate((m) => ({
     shape: ['h1', 'ul li strong', 'pre code', 'table td'].map((q) => !!m.querySelector(q)),
-    banned: m.querySelectorAll('script, img, iframe, object, embed, svg').length,
+    // The Code Block's own buttons draw lucide icons; only what the reply itself made is counted.
+    banned: [...m.querySelectorAll('script, img, iframe, object, embed, svg')].filter((el) => !el.closest('[data-slot="code-block-header"], button')).length,
     on: [...m.querySelectorAll('*')].some((el) => [...el.attributes].some((a) => /^on/i.test(a.name))),
     shown: ['<script>', 'onerror', '<iframe'].map((t) => m.textContent.includes(t)), pwned: window.pwned,
   })), { shape: [true, true, true, true], banned: 0, on: false, shown: [true, true, true], pwned: undefined });
@@ -316,6 +319,9 @@ test('/next desktop: pets refused, picked, shown per chat and kept; the top bar 
   assert.deepEqual((await readdir(path.join(pets, 'new-pet'))).sort(), ['pet.json', 'spritesheet.png']);
   assert.deepEqual(JSON.parse(await readFile(path.join(pets, 'new-pet', 'pet.json'), 'utf8')), { id: 'new-pet', displayName: 'New', description: 'x', spritesheetPath: 'spritesheet.png' });
   await group.locator('figcaption', { hasText: /^New$/ }).waitFor();
+  // The long toast can sit over the pet menu: close it first.
+  await toast('Added new-pet.').locator('[data-slot="toast-close"]').click();
+  await toast('Added new-pet.').waitFor({ state: 'detached', timeout: 5000 });
   await group.getByRole('button', { name: 'Mission Control', exact: true }).click();
   await pick('System', 'New');
   await page.waitForFunction(() => window.p9.getSettings().then((s) => s.pet.mission.system === 'new-pet'), null, { timeout: 5000 });
