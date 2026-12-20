@@ -432,7 +432,7 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
               {mdFile ? mdParts(md, d.text).map((p: any, i: number) => p.html === undefined
                 ? <CodeView key={i} code={p.code} language={p.lang} className="my-2" />
                 : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)
-                : <CodeView code={d.text} language={lang} className="border-0" />}
+                : <CodeView code={d.text} language={lang} fold={false} className="border-0" />}
             </div>
           ) : (
             <>

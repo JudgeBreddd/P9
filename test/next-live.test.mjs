@@ -1757,7 +1757,7 @@ test('/next opens a long call to its whole command and its output\'s first and l
     ev(5, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Found it.' }, messageId: 'm9' }),
     // After the reply, so it is a step of its own and not folded in with the long call.
     ev(6, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'L2', title: 'Build', kind: 'execute', status: 'completed', rawInput: { command: 'make' },
-      content: [{ type: 'content', content: { type: 'text', text: '```console\n\u001b[31mfailed\u001b[0m one\n```' } }] }),
+      content: [{ type: 'content', content: { type: 'text', text: '```console\n\u001b[31mfailed\nagain\u001b[0m one\n```' } }] }),
     ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Built.' }, messageId: 'm10' }),
     ev(8, A, 'turn-end', { stopReason: 'end_turn' })];
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -1785,8 +1785,8 @@ test('/next opens a long call to its whole command and its output\'s first and l
   await blocks.nth(3).waitFor();
   const coloured = blocks.nth(3).locator('[data-slot="code-block-content"]');
   await coloured.locator('span[style*="--shiki-ansi-red"]').waitFor({ timeout: 10000 });
-  assert.equal((await coloured.innerText()).trim(), 'failed one', 'no fence lines and no colour codes, only the text');
-  assert.equal(await coloured.locator('span[style*="--shiki-ansi-red"]').innerText(), 'failed');
+  assert.equal((await coloured.innerText()).trim(), 'failed\nagain one', 'no fence lines and no colour codes, only the text');
+  assert.deepEqual(await coloured.locator('span[style*="--shiki-ansi-red"]').allInnerTexts(), ['failed', 'again'], 'a colour runs on to the next line until it is reset');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o336-next ' + (await page.screenshot({ type: 'png' })).toString('base64'));
   assert.deepEqual(errors, []);
 });

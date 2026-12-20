@@ -3,7 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 import { Button } from "@/components/ui/button"
-import { CheckIcon, CopyIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, XIcon } from "lucide-react"
 
 const codeBlockVariants = cva(
   "group/code-block relative flex w-full min-w-0 flex-col overflow-hidden rounded-lg text-sm has-[>[data-slot=code-block-content]:focus-visible]:ring-3 has-[>[data-slot=code-block-content]:focus-visible]:ring-ring/50 data-[size=sm]:text-xs",
@@ -92,6 +92,17 @@ function CodeBlockCopyButton({
   ...props
 }: React.ComponentProps<typeof Button> & { value: string; html?: () => string }) {
   const [copied, setCopied] = React.useState(false)
+  // P9: why the last copy failed (no clipboard over plain http, or the browser said no), shown as the old button did.
+  const [failed, setFailed] = React.useState("")
+
+  React.useEffect(() => {
+    if (!failed) {
+      return
+    }
+
+    const timeout = setTimeout(() => setFailed(""), 2000)
+    return () => clearTimeout(timeout)
+  }, [failed])
 
   React.useEffect(() => {
     if (!copied) {
@@ -109,31 +120,35 @@ function CodeBlockCopyButton({
         data-copied={copied || undefined}
         variant={variant}
         size={size}
-        aria-label={copied ? "Copied" : "Copy"}
+        aria-label={copied ? "Copied" : failed ? "Copy failed" : "Copy"}
+        title={failed || undefined}
         className={cn(className)}
         onClick={(event) => {
           onClick?.(event)
           // P9: with html, the copy keeps its colours where it is pasted (rich text), and plain text everywhere else.
           const rich = html?.()
-          ;(rich && typeof ClipboardItem !== "undefined"
+          setFailed("")
+          ;Promise.resolve().then(() => rich && typeof ClipboardItem !== "undefined"
             ? navigator.clipboard.write([new ClipboardItem({
                 "text/plain": new Blob([value], { type: "text/plain" }),
                 "text/html": new Blob([rich], { type: "text/html" }),
               })]).catch(() => navigator.clipboard.writeText(value))
             : navigator.clipboard.writeText(value))
             .then(() => setCopied(true))
-            .catch(() => {})
+            .catch((e) => { setCopied(false); setFailed(String(e?.message || e || "Copy failed")) })
         }}
         {...props}
       >
         {copied ? (
           <CheckIcon />
+        ) : failed ? (
+          <XIcon />
         ) : (
           <CopyIcon />
         )}
       </Button>
       <span aria-live="polite" className="sr-only">
-        {copied ? "Copied" : ""}
+        {copied ? "Copied" : failed ? "Copy failed" : ""}
       </span>
     </>
   )

@@ -320,9 +320,11 @@ type Att = { name: string; data: string; mimeType?: string; file?: true; back?: 
 // a line break is one newline, and a new block (paragraph, list item, cell, code block) starts after a blank line. The
 // newlines the renderer puts between tags are not words.
 const BLOCK = "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,blockquote,[data-part]"
+// A Code Block draws each line as its own span with no newline in its text; an empty line holds one.
+const codeLineBreak = (e: Element) => e.matches('[data-slot="code-block-line"]') && !!e.previousElementSibling && e.previousElementSibling.textContent !== "\n"
 const replyNodes = (el: Element) => {
   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-    acceptNode: (n) => (n.nodeType === 1 ? ((n as Element).closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : (n as Element).tagName === "BR" ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : n.parentElement?.closest("[data-no-quote]") || (/^\s*\n\s*$/.test((n as Text).data) && !n.parentElement?.closest("pre")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (n) => (n.nodeType === 1 ? ((n as Element).closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : (n as Element).tagName === "BR" || codeLineBreak(n as Element) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : n.parentElement?.closest("[data-no-quote]") || (/^\s*\n\s*$/.test((n as Text).data) && !n.parentElement?.closest("pre")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   })
   const nodes: { n: Text; at: number }[] = []
   let full = "", block: Element | null = null

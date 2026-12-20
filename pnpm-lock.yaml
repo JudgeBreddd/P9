@@ -229,9 +229,6 @@ importers:
       hono:
         specifier: 4.13.23
         version: 4.13.23
-      shiki:
-        specifier: 4.6.1
-        version: 4.6.1
       ws:
         specifier: 8.23.1
         version: 8.23.1
@@ -455,6 +452,9 @@ importers:
       shadcn:
         specifier: 4.24.1
         version: 4.24.1
+      shiki:
+        specifier: 4.6.1
+        version: 4.6.1
       tailwind-merge:
         specifier: 3.7.3
         version: 3.7.3

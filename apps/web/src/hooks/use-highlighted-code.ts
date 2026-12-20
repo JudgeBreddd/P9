@@ -3,6 +3,8 @@ import * as React from "react"
 // Shiki loads with the first code block shown, never in the startup bundle.
 const loadHighlighter = (language: string) => import("@/lib/highlighter").then((m) => m.loadHighlighter(language))
 
+const MAX = 50000
+
 export function useHighlightedCode(value: string, language: string) {
   // A trailing newline would render as an extra empty line.
   const code = value.endsWith("\n") ? value.slice(0, -1) : value
@@ -10,7 +12,8 @@ export function useHighlightedCode(value: string, language: string) {
     language: string
     highlighter: Awaited<ReturnType<typeof loadHighlighter>>
   } | null>(null)
-  const highlighter = loaded?.language === language ? loaded.highlighter : null
+  // ponytail: past MAX characters a block is drawn uncoloured (Shiki tokenizes in one go and would hold the window).
+  const highlighter = loaded?.language === language && code.length <= MAX ? loaded.highlighter : null
 
   React.useEffect(() => {
     let cancelled = false
@@ -71,6 +74,11 @@ export function useHighlightedCode(value: string, language: string) {
       return code.split("\n")
     }
 
+    // P9: ANSI has no grammar state to carry from line to line, so it is drawn whole.
+    if (language === "ansi") {
+      return highlighter.highlight(code).lines
+    }
+
     return [...next.lines, highlighter.highlight(tail, next.state).lines[0]]
-  }, [code, highlighter, next, tail])
+  }, [code, highlighter, language, next, tail])
 }

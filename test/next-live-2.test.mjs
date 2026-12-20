@@ -748,6 +748,10 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.match(html, /^<pre[^>]*>.*<span style="color: [a-z]+\(/s, 'the colours go with it');
   assert.doesNotMatch(html, /var\(/, 'as colours, not the page\'s variables');
   await cb.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+  // A copy the browser refuses says so, with why, as the old button did.
+  await page.evaluate(() => { navigator.clipboard.write = navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+  await cb.locator('[data-slot="code-block-copy-button"]').click();
+  assert.equal(await cb.locator('[data-slot="code-block-copy-button"][aria-label="Copy failed"]').getAttribute('title'), 'denied');
   // The language is picked from a list: Plain text draws it uncoloured, JavaScript colours it again.
   await cb.getByRole('button', { name: 'Language: JavaScript' }).click();
   await page.getByRole('menuitemradio', { name: 'Plain text' }).click();
@@ -801,11 +805,24 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.equal((await page.locator('[data-slot="quote-chip"]').innerText()).trim(), '“Here is bold text.” · why bold?');
   await page.getByTitle('Show the quoted reply').click();
   assert.equal(await page.evaluate(() => [...CSS.highlights.get('p9-quote-flash') ?? []].map(r => r.toString()).join()), 'Here is bold text.', 'the flash covers the words as drawn');
+  // A pick across two lines of a Code Block quotes them as two lines.
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-reply]'), lines = el.querySelectorAll('[data-slot="code-block"]')[1].querySelectorAll('[data-slot="code-block-line-content"]');
+    const r = document.createRange(); r.setStart(lines[0], 0); r.setEnd(lines[1], lines[1].childNodes.length);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.locator('[data-slot="comment-pop"]').click();
+  await boxIn.fill('two lines');
+  await boxIn.press('Enter');
+  await page.locator('[data-slot="quote-chip"]').nth(1).waitFor();
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('go');
   await box.press('Enter');
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'prompt'));
-  assert.match(await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].text), /^> Here is bold text\.\n\n/);
+  const said = await page.evaluate(() => window.__calls.find(c => c[0] === 'prompt')[1].text);
+  assert.match(said, /^> Here is bold text\.\n\n/);
+  assert.match(said, /n0 = 0\n(> )?n1 = 1/, 'the code lines stay two lines: ' + said);
   assert.equal(await page.evaluate(() => window.__pwned), undefined);
   assert.deepEqual(errors, []);
 });
@@ -7445,7 +7462,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
   await page.addInitScript(({ list, history, P3 }) => {
     window.__saves = []; window.__answers = [];
-    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n', hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
+    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n'.repeat(20), hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
     const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }, { name: 'fake.png', dir: false }],
       'list:proj/src': [{ name: 'a.txt', dir: false }, { name: 'b.py', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
     window.p9 = {
@@ -7485,11 +7502,12 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   // A code file opens in the editor and has Preview: a Code Block in the file's language, coloured; Edit goes back to the text.
   await panel.locator('[data-file="proj/src/b.py"]').click();
   await ed.waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'x = 1\n');
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]')?.value === 'x = 1\n'.repeat(20));
   await foot.getByRole('button', { name: 'Preview' }).click();
   const view = ed.locator('[data-slot="file-rendered"] [data-slot="code-block"]');
   await view.getByRole('button', { name: 'Language: Python' }).waitFor();
   await view.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 10000 });
+  assert.equal(await view.getByRole('button', { name: 'Show more' }).count(), 0, 'the Preview of a file shows all of it, unfolded');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-code ' + (await page.screenshot()).toString('base64'));
   await foot.getByRole('button', { name: 'Edit' }).click();
   await text.waitFor();

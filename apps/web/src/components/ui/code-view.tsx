@@ -24,7 +24,7 @@ const richCopy = (pre: HTMLElement | null) => {
  * toggle, Copy that keeps the colours, and Show more past FOLD lines. closed=false (a fence still streaming in) draws
  * it plain, so it is highlighted once, when it is whole. Highlighting loads Shiki with the first block shown.
  */
-export function CodeView({ code, language, closed = true, title, size, tone, wrap: wrapFirst = false, className }: {
+export function CodeView({ code, language, closed = true, title, size, tone, wrap: wrapFirst = false, fold = true, className }: {
   code: string
   /** A name before the language, as a tool step's Input or Output. */
   title?: string
@@ -33,6 +33,7 @@ export function CodeView({ code, language, closed = true, title, size, tone, wra
   size?: "default" | "sm"
   tone?: "error"
   wrap?: boolean
+  fold?: boolean
   className?: string
 }) {
   const [picked, setPicked] = React.useState<string | null>(null)
@@ -42,7 +43,7 @@ export function CodeView({ code, language, closed = true, title, size, tone, wra
   const lines = useHighlightedCode(code, closed ? lang : "text")
   const pre = React.useRef<HTMLPreElement>(null)
   const id = React.useId()
-  const folds = lines.length > FOLD
+  const folds = fold && lines.length > FOLD
   const label = codeLanguages.find(([k]) => k === lang)?.[1] ?? "Plain text"
 
   return (
