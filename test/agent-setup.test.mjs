@@ -409,11 +409,11 @@ test('/next wizard on a real daemon: the admin screen runs the shown command wit
 });
 
 // D8: the flag is hidden in codex's help, so the codex P9 ships is pinned: the lockfile's version, and its login takes it.
-test('D8: the codex P9 ships is 0.172.0 and its login takes --device-auth', { timeout: 30000 }, async () => {
+test('D8: the codex P9 ships is 0.177.4 and its login takes --device-auth', { timeout: 30000 }, async () => {
   const lock = await readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8');
-  assert.deepEqual([...new Set([...lock.matchAll(/^ {2}'@openai\/codex@([0-9.]+)':/gm)].map((m) => m[1]))], ['0.172.0'], 'a new codex: check its login still has --device-auth, then move this pin');
+  assert.deepEqual([...new Set([...lock.matchAll(/^ {2}'@openai\/codex@([0-9.]+)':/gm)].map((m) => m[1]))], ['0.177.4'], 'a new codex: check its login still has --device-auth, then move this pin');
   const pkg = createRequire(await realpath(path.join(root, 'node_modules/@agentclientprotocol/codex-acp/package.json'))).resolve('@openai/codex/package.json'); // pnpm: from the adapter's real folder
-  assert.equal(JSON.parse(await readFile(pkg, 'utf8')).version, '0.172.0');
+  assert.equal(JSON.parse(await readFile(pkg, 'utf8')).version, '0.177.4');
   const help = await new Promise((resolve) => execFile(process.execPath, [path.join(path.dirname(pkg), 'bin/codex.js'), 'login', '--help'], { timeout: 20000 }, (error, stdout, stderr) => resolve(stdout + stderr)));
   assert.match(help, /--device-auth/);
 });
