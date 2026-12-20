@@ -1,32 +1,8 @@
 [
   {
-    "file": "test/events-runaway.test.mjs",
-    "name": "runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool",
-    "row": "O423",
-    "since": "2026-12-12"
-  },
-  {
-    "file": "test/next-artifacts-desktop.test.mjs",
-    "name": "/next desktop: the six artifact types render in the sandboxed frame",
-    "row": "O457",
-    "since": "2026-12-19"
-  },
-  {
     "file": "test/next-phone.test.mjs",
     "name": "a phone's /next send box sends on one tap, steers mid-turn without a cancel, and still sends after a Stop elsewhere",
     "row": "O468",
-    "since": "2026-12-20"
-  },
-  {
-    "file": "test/shell-resized.test.mjs",
-    "name": "Shell: text starts on the first row after another client sized the same shell",
-    "row": "O454",
-    "since": "2026-12-19"
-  },
-  {
-    "file": "test/mission-cards.test.mjs",
-    "name": "M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a throw shows on the card, p9open needs a click and Fix starts a chat",
-    "row": "O467",
     "since": "2026-12-20"
   }
 ]
