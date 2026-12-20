@@ -423,6 +423,41 @@ test('Bento names: Makunouchi, Tezukuri and Ekiben in the Add panel, Share to Ek
   assert.match(chatTitle('show the moon'), /^Omakase: /);
 });
 
+// Story M1 (the owner, 2026-12-18: "A. Yes"): an agent that is not installed answers the Omakase chat with an error, not a widget,
+// so the panel says so in place of "is making it". One that answers stays at "is making it".
+test('Omakase says the picked agent is not installed when its chat answers with that error', { timeout: 120000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  for (const [answer, want] of [
+    [{ type: 'error', data: { message: 'Ghost is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.' } },
+      /^Ghost is not installed on this computer: pick another agent in Edit layout/],
+    [{ type: 'update', data: { sessionUpdate: 'agent_message_chunk' } }, /^Ghost is making it in the P9 chat/],
+  ]) {
+    const page = await browser.newPage();
+    await page.goto(url);
+    await page.evaluate(async ({ overview, answer }) => {
+      const { mountK9 } = await import('/k9/k9.mjs');
+      const mem = {};
+      const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+      const chat = '11111111-2222-4333-8444-555555555555';
+      const bridge = {
+        mission: async (action) => (action === 'overview' ? { status: 200, body: structuredClone(overview) } : { status: 200, body: {} }),
+        chat: async (action) => action === 'agents' ? { status: 200, body: { agents: [{ id: 'ghost', name: 'Ghost' }] } }
+          : action === 'create' ? { status: 201, body: { conversation: chat } } : action === 'prompt' ? { status: 202, body: {} }
+          : action === 'events' ? { status: 200, body: { events: [{ type: 'user', data: {} }, answer] } } : { status: 200, body: {} },
+      };
+      await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, openChat: () => {} });
+    }, { overview: namesOverview, answer });
+    await page.locator('.k9-bar [data-k9="omakase"]').click();
+    await page.locator('#k9-ask').fill('show the moon');
+    await page.locator('.k9-omakase button[type="submit"]').click();
+    await page.locator('.k9-omakase [data-k9="omakase-open"]').waitFor();
+    await page.waitForTimeout(1500); // firstAnswer's first read is at once; give it a beat past that
+    assert.match(await page.locator('.k9-omakase .k9-omk-text').innerText(), want);
+    await page.close();
+  }
+});
+
 // A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it
 // comes back after a reload, and the board's saved Normal size does not change. Styled as P9 draws it, so the handle is real.
 test('Minimal tile resizes in Edit layout and keeps its own size in the space file; the browser\'s views move there on the first save', { timeout: 60000 }, async (t) => {

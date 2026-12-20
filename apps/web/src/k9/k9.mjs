@@ -30,7 +30,7 @@ import apps from './widgets/apps.mjs';
 import { frameWithData } from './widgets/card.mjs';
 import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml, communityKeyOf } from './folder.mjs';
 import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad, pinsTooBig, needsOf } from './ekiben.mjs';
-import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
+import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, firstAnswer, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
@@ -200,7 +200,7 @@ export async function mountK9(outer, opts = {}) {
   // Once the user chose (kept the file's, or imported), the browser's layouts never come back: a file whose board is gone draws the default.
   let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy() && !legacyDone(); // a save of it brings the browser's layouts into the file
   let st = kept?.st ?? fromFile ?? loadLayouts(fileBoard && legacyDone() ? noStore : storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
-  let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
+  let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'failed' | 'copy' | 'hand', prompt?, ask?, chat?, title?, error? }
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
   // Tile views (views.mjs): per layout, saved with the layouts (in the file, each layout's views field). A view never changes
   // the saved (Normal) size. A space file with no views yet, that this browser has not saved to, takes this browser's earlier
@@ -866,6 +866,11 @@ export async function mountK9(outer, opts = {}) {
     } else if (omk.step === 'sent') {
       body = `<p class="k9-omk-text">${esc(agentName(omk.agent))} is making it in the P9 chat “${esc(omk.title)}”. When it says done, reload Bento to see the widget.</p>`
         + `<div class="k9-omk-row">${openChat ? `<button type="button" class="k9-action is-primary" data-k9="omakase-open">${icon('out')}Open the chat</button>` : ''}${close('Done')}</div>`;
+    } else if (omk.step === 'failed') {
+      const who = esc(agentName(omk.agent));
+      body = `<p class="k9-omk-text">${/is not installed/.test(omk.error) ? `${who} is not installed on this computer: pick another agent in Edit layout, or install it and send again in the chat.`
+        : `${who} did not start in the P9 chat “${esc(omk.title)}”: ${esc(omk.error)}`}</p>`
+        + `<div class="k9-omk-row">${openChat ? `<button type="button" class="k9-action is-primary" data-k9="omakase-open">${icon('out')}Open the chat</button>` : ''}${close('Done')}</div>`;
     } else if (omk.step === 'copy') {
       body = `<p class="k9-omk-text" id="k9-omk-how">${omk.chat ? `P9 made the chat “${esc(omk.title)}” but did not send the prompt. Copy it, paste it into that chat and send it.`
         : 'P9 could not start the chat from here. Copy this prompt, paste it into a new P9 chat and send it.'} When the agent says done, reload Bento.</p>`
@@ -1499,6 +1504,12 @@ export async function mountK9(outer, opts = {}) {
         if (omk?.step !== 'wait') return void (how === 'sent' && say(`Sent to ${agentName(who)} in a new P9 chat.`));
         omakase({ step: how, prompt, ask, chat, title, agent: who });
         say(how === 'sent' ? `Sent to ${agentName(who)} in a new P9 chat.` : 'P9 could not send it. Copy the prompt into a P9 chat.');
+        // An agent that did not start answers with an error, not a widget: the panel says so in place of "is making it".
+        if (how === 'sent') firstAnswer(bridge, chat).then((error) => {
+          if (!error || omk?.step !== 'sent' || omk.chat !== chat) return;
+          omakase({ ...omk, step: 'failed', error });
+          say(omkEl.querySelector('.k9-omk-text')?.textContent ?? '');
+        });
       });
     }
     const hf = e.target.closest?.('[data-k9="hand-form"]');
