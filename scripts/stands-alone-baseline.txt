@@ -16,8 +16,6 @@ apps/server/server.mjs needs-you  5
 apps/server/server.mjs _private  1
 apps/server/server.mjs _tyler  2
 apps/server/server.mjs workspace-hub  5
-apps/server/sprint.mjs needs you 1
-apps/server/sprint.mjs status.json  1
 apps/server/telemetry.mjs plan.md  1
 apps/server/templates/icm.json icm workspace 1
 apps/web/src/components/ui/sidebar-nav.tsx needs you 1

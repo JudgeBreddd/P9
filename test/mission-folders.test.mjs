@@ -92,15 +92,9 @@ test('folder list: workspace folders, ? patterns, refused roots and malformed it
 
 // Wall 10: logs outside the workspace (~/icm-logs, ~/.local/state/sprint). allow_folder takes a folder in the home folder,
 // never the home folder itself, and a log view reads its file inside an allowed root.
-test('log view root: a log in an allowed folder shows; a root not allowed does not; a home subfolder can be allowed', { timeout: 60000 }, async (t) => {
+test('a root may be a home subfolder, never home itself', async () => {
   const home = os.homedir(), guard = { workspace: path.join(home, 'no-such-workspace'), recovery: path.join(home, 'no-such-recovery') };
   assert.deepEqual([await rootRefused(path.join(home, 'icm-logs'), guard), await rootRefused(path.join(home, '.local/state/sprint'), guard), await rootRefused(home, guard)], [false, false, true]);
-  const instance = await start(t);
-  const log = (name) => call(instance, '/mission/space-log?' + new URLSearchParams({ name }));
-  const shown = await log('vault-log');
-  assert.equal(shown.status, 200);
-  assert.match(shown.body.text, /Status: open/);
-  assert.deepEqual([(await log('no-root-log')).status, (await log('no-root-log')).body.error], [404, 'unknown-root']);
 });
 
 // P11 (access to the machine and its files is not restricted): a space folder in _private lists and
@@ -240,11 +234,7 @@ test('folder lists on a phone\'s /next Bento board at 390x844', { timeout: 90000
   assert.equal(await create({ root: 'vault', path: 'outside.md', content: 'x' }), 404, 'outside the quick note folder');
   assert.equal(await create({ root: 'vault', path: 'plans/sub/deeper.md', content: 'x' }), 404, 'a subfolder is outside too');
   assert.equal(await create({ root: 'vault', path: 'plans/big.md', content: 'x'.repeat(70 * 1024) }), 413, 'size cap');
-  // Only the desktop main process may set the vault folder (threat model row 73): a phone is refused even with its session.
-  const vault = await page.evaluate(async (csrf) => { const r = await fetch('/mission/vault', { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify({ folder: '/tmp' }) });
-    return { status: r.status, body: await r.json().catch(() => ({})) }; }, session.csrf);
-  assert.deepEqual(vault, { status: 403, body: { error: 'desktop-only' } }, 'a phone cannot set the vault');
-  // Attach (any bytes) is desktop only too: the phone has no control for it.
+  // Attach (any bytes) is desktop only: the phone has no control for it.
   const attach = await page.evaluate(async (csrf) => { const r = await fetch('/mission/notes/attach', { method: 'POST', headers: { 'content-type': 'application/json', 'x-p9-csrf': csrf, 'x-p9-op': crypto.randomUUID() }, body: JSON.stringify({ root: 'vault', path: 'plans/phone.png', data: 'iVBORw0KGgo=' }) });
     return { status: r.status, body: await r.json().catch(() => ({})) }; }, session.csrf);
   assert.deepEqual(attach, { status: 403, body: { error: 'desktop-only' } }, 'a phone cannot attach');

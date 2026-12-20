@@ -65,7 +65,7 @@ test('Phase 4: real sandboxed Electron and its bridge boundary, on /next', { tim
     const missionRefused = await application.evaluate(async ({ ipcMain, BrowserWindow }) => {
       const sender = BrowserWindow.getAllWindows()[0].webContents, handler = ipcMain._invokeHandlers.get('p9:mission'), frame = { sender, senderFrame: sender.mainFrame };
       const refused = async (...args) => { try { await handler(frame, ...args); return false; } catch (error) { return error.message === 'ipc-sender-refused'; } };
-      // deleteSpace is a real route the old screen may call and /next may not.
+      // deleteSpace was the old Mission screen's; main has no such action now, so it is refused like any unknown one.
       return [await refused('exec', { cmd: 'touch x' }), await refused('deleteSpace', { id: 'x' }), await refused('overview', {}, 'extra'), await refused('run', ['doctor']),
         await refused('overview', {}).then(() => false), (await handler(frame, 'run', { id: '../x' })).status, (await handler(frame, 'overview')).status];
     });

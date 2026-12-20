@@ -7,10 +7,10 @@ import { randomUUID, createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { realpath, readdir as fsReaddir, readFile as fsReadFile, writeFile as fsWriteFile, rename as fsRename } from 'node:fs/promises';
-import { readFile, listDirectory, guardedSave, createFile, createDirectory, renameFile, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile, listDirectory, guardedSave, createFile, createDirectory, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
 const SPACE = { space: true }; // P11: Mission's reads of the folders a space names see _private (packages/files spaceLocked)
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
-import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, NEVER_SCHEMES, schemeOf, portableName } from './mission-fields.mjs';
+import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, portableName } from './mission-fields.mjs';
 
 const windows = process.platform === 'win32';
 
@@ -110,19 +110,7 @@ export function oneLineChange(before, after, kind) {
 // The free-form space (settings.space, one JSON file): sections, each with optional text, buttons, log views and notes.
 // A button is a registry script record and runs the same way, by ID; a log view shows the end of one workspace file;
 // notes names a folder from settings.notes_roots by its key, never by path.
-// A log view's part of a file (#11): heading (a Markdown heading's text; to the next heading of the same or a higher level), then
-// lines (default 200) from the end (default) or the start.
-export function logPart(text, { heading, from = 'end', lines = 200 } = {}) {
-  let rows = text.split(/\r?\n/);
-  if (heading !== undefined) {
-    const level = (line) => { const hit = line.match(/^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/); return hit ? { depth: hit[1].length, text: hit[2].trim() } : null; };
-    const start = rows.findIndex((line) => level(line)?.text === heading.trim());
-    if (start < 0) return 'No heading "' + heading.trim() + '" in this file.';
-    const depth = level(rows[start]).depth, end = rows.findIndex((line, i) => i > start && level(line) && level(line).depth <= depth);
-    rows = rows.slice(start, end < 0 ? rows.length : end);
-  }
-  return (from === 'start' ? rows.slice(0, lines) : rows.slice(-lines)).join('\n');
-}
+
 // Strict (M1): an unknown field is listed by name (kept, so an older or newer file still draws), and a section repeating an
 // earlier one's id is dropped; titles may repeat (W-C), the id is the key. A section with no id gets one from its title here,
 // in memory only (withIds). A button keeps its own group (W-J); section names the section it sits in.
@@ -446,18 +434,6 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     }
     return { id, missing: true };
   }
-  // ponytail: a log view reads the whole file (packages/files refuses one over MAX_BYTES), then cuts the part it shows (#11):
-  // the lines under heading, if it names one, then lines of them (200 by default) from the end, or from the start.
-  async function spaceLog(id) {
-    if (typeof id !== 'string' || !ID.test(id)) return { status: 400, error: 'request-refused' };
-    const log = (await registry()).space.flatMap((section) => section.logs).find((record) => record.id === id);
-    if (!log) return { status: 404, error: 'unknown-id' };
-    const base = log.root ? await namedRoot(log.root) : { root: workspace }; // wall 10: a log in an allowed folder outside the workspace
-    if (base.error) return base;
-    let text;
-    try { text = (await readFile(base.root, log.path, SPACE)).content; } catch { return { status: 404, error: 'not-found' }; }
-    return { status: 200, text: logPart(text, log) };
-  }
 
   // Notes (threat model row 34): a folder named in settings.notes_roots and shown by a space section. Every path is
   // relative to the folder's realpath and goes through packages/files, so links out of it and locked names are refused.
@@ -687,22 +663,6 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const started = await run(item.apply, { args: [file.name], confirm: true });
     return { ...started, hash: saved.hash };
   }
-  async function notesRead(name, relative) {
-    if (!note(relative)) return refused;
-    const target = await notesRoot(name);
-    if (target.error) return target;
-    const file = await readFile(target.root, relative, SPACE);
-    return { status: 200, path: relative, content: file.content, hash: file.hash, ...(readOnly(relative) ? { readOnly: true } : {}) };
-  }
-  // The same guarded save and conflict reply as answer(): a note changed on disk since it was read is never overwritten.
-  async function notesSave(body) {
-    if (!fields(body, 'content,hash,path,root') || !note(body.path) || typeof body.content !== 'string' || typeof body.hash !== 'string') return refused;
-    const target = await notesRoot(body.root);
-    if (target.error) return target;
-    stillAuthorized();
-    const result = await guardedSave(target.root, body.path, body.hash, body.content, recovery, stillAuthorized);
-    return { status: result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : 500, ...result };
-  }
   async function notesCreate(body) {
     if (!fields(body, 'content,path,root') || !note(body.path) || typeof body.content !== 'string') return refused;
     // A Quick note (threat model row 76): only a new file directly in the section's folder, so the vault never gets the full editor.
@@ -745,16 +705,6 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       if (error.message === 'locked-path') return refused; // a name File protection keeps (secrets, _private, ...)
       throw error;
     }
-  }
-  // A new name in the same folder; a name that exists is refused, never replaced.
-  async function notesRename(body) {
-    if (!fields(body, 'name,path,root') || !note(body.path) || !note(body.name) || body.name.includes('/')) return refused;
-    const target = await notesRoot(body.root);
-    if (target.error) return target;
-    stillAuthorized();
-    try { await renameFile(target.root, body.path, body.name); }
-    catch (error) { if (error.code === 'EEXIST') return { status: 409, error: 'exists' }; throw error; }
-    return { status: 200, path: [...body.path.split('/').slice(0, -1), body.name].join('/') };
   }
 
   // Resolves false when the program did not start (no konsole or xdg-open, a command not found), so the button says
@@ -897,26 +847,6 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (!allowed()) return { status: 401, error: 'login-required' };
     return await open(url) ? { status: 200, launched: true, url } : notStarted;
   }
-  // A space link (threat model rows 74, 75): found by ID, the typed text URL-encoded onto its end, and a scheme that is not
-  // http(s) checked against settings.page_schemes and confirmed. It returns the link and opens nothing: the device that asked opens it.
-  async function link(body) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => !['id', 'text', 'confirm'].includes(key))
-      || typeof body.id !== 'string' || !ID.test(body.id)) return { status: 400, error: 'request-refused' };
-    const found = (await registry()).space.flatMap((section) => section.links ?? []).find((item) => item.id === body.id);
-    if (!found) return { status: 404, error: 'unknown-id' };
-    let url = found.url;
-    if (found.ask !== undefined) {
-      const text = typeof body.text === 'string' ? body.text.trim() : '';
-      if (!url.endsWith('=') || !text || text.length > 200 || /[\x00-\x1f\x7f]/.test(text)) return { status: 400, error: 'request-refused' };
-      url += encodeURIComponent(text);
-    } else if (body.text !== undefined) return { status: 400, error: 'request-refused' };
-    if (!web(url)) {
-      const scheme = schemeOf(url);
-      if (NEVER_SCHEMES.has(scheme) || !(settings.page_schemes ?? []).includes(scheme)) return { status: 403, error: 'scheme-not-allowed', scheme };
-      if (body.confirm !== true) return { status: 409, error: 'confirm-required', url };
-    }
-    return { status: 200, open: url };
-  }
   async function launch(kind, id, body) {
     const release = lifecycle.begin();
     if (!release) return { status: 503, error: lifecycle.refusal() };
@@ -972,8 +902,6 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     return results.at(-1) === 'cleanup-failed' ? 'cleanup-failed-reconcile' : 'cleanup-failed-runs';
   }
 
-  // What the tile icons are made from (icons.mjs): the links, the apps' programs and the sections, as parsed.
-  const iconSources = async () => { const reg = await registry(); return { pages: reg.pages, apps: reg.apps, sections: reg.space }; };
   // Data tiles (threat model row 70). A tile runs the script it names only after the user's Allow, which is kept with a hash of
   // the exact argv and folder: a tile pointed somewhere else, or a script whose command changed, asks again.
   let answers = allowed ? null : {};
@@ -1063,5 +991,5 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     } finally { release?.(); }
   }
 
-  return { overview, iconSources, run, output, launch, link, answer, stopAll, spaceLog, setSettings, named, notesList, notesRead, notesSave, notesCreate, notesAttach, notesRename, folderList, folderRead, folderArchive, checklist, checklistSet, data, allow, card };
+  return { overview, run, output, launch, answer, stopAll, setSettings, named, notesList, notesCreate, notesAttach, folderList, folderRead, folderArchive, checklist, checklistSet, data, allow, card };
 }

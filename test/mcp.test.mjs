@@ -390,36 +390,6 @@ for (const provider of ['claude', 'codex']) {
   });
 }
 
-test('The edit form route: File protection asks first, a stale hash is refused, the agent lock does not stop the user', async (t) => {
-  const instance = await start(t);
-  const registry = await file(instance, SETTINGS.registry);
-  const state = (await call(instance, '/mission/edit')).body;
-  assert.deepEqual({ ...state, records: undefined }, { registry: hash(registry), space: hash(await file(instance, SETTINGS.space)), protection: true, records: undefined });
-  assert.deepEqual(state.records.sections.map((section) => section.title), ['Ops'], 'the records as the files hold them, for the Fields editor');
-  const edit = (body) => call(instance, '/mission/edit', 'POST', { hash: state.registry, ...body });
-  const asked = await edit({ kind: 'apps', key: 'editor', icon: 'E' });
-  assert.deepEqual([asked.status, asked.body.error], [403, 'registry-read-only']);
-  assert.equal(await file(instance, SETTINGS.registry), registry);
-  const saved = await edit({ kind: 'apps', key: 'editor', title: 'Code', icon: 'E', confirm: true });
-  assert.deepEqual([saved.status, saved.body.record.title], [200, 'Code']);
-  assert.equal(JSON.parse(await file(instance, SETTINGS.registry)).apps[0].icon, 'E');
-  // The hash the form opened with is now stale: refused with the disk hash, nothing written.
-  const written = await file(instance, SETTINGS.registry);
-  const stale = await edit({ kind: 'pages', key: 'dash', icon: 'D', confirm: true });
-  assert.deepEqual([stale.status, stale.body.error, stale.body.diskHash], [409, 'hash-conflict', hash(written)]);
-  assert.equal(await file(instance, SETTINGS.registry), written);
-  // The hash from the last save works, and the agent lock (about agents) does not block the user's own form.
-  await call(instance, '/agent-lock', 'POST', { on: true });
-  const again = await edit({ kind: 'pages', key: 'dash', icon: 'D', confirm: true, hash: saved.body.hash });
-  assert.equal(again.status, 200);
-  assert.equal((await edit({ kind: 'nope', key: 'hello', icon: 'x' })).status, 400);
-  assert.equal((await edit({ kind: 'scripts', key: 'hello', icon: 'x' })).status, 403, 'buttons are the form\'s too (W-N), under File protection like the rest');
-  assert.equal((await edit({ kind: 'apps', key: 'editor', icon: 'x', cmd: ['rm'] })).status, 400);
-  assert.equal((await edit({ kind: 'apps', key: 'editor', icon: 'http://x.example/i.png', confirm: true, hash: again.body.hash })).body.error, 'invalid-record');
-  assert.equal((await edit({ kind: 'sections', key: 'Ops', icon: '🛠', confirm: true, hash: state.space })).status, 200);
-  console.log('PASS edit route: protection asked first (403 then 200), stale hash 409 with nothing written, lock does not stop the form, other fields 400');
-});
-
 test('BL2: a registry and a space saved with a BOM load and take an edit', async (t) => {
   const instance = await start(t, '\uFEFF');
   assert.equal((await call(instance, '/mission')).body.scripts.length, 4);
@@ -694,17 +664,7 @@ test('W-E patch and move: any section field (unknown kept and named), items whol
   const links = Array.from({ length: 70 }, (_, i) => ({ id: 'l' + i, title: 'L' + i, url: 'https://example.com/' + i }));
   assert.equal((await tool('set_section_items', { title: 'two', kind: 'links', items: links })).isError, false);
   assert.equal((await sections())[0].links.length, 70);
-  // The desktop form's patch and move: the same guards (a picture never goes through set).
-  assert.equal((await call(instance, '/mission/edit', 'POST', { kind: 'sections', key: 'two', set: { text: 'From the form' } })).status, 200);
-  assert.equal((await call(instance, '/mission/edit', 'POST', { kind: 'sections', key: 'two', set: { picture: 'x.png' } })).status, 400);
-  assert.equal((await call(instance, '/mission/edit', 'POST', { kind: 'sections', key: 'two', set: { text: 'y' }, index: 1 })).status, 400);
-  assert.equal((await call(instance, '/mission/edit', 'POST', { kind: 'apps', key: 'editor', index: 1 })).status, 400);
-  assert.equal((await call(instance, '/mission/edit', 'POST', { kind: 'sections', key: 'two', index: 1, hash: hash('stale') })).status, 409);
-  assert.equal((await call(instance, '/mission/edit', 'POST', { kind: 'sections', key: 'two', index: 1 })).status, 200);
-  assert.deepEqual((await sections()).map((section) => [section.id, section.text]), [['ops-main', 'Ops text'], ['two', 'From the form']]);
-  const state = (await call(instance, '/mission/edit')).body;
-  assert.deepEqual([state.records.sections.map((section) => section.id), state.records.apps[0].desc], [['ops-main', 'two'], 'Edits']);
-  console.log('PASS W-E/W-N/W-O: patch set 6 fields (mood named), removed 2, renamed the id; 7 refusals kept the file; 2 moves each kind; 300-char titles, 5000-char text, 70 links; form patch/move 200, picture/mixed/stale refused');
+  console.log('PASS W-E/W-N/W-O: patch set 6 fields (mood named), removed 2, renamed the id; 7 refusals kept the file; 2 moves each kind; 300-char titles, 5000-char text, 70 links');
 });
 
 // v0.1.6 U3 (threat model row 33): in Unrestricted mode (agent lock off and File protection off) run_script, answer_needs_you
@@ -1002,19 +962,12 @@ test('#667 board save: base conflict, confirm past File protection, first Main f
   assert.deepEqual([junk.status, junk.body.board], [409, null]);
   assert.equal((await save({ space: null, board: moved, base: junk.body.board })).status, 200, 'the base the conflict named is the one compared');
 
-  // A saved template keeps the board; a space made from it shows it, with its own name beside it.
-  assert.equal((await call(instance, '/mission/template/save', 'POST', { name: 'mine' })).status, 201);
-  assert.equal((await call(instance, '/mission/template', 'POST', { name: 'mine', space: 'copy', confirm: true })).status, 201);
+  // #667 r2: a save names the file it was drawn from; one drawn from another file is refused even with the same board.
   const mainId = (await call(instance, '/mission')).body.spaceId;
-  assert.equal((await call(instance, '/mission/space', 'POST', { name: 'copy' })).status, 200);
-  const shown = (await call(instance, '/mission')).body;
-  assert.deepEqual([shown.spaceName, shown.board, typeof mainId, shown.spaceId !== mainId], ['copy', moved, 'string', true]);
-  // #667 r2: a save names the file it was drawn from; one drawn from another file is refused even with the same name and board.
-  assert.equal((await save({ space: 'copy', board, base: moved, file: 42 })).status, 400);
-  assert.deepEqual([(await save({ space: 'copy', board, base: moved, file: mainId })).body.error, (await call(instance, '/mission')).body.board], ['space-changed', moved]);
-  assert.equal((await save({ space: 'copy', board, base: moved, file: shown.spaceId })).status, 200);
+  assert.equal((await save({ space: null, board, base: moved, file: 42 })).status, 400);
+  assert.deepEqual([(await save({ space: null, board, base: moved, file: 'another-file' })).body.error, (await call(instance, '/mission')).body.board], ['space-changed', moved]);
+  assert.equal((await save({ space: null, board, base: moved, file: mainId })).status, 200);
   assert.deepEqual((await call(instance, '/mission')).body.board, board);
-  assert.equal((await save({ space: null, board, base: moved })).status, 409, 'a save for the space shown before is refused');
 
   // A fresh profile with no space file: the confirmed first board makes Main's file, as any first write does.
   const { space: ignored, ...bare } = SETTINGS;
@@ -1056,22 +1009,17 @@ test('U3: in Unrestricted mode run_script, answer_needs_you and allow_folder act
 
 // Wave 3 (MCP side): #11 log views (heading, from, lines), W-G columns and span, a Fields save racing another edit merged when the
 // fields it sets did not change (base), the desktop form for buttons (registry and space), #5 preview_card, and every new field documented.
-test('Wave 3: log heading/from/lines, col6 and span, base merges a racing save, the form edits buttons, preview_card', { timeout: 60000 }, async (t) => {
+test('Wave 3: log heading/from/lines, col6 and span, base merges a racing save, preview_card', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
   const { tool, client } = await agent(t, instance);
   await call(instance, '/file-protection', 'POST', { on: false });
   const sections = async () => JSON.parse(await file(instance, SETTINGS.space)).sections;
-  // #11: one Markdown heading's part, the top of a file, any number of lines; the default stays the last 200.
+  // #11: a log view's heading, from and lines are checked as they are written.
   await writeFile(path.join(instance.workspace, 'hub/status.md'), '# Status\nintro\n## Now\none\ntwo\nthree\n### Detail\nfour\n## Later\nfive\n' + Array.from({ length: 300 }, (_, i) => 'line ' + i).join('\n'));
   const logs = [{ id: 'now', title: 'Now', path: 'hub/status.md', heading: 'Now', from: 'start', lines: 3 }, { id: 'tail', title: 'Tail', path: 'hub/status.md', lines: 2 },
     { id: 'whole', title: 'Whole', path: 'hub/status.md' }, { id: 'none', title: 'None', path: 'hub/status.md', heading: 'Missing' }];
   const set = await tool('patch_section', { section: 'Ops', set: { logs } });
   assert.equal(set.isError, false, JSON.stringify(set));
-  const log = async (name) => (await call(instance, '/mission/space-log?' + new URLSearchParams({ name }))).body.text;
-  assert.equal(await log('now'), '## Now\none\ntwo');
-  assert.equal(await log('tail'), 'line 298\nline 299');
-  assert.deepEqual([(await log('whole')).split('\n').length, (await log('whole')).split('\n')[0]], [200, 'line 100']);
-  assert.equal(await log('none'), 'No heading "Missing" in this file.');
   for (const [bad, field] of [[{ lines: 0 }, 'lines'], [{ lines: 2001 }, 'lines'], [{ from: 'middle' }, 'from'], [{ heading: 'a\nb' }, 'heading']]) {
     const refused = await tool('patch_section', { section: 'Ops', set: { logs: [{ ...logs[0], ...bad }] } });
     assert.match(refused.detail ?? '', new RegExp('^' + field + ':'), JSON.stringify(refused));
@@ -1089,29 +1037,12 @@ test('Wave 3: log heading/from/lines, col6 and span, base merges a racing save, 
   assert.equal((await tool('patch_section', { section: 'Ops', set: { text: 'Late' }, hash: read })).error, 'hash-conflict', 'no base: refused as before');
   const merged = await tool('patch_section', { section: 'Ops', set: { text: 'Late' }, base: { text: 'Mine' }, hash: read });
   assert.equal(merged.isError, false, JSON.stringify(merged));
-  let [ops] = await sections();
+  const [ops] = await sections();
   assert.deepEqual([ops.text, ops.icon], ['Late', '🧪'], 'both edits kept');
   const clash = await tool('patch_section', { section: 'Ops', set: { icon: '🔧' }, base: { icon: null }, hash: read });
   assert.deepEqual([clash.error, clash.fields], ['hash-conflict', ['icon']]);
   assert.equal((await tool('patch_section', { section: 'Ops', set: { text: 'x' }, base: { text: 'Late' } })).error, 'request-refused', 'base needs hash');
   assert.equal((await tool('patch_item', { kind: 'apps', id: 'editor', set: { desc: 'Raced' }, base: {}, hash: hash('stale') })).isError, false, 'a registry record merges too');
-
-  // The desktop form: registry scripts and space buttons (W-N), their Fields with base, and a space button's order.
-  const state = (await call(instance, '/mission/edit')).body;
-  assert.deepEqual(state.records.scripts.map((script) => script.id), ['hello', 'mark', 'gate']);
-  const form = (body) => call(instance, '/mission/edit', 'POST', body);
-  assert.equal((await form({ kind: 'scripts', key: 'hello', title: 'Hello there', hash: state.registry })).status, 200);
-  assert.equal(JSON.parse(await file(instance, SETTINGS.registry)).scripts[0].title, 'Hello there');
-  assert.equal((await tool('add_button', { record: { id: 'ops-down', title: 'Down', cmd: ['true'] }, section: 'ops' })).isError, false);
-  assert.equal((await form({ kind: 'scripts', key: 'ops-up', section: 'ops', set: { desc: 'Brings it up' }, base: { desc: null }, hash: state.space })).status, 200, 'stale hash, base matches: merged');
-  assert.equal((await form({ kind: 'scripts', key: 'ops-up', section: 'ops', set: { desc: 'Again' }, base: { desc: null }, hash: state.space })).status, 409, 'base no longer matches');
-  assert.equal((await form({ kind: 'scripts', key: 'ops-down', section: 'ops', index: 0 })).status, 200);
-  [ops] = await sections();
-  assert.deepEqual(ops.buttons.map((button) => [button.id, button.desc]), [['ops-down', undefined], ['ops-up', 'Brings it up']]);
-  assert.equal((await form({ kind: 'scripts', key: 'ops-up', section: 'ops', icon: '⬆' })).status, 200, 'a space button\'s icon');
-  assert.equal((await sections())[0].buttons[1].icon, '⬆');
-  for (const body of [{ kind: 'apps', key: 'editor', section: 'ops', title: 'x' }, { kind: 'scripts', key: 'hello', index: 0 }, { kind: 'scripts', key: 'hello', title: 'x', base: {} }])
-    assert.equal((await form(body)).status, 400, JSON.stringify(body));
 
   // #5: the card's own page with sample data, said as one document an artifact can show; nothing runs.
   await writeFile(path.join(instance.workspace, 'hub/card.html'), '<p id="n"></p><script>addEventListener("p9data", (e) => { n.textContent = e.detail.n; });</script>');
@@ -1142,8 +1073,8 @@ test('Wave 3: log heading/from/lines, col6 and span, base merges a racing save, 
   assert.match(described.about, /preview_card/);
   const tools = (await client.listTools()).tools;
   assert.ok(tools.find((entry) => entry.name === 'patch_section').inputSchema.properties.base && tools.find((entry) => entry.name === 'preview_card'));
-  console.log('PASS wave 3 MCP: 4 log views (heading, tail 2, default 200, missing heading), 4 refused; col6/span 2 kept, span 7 and col7 refused; '
-    + 'base merged 2 racing saves, refused a clash naming icon; form edited a registry script, a space button (merge, clash, move, icon), 3 bad bodies refused; preview_card document exact, script not run');
+  console.log('PASS wave 3 MCP: 4 log views kept, 4 refused; col6/span 2 kept, span 7 and col7 refused; '
+    + 'base merged 2 racing saves, refused a clash naming icon; preview_card document exact, script not run');
 });
 
 // MC-6, MC-9: add_section's set makes a whole section (icon, widget, buttons, data, cards) in one write, checked as patch_section checks it.

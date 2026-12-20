@@ -13,8 +13,7 @@ import * as security from '../apps/web/src/security.mjs';
 import * as mcp from '../apps/server/mcp.mjs';
 import * as limits from '../apps/server/limits.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
-import { WIDGETS, SETTINGS, SECTION, RECORD, PAGE, CARD } from '../apps/server/mission-fields.mjs';
-import { GUIDE, buildPrompt } from '../apps/server/templates/guide.mjs';
+import { WIDGETS, SETTINGS, SECTION, RECORD, PAGE, CARD, describeMission } from '../apps/server/mission-fields.mjs';
 import { startUsageHistory } from '../apps/server/usage-history.mjs';
 import { root } from './helpers.mjs';
 
@@ -58,28 +57,25 @@ test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and it
   console.log('PASS CAT-2 modes: modes, the loosest mode and the start mode come from GET /agents; a renamed mode is taken');
 });
 
-test('CAT-2 widgets: the space check and the guide read one widget list, and the guide names every widget', () => {
+// The shipped guide went with the Mission UI; describe_mission is what tells an agent about a space now.
+test('CAT-2 widgets: the space check and describe_mission read one widget list, and describe_mission names every widget', () => {
   assert.ok(Array.isArray(protocol.WIDGETS), 'packages/protocol lists the widgets');
   assert.deepEqual(WIDGETS, protocol.WIDGETS.map((w) => w.id), 'the space check takes exactly those ids');
-  for (const w of protocol.WIDGETS) {
-    assert.ok(GUIDE.includes(w.id + ' (' + w.label), `the guide names ${w.id} with its label`);
-    assert.equal(typeof w.label, 'string');
-  }
+  const told = JSON.stringify(describeMission());
+  for (const w of protocol.WIDGETS) assert.ok(told.includes(JSON.stringify(w.id)), `describe_mission names ${w.id}`);
   assert.deepEqual(protocol.WIDGETS.filter((w) => w.tile).map((w) => w.id), ['idea', 'sprint', 'edit'], 'the three built-in tiles');
-  console.log('PASS CAT-2 widgets: one list, and the guide names all ' + protocol.WIDGETS.length);
+  console.log('PASS CAT-2 widgets: one list, and describe_mission names all ' + protocol.WIDGETS.length);
 });
 
-test('CAT-2 tools: every tool the guide names is a real MCP tool, and the guide says the shared File protection line', () => {
+test('CAT-2 tools: every tool describe_mission names is a real MCP tool', () => {
   assert.ok(Array.isArray(mcp.TOOLS), 'mcp.mjs exports its tool list');
   const tools = new Set(mcp.TOOLS.map((t) => t.name));
   // Field names (settings.page_schemes, quick_note, ...) are snake_case too; anything else snake_case is a tool name.
   const fields = new Set([SETTINGS, SECTION, RECORD, PAGE, CARD].flatMap((t) => Object.keys(t)));
-  const text = GUIDE + buildPrompt('draft', { title: 'T', about: 'a' });
-  const named = [...new Set(text.match(/\b[a-z]+(?:_[a-z]+)+\b/g))].filter((w) => !fields.has(w));
-  assert.ok(named.includes('describe_mission') && named.includes('allow_folder'), 'the scan finds the tool names');
-  assert.deepEqual(named.filter((w) => !tools.has(w)), [], 'every snake_case word in the guide is a real tool or a field');
-  assert.ok(GUIDE.includes(protocol.PROTECT_AFTER), 'the guide says the same line');
-  console.log('PASS CAT-2 tools: the guide names ' + named.length + ' real tools; the File protection line is shared');
+  const named = [...new Set(describeMission().about.match(/\b[a-z]+(?:_[a-z]+)+\b/g))].filter((w) => !fields.has(w));
+  assert.ok(named.includes('validate_space') && named.includes('place_tile'), 'the scan finds the tool names: ' + named.join(' '));
+  assert.deepEqual(named.filter((w) => !tools.has(w)), [], 'every snake_case word describe_mission says is a real tool or a field');
+  console.log('PASS CAT-2 tools: describe_mission names ' + named.length + ' real tools');
 });
 
 test('CAT-2 pace: the Usage page, plan_usage and the history table\'s CHECK use one paceOf and one word list', async () => {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
@@ -42,7 +42,7 @@ test('Phase 11: malformed and stale usage are explicit and never stop the daemon
   old.close();
   assert.equal((await server.remote('/usage', { session: auth })).body.state, 'stale');
   console.log('PASS phase11 usage: malformed row discarded, unavailable and stale explicit, health remains 200');
-  // F2: the phone never gets the workspace path, from /health, /setup or a failed New idea save.
+  // F2: the phone never gets the workspace path, from /health, /setup or /usage.
   const { workspace } = (await server.desk('/health')).body;
   assert.ok(workspace);
   const health = await server.remote('/health', { session: auth });
@@ -89,24 +89,12 @@ test('Phase 11: malformed and stale usage are explicit and never stop the daemon
   // The old hub's code (still run by mission-control.service) and the space (it holds commands) are read-only from a phone,
   // and a log view is reached only by its ID.
   await mkdir(path.join(server.workspace, 'p9'));
-  await writeFile(path.join(server.workspace, 'p9', 'backup.log'), 'backup line 1\n');
   await writeFile(path.join(server.workspace, 'p9', 'mission-space.json'), JSON.stringify({ sections: [{ title: 'Backups', text: 'x', logs: [{ id: 'backup-log', title: 'Backup log', path: 'p9/backup.log' }] }] }));
   for (const file of ['hub/mission_control.py', 'p9/mission-space.json']) {
     const read = await server.remote('/files?path=' + encodeURIComponent(file), { session: auth });
     assert.equal((await server.remote('/files', { method: 'PUT', session: auth, body: { path: file, hash: read.body.hash, content: 'x\n' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 403, file);
   }
   assert.equal(await readFile(path.join(server.workspace, 'hub', 'mission_control.py'), 'utf8'), 'HOSTNAME = "laptop"\n');
-  assert.deepEqual([(await server.remote('/mission/space-log?name=..%2Fbackup.log', { session: auth })).status,
-    (await server.remote('/mission/space-log?name=other-log', { session: auth })).status], [400, 404]);
-  // An idea never replaces a file, and a name with nothing to keep is refused.
-  const idea = (name) => server.remote('/mission/idea', { method: 'POST', session: auth, body: { name, text: 'x', needs_done: false }, headers: { 'x-p9-op': crypto.randomUUID() } }).then((r) => r.status);
-  assert.deepEqual([await idea('garage shelf'), await idea('garage shelf'), await idea('../..')], [201, 409, 400]);
   assert.equal(JSON.stringify((await server.remote('/usage', { session: auth })).body).includes('command'), false, 'no command in the phone\'s usage');
-  await chmod(path.join(server.workspace, '_ideas'), 0o500);
-  try {
-    const idea = await server.remote('/mission/idea', { method: 'POST', session: auth, body: { name: 'blocked', text: 'x', needs_done: false } });
-    assert.deepEqual([idea.status, idea.body], [403, { error: 'storage-unavailable' }]);
-    assert.ok(!idea.text.includes(workspace), idea.text);
-  } finally { await chmod(path.join(server.workspace, '_ideas'), 0o755); }
-  console.log('PASS F2: no workspace path to the phone from /health, /setup or a refused idea');
+  console.log('PASS F2: no workspace path to the phone from /health, /setup or /usage');
 });

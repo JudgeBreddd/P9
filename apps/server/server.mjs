@@ -16,8 +16,7 @@ import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
 import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, draftNames, stripBom } from './mission.mjs';
-import { SETTINGS, SPACES_DIR, TEMPLATES, activeOnly, pickedText } from './mission-fields.mjs';
-import { GUIDE, buildPrompt } from './templates/guide.mjs';
+import { SETTINGS, SPACES_DIR, activeOnly, pickedText } from './mission-fields.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
 import { createCommunity } from './community.mjs';
@@ -35,7 +34,6 @@ import { createMacros, attachLine } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit } from './git-actions.mjs';
 import { previewSock } from './preview-sock.mjs';
-import { readSprint, SPRINT_TMUX } from './sprint.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
 import { agentDirs, claudeWindow, planLimits, usageReport } from './limits.mjs';
 import { ACCOUNTS, createAccountUsage, createOpenRouterPrices, unreadKeyReason } from './provider-usage.mjs';
@@ -46,8 +44,6 @@ import { SIGN_IN_KIND } from './agents.mjs'; // its own line: CAT-1a edits the o
 import { loginPage, loginScript } from './login-page.mjs';
 import { authority, stillAuthorized } from './authority.mjs';
 import { createPhoneErrors } from './phone-errors.mjs';
-import { createIcons } from './icons.mjs';
-import { AGENT_IDS } from './agents.mjs'; // CAT-1d: away from the agents.mjs line above, which CAT-1a and CAT-1b edit
 import { daemonEditor, editorProblem, editorDownload, EDITOR_DIR } from '../desktop/editor-host.mjs';
 import { AGENTS, adminCommand, wizardDependencies, found as onPath, placeAgents } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -617,7 +613,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Bento's community catalog (community.mjs): read from GitHub only when the Add panel asks.
   api.get('/mission/community', async (c) => reply(c, await community()));
   api.post('/mission/data/allow', async (c) => reply(c, await mission.allow(await json(c))));
-  api.get('/mission/space-log', async (c) => reply(c, await mission.spaceLog(c.req.query('name'))));
   // Fix with Claude: the daemon reads the file again and seeds a Claude chat with it; the client names only the folder
   // and file, never prompt text.
   api.post('/mission/fix', async (c) => {
@@ -635,145 +630,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     }
     return reply(c, { status: 400, error: 'bad-request' });
   });
-  // Onboarding (M4, threat model row 72): the shipped guide and templates, a template into an empty space, and a chat whose
-  // first message is the shipped guide. The request names only the provider; nothing from it reaches the chat's text.
-  api.get('/mission/guide', async (c) => c.json({ guide: GUIDE, templates: [...TEMPLATES, ...await mcp.userTemplates()].map(({ name, title, about, space, user }) => ({ name, title, about, ...(user ? { user } : {}), sections: space.sections.map(({ title, icon, text }) => ({ title, icon, text })) })) }));
-  api.post('/mission/template', async (c) => {
-    const { name, space, confirm, ...rest } = (await json(c)) ?? {};
-    if (Object.keys(rest).length || typeof name !== 'string' || (confirm !== undefined && typeof confirm !== 'boolean')) return c.json({ error: 'request-refused' }, 400);
-    const { error, ...result } = await mcp.install(name, space, confirm);
-    return c.json(error ? { error, ...result } : result, !error ? 201 : ({ 'space-not-empty': 409, 'registry-read-only': 403, 'unknown-template': 404 })[error] ?? 400);
-  });
-  // Finding 4 adds. Delete (threat model row A): the space's file is deleted; Mission then shows another space.
-  api.post('/mission/space/delete', async (c) => {
-    const { name, confirm, ...rest } = (await json(c)) ?? {};
-    if (Object.keys(rest).length || (confirm !== undefined && typeof confirm !== 'boolean')) return reply(c, { status: 400, error: 'request-refused' });
-    const { error, ...result } = await mcp.deleteSpace(name, confirm);
-    if (error) return reply(c, { status: ({ 'unknown-space': 404, 'last-space': 409, 'registry-read-only': 403, 'save-failed': 500 })[error] ?? 400, error, ...result });
-    await changeSettings(({ space_name: was, ...now }) => (was !== name ? { ...now, ...(was ? { space_name: was } : {}) } : result.next ? { ...now, space_name: result.next } : now));
-    return reply(c, { status: 200, deleted: name, spaceName: result.next ?? null });
-  });
-  // Save as template (threat model row B): the shown space into the settings folder's templates; about is one short line.
-  api.post('/mission/template/save', async (c) => {
-    const { name, about = '', replace, ...rest } = (await json(c)) ?? {};
-    if (Object.keys(rest).length || typeof about !== 'string' || about.length > 200 || /[\r\n]/.test(about) || (replace !== undefined && typeof replace !== 'boolean')) return reply(c, { status: 400, error: 'request-refused' });
-    const { error, ...result } = await mcp.saveTemplate(name, about.trim(), replace);
-    return reply(c, error ? { status: ({ 'template-exists': 409, 'builtin-template': 409, 'no-space-file': 404, 'save-failed': 500 })[error] ?? 400, error, ...result } : { status: 201, ...result });
-  });
-  // Space links (threat model rows 74, 75): the daemon's checks, then the link; the device that asked opens it.
-  api.post('/mission/link', async (c) => reply(c, await mission.link(await json(c))));
-  // The Obsidian vault folder (threat model row 73): only the desktop main process, over its local socket, after its native folder
-  // dialog and confirm. A phone or browser (a device token) is refused, and the page cannot name this route (not in main's
-  // missionRoutes). allow_folder's checks; vault is never replaced; obsidian joins page_schemes in the same write.
-  api.post('/mission/vault', async (c) => {
-    if (c.get('device')) return c.json({ error: 'desktop-only' }, 403);
-    const { folder, ...rest } = (await json(c)) ?? {};
-    if (Object.keys(rest).length || typeof folder !== 'string' || folder.length > 4096 || !path.isAbsolute(folder)) return c.json({ error: 'request-refused' }, 400);
-    const real = await realpath(folder).catch(() => null);
-    if (!real || !(await stat(real)).isDirectory()) return c.json({ error: 'folder-not-found' }, 404);
-    if (await rootRefused(real, { workspace, recovery, also: [state, ownership && await realpath(ownership).catch(() => ownership)].filter(Boolean), loose: loose() })) return c.json({ error: 'root-refused' }, 403);
-    const done = await changeSettings((disk) => (Object.hasOwn(disk.notes_roots ?? {}, 'vault') ? { error: 'name-taken', folder: disk.notes_roots.vault }
-      : Object.keys(disk.notes_roots ?? {}).length >= 16 ? { error: 'request-refused', reason: 'settings.notes_roots already has 16 folders' }
-        : { ...disk, notes_roots: { ...disk.notes_roots, vault: real }, page_schemes: [...new Set([...(disk.page_schemes ?? []), 'obsidian'])] }));
-    return done.error ? c.json(done, done.error === 'settings-invalid' ? 503 : 409) : c.json({ vault: real }, 201);
-  });
-  // MC-17 fixes 1-2: spaces /mission/build added whose chat then did not start, { space: template }, kept beside the settings
-  // (as mission-allowed.json) so a retry after a daemon restart still starts the chat there.
-  const unstartedFile = settingsFile && path.join(path.dirname(settingsFile), 'build-unstarted.json');
-  const unstartedRead = () => (unstartedFile ? readAsset(unstartedFile, 'utf8').then(JSON.parse).then((v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}), () => ({})) : {});
-  const unstartedSave = async (v) => { if (unstartedFile) { await writeFile(unstartedFile + '.tmp', JSON.stringify(v) + '\n', { mode: 0o600 }); await rename(unstartedFile + '.tmp', unstartedFile); } };
-  // Fix 3: every change runs in one chain and re-reads the file inside it, so overlapping builds never write a stale copy or share the .tmp.
-  let unstartedQueue = Promise.resolve();
-  const unstartedChange = (change) => { const run = unstartedQueue.then(async () => { const next = change(await unstartedRead()); if (next) await unstartedSave(next); }); unstartedQueue = run.catch(() => {}); return run; };
-  api.post('/mission/build', async (c) => {
-    // space (threat model row 72): + Add builds into a new scratch space; one that exists is never named, so never rewritten.
-    // MC-1: mode, the start mode the window shows on its pill, so the build runs in what the pill says. Without one (an older
-    // window, the phone) the agent's default runs and the chat's mode event says which (chat.mjs tellMode).
-    // MC-17: template, a template the new space starts from (space required); confirm, the user's second click under File protection.
-    const { provider, space, mode, template, confirm, ...rest } = (await json(c)) ?? {};
-    if (Object.keys(rest).length || !AGENT_IDS.includes(provider) || (space !== undefined && !draftAt(drafts, space))
-      || (mode !== undefined && !chat.modeNames(provider).includes(mode)) || (template !== undefined && (typeof template !== 'string' || space === undefined))
-      || (confirm !== undefined && typeof confirm !== 'boolean')) return reply(c, { status: 400, error: 'request-refused' });
-    // MC-17 fix 1: a space this route added whose chat then did not start is kept, named in the refusal (kept), and a retry with
-    // the same template starts the chat there instead of adding it again (only while the space is there).
-    const unstarted = await unstartedRead(), names = space === undefined ? [] : await draftNames(drafts);
-    const retry = template !== undefined && Object.hasOwn(unstarted, space) && unstarted[space] === template && names.includes(space);
-    if (space !== undefined && !retry && names.includes(space)) return reply(c, { status: 409, error: 'space-exists' });
-    const base = template === undefined ? undefined : [...TEMPLATES, ...await mcp.userTemplates()].find((entry) => entry.name === template);
-    if (template !== undefined && !retry) {
-      if (!base) return reply(c, { status: 404, error: 'unknown-template' });
-      const { error, ...result } = await mcp.install(template, space, confirm);
-      if (error) return reply(c, { status: error === 'registry-read-only' ? 403 : 400, error, ...result });
-      await unstartedChange((now) => ({ ...now, [space]: template }));
-    }
-    const kept = template !== undefined;
-    const failed = (error) => { if (!kept) throw error; return { status: 500, error: 'chat-not-started' }; };
-    // Test home only (test/helpers.mjs sets P9_TEST_HOME, so a shipped daemon never takes it): while a build-chat-fails file is
-    // there (empty, or listing this build's space), its chat does not start, so a test can fail it after the template is in.
-    const testFail = !!process.env.P9_TEST_HOME && await readAsset(path.join(process.env.P9_TEST_HOME, 'build-chat-fails'), 'utf8').then((v) => !v.trim() || v.split('\n').includes(space), () => false);
-    const made = testFail ? { status: 500, error: 'chat-not-started' } : await chat.create({ provider, title: 'Build Mission Control' }).catch(failed);
-    const sent = made.status === 201 ? await chat.prompt(made.conversation, { text: buildPrompt(space, base), ...(mode && { mode }) }).catch(failed) : made;
-    if (sent.status !== 202) return reply(c, kept ? { ...sent, space, kept: true } : sent);
-    if (kept) await unstartedChange(({ [space]: done, ...rest }) => (done === undefined ? null : rest));
-    return reply(c, { status: 201, conversation: made.conversation, ...(space === undefined ? {} : { space }) });
-  });
-  // The space picker (threat model row 71): Main (null) or a scratch space that is there, recorded as settings.space_name.
-  api.post('/mission/space', async (c) => {
-    const { name, ...rest } = (await json(c)) ?? {};
-    if (Object.keys(rest).length || (name !== null && !draftAt(drafts, name))) return reply(c, { status: 400, error: 'request-refused' });
-    if (name !== null && !(await draftNames(drafts)).includes(name)) return reply(c, { status: 404, error: 'unknown-space' });
-    const done = await changeSettings(({ space_name: was, ...now }) => (name === null ? now : { ...now, space_name: name }));
-    return reply(c, done.error ? { status: 409, ...done } : { status: 200, spaceName: name });
-  });
-  // New idea: one new file in _ideas/ (or _ideas/needs-done/), named as workspace-hub's new_idea names it; never replaces one.
-  // GitHub issue #572 (O299): with no _ideas/ at the root, the one folder down that has one (notes/_ideas, with the workspace
-  // one folder above notes). Two or more are named in the 404, not guessed. #579 r1-r2: only a folder createFile accepts
-  // counts: a path the writer's rules allow (pathAllowed: no ':' or '\\', no locked name such as _private or .git while File
-  // protection is on), no link at any level (lstat), not a guarded folder; and none a workspace walk leaves out (WALK_SKIP,
-  // dot folders), so an archive's _ideas never makes a second one.
-  const ideasFolder = async () => {
-    const usable = async (relative) => {
-      if (!pathAllowed(relative + '/x.md')) return false;
-      let at = workspace;
-      for (const part of relative.split('/')) { at = path.join(at, part); if (!await lstat(at).then((s) => s.isDirectory(), () => false)) return false; }
-      return !isGuarded(at);
-    };
-    if (await usable('_ideas')) return '_ideas';
-    const found = [];
-    for (const entry of await readdir(workspace, { withFileTypes: true }).catch(() => [])) {
-      if (entry.isDirectory() && !entry.name.startsWith('.') && !WALK_SKIP.includes(entry.name) && await usable(entry.name + '/_ideas')) found.push(entry.name + '/_ideas');
-    }
-    return found.length === 1 ? found[0] : found.sort();
-  };
-  api.post('/mission/idea', async (c) => {
-    const { name, text, needs_done: needsDone } = (await json(c)) ?? {};
-    if (typeof name !== 'string' || typeof text !== 'string' || typeof needsDone !== 'boolean' || name.length > 200) return reply(c, { status: 400, error: 'invalid-idea' });
-    const dot = name.trim().lastIndexOf('.');
-    const [base, ext] = dot > 0 ? [name.trim().slice(0, dot), name.trim().slice(dot + 1)] : [name.trim(), 'md'];
-    const slug = base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120);
-    if (!slug) return reply(c, { status: 400, error: 'give it a name' });
-    const file = `${slug}.${ext.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'md'}`;
-    const ideas = await ideasFolder();
-    if (Array.isArray(ideas)) return reply(c, { status: 404, error: ideas.length ? 'more than one _ideas folder: ' + ideas.join(', ') : 'no _ideas folder' });
-    const relative = [ideas, ...(needsDone ? ['needs-done'] : []), file].join('/');
-    try { await createFile(workspace, relative, text.trimEnd() + '\n'); }
-    catch (error) {
-      if (error.code === 'EEXIST') return reply(c, { status: 409, error: `${file} already exists` });
-      if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return reply(c, { status: 404, error: 'no _ideas folder' });
-      // F2: onError answers with an allowlisted code; a system error's message names the file's full path.
-      throw error;
-    }
-    return reply(c, { status: 201, path: relative });
-  });
-  // Sprint tracker: read-only view of the coordinator's status file; Open tmux is a new P9 terminal running one fixed
-  // command (sprint.mjs), with an empty body only, like the agent terminal (threat model row 53). Tmux only: Windows' terminals have none.
-  api.get('/mission/sprint', async (c) => reply(c, await readSprint()));
-  api.post('/mission/sprint/tmux', async (c) => {
-    const body = await json(c);
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return reply(c, { status: 400, error: 'request-refused' });
-    if (process.platform === 'win32') return reply(c, { status: 409, error: 'tmux-not-on-windows' });
-    return reply(c, await terminals.create({}, { typed: SPRINT_TMUX, run: true, phone: !!c.get('device') }));
-  });
   // Notes (threat model row 34): both listeners, the same gates; mission.mjs checks the root, path and kind.
   api.get('/mission/folder', async (c) => reply(c, await mission.folderList(c.req.query('id'))));
   // Checklists (threat model row M4-a): mission.mjs lists the files, and writes one mark or one review line over the hash read.
@@ -783,12 +639,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/mission/folder/archive', async (c) => reply(c, await mission.folderArchive(await json(c))));
   api.get('/mission/folder/file', async (c) => reply(c, await mission.folderRead(c.req.query('id'), c.req.query('path'))));
   api.get('/mission/notes', async (c) => reply(c, await mission.notesList(c.req.query('root'))));
-  api.get('/mission/notes/file', async (c) => reply(c, await mission.notesRead(c.req.query('root'), c.req.query('path'))));
-  api.post('/mission/notes/save', async (c) => reply(c, await mission.notesSave(await json(c))));
   api.post('/mission/notes/create', async (c) => reply(c, await mission.notesCreate(await json(c))));
   // Desktop only: attach writes any bytes under any allowed name (an .exe, an .html), and the phone has no form that calls it.
   api.post('/mission/notes/attach', async (c) => (c.get('device') ? c.json({ error: 'desktop-only' }, 403) : reply(c, await mission.notesAttach(await json(c)))));
-  api.post('/mission/notes/rename', async (c) => reply(c, await mission.notesRename(await json(c))));
   api.post('/scripts/:id/run', async (c) => reply(c, await mission.run(c.req.param('id'), await json(c))));
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
   api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
@@ -1244,10 +1097,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     setProtection(on); protectRev = randomUUID();
     return c.json({ on: protection(), rev: protectRev });
   });
-  // The Mission edit form, desktop only: names and icons of buttons, apps, links and sections, through the
-  // MCP tools' own update() with its guards. File protection asks first: the form sends confirm once the user agreed.
+  // Bento's board needs the settings: with none, it answers 503 as every Mission route does.
   const editing = async (c, next) => { await reloadSettings(true); return settings ? next() : c.json({ error: settingsInvalid ? 'settings-invalid' : 'settings-missing' }, 503); };
-  app.get('/mission/edit', editing, async (c) => c.json(await mcp.editState()));
   // Bento's board (#661): the user's own layout, saved into the space it was drawn from. File protection refuses it (403) until the
   // user confirms on Bento; the agent lock does not, since the drag is the user's own. base: the board it started from (409 board-changed).
   // The change and its base: a board at every limit (mission-fields BOARD, 200-character keys) is about 4.5 MB of JSON.
@@ -1261,41 +1112,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       || (body.confirm !== undefined && typeof body.confirm !== 'boolean') || (body.file !== undefined && body.file !== null && typeof body.file !== 'string')) return c.json({ error: 'request-refused' }, 400);
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
     return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
-  });
-  // Tile art (apps/server/icons.mjs): site icons fetched from the sites themselves, program icons, and the user's pictures,
-  // all as data: URIs for <img>. Desktop only; the phone lists links and shows no tiles.
-  const icons = createIcons({ dir: ownership ?? state, workspace, registry: () => settings.registry });
-  app.get('/mission/icons', editing, async (c) => c.json(await icons.collect(await mission.iconSources())));
-  app.post('/mission/edit', editing, async (c) => {
-    const { kind, confirm, ...rest } = (await json(c)) ?? {};
-    // A button (kind scripts) is a registry script, or with section a space button in that section.
-    if (!['scripts', 'apps', 'pages', 'sections'].includes(kind) || (confirm !== undefined && typeof confirm !== 'boolean') || (rest.section !== undefined && kind !== 'scripts')
-      || !Object.keys(rest).every((name) => ['key', 'section', 'title', 'icon', 'picture', 'hash', 'set', 'base', 'index'].includes(name))) return c.json({ error: 'request-refused' }, 400);
-    // The field editor (W-N): set is the MCP patch, index moves a section, each with every guard the tools have. A picture comes only from the upload below.
-    const answer = ({ error, ...result }) => c.json(error ? { error, ...result } : result, !error ? 200 : error === 'hash-conflict' ? 409 : error === 'registry-read-only' ? 403 : 400);
-    if (rest.set !== undefined || rest.index !== undefined) {
-      // base: the fields as the form read them, so a save racing another edit of other fields goes ahead (mcp.patch). index moves a section, or a space button in its section.
-      const { key, section, set, base, index, hash, ...other } = rest;
-      if (Object.keys(other).length || (set !== undefined) === (index !== undefined) || (index !== undefined && !(kind === 'sections' || (kind === 'scripts' && section !== undefined)))
-        || (base !== undefined && set === undefined) || (set !== undefined && (!set || typeof set !== 'object' || 'picture' in set))) return c.json({ error: 'request-refused' }, 400);
-      return answer(await (set !== undefined ? mcp.patch(kind, { key, section, set, base, hash }, { user: true, confirm })
-        : mcp.move(kind === 'sections' ? { section: key, index, hash } : { section, id: key, index, hash }, { user: true, confirm })));
-    }
-    if (rest.base !== undefined) return c.json({ error: 'request-refused' }, 400);
-    // A picture is '' (back to the automatic icon) or {data: base64}. The file is stored only after File protection's confirm and a
-    // matching hash, so a refused save leaves nothing behind; the record then names it by the name P9 gave it.
-    const { picture } = rest;
-    if (picture !== undefined && picture !== '') {
-      if (!picture || typeof picture !== 'object' || Object.keys(picture).join() !== 'data' || typeof picture.data !== 'string' || picture.data.length > 400_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(picture.data)) return c.json({ error: 'request-refused' }, 400);
-      const now = await mcp.editState();
-      if (now.protection && confirm !== true) return c.json({ error: 'registry-read-only' }, 403);
-      const disk = kind === 'sections' || rest.section !== undefined ? now.space : now.registry;
-      if (rest.hash !== undefined && rest.hash !== disk) return c.json({ error: 'hash-conflict', diskHash: disk }, 409);
-      const stored = await icons.savePicture(Buffer.from(picture.data, 'base64'));
-      if (stored.error) return c.json(stored, 400);
-      rest.picture = stored.name;
-    }
-    return answer(await mcp.update(kind, rest, { user: true, confirm }));
   });
   app.route('/', api);
 

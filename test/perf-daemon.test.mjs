@@ -8,7 +8,7 @@ import { daemon, http, authenticated, root } from './helpers.mjs';
 // Phase 4 F5 (daemon CPU and memory per turn): one measurement that runs unchanged on main and on the branch. It reads the
 // daemon process's own CPU time and memory from /proc (the agent is a separate process and not counted). Linux only.
 // A: 20 turns of 300 streamed updates each while three clients long-poll /chat/events (a window and two phones).
-// B: 200 rounds of what an open window polls: /mission, /mission/icons, /health, /chat and each data tile.
+// B: 200 rounds of what an open window polls: /mission, /health, /chat and each data tile.
 // Prints one PERF line; the numbers go in numbers.md. ponytail: /proc CPU ticks are 10 ms; the totals are seconds.
 const TURNS = 20, ROUNDS = 200, TILES = ['a', 'b', 'c', 'd'];
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
@@ -65,10 +65,10 @@ test('perf F5: daemon CPU and memory per streamed turn and per window poll round
 
   // B: what an open window polls, ROUNDS times.
   const statuses = new Set();
-  for (const route of ['/mission', '/mission/icons', '/health', '/chat', ...TILES.map((x) => '/mission/data?id=tile-' + x)]) statuses.add((await call(route)).status);
+  for (const route of ['/mission', '/health', '/chat', ...TILES.map((x) => '/mission/data?id=tile-' + x)]) statuses.add((await call(route)).status);
   const cpuB = await cpuMs(pid), startedB = performance.now();
   for (let i = 0; i < ROUNDS; i++) {
-    await Promise.all([call('/mission'), call('/mission/icons'), call('/health'), call('/chat'), ...TILES.map((x) => call('/mission/data?id=tile-' + x))]);
+    await Promise.all([call('/mission'), call('/health'), call('/chat'), ...TILES.map((x) => call('/mission/data?id=tile-' + x))]);
   }
   const wallB = performance.now() - startedB, usedB = await cpuMs(pid) - cpuB, memB = await memMiB(pid);
   assert.deepEqual([...statuses], [200], 'every polled route answers');

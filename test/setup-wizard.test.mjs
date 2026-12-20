@@ -569,7 +569,7 @@ test('Setup wizard: Mission writes its own empty settings file on first run, and
   const instance = await daemon(t);
   const file = settingsPath(instance.directory), before = (await readdir(instance.workspace)).sort();
   await assert.rejects(stat(file));
-  const [first, ...rest] = await Promise.all([call(instance, '/mission'), call(instance, '/mission'), call(instance, '/mission/icons'), call(instance, '/mission')]);
+  const [first, ...rest] = await Promise.all([call(instance, '/mission'), call(instance, '/mission'), call(instance, '/mission'), call(instance, '/mission')]);
   assert.deepEqual(rest.map((r) => [r.status, r.body?.error]), [[200, undefined], [200, undefined], [200, undefined]], 'requests that arrive together all see the new settings');
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.deepEqual([first.body.scripts, first.body.apps, first.body.pages, first.body.queue, first.body.primary], [[], [], [], [], null]);
