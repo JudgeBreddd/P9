@@ -87,7 +87,7 @@ test('the phone chat\'s sign-in hands back the chat on screen, only an exact cha
   assert.deepEqual(went, ['/login#chat=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '/login', '/login', '/login']);
 });
 
-test('the phone chat signs in again on a 401 or a missing token, and a lost write or a cut-off answer is unsure', async () => {
+test('the phone chat signs in again on a 401 or a missing token, a lost write or a cut-off answer is unsure, and a locked device is a plain refusal', async () => {
   let logins = 0;
   const id = '99999999-8888-4777-8666-555555555555';
   const none = fakeFetch();
@@ -106,6 +106,12 @@ test('the phone chat signs in again on a 401 or a missing token, and a lost writ
   assert.deepEqual(await cut('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } }, 'a body cut off mid-read is no answer');
   const odd = phoneChat({ fetch: async () => ({ status: 200, json: async () => { throw new SyntaxError('bad'); } }), csrf: () => 'tok', toLogin: () => logins++ });
   assert.deepEqual(await odd('cancel', { op: OP, id }), { status: 200, body: {} }, 'a body that is not JSON is an empty answer');
+  // A locked device (423, answered in front of the daemon's operations): a plain refusal, so the send is back in its box;
+  // nothing ran, so the next send under a new ID arrives once. Not unsure and no sign-in.
+  const before = logins, locked = phoneChat({ fetch: async () => ({ status: 423, json: async () => ({ error: 'locked' }) }), csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await locked('cancel', { op: OP, id }), { status: 423, body: { error: 'locked' } });
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(logins, before);
 });
 
 test('a reopened phone app (no tab storage) still has its CSRF token for 7 days, so a write does not sign it out', (t) => {
