@@ -90,7 +90,9 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
     if (!chat || !stage) return null
     if (only && files) {
       const least = files.rest + (files.list ? LIST_MIN : 0), most = files.list ? Math.max(least, stage - SIDE_GAP - SIDE_MIN) : least
-      return { least, most, now: width.current.only ?? files.rest + files.list, key: "only" as const }
+      // The first files-only width is kept: an editor page rebuilt after a crash takes it, not its own list's start width.
+      width.current.only ??= files.rest + files.list
+      return { least, most, now: width.current.only, key: "only" as const }
     }
     // A stage too narrow for both sides' least splits in half, so the chat is never squeezed under the editor's least.
     const least = Math.min(SIDE_MIN, stage / 2)
