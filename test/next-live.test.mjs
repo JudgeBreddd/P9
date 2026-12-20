@@ -1707,6 +1707,45 @@ test('/next opens a long call to its whole command and its output\'s first and l
   assert.deepEqual(errors, []);
 });
 
+test('/next: Show earlier puts the older page above and the message being read stays where it was', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const HISTORY = Array.from({ length: 450 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+  // The daemon's tail read: the newest `tail` events up to `until`, and where the rest starts.
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 450 } };
+      if (action === 'events' && body.only) {
+        const all = HISTORY.filter(e => body.only.includes(e.conversation) && e.cursor <= (body.until ?? Infinity)), events = all.slice(-body.tail);
+        return { status: 200, body: { events, cursor: 450, ...(events.length < all.length && { more: { [body.only[0]]: events[0].cursor } }) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const msg = text => page.getByText(text, { exact: true });
+  await msg('m450').waitFor({ timeout: 15000 });
+  const earlier = page.locator('[data-slot="show-earlier"]');
+  await earlier.scrollIntoViewIfNeeded();
+  assert.equal(await msg('m250').count(), 0, 'the newest page only');
+  const before = (await msg('m251').boundingBox()).y;
+  await earlier.click();
+  await msg('m250').waitFor({ state: 'attached' });
+  const after = (await msg('m251').boundingBox()).y;
+  assert.ok(Math.abs(after - before) < 3, `the message being read stays put (${before} then ${after})`);
+  assert.deepEqual(errors, []);
+});
+
 test('/next: the top bar leaves the window buttons their room and drags the window, its buttons still pressable', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);

@@ -1908,7 +1908,7 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
 });
 
 // While /next's script is still on its way the page shows the P9 mark: drawn inline (no image asked for), bobbing in a
-// turning ring, never in the way of a tap; with reduced motion it stays still.
+// turning ring; with reduced motion it stays still.
 test('a phone\'s /next loading mark is drawn, not fetched, bobs in a turning ring and is still with reduced motion', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, {});
   const { page } = await phonePage(t, server, 'next-boot', { serviceWorkers: 'block' }); // a worker's cached scripts would skip the hold below
