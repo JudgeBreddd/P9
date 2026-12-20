@@ -54,6 +54,8 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
   // Hiding the file list in files-only leaves the icon strip; showing it again brings its width back. A tab opened: the next
   // files-only starts from what the editor shows then. The editor's own edge moved while whole: the same.
   const last = React.useRef<Shows>(shows)
+  const chatOn = React.useRef(chat)
+  chatOn.current = chat
   const said = React.useCallback((s: Shows) => {
     const had = last.current, w = width.current
     if (JSON.stringify(had) === JSON.stringify(s)) return
@@ -63,7 +65,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
       if (had.list && !s.list) { w.kept = w.only; w.only = s.rest }
       else if (!had.list && s.list) w.only = w.kept ?? s.rest + Math.max(s.list, LIST_START)
     }
-    if (s && had?.tabs && had.list && s.list && had.list !== s.list) w.only = null
+    if (s && (had?.tabs || !chatOn.current) && had?.list && s.list && had.list !== s.list) w.only = null
     setFiles(s)
   }, [])
   React.useEffect(() => {
