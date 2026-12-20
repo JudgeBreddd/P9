@@ -62,3 +62,5 @@
 /apps/web/src/lib/aphrodite.ts text eol=lf
 /apps/web/src/lib/aphrodite.css text eol=lf
 /apps/web/src/styles/typeset.css text eol=lf
+/apps/web/src/components/ui/code-block.tsx text eol=lf
+/apps/web/src/components/ui/code-view.tsx text eol=lf

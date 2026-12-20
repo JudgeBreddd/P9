@@ -1,0 +1,82 @@
+import * as React from "react"
+import { ChevronDown, WrapText } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import { CodeBlock, CodeBlockActions, CodeBlockTitle, CodeBlockContent, CodeBlockCopyButton, CodeBlockFooter, CodeBlockHeader, CodeBlockLine } from "@/components/ui/code-block"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { useHighlightedCode } from "@/hooks/use-highlighted-code"
+import { codeLanguage, codeLanguages } from "@/lib/code-languages"
+
+// ponytail: a block longer than this many lines starts folded to max-h-64 with Show more.
+const FOLD = 16
+
+/** Copies the drawn lines with each colour written in, so a paste into rich text keeps the highlighting. */
+const richCopy = (pre: HTMLElement | null) => {
+  if (!pre) return ""
+  const copy = pre.cloneNode(true) as HTMLElement
+  const from = pre.querySelectorAll<HTMLElement>("span[style]"), to = copy.querySelectorAll<HTMLElement>("span[style]")
+  from.forEach((s, i) => { to[i].style.color = getComputedStyle(s).color })
+  return `<pre style="font-family: ui-monospace, monospace; white-space: pre">${copy.querySelector("code")?.innerHTML ?? ""}</pre>`
+}
+
+/**
+ * A block of code (MIGRATION-PLAN Phase 8): the shadcn Code Block with the language picked from a preset list, a wrap
+ * toggle, Copy that keeps the colours, and Show more past FOLD lines. closed=false (a fence still streaming in) draws
+ * it plain, so it is highlighted once, when it is whole. Highlighting loads Shiki with the first block shown.
+ */
+export function CodeView({ code, language, closed = true, title, size, tone, wrap: wrapFirst = false, className }: {
+  code: string
+  /** A name before the language, as a tool step's Input or Output. */
+  title?: string
+  language?: string
+  closed?: boolean
+  size?: "default" | "sm"
+  tone?: "error"
+  wrap?: boolean
+  className?: string
+}) {
+  const [picked, setPicked] = React.useState<string | null>(null)
+  const lang = picked ?? codeLanguage(language)
+  const [wrap, setWrap] = React.useState(wrapFirst)
+  const [open, setOpen] = React.useState(false)
+  const lines = useHighlightedCode(code, closed ? lang : "text")
+  const pre = React.useRef<HTMLPreElement>(null)
+  const id = React.useId()
+  const folds = lines.length > FOLD
+  const label = codeLanguages.find(([k]) => k === lang)?.[1] ?? "Plain text"
+
+  return (
+    <CodeBlock size={size} variant={tone === "error" ? "destructive" : "default"} className={className}>
+      <CodeBlockHeader data-no-quote>
+        {title && <CodeBlockTitle>{title}</CodeBlockTitle>}
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="-ms-1.5 text-muted-foreground" />} aria-label={`Language: ${label}`}>
+            {label}<ChevronDown />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup value={lang} onValueChange={(v) => setPicked(v as string)}>
+              {codeLanguages.map(([k, name]) => <DropdownMenuRadioItem key={k} value={k} closeOnClick>{name}</DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <CodeBlockActions>
+          <Button variant="ghost" size="icon-xs" aria-label="Wrap lines" title="Wrap lines" aria-pressed={wrap} onClick={() => setWrap(!wrap)} className="aria-pressed:bg-accent aria-pressed:text-foreground">
+            <WrapText />
+          </Button>
+          <CodeBlockCopyButton value={code.replace(/\n$/, "")} html={() => richCopy(pre.current)} />
+        </CodeBlockActions>
+      </CodeBlockHeader>
+      <CodeBlockContent ref={pre} id={id} wrap={wrap} className={folds && !open ? "max-h-64 scroll-fade-y overflow-y-hidden" : undefined}>
+        {lines.map((line, i) => <CodeBlockLine key={i}>{line}</CodeBlockLine>)}
+      </CodeBlockContent>
+      {folds && (
+        <CodeBlockFooter data-no-quote className="justify-center">
+          <Button variant="ghost" size="xs" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+            <ChevronDown className="transition-transform in-aria-expanded:rotate-180" />
+            {open ? "Show less" : "Show more"}
+          </Button>
+        </CodeBlockFooter>
+      )}
+    </CodeBlock>
+  )
+}

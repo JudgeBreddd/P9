@@ -88,8 +88,9 @@ function CodeBlockCopyButton({
   size = "icon-xs",
   className,
   onClick,
+  html,
   ...props
-}: React.ComponentProps<typeof Button> & { value: string }) {
+}: React.ComponentProps<typeof Button> & { value: string; html?: () => string }) {
   const [copied, setCopied] = React.useState(false)
 
   React.useEffect(() => {
@@ -112,8 +113,14 @@ function CodeBlockCopyButton({
         className={cn(className)}
         onClick={(event) => {
           onClick?.(event)
-          navigator.clipboard
-            .writeText(value)
+          // P9: with html, the copy keeps its colours where it is pasted (rich text), and plain text everywhere else.
+          const rich = html?.()
+          ;(rich && typeof ClipboardItem !== "undefined"
+            ? navigator.clipboard.write([new ClipboardItem({
+                "text/plain": new Blob([value], { type: "text/plain" }),
+                "text/html": new Blob([rich], { type: "text/html" }),
+              })]).catch(() => navigator.clipboard.writeText(value))
+            : navigator.clipboard.writeText(value))
             .then(() => setCopied(true))
             .catch(() => {})
         }}

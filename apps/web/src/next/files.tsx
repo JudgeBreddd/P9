@@ -13,7 +13,9 @@ import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { FILE_IMAGE, fileImageError, fileImageSrc, md, saveWords, wrapRows } from "../helpers.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, md, mdParts, saveWords, wrapRows } from "../helpers.mjs"
+import { codeLanguage } from "@/lib/code-languages"
+import { CodeView } from "@/components/ui/code-view"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
 import { toast } from "@/components/ui/toast"
@@ -301,7 +303,7 @@ function takeKept(): string | null {
 }
 
 // The modal editor for name: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
-// read-only, and so is a project's own file or one files.readOnly names. readMd: a Markdown file opens rendered, with Edit and Preview to switch (the phone's).
+// read-only, and so is a project's own file or one files.readOnly names. Preview draws a Markdown file rendered and a code file as a Code Block, Edit goes back; readMd: a Markdown file opens in Preview (the phone's).
 // line: open with the cursor on that line, scrolled to it (a `file:line` path from a reply), once per open.
 // A P9 reached over the network (the phone, a browser) with this device offline: Save waits, as on the old phone page.
 export function useOffline() {
@@ -330,7 +332,9 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
   const shownName = project ? project[2] ?? "" : own ? own[2] : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
   const fixed = !!project || !!own || (!!name && !!files.readOnly?.(name))
-  const isMd = !!readMd && !!name && /\.md$/i.test(name)
+  const mdFile = !!name && /\.md$/i.test(name), isMd = !!readMd && mdFile
+  const lang = name && !isImage ? codeLanguage(name.match(/\.([^./]+)$/)?.[1]) : "text"
+  const canRead = mdFile || lang !== "text"
   const [reading, setReading] = React.useState(isMd)
   const key = name && (files.place ?? "") + "\0" + name
   React.useEffect(() => { shown = key || null }, [key])
@@ -424,7 +428,12 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
             <p className="m-auto text-xs text-muted-foreground">{error ? "Not readable: " + error : "Loading…"}</p>
           ) : reading ? (
             // md shows raw HTML as text and links and images as plain text, as the old screens' preview.
-            <div data-md data-slot="file-rendered" className="min-w-0 flex-1 overflow-auto p-3 text-sm" dangerouslySetInnerHTML={{ __html: md.parse(d.text) as string }} />
+            <div data-md data-slot="file-rendered" className="min-w-0 flex-1 overflow-auto p-3 text-sm">
+              {mdFile ? mdParts(md, d.text).map((p: any, i: number) => p.html === undefined
+                ? <CodeView key={i} code={p.code} language={p.lang} className="my-2" />
+                : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)
+                : <CodeView code={d.text} language={lang} className="border-0" />}
+            </div>
           ) : (
             <>
               <pre ref={gutter} aria-hidden className="m-0 overflow-hidden border-r border-border bg-muted/30 px-2 py-2 text-right font-mono text-xs leading-5 text-muted-foreground select-none">
@@ -447,10 +456,11 @@ export function FileEditor({ files, name, line, onClose, readMd }: { files: File
         <div data-slot="file-foot" className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="min-w-0 truncate font-mono">{shownName}</span>
           <span className="flex-1" />
+          {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
           {fixed || isImage ? <span>Read-only</span> : d && (
             <>
               <span className="max-sm:hidden">Ctrl S</span>
-              {isMd && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Edit" : "Preview"}</Button>}
+              {canRead && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Edit" : "Preview"}</Button>}
               {dirty && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (key) docs.delete(key); setConflict(null); setReads((n) => n + 1) }}>Discard</Button>}
               {dirty ? <><span className="rounded-md bg-muted px-1.5 py-0.5 text-foreground">draft</span><Button size="sm" disabled={busy || offline} title={offline ? "Offline: saves once online" : undefined} onClick={() => void save()}>Save</Button></> : <span>saved</span>}
             </>

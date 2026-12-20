@@ -108,7 +108,7 @@ import { machineLine, machineName, type Machine } from "./machine"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { askingChat } from "../phone-projects.mjs"
 import { ProjectPage } from "./project-page"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, mdParts, copyCode, copy, pathAsk, PING_NOTE, cacheClock, CACHE_WHY, ageOf } from "../helpers.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -117,6 +117,7 @@ import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
+import { CodeView } from "@/components/ui/code-view"
 import { mountFrame, KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { WHATS_NEW } from "../whats-new.mjs"
@@ -348,9 +349,16 @@ function Markdown({ text, chat }: { text: string; chat?: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   // a found path only re-marks links; the parse waits for a new text or a late code colour.
   const colours = v.slice(0, v.lastIndexOf("/"))
-  const parsed = React.useMemo(() => copyCode((mdReply.parse(text) as string).trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>"), [text, colours])
-  const html = React.useMemo(() => pathAsk.links(parsed, chat), [parsed, chat, v])
-  return <div data-part data-md dangerouslySetInnerHTML={{ __html: html }} />
+  // Top-level fences are CodeView parts (Phase 8); a fence inside a list or quote stays in the HTML with its Copy button.
+  const parsed = React.useMemo(() => mdParts(mdReply, text).map((p: any) => p.html === undefined ? p : { html: copyCode(p.html.trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>") }), [text, colours])
+  const parts = React.useMemo(() => parsed.map((p: any) => p.html === undefined ? p : { html: pathAsk.links(p.html, chat) }), [parsed, chat, v])
+  return (
+    <div data-part data-md>
+      {parts.map((p: any, i: number) => p.html === undefined
+        ? <CodeView key={i} code={p.code} language={p.lang} closed={p.closed} className="my-2" />
+        : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)}
+    </div>
+  )
 }
 // key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
 // at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
