@@ -9,6 +9,7 @@ import path from 'node:path';
 import { chromium, _electron } from '@playwright/test';
 import { closeApp, daemon, root, versionSeen, http, authenticated } from './helpers.mjs';
 import { shareDraft } from '../apps/web/src/k9/ekiben.mjs';
+import { dropTile } from '../apps/web/src/k9/views.mjs';
 import { chatTitle } from '../apps/web/src/k9/omakase.mjs';
 import { tileMenu } from '../apps/web/src/k9/menu.mjs';
 import { claudePrompt } from '../apps/web/src/k9/waiting-items.mjs';
@@ -46,9 +47,10 @@ const overview = (board, spaceName = null, more = {}) => ({ ...more, space: [sec
 const layout = (w) => ({ active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w, h: 6 } }, hidden: [], sections: [] }] });
 
 // Mounts the board with a fake bridge: overviews in turn, board saves answered by answer(body) (a promise holds one open).
-async function mount(page, url, { overviews, store = {}, answers, setup = false, width = null, widgets = [] }) {
+// live: a read after a save gets the board saved last, as the space file would hold it.
+async function mount(page, url, { overviews, store = {}, answers, setup = false, width = null, widgets = [], live = false }) {
   await page.goto(url);
-  await page.evaluate(async ({ overviews, store, answers, setup, width, widgets }) => {
+  await page.evaluate(async ({ overviews, store, answers, setup, width, widgets, live }) => {
     if (width) document.getElementById('o').style.width = width + 'px';
     const { mountK9 } = await import('/k9/k9.mjs');
     const mem = { ...store }, sent = [];
@@ -56,7 +58,12 @@ async function mount(page, url, { overviews, store = {}, answers, setup = false,
     const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
     let read = 0;
     const bridge = { mission: async (action, body) => {
-      if (action === 'overview') { window.reads = read + 1; return { status: 200, body: structuredClone(overviews[Math.min(read++, overviews.length - 1)]) }; }
+      if (action === 'overview') {
+        window.reads = read + 1;
+        const body = structuredClone(overviews[Math.min(read++, overviews.length - 1)]);
+        if (live && sent.length) body.board = structuredClone(sent.at(-1).board); // live: the file holds what was saved last
+        return { status: 200, body };
+      }
       if (action !== 'board') return { status: 404, body: {} };
       sent.push(structuredClone(body));
       const a = answers[Math.min(sent.length - 1, answers.length - 1)];
@@ -65,7 +72,7 @@ async function mount(page, url, { overviews, store = {}, answers, setup = false,
     } };
     const openSetup = setup ? () => { window.setupOpened = (window.setupOpened ?? 0) + 1; return true; } : null;
     await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, openSetup, widgets });
-  }, { overviews, store, answers, setup, width, widgets });
+  }, { overviews, store, answers, setup, width, widgets, live });
 }
 const note = (page) => page.locator('.k9-board-note');
 // A drag, as GridStack reports it: the ops tile resized to w.
@@ -421,6 +428,113 @@ test('Bento names: Makunouchi, Tezukuri and Ekiben in the Add panel, Share to Ek
   const d = shareDraft({ title: 'Mine', text: 'One of my widgets.', html: '<p>mine</p>' });
   assert.match(d.title, /^Ekiben: add the Mine widget/);
   assert.match(chatTitle('show the moon'), /^Omakase: /);
+});
+
+// An agent that is not installed fails its start inside the prompt (the daemon's 502) and leaves an error in the chat: the
+// panel says so in place of the copy step. One that answers first stays at "is making it", whatever comes after.
+test('Omakase says the picked agent is not installed when its chat answers with that error', { timeout: 120000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const error = { type: 'error', data: { message: 'Ghost is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.' } };
+  for (const [prompt, answers, want] of [
+    [502, [error], /^Ghost is not installed on this computer: pick another agent in Edit layout/],
+    [202, [{ type: 'update', data: { sessionUpdate: 'agent_message_chunk' } }, error], /^Ghost is making it in the P9 chat/],
+  ]) {
+    const page = await browser.newPage();
+    await page.goto(url);
+    await page.evaluate(async ({ overview, prompt, answers }) => {
+      const { mountK9 } = await import('/k9/k9.mjs');
+      const mem = {};
+      const storage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+      const chat = '11111111-2222-4333-8444-555555555555';
+      const bridge = {
+        mission: async (action) => (action === 'overview' ? { status: 200, body: structuredClone(overview) } : { status: 200, body: {} }),
+        chat: async (action) => action === 'agents' ? { status: 200, body: { agents: [{ id: 'ghost', name: 'Ghost' }] } }
+          : action === 'create' ? { status: 201, body: { conversation: chat } } : action === 'prompt' ? { status: prompt, body: {} }
+          : action === 'events' ? { status: 200, body: { events: [{ type: 'user', data: {} }, ...answers] } } : { status: 200, body: {} },
+      };
+      await mountK9(document.getElementById('o'), { GridStack: window.GridStack, bridge, storage, openChat: () => {} });
+    }, { overview: namesOverview, prompt, answers });
+    await page.locator('.k9-bar [data-k9="omakase"]').click();
+    await page.locator('#k9-ask').fill('show the moon');
+    await page.locator('.k9-omakase button[type="submit"]').click();
+    await page.locator('.k9-omakase [data-k9="omakase-open"]').waitFor();
+    await page.waitForTimeout(1500); // firstAnswer's first read is at once; give it a beat past that
+    assert.match(await page.locator('.k9-omakase .k9-omk-text').innerText(), want);
+    await page.close();
+  }
+});
+
+// The owner: "Allow copies as many as I want. If I wanted to show 3 different time zones next to each other I should be
+// able to." + Add's Add another puts a copy on the board under its own key (widget key ~n), saved with the board; one drawn
+// from the file is on the board again; hiding a copy takes it off the layout instead of into Hidden widgets.
+test('Bento: Add another puts a copy of a widget already on the board, with its own key, and hiding it removes it', { timeout: 120000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const ok = { status: 200, body: { action: 'board' } };
+  const tiles = (page) => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].map((e) => e.gridstackNode?.id).sort());
+  let page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await mount(page, url, { overviews: [overview(layout(6))], answers: [ok] });
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  const ops = page.locator('.k9-add-item[data-key="section:ops"]');
+  assert.match(await ops.innerText(), /On the board/, 'a widget on the board is still listed');
+  await ops.locator('[data-k9="add-copy"]').click();
+  await ops.locator('[data-k9="add-copy"]').click();
+  assert.deepEqual(await tiles(page), ['section:ops', 'section:ops~2', 'section:ops~3']);
+  assert.equal(await page.locator('.k9-add-item[data-key="section:ops~2"]').count(), 0, 'a copy is not listed in + Add');
+  await until(page, () => window.sent.some((b) => b.board.layouts[0].items['section:ops~3']));
+  const board = (await page.evaluate(() => window.sent)).at(-1).board;
+  assert.deepEqual(Object.keys(board.layouts[0].items).sort(), ['section:ops', 'section:ops~2', 'section:ops~3'], 'each copy has its own place');
+  await page.close();
+
+  page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await mount(page, url, { overviews: [overview(board)], answers: [ok] });
+  assert.deepEqual(await tiles(page), ['section:ops', 'section:ops~2', 'section:ops~3'], 'the file\'s copies are drawn again');
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('[data-k9="hide"][aria-label="Hide Ops 2"]').click(); // a copy is named apart from its widget
+  assert.deepEqual(await tiles(page), ['section:ops', 'section:ops~3']);
+  await until(page, () => window.sent.length > 0 && !window.sent.at(-1).board.layouts[0].items['section:ops~2']);
+  const after = (await page.evaluate(() => window.sent)).at(-1).board.layouts[0];
+  assert.deepEqual([Object.keys(after.items).sort(), after.hidden], [['section:ops', 'section:ops~3'], []], 'off the layout, not in Hidden widgets');
+  await page.close();
+});
+
+// A copy goes in the section of the widget it copies; hiding it keeps focus on a control (Add widget's Close); deleting a widget made by hand takes
+// its copies off every layout, so a later widget of the same name does not bring them back.
+test('Bento copies: a copy joins its widget\'s section, and Delete widget takes the copies with it', { timeout: 120000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const board = twoSecs(); board.layouts[0].items['section:ops'].s = 's1';
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await mount(page, url, { overviews: [overview(board)], answers: [{ status: 200, body: { action: 'board' } }], live: true });
+  const last = () => page.evaluate(() => window.sent.at(-1)?.board.layouts[0].items ?? {});
+  await page.locator('.k9-bar [data-k9="omakase"]').click();
+  await page.locator('[data-k9="omakase-hand"]').click();
+  await page.locator('#k9-hand-name').fill('Moon');
+  await page.locator('#k9-hand-about').fill('The moon tonight.');
+  await page.locator('#k9-hand-html').fill('<p>Full moon</p>');
+  await page.locator('[data-k9="hand-form"] [type="submit"]').click();
+  await page.locator('.grid-stack-item', { hasText: 'Moon' }).waitFor();
+  await page.locator('.k9-bar [data-k9="edit"]').click();
+  await page.locator('.k9-bar [data-k9="add"]').click();
+  await page.locator('.k9-add-item[data-key="section:ops"] [data-k9="add-copy"]').click();
+  const moon = page.locator('.k9-add-item', { hasText: 'Moon' }).first(), key = await moon.getAttribute('data-key');
+  await moon.locator('[data-k9="add-copy"]').click();
+  await moon.locator('[data-k9="add-copy"]').click();
+  await until(page, ([k]) => window.sent.some((b) => b.board.layouts[0].items[k + '~3']), [key]);
+  assert.equal((await last())['section:ops~2']?.s, 's1', 'the copy is in its widget\'s section');
+  // From the keyboard: this board has no stylesheet, so a section's heading lies over the tile's Hide button.
+  await page.locator('[data-k9="hide"][aria-label="Hide Ops 2"]').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement?.closest('.k9-add') && document.activeElement.dataset.k9), 'add', 'hiding a copy with Add widget open puts focus on its Close button');
+  assert.equal(await page.locator('[data-k9="wdel"]').count(), 1, 'Made by hand lists the widget, not its copies');
+  await page.locator('[data-k9="wdel"]').click();
+  await page.getByRole('button', { name: 'Delete widget' }).click();
+  const items = await until(page, ([k]) => { const it = window.sent.at(-1)?.board.layouts[0].items; return it && !it[k] ? it : null; }, [key]);
+  assert.deepEqual(Object.keys(items).filter((k) => k.startsWith(key)), [], 'no copy of the deleted widget is left on the layout');
+  assert.deepEqual(dropTile({ Main: { tiles: { [key + '~2']: 'min', 'section:ops': 'min' }, mins: { [key + '~3']: { w: 4 } }, secs: {} } }, key).Main,
+    { tiles: { 'section:ops': 'min' }, mins: {}, secs: {} }, 'its copies\' views go with it');
 });
 
 // A tile in Minimal view resizes in Edit layout (its handle, Shift and arrow keys) and keeps that as its own Minimal size: it

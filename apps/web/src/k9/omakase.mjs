@@ -98,3 +98,19 @@ export async function askAgent(bridge, text, { provider = AGENTS[0]?.id, title =
   if (!ok(made) || !ID.test(chat ?? '')) return { how: 'copy' };
   return ok(await call('prompt', { id: chat, text })) ? { how: 'sent', chat } : { how: 'copy', chat };
 }
+
+// The chat's first answer, read once it is sent: an agent that does not start (not installed on this computer, the
+// daemon's error in chat.mjs) answers with an error event and no reply, so Omakase says that in place of "is making it". -> the error's text, or null once the agent answers or the turn ends; null after `tries` reads too.
+export async function firstAnswer(bridge, chat, { tries = 30, ms = 1000 } = {}) {
+  if (typeof bridge?.chat !== 'function' || !ID.test(chat ?? '')) return null;
+  for (let i = 0; i < tries; i++) {
+    const r = await Promise.resolve().then(() => bridge.chat('events', { after: 0, only: [chat], tail: 50 })).catch(() => null);
+    for (const e of (r?.status === 200 && Array.isArray(r.body?.events) ? r.body.events : [])) {
+      const d = typeof e?.data === 'string' ? (() => { try { return JSON.parse(e.data); } catch { return {}; } })() : e?.data ?? {};
+      if (e?.type === 'error') return String(d.message ?? 'The agent did not start.').slice(0, 300);
+      if (e?.type === 'turn-end' || e?.type === 'update') return null;
+    }
+    await new Promise((res) => setTimeout(res, ms));
+  }
+  return null;
+}

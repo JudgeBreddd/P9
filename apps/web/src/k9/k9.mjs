@@ -29,8 +29,8 @@ import primary from './widgets/primary.mjs';
 import apps from './widgets/apps.mjs';
 import { frameWithData } from './widgets/card.mjs';
 import folder, { FOLDERS, loadFolders, handList, handSave, handDelete, refusedHtml, communityKeyOf } from './folder.mjs';
-import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad, pinsTooBig, needsOf } from './ekiben.mjs';
-import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
+import { GROUPS, groupOf, onBoard, shareDraft, draftText, withPins, pinSave, pinLoad, pinsTooBig, needsOf, copyBase, copyOf } from './ekiben.mjs';
+import { ASK_MAX, AGENTS, loadAgents, askProblem, omakasePrompt, askAgent, firstAnswer, chatTitle, loadAgent, saveAgent, agentName } from './omakase.mjs';
 import { tileMenu, openMenu, stepSize, bottomSpot } from './menu.mjs';
 import { minLine } from './widgets/data.mjs';
 import { WAIT_LIMIT, WAIT_SORT, LIMIT_MIN, LIMIT_MAX, loadLimit, saveLimit, loadSort, saveSort, limitProblem } from './waiting-items.mjs';
@@ -200,7 +200,15 @@ export async function mountK9(outer, opts = {}) {
   // Once the user chose (kept the file's, or imported), the browser's layouts never come back: a file whose board is gone draws the default.
   let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy() && !legacyDone(); // a save of it brings the browser's layouts into the file
   let st = kept?.st ?? fromFile ?? loadLayouts(fileBoard && legacyDone() ? noStore : storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
-  let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'copy' | 'hand', prompt?, ask?, chat?, title? }
+  // The copies the layouts place (ekiben.mjs copyOf), as tiles of their own; one whose widget is gone is left out.
+  const addCopies = () => {
+    for (const l of st.layouts) for (const k of Object.keys(l.items ?? {})) {
+      const base = byKey.get(copyBase(k));
+      if (base && !base.copy && !byKey.has(k)) { const c = copyOf(base, k); insts.push(c); byKey.set(k, c); }
+    }
+  };
+  addCopies();
+  let omk = null; // the Omakase panel: null | { step: 'ask' | 'wait' | 'sent' | 'failed' | 'copy' | 'hand', prompt?, ask?, chat?, title?, error? }
   let agent = loadAgent(storage); // the agent Omakase asks (picked in Edit layout, kept in this browser)
   // Tile views (views.mjs): per layout, saved with the layouts (in the file, each layout's views field). A view never changes
   // the saved (Normal) size. A space file with no views yet, that this browser has not saved to, takes this browser's earlier
@@ -308,7 +316,7 @@ export async function mountK9(outer, opts = {}) {
     if (!act || sending) return; // a save is on its way: its answer comes first
     if (act === 'skip') { setLegacyDone(); drawNote(null, null, true); return; }
     if (act === 'legacy') { // drawn, then saved over the file's board like any change
-      drawNote(null, null, true); fromLegacy = true; edited = true; st = loadLayouts(storage, space, sq());
+      drawNote(null, null, true); fromLegacy = true; edited = true; st = loadLayouts(storage, space, sq()); addCopies();
       // This browser's widgets those layouts place come with them (the file's board may not have had them), if the file has room.
       const more = { ...Object.fromEntries(Object.entries(pinLoad(storage)).filter(([slug]) => holds(st.layouts, slug))), ...pins };
       const fits = !pinsTooBig(more); if (fits) pins = more;
@@ -728,7 +736,7 @@ export async function mountK9(outer, opts = {}) {
       ? '<p>Hidden widgets:</p>' + hidden.map((k) => `<button type="button" class="k9-action" data-k9="show" data-i="${insts.indexOf(byKey.get(k))}">${icon('show')}${esc(titleOf(k))}</button>`).join('')
       : '<p>Drag a tile to move it, pull an edge or corner to resize it. The eye button hides a widget; it waits here to come back.'
         + (secsNow().length ? ' Drag a tile onto another section to move it there.' : ' Add section splits the board into named groups.') + '</p>';
-    const mine = insts.filter((i) => i.hand);
+    const mine = insts.filter((i) => i.hand && !i.copy); // a copy is not a widget to delete: Hide takes it off
     tray.innerHTML += `<label class="k9-agent" title="The agent Omakase asks to build a widget">Omakase agent <select class="k9-input" data-k9="agent">${AGENTS.map((a) => `<option value="${esc(a.id)}"${a.id === agent ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
     tray.innerHTML += (mine.length ? '<p>Made by hand:</p>' + mine.map((i) => `<button type="button" class="k9-action" data-k9="wdel" data-key="${esc(i.key)}">${icon('trash')}Delete ${esc(i.title)}</button>`).join('') : '')
       + refusedHtml(folders.refused);
@@ -771,7 +779,7 @@ export async function mountK9(outer, opts = {}) {
     const item = (i, c = null) => {
       const n = insts.indexOf(i), name = esc(i.title ?? i.key), ci = c ? found.indexOf(c) : -1;
       const act = n < 0 ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Add ${name}">${icon('plus')}Add</button>`
-        : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>`
+        : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span><button type="button" class="k9-action" data-k9="add-copy" data-i="${n}" aria-label="Add another ${name}">${icon('plus')}Add another</button>`
         : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
       const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
       // One that comes with P9 uses its own copy; Install from Ekiben takes main's copy into the space instead (as Update does).
@@ -788,8 +796,7 @@ export async function mountK9(outer, opts = {}) {
         + (i.type === 'folder' ? `<div class="k9-cardbox k9-add-prev" data-prev="${prevs.length - 1}" style="--k9-ah:${Number(i.size?.h) || 3}"></div><p class="k9-note" data-k9-cardnote hidden></p>` : '')
         + (from ? `<p class="k9-add-about k9-add-from">${from}</p>` : '') + gone + `<div class="k9-omk-row">${act}${update}${install}${remove}${share}</div></li>`;
     };
-    const builtIn = insts.some((i) => groupOf(i) === 'makunouchi');
-    const EMPTY = { makunouchi: builtIn ? 'Everything built in is on the board.' : 'None in this space yet: built-in widgets come from its sections. Add a section in P9 and it shows here.', tezukuri: 'None yet. Ask an agent for one: Omakase, outside Edit layout.', ekiben: 'No community widgets yet.' };
+    const EMPTY = { makunouchi: 'None in this space yet: built-in widgets come from its sections. Add a section in P9 and it shows here.', tezukuri: 'None yet. Ask an agent for one: Omakase, outside Edit layout.', ekiben: 'No community widgets yet.' };
     const catOf = (i) => found.find((c) => c.key === i.key) ?? null;
     const newOnes = found.filter((c) => c.inst && !byKey.has(c.key)), broken = found.filter((c) => !c.inst).length;
     // An installed copy that no longer loads (withPins left it out): listed so it can still be removed from the file.
@@ -802,7 +809,7 @@ export async function mountK9(outer, opts = {}) {
       : cat?.say ? `<p class="k9-note" role="status">${esc(cat.say)} <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>`
       : broken ? `<p class="k9-note">${broken === 1 ? 'One community widget' : broken + ' community widgets'} on GitHub did not load. <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>` : '';
     const lists = GROUPS.map((g) => {
-      const mine = insts.filter((i) => groupOf(i) === g.id && (g.id !== 'makunouchi' || !there(i)));
+      const mine = insts.filter((i) => groupOf(i) === g.id && !i.copy);
       const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? [...newOnes.map((c) => item(c.inst, c)), ...dead, ...strays] : [])];
       return `<section class="k9-add-group" aria-labelledby="k9-add-${g.id}"><h3 id="k9-add-${g.id}" title="${g.about}">${g.name} <small>${g.sub}</small></h3>` + (g.id === 'ekiben' ? catNote : '')
         + (rows.length ? `<ul class="k9-add-list">${rows.join('')}</ul>` : g.id === 'ekiben' && cat?.loading ? '' : `<p class="k9-note">${EMPTY[g.id]}</p>`) + '</section>';
@@ -827,17 +834,24 @@ export async function mountK9(outer, opts = {}) {
     // The redraw replaced the focused button (the catalog arriving, a row gone): focus stays in the panel, on Close.
     if (had && !addEl.contains(document.activeElement)) addEl.querySelector('[data-k9="add"]')?.focus();
   };
+  // A deleted widget: it and its copies leave every layout, with their views and Minimal widths.
+  const dropWidget = (key) => {
+    st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; for (const k of Object.keys(items)) if (k === key || copyBase(k) === key) delete items[k]; return { ...l, items, hidden: l.hidden.filter((k) => k !== key) }; }) };
+    setViews(dropTile(views, key)); // saves the board (or the browser's views) with it
+    if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked */ } }
+  };
   // Keys with a spot in the layout that are not on the board: hidden, or their widget is gone.
   const unseen = (cur) => [...cur.hidden, ...Object.keys(cur.items).filter((k) => !byKey.has(k))];
   // Puts a widget on the board: a hidden one back where it was, a community one at the bottom of its section.
   const putOn = (inst) => {
     const cur = current(st);
     cur.hidden = cur.hidden.filter((k) => k !== inst.key);
-    const sid = secOf(cur, inst.key), band = bands.find((x) => x.id === sid);
+    // A copy with no spot yet goes in the section of the widget it copies.
+    const sid = secOf(cur, !cur.items[inst.key] && inst.copy ? inst.copy : inst.key), band = bands.find((x) => x.id === sid);
     // A community widget has no spot yet: its own size (12-column units, 64px rows) on this board, not the packer's
     // (a lone tile would widen to fill the row).
     const own = () => { const z = inst.size ?? sizeFor(inst.shape); return { w: clamp(z.w * 2, 1, COLUMNS), h: toSquares(z.h, sq()) }; };
-    const { w, h } = cur.items[inst.key] ?? first[inst.key] ?? own();
+    const { w, h } = cur.items[inst.key] ?? first[inst.key] ?? (inst.copy && cur.items[inst.copy]) ?? own();
     if (band?.grid) {
       const el = add(band, inst, { w, h, autoPosition: true });
       keep(); placeAll();
@@ -865,6 +879,11 @@ export async function mountK9(outer, opts = {}) {
         + `<button type="button" class="k9-action" data-k9="omakase-hand">${icon('pencil')}Make it by hand</button>${close()}</div></form>`;
     } else if (omk.step === 'sent') {
       body = `<p class="k9-omk-text">${esc(agentName(omk.agent))} is making it in the P9 chat “${esc(omk.title)}”. When it says done, reload Bento to see the widget.</p>`
+        + `<div class="k9-omk-row">${openChat ? `<button type="button" class="k9-action is-primary" data-k9="omakase-open">${icon('out')}Open the chat</button>` : ''}${close('Done')}</div>`;
+    } else if (omk.step === 'failed') {
+      const who = esc(agentName(omk.agent));
+      body = `<p class="k9-omk-text">${/is not installed/.test(omk.error) ? `${who} is not installed on this computer: pick another agent in Edit layout, or install it and send again in the chat.`
+        : `${who} did not start in the P9 chat “${esc(omk.title)}”: ${esc(omk.error)}`}</p>`
         + `<div class="k9-omk-row">${openChat ? `<button type="button" class="k9-action is-primary" data-k9="omakase-open">${icon('out')}Open the chat</button>` : ''}${close('Done')}</div>`;
     } else if (omk.step === 'copy') {
       body = `<p class="k9-omk-text" id="k9-omk-how">${omk.chat ? `P9 made the chat “${esc(omk.title)}” but did not send the prompt. Copy it, paste it into that chat and send it.`
@@ -964,14 +983,17 @@ export async function mountK9(outer, opts = {}) {
     if (!key || !band) return;
     const cur = current(st);
     keep();
-    cur.hidden = [...cur.hidden, key];
+    const copy = !!byKey.get(key)?.copy;
+    if (copy) delete cur.items[key]; else cur.hidden = [...cur.hidden, key];
     unmount(key);
     band.grid.removeWidget(el);
     if (colsNow() === 1) placeAll(); // the phone column is P9's order, not the user's: no hole is kept
     persist(); marks(); drawBar();
     const edit = bar.querySelector('[data-k9="edit"]'), roomy = !!edit?.offsetParent; // Edit layout is not offered on a phone
-    if (editing) tray.querySelector(`[data-k9="show"][data-i="${insts.indexOf(byKey.get(key))}"]`)?.focus();
+    if (editing && !copy) tray.querySelector(`[data-k9="show"][data-i="${insts.indexOf(byKey.get(key))}"]`)?.focus(); // a copy never goes to Hidden widgets
+    else if (editing) (adding ? addEl.querySelector('[data-k9="add"]') : bar.querySelector('[data-k9="done"]'))?.focus(); // no Edit button while editing
     else (roomy ? edit : bar.querySelector('[data-k9="omakase"]'))?.focus();
+    if (copy) return say(`${titleOf(key)} is off the board.`);
     say(`${titleOf(key)} hidden. ${editing ? 'Show it again from Hidden widgets.' : `Bring it back in Edit layout${roomy ? '' : ' on a wider screen'}, from Hidden widgets or Add widget.`}`);
   };
 
@@ -1078,7 +1100,7 @@ export async function mountK9(outer, opts = {}) {
     more?.setAttribute('aria-expanded', 'true');
     const items = tileMenu({
       sections: secsNow().map((x) => ({ id: x.id, name: x.name })), here: band.id, wide: wide(),
-      about: !!el.querySelector('.k9-about'), own: groupOf(inst) === 'tezukuri', hand: !!inst.hand, view: el.dataset.view,
+      about: !!el.querySelector('.k9-about'), own: groupOf(inst) === 'tezukuri' && !inst.copy, hand: !!inst.hand && !inst.copy, view: el.dataset.view,
       wait: inst.type === 'waiting' ? data[WAIT_LIMIT] : undefined, settings: !!inst.settings?.length,
     });
     const m = openMenu(outer, {
@@ -1167,7 +1189,7 @@ export async function mountK9(outer, opts = {}) {
         mode = 'wset'; modeSec = key; drawBar();
         return bar.querySelector('#k9-set-0')?.focus();
       case 'delete':
-        if (!inst.hand) return;
+        if (!inst.hand || inst.copy) return;
         mode = 'wdel'; modeSec = key; drawBar();
         return bar.querySelector('[data-k9="cancel"]')?.focus();
       default:
@@ -1346,6 +1368,19 @@ export async function mountK9(outer, opts = {}) {
         persist(); drawBar();
         return say(`Removed the ${key.slice(14)} tile.`);
       }
+      case 'add-copy': { // the next free ~n on any layout, so a copy keeps its own settings wherever it is placed
+        const base = insts[+b.dataset.i];
+        if (!base || base.copy) return;
+        let n = 2;
+        while (byKey.has(base.key + '~' + n) || st.layouts.some((l) => Object.hasOwn(l.items ?? {}, base.key + '~' + n))) n++;
+        if (n > 99) return say('That is as many copies as one widget can have.');
+        const c = copyOf(base, base.key + '~' + n);
+        insts.push(c); byKey.set(c.key, c);
+        const el = putOn(c);
+        drawBar();
+        el?.focus?.();
+        return say(`${c.title} is on the board.`);
+      }
       case 'add-one': {
         const inst = insts[+b.dataset.i];
         if (!inst || (onBoard(cur, inst) && !cur.hidden.includes(inst.key))) return;
@@ -1394,11 +1429,8 @@ export async function mountK9(outer, opts = {}) {
           if (fileBoard) persist();
           return remount(`${gone?.title ?? name} uses the copy that comes with P9 again.`);
         }
-        if (gone) {
-          st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; delete items[gone.key]; return { ...l, items, hidden: l.hidden.filter((k) => k !== gone.key) }; }) };
-          setViews(dropTile(views, gone.key)); // saves the board (or the browser's views) with it
-          if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked */ } }
-        } else if (fileBoard) persist();
+        if (gone) dropWidget(gone.key);
+        else if (fileBoard) persist();
         return remount(`Removed the ${gone?.title ?? name} widget.`);
       }
       case 'share': {
@@ -1453,7 +1485,7 @@ export async function mountK9(outer, opts = {}) {
         return Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(omk?.prompt ?? '')).then(() => say('Prompt copied. Paste it into a new P9 chat.'), pick);
       }
       case 'wdel':
-        if (!byKey.get(b.dataset.key)?.hand) return;
+        if (!byKey.get(b.dataset.key)?.hand || byKey.get(b.dataset.key).copy) return;
         mode = 'wdel'; modeSec = b.dataset.key; drawBar();
         return bar.querySelector('[data-k9="cancel"]')?.focus();
       case 'wdel-yes': {
@@ -1461,7 +1493,7 @@ export async function mountK9(outer, opts = {}) {
         mode = null; modeSec = null;
         if (!gone) { drawBar(); return; }
         handDelete(storage, space, gone.key);
-        setViews(dropTile(views, gone.key));
+        dropWidget(gone.key);
         return remount(`Deleted the ${gone.title} widget.`);
       }
       case 'run-close': {
@@ -1499,6 +1531,13 @@ export async function mountK9(outer, opts = {}) {
         if (omk?.step !== 'wait') return void (how === 'sent' && say(`Sent to ${agentName(who)} in a new P9 chat.`));
         omakase({ step: how, prompt, ask, chat, title, agent: who });
         say(how === 'sent' ? `Sent to ${agentName(who)} in a new P9 chat.` : 'P9 could not send it. Copy the prompt into a P9 chat.');
+        // An agent that did not start answers with an error, not a widget: the panel says so in place of "is making it", or
+        // of the copy step when the daemon refused the prompt (a start that fails inside it, as a missing agent does, is a 502).
+        if (chat) firstAnswer(bridge, chat).then((error) => {
+          if (!error || omk?.step !== how || omk.chat !== chat) return;
+          omakase({ ...omk, step: 'failed', error });
+          say(omkEl.querySelector('.k9-omk-text')?.textContent ?? '');
+        });
       });
     }
     const hf = e.target.closest?.('[data-k9="hand-form"]');
