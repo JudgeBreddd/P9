@@ -886,6 +886,44 @@ test('live store: Show earlier ends an older page\'s open tool when a turn end i
   }
 });
 
+// Two more ways the older page's tool can come out wrong: a status update for it already drawn below (kept until its call
+// is loaded) must not set it running again, and a turn end drawn before the chat was read again must not end a newer turn.
+test('live store: Show earlier ends an older stopped tool whose status update is drawn below, and a chat read again forgets the turn end it had drawn', async (t) => {
+  const steps = (a) => a.messages.flatMap(m => m.steps ?? []);
+  const a = (store) => store.getState().chats.find(c => c.id === A);
+  {
+    const many = Array.from({ length: 450 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+    many[99] = ev(100, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'old', title: 'Run the tests', kind: 'execute', status: 'pending' });
+    many[299] = ev(300, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'old', status: 'in_progress' });
+    many[349] = ev(350, A, 'turn-end', { stopReason: 'cancelled' });
+    const b = bridge({ history: many }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, () => a(store)?.messages.length);
+    store.showEarlier(A);
+    await until(store, () => steps(a(store)).length === 1);
+    assert.deepEqual(steps(a(store)).map(x => [x.label, x.status]), [['Run the tests', 'done']], 'its update drawn below does not start it again');
+  }
+  {
+    const history = Array.from({ length: 250 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+    history[199] = ev(200, A, 'turn-end', { stopReason: 'end_turn' });
+    const b = bridge({ history }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, () => a(store)?.messages.length);
+    // A new turn whose tool runs on while more than a page of events comes in after it.
+    const later = [ev(251, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'new', title: 'Run an agent', kind: 'think', status: 'in_progress' }),
+      ...Array.from({ length: 300 }, (_, i) => ev(252 + i, A, 'user', { text: 'm' + (252 + i) }))];
+    history.push(...later); b.push(...later);
+    await until(store, () => a(store).messages.some(m => m.text === 'm551'));
+    assert.ok(store.selectChat(B)); // A leaves: dropped to its tail, read again when it comes back
+    assert.ok(store.selectChat(A));
+    await until(store, () => a(store).messages.some(m => m.text === 'm551') && !a(store).messages.some(m => m.text === 'm300'));
+    assert.equal(steps(a(store)).length, 0, 'the tool call is above the page read again');
+    store.showEarlier(A);
+    await until(store, () => steps(a(store)).length === 1);
+    assert.deepEqual(steps(a(store)).map(x => [x.label, x.status]), [['Run an agent', 'running']], 'no turn end below this read: it may still run');
+  }
+});
+
 // MIGRATION-PLAN Part 2 PR 3: send, Stop and approve through liveCall, each under its own operation ID.
 // The open chat's own agent's models (an empty chat also lists every other agent's, to change agent).
 
