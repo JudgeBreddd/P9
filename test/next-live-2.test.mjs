@@ -1925,10 +1925,10 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   const open = async (extra, kept) => {
     // One cleanup, registered before launch (a launch that fails leaves no profile behind): the app is closed, killed if
     // it has not exited in 15 s, and only then its profile removed (node runs t.after hooks in the order they were added).
-    // kept: an earlier launch's folder, opened again with its profile (the Settings switch is read at startup).
+    // kept: an earlier launch's folder, opened again with its profile, to read its settings file at startup.
     const dir = kept ?? await mkdtemp(path.join(os.tmpdir(), 'p9-next-'));
     opened.push(dir);
-    let app, proc; // proc is kept at launch: an app that already quit (the Settings switch) has none to ask for
+    let app, proc; // proc is kept at launch: an app that already quit has none to ask for
     const within = (p, ms) => { let timer; return Promise.race([p, new Promise(r => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer)); };
     t.after(async () => {
       if (app) await within(app.close().catch(() => {}), 15000);
@@ -2056,37 +2056,22 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await said(() => window.p9.devStill().then(r => r === null || r.startsWith('data:image/jpeg') ? 'answered' : r)), 'answered', 'the still answers /next');
   await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Chat' }).click();
   for (const end = Date.now() + 5000; (view = await devView())?.visible; ) { assert.ok(Date.now() < end, 'leaving Dev takes the view down'); await new Promise(r => setTimeout(r, 100)); }
-  const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
-  await packaged.waitForLoadState();
-  assert.equal(packaged.url(), 'p9://app/');
-  // The installed app's Settings switch: on from the old screen, saved, and the app quits to start again (P9_NO_RELAUNCH
-  // keeps it to the save here); the next start opens /next, whose way back saves it off again.
-  const settingsOf = dir => readFile(path.join(dir, 'profile', 'p9-settings.json'), 'utf8').then(JSON.parse);
-  const quits = async (win, on) => {
-    const proc = launched.at(-1), gone = new Promise(r => proc.once('exit', r));
-    assert.equal(await win.evaluate(v => window.p9.nextChat('yes').then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), on), 'refused', 'only a boolean');
-    // The app quits as soon as it has saved, so the page may close before the answer comes back.
-    await win.evaluate(v => { window.p9.nextChat(v); }, on).catch(e => { if (!/has been closed/.test(e.message)) throw e; });
-    await gone;
-  };
-  const installed = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' });
-  await installed.locator('#setDlg').waitFor({ state: 'attached', timeout: 30000 });
-  assert.equal(installed.url(), 'p9://app/');
-  const dir = opened.at(-1);
-  // With "Dies with app" on, the switch's restart is not a quit, so the open chat is not stopped.
-  assert.deepEqual(await installed.evaluate(() => window.p9.lifecycle('mode', { persistent: false })), { ok: true });
-  const before = (await call('/chat/events?after=0&wait=0')).body.cursor;
-  await quits(installed, true);
-  assert.equal((await settingsOf(dir)).nextChat, true, 'the switch is saved');
-  const since = (await call(`/chat/events?after=${before}&wait=0`)).body.events;
-  assert.equal(since.some(e => e.conversation === id && e.type === 'stopped'), false, 'the chat keeps running');
-  const switched = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' }, dir);
-  await switched.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 });
-  assert.equal(switched.url(), 'p9://app/next/index.html', 'the installed app starts on /next with the switch on');
-  await switched.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await switched.getByRole('button', { name: 'Back to the old screen', exact: true }).waitFor({ timeout: 5000 });
-  await quits(switched, false);
-  assert.equal('nextChat' in (await settingsOf(dir)), false, 'off again');
+  // The installed app opens /next as well; a settings file an older app saved with its old-screen switch (nextChat) still
+  // loads, and the next save drops the switch.
+  const installed = await open({ P9_PACKAGED: '1' });
+  await installed.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(installed.url(), 'p9://app/next/index.html', 'the installed app starts on /next');
+  const dir = opened.at(-1), file = path.join(dir, 'profile', 'p9-settings.json');
+  const saved = await installed.evaluate(() => window.p9.getSettings());
+  await apps.at(-1).close();
+  await writeFile(file, JSON.stringify({ ...saved, zoom: 1.25, nextChat: true }));
+  const again = await open({ P9_PACKAGED: '1' }, dir);
+  await again.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 });
+  const loaded = await again.evaluate(() => window.p9.getSettings());
+  assert.equal(loaded.zoom, 1.25, 'the older file loads');
+  assert.equal('nextChat' in loaded, false);
+  await again.evaluate(s => window.p9.setSettings(s), loaded);
+  assert.equal('nextChat' in JSON.parse(await readFile(file, 'utf8')), false, 'the next save drops it');
 });
 
 // Transcript replay: a stored chat's shape (test/fixtures/replay/codex-short.json, scrubbed by scripts/export-chat.mjs
