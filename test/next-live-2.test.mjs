@@ -3023,6 +3023,9 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await page.getByText(/^Moving this chat to box\. This takes about 30 seconds/).waitFor();
   assert.equal(await btn.isDisabled(), true);
   assert.match(await btn.getAttribute('title'), /^Moving this chat to the remote$/);
+  // The ask is a modal, so the box behind it is found by its slot, not its role.
+  const composer = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  assert.equal(await composer.isDisabled(), true, 'the message box is off from the press');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT move-files-ask ' + (await page.screenshot()).toString('base64'));
   await ask.getByRole('checkbox', { name: /Delete on the remote too/ }).click();
   await ask.getByRole('button', { name: 'Keep the remote\'s' }).click();
@@ -3032,6 +3035,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   // main answered: the notice goes and the button is back.
   await page.getByText(/^Moving this chat to box\./).waitFor({ state: 'detached' });
   assert.equal(await btn.isDisabled(), false);
+  assert.equal(await composer.isDisabled(), false, 'and the message box');
 
   // main's events: the chat falls into the hole with the bar; Cancel only while it can still stop.
   await move(page, { id: A, phase: 'uploading', host: 'box', percent: 40, bytes: { sent: 1048576, total: 2621440 } });
@@ -3096,6 +3100,8 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Lands in: /srv/w/app');
   await pick.getByRole('button', { name: 'Select' }).click();
   await page.getByText('Not sent to the remote: The remote has no folder /w.', { exact: true }).waitFor();
+  // A send that failed gives the message box back (the note is drawn a moment before the press's finally lets it go).
+  await page.waitForFunction(() => !document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]').disabled, null, { timeout: 5000 });
   assert.deepEqual((await calls(page, 'xferPlan')).at(-1).slice(1), ['/srv/w/app'], 'the plan again, to the folder picked');
   await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0 }; window.__sent = { status: 413, body: { error: 'limit', message: 'One file is over the 64 GiB limit.' } }; }, plan);
   await btn.click();
