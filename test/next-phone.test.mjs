@@ -2354,7 +2354,7 @@ test('a phone\'s /next picks the agent\'s speed for the next send, starts an opt
   await trigger.click();
   const speed = pop.getByRole('group', { name: 'Response speed' });
   await speed.waitFor({ timeout: 15000 });
-  assert.deepEqual(await speed.getByRole('button').allTextContents(), ['On', 'Off'], 'the fake agent\'s Fast mode options');
+  assert.deepEqual(await speed.getByRole('button').allTextContents(), ['On', 'Off (Default)'], 'the fake agent\'s Fast mode options, its start value marked');
   await speed.getByRole('button', { name: 'On', exact: true }).click();
   await page.keyboard.press('Escape');
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
@@ -2393,7 +2393,7 @@ test('a phone\'s /next shows a tool\'s picture once while its steps stay folded,
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('images in steps');
   await box.press('Enter');
-  const tool = page.getByRole('img', { name: 'Picture from a tool' });
+  const tool = page.locator('img[alt="Picture from a tool"]'); // inside its full-size button, so no img role of its own
   await tool.waitFor({ timeout: 30000 });
   assert.equal(await tool.count(), 1, 'the picture shows once');
   assert.ok(await tool.isVisible(), 'in view');
@@ -2405,7 +2405,7 @@ test('a phone\'s /next shows a tool\'s picture once while its steps stay folded,
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="Show the picture full size"]').length >= 3, null, { timeout: 30000 });
   const view = page.locator('[data-slot="picture-view"]');
   await thumbs.last().tap();
-  const big = view.getByRole('img').first();
+  const big = view.locator('img').first();
   await big.waitFor();
   const vp = page.viewportSize(), b = await view.boundingBox();
   assert.ok(b.width >= vp.width - 2 && b.height >= vp.height - 2, `full screen: ${JSON.stringify(b)} in ${JSON.stringify(vp)}`);
@@ -2422,17 +2422,16 @@ test('a phone\'s /next sends a long paste as pasted.txt, four files a message, a
   const posts = [];
   page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === `/chat/${chat}/prompt`) posts.push(r.postDataJSON()); });
   const box = page.locator('[data-slot="chat-dock"] textarea').first(), chips = page.locator('[data-slot="attach-chip"]');
-  const paste = (text) => box.evaluate((ta, text) => { ta.focus(); const dt = new DataTransfer(); dt.setData('text/plain', text); ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, text);
-  await paste('x'.repeat(5000));
+  const paste = (text) => box.evaluate((ta, text) => { ta.focus(); const dt = new DataTransfer(); dt.setData('text/plain', text); return !ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, text); // true: the page took it
+  // A script's paste event inserts nothing itself, so "stays text" is the page leaving the paste to the browser.
+  assert.equal(await paste('x'.repeat(5000)), false, '5000 characters are left to paste as text');
   await page.waitForTimeout(300);
-  assert.equal(await chips.count(), 0, '5000 characters stay text');
-  assert.equal((await box.inputValue()).length, 5000);
-  await box.fill('');
+  assert.equal(await chips.count(), 0, '5000 characters attach nothing');
   for (let i = 1; i <= 4; i++) { await paste(String(i).repeat(5001)); await chips.nth(i - 1).waitFor(); }
   assert.deepEqual(await chips.allTextContents(), Array(4).fill('pasted.txt'));
   await paste('5'.repeat(5001));
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value.length === 5001, null, { timeout: 5000 });
-  assert.equal(await chips.count(), 4, 'a fifth file does not attach: it stays in the box as text');
+  assert.equal(await chips.count(), 4, 'a fifth file does not attach: it goes in the box as text');
   await box.fill('four pasted');
   await shot(page, 'phone-next-pasted');
   // Offline: refused, with the words and files kept.
