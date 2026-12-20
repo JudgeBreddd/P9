@@ -423,7 +423,7 @@ test('Bento names: Makunouchi, Tezukuri and Ekiben in the Add panel, Share to Ek
   assert.match(chatTitle('show the moon'), /^Omakase: /);
 });
 
-// Story M1 (the owner, 2026-12-18: "A. Yes"): an agent that is not installed answers the Omakase chat with an error, not a widget,
+// An agent that is not installed answers the Omakase chat with an error, not a widget,
 // so the panel says so in place of "is making it". One that answers stays at "is making it".
 test('Omakase says the picked agent is not installed when its chat answers with that error', { timeout: 120000 }, async (t) => {
   const url = await serve(t);
@@ -458,7 +458,7 @@ test('Omakase says the picked agent is not installed when its chat answers with 
   }
 });
 
-// The owner, 2026-12-18: "Allow copies as many as I want. If I wanted to show 3 different time zones next to each other I should be
+// The owner: "Allow copies as many as I want. If I wanted to show 3 different time zones next to each other I should be
 // able to." + Add's Add another puts a copy on the board under its own key (widget key ~n), saved with the board; one drawn
 // from the file is on the board again; hiding a copy takes it off the layout instead of into Hidden widgets.
 test('Bento: Add another puts a copy of a widget already on the board, with its own key, and hiding it removes it', { timeout: 120000 }, async (t) => {
