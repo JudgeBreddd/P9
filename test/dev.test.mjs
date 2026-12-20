@@ -970,8 +970,10 @@ test('F10 B: Open in Dev leaves the file the active tab with the cursor on the a
   const focus = name => shell.waitForFunction(n => document.querySelector('[data-slot="focus-switcher"] [aria-pressed="true"]')?.textContent.trim() === n, name, { timeout: 10000 });
   await shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Chat' }).click();
   await focus('Chat');
+  // As next-artifacts-desktop does: the chat's card opens it, with its right column.
+  await shell.locator('[data-slot="sidebar-thread-card"]').first().click({ timeout: 30000 });
   const panel = shell.locator('[data-slot="artifacts-panel"]');
-  if (!(await panel.isVisible())) await shell.getByRole('button', { name: /^Artifacts \(\d+\)$/ }).click();
+  if (!(await panel.isVisible())) await shell.getByRole('button', { name: /^Artifacts \(\d+\)$/ }).click({ timeout: 30000 });
   await panel.getByRole('tab', { name: /^Changes/ }).click();
   // The edit's hunk starts at 3 with one context row: its first changed line is 4.
   await panel.locator('[data-slot="changes-list"] > div').filter({ hasText: 'kept.md' }).getByRole('button', { name: 'Open in Dev' }).click({ timeout: 15000 });
@@ -1134,6 +1136,7 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   // A reloaded /next learns what the editor shows from main: still the file list and the chat.
   await shell.reload();
   await shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click({ timeout: 60000 });
+  await pane.waitFor({ timeout: 30000 });
   got = await until('after a shell reload', g => filesOnly(g) && g.list === start && g.chat > 0);
   // A file from the list brings the editor area back beside the same file list, the 220 px minimum with it.
   await dev.locator('.explorer-folders-view .monaco-list-row', { hasText: 'note.txt' }).first().dblclick();
