@@ -48,7 +48,8 @@ function OutputBlock({
 }) {
   const fenced = /^\s*(`{3,}|~{3,})([^\n`]*)\n([\s\S]*?)\n?\1\s*$/.exec(text)
   const code = fenced ? fenced[3] : text
-  const lang = fenced?.[2].trim() || (/\x1b\[[\d;]*m/.test(code) ? "ansi" : language)
+  // Colour codes are drawn as colours whatever the fence calls its language (a "console" fence of coloured output).
+  const lang = /\x1b\[[\d;]*m/.test(code) ? "ansi" : fenced?.[2].trim() || language
   return (
     <div data-slot="output-block" className={className}>
       <CodeView title={label} code={code} language={lang} size="sm" tone={tone} wrap />

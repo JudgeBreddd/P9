@@ -148,7 +148,7 @@
       "source": "_engine/registry/ui/tool-steps.tsx",
       "target": "src/components/ui/tool-steps.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "de9263ad58a9646f625d5c5e3ccec9eb0891e00f300e81999eab6d72ac0c94aa",
+      "sha256": "c8488fa8c91d8252ce4d05dea00eb61bfcac7c360e9d4de564fa7ed2b5aad30e",
       "origin": "deeplethe/solid-glass/tool-steps"
     },
     {
@@ -379,7 +379,7 @@
       "registry": "code-block",
       "source": "shadcn registry (base-nova code-block)",
       "target": "src/components/ui/code-block.tsx",
-      "sha256": "626fbcb37f983331299b3a7670b5f2b6b8267319d0bc0ff071f2bd40dc8d0113",
+      "sha256": "473e7237dbb02cf71ea5751887678ced33f023382b7918dfb432052b4af3d999",
       "origin": "shadcn/base-nova/code-block",
       "customizations": "Not in DUWOP yet; carry over."
     },
