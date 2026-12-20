@@ -2335,6 +2335,22 @@ test('a phone\'s /next keeps the step line over the box between steps, so the ch
   assert.deepEqual(errors, []);
 });
 
+// A phone has no New chats page and cannot read its defaults: the effort a new chat starts on, saved on the desktop,
+// is marked from the daemon's own model lists (their mark), not the agent's start value.
+test('a phone\'s /next model menu marks the effort saved as the New chats default on the desktop', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-start-mark');
+  const saved = await server.desk('/start-defaults', 'POST', { set: { claude: { effort: 'high' } } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Model and reasoning menu' }).first().click();
+  const col = page.locator('[data-slot="model-reasoning-column"]');
+  await col.locator('[data-effort="high"]').filter({ hasText: 'High (Default)' }).waitFor({ timeout: 15000 });
+  assert.deepEqual(await col.locator('[data-effort]').evaluateAll(b => b.map(x => x.textContent.trim())), ['Low', 'Medium', 'High (Default)'], 'the saved effort, not the agent\'s own Medium');
+  await shot(page, 'phone-next-start-mark');
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s model menu', { timeout: 150000 }, async (t) => {
   const { server, page, errors, session } = await phoneWithChat(t, 'next-profile-chat');
   const saved = await server.desk('/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: 'sk-profile-test-phone-0001' });
