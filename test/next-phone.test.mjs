@@ -1340,7 +1340,9 @@ test('a phone\'s /next send box sends on one tap, steers mid-turn without a canc
   await box.press('Enter');
   await mark('Stop').waitFor({ timeout: 30000 });
   // Text in the box with no input event (a keyboard's late commit) leaves the mark at Stop: the tap sends it, nothing is stopped.
-  await box.evaluate((el) => { el.value = 'nudge'; });
+  // The keyboard commits on the tap itself, so the text lands in that click, ahead of P9's handler: set earlier, any
+  // re-render of the box in between resets it to the empty draft and the test taps an empty box.
+  await page.evaluate(() => addEventListener('click', () => { document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]').value = 'nudge'; }, { once: true, capture: true }));
   await mark('Stop').click();
   await page.getByText('nudge', { exact: true }).waitFor({ timeout: 15000 });
   await page.waitForTimeout(500);
