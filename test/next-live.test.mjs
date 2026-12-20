@@ -1784,7 +1784,7 @@ test('/next opens a long call to its whole command and its output\'s first and l
   await page.getByText('Build', { exact: true }).click();
   await blocks.nth(3).waitFor();
   const coloured = blocks.nth(3).locator('[data-slot="code-block-content"]');
-  await coloured.locator('span[style*="--shiki-ansi-red"]').waitFor({ timeout: 10000 });
+  await coloured.locator('span[style*="--shiki-ansi-red"]').first().waitFor({ timeout: 10000 });
   assert.equal((await coloured.innerText()).trim(), 'failed\nagain one', 'no fence lines and no colour codes, only the text');
   assert.deepEqual(await coloured.locator('span[style*="--shiki-ansi-red"]').allInnerTexts(), ['failed', 'again'], 'a colour runs on to the next line until it is reset');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o336-next ' + (await page.screenshot({ type: 'png' })).toString('base64'));
