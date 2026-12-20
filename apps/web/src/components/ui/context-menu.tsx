@@ -1,6 +1,6 @@
 import * as React from "react"
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
-import { cn } from "cn"
+import { cn } from "@/lib/utils"
 
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkNextDrift } from '../scripts/check-next-drift.mjs';
-import { checkComponentPins } from '../scripts/check-component-pins.mjs';
+import { checkComponentPins, pinnedFiles } from '../scripts/check-component-pins.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -34,7 +34,7 @@ test('drift check 3: what /next imports is checked wherever it lives; tags and a
   const put = async (rel, text) => { await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true }); await writeFile(path.join(tmp, rel), text); };
   const rules = async () => (await checkNextDrift(tmp)).map((f) => `${f.file}:${f.line} ${f.rule}`).sort();
   try {
-    await writeFile(path.join(tmp, 'solid-glass-source.json'), JSON.stringify({ files: [{ path: 'apps/web/src/components/ui/pinned.tsx', sha256: 'x' }, { path: 'apps/web/src/components/ui/wrapper.tsx', sha256: 'x' }] }));
+    await writeFile(path.join(tmp, 'duwop-source.json'), JSON.stringify({ files: [{ target: 'src/components/ui/pinned.tsx', sha256: 'x' }, { target: 'src/components/ui/wrapper.tsx', sha256: 'x' }] }));
     await put('apps/web/src/components/ui/pinned.tsx', 'export const Pinned = () => <button />;\n');
     await put('apps/web/src/components/ui/loose.tsx', 'export const Loose = () => <button />;\n');
     await put('apps/web/src/components/helper.tsx', 'export const Helper = () => <button>Raw</button>;\n');
@@ -216,9 +216,8 @@ test('drift check 2: clean pins pass, one-character edit to an installed compone
 
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'p9-drift2-'));
   try {
-    await cp(path.join(root, 'solid-glass-source.json'), path.join(tmp, 'solid-glass-source.json'));
-    await cp(path.join(root, 'apps/web/src/solid-glass.css'), path.join(tmp, 'apps/web/src/solid-glass.css'));
-    await cp(path.join(root, 'apps/web/src/components'), path.join(tmp, 'apps/web/src/components'), { recursive: true });
+    await cp(path.join(root, 'duwop-source.json'), path.join(tmp, 'duwop-source.json'));
+    for (const f of await pinnedFiles(root)) await cp(path.join(root, f.path), path.join(tmp, f.path));
 
     const target = path.join(tmp, 'apps/web/src/components/ui/button.tsx');
     const text = await readFile(target, 'utf8');
@@ -235,10 +234,10 @@ test('drift check 2: clean pins pass, one-character edit to an installed compone
 // A pinned file without `text eol=lf` checks out with CRLF on Windows, its sha256 changes, and the Windows installers
 // fail the pin check (nightly v0.1.9-beta.26: context-menu.tsx was pinned in #785 but not listed here).
 test('every pinned file keeps LF on every checkout (.gitattributes text eol=lf)', async () => {
-  const manifest = JSON.parse(await readFile(path.join(root, 'solid-glass-source.json'), 'utf8'));
+  const pinned = await pinnedFiles(root);
   const attributes = new Set((await readFile(path.join(root, '.gitattributes'), 'utf8')).split('\n')
     .map((line) => line.trim().split(/\s+/)).filter((f) => f.includes('eol=lf')).map((f) => f[0]));
-  const missing = manifest.files.map((f) => f.path).filter((p) => !attributes.has(`/${p}`));
+  const missing = pinned.map((f) => f.path).filter((p) => !attributes.has(`/${p}`));
   assert.deepEqual(missing, [], 'add `/<path> text eol=lf` to .gitattributes for each pinned file');
 });
 

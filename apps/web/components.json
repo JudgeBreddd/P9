@@ -21,5 +21,7 @@
   },
   "menuColor": "default-translucent",
   "menuAccent": "subtle",
-  "registries": {}
+  "registries": {
+    "@duwop": "https://raw.githubusercontent.com/JudgeBreddd/DUWOP/main/public/r/{name}.json"
+  }
 }
