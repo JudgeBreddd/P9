@@ -107,18 +107,6 @@ test('live store: an empty profile chat whose model left the profile still offer
   assert.equal(b.calls.find(([a]) => a === 'create')[1].model, 'new');
 });
 
-test('live store: an agent change on an empty project chat keeps the chat\'s own folder as well as its project', async (t) => {
-  const E = 'chat-s11';
-  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/a', project: 'p1', created: T0, used: T0, state: 'idle' }] });
-  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
-  t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2);
-  store.setModelConfig({ modelId: 'x', agentId: 'other' });
-  await until(store, s => s.activeChatId === N0);
-  const made = b.calls.find(([a]) => a === 'create')[1];
-  assert.deepEqual([made.project, made.folder], ['p1', '/a'], 'the new chat starts where the old one was, in its project');
-});
-
 test('live store: an empty chat outside a project starts again in a picked folder; a refused pick says so, an agent on the server picks in the page\'s server picker; a project or started chat has no folder button', async (t) => {
   const E = 'chat-f1', P = 'chat-f2', S = 'chat-f3';
   const list = [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' },
@@ -186,28 +174,21 @@ test('live store: a chat\'s git repository folder: picked in the window, sent to
   await until(store, () => chat().repo === '/other');
 });
 
-test('live store: an agent change on an empty project chat in the workspace itself keeps that folder', async (t) => {
-  const E = 'chat-s14';
-  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '', project: 'p1', created: T0, used: T0, state: 'idle' }] });
+// An agent change on an empty project chat makes the new chat where the old one was: its folder, the workspace (''), or for
+// a daemon marker folder the project alone (the daemon finds the folder again).
+for (const [title, E, folder, want, why] of [
+  ['keeps the chat\'s own folder as well as its project', 'chat-s11', '/a', { project: 'p1', folder: '/a' }, 'the new chat starts where the old one was, in its project'],
+  ['in the workspace itself keeps that folder', 'chat-s14', '', { project: 'p1', folder: '' }, 'an empty folder is the workspace, not the project\'s start folder'],
+  ['whose folder is a daemon marker sends the project alone', 'chat-s13', ':project-files', { project: 'p1' }, 'the daemon finds the marked folder again from the project'],
+]) test(`live store: an agent change on an empty ${folder === ':project-files' ? 'chat' : 'project chat'} ${title}`, async (t) => {
+  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder, project: 'p1', created: T0, used: T0, state: 'idle' }] });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2);
   store.setModelConfig({ modelId: 'x', agentId: 'other' });
   await until(store, s => s.activeChatId === N0);
   const made = b.calls.find(([a]) => a === 'create')[1];
-  assert.deepEqual([made.project, made.folder], ['p1', ''], 'an empty folder is the workspace, not the project\'s start folder');
-});
-
-test('live store: an agent change on an empty chat whose folder is a daemon marker sends the project alone', async (t) => {
-  const E = 'chat-s13';
-  const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: ':project-files', project: 'p1', created: T0, used: T0, state: 'idle' }] });
-  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
-  t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2);
-  store.setModelConfig({ modelId: 'x', agentId: 'other' });
-  await until(store, s => s.activeChatId === N0);
-  const made = b.calls.find(([a]) => a === 'create')[1];
-  assert.deepEqual([made.project, 'folder' in made], ['p1', false], 'the daemon finds the marked folder again from the project');
+  assert.deepEqual({ project: made.project, ...('folder' in made && { folder: made.folder }) }, want, why);
 });
 
 test('live store: a profile list that failed at start is read again, so an empty profile chat still offers its models', async (t) => {
