@@ -146,13 +146,11 @@ within three minutes. Anyone logged in to P9 sees these sections, including full
 
 A Mission space section can show a notes folder outside the workspace, such as a notes vault (threat model row 34).
 The folder must be listed by name in `notes_roots` in settings.json, which P9 never writes, and named by a section;
-the page and the phone send only that name and a path inside the folder. P9 opens only `.md` files, refuses `..`,
+the page and the phone send only that name and a path inside the folder. P9 lists and creates only `.md` files, refuses `..`,
 absolute paths, names starting with a dot (`.obsidian`, `.git`) and links that lead out of the folder, and applies
 File protection there as in the workspace. A folder that holds the workspace, the home folder or P9's recovery folder
-is refused. Saves use the same guarded save as workspace files: a note changed on disk since you opened it is never
-overwritten without your say. Rename keeps the note in its folder and refuses a name that exists. The preview shows a
-note's HTML, links and images as text. A paired phone has the same access to the folder as the desktop, except for the
-two writes below.
+is refused. Create never replaces a note that exists. A paired phone has the same access to the folder as the desktop,
+except for the two writes below.
 
 A section's Quick note folder can also take one file of any type (`POST /mission/notes/attach`): a photo, a PDF, a
 document, an archive, a script or a page, kept as its bytes, at most 8 MiB. P9 checks the name, not the content: one
@@ -326,9 +324,7 @@ enrollment mutation; a missing or different Origin is 403.
   keeps the old file as settings.json.bak (threat model row 49); the phone's read of it leaves out the file path and
   `remoteOrigin`. A lost phone is cut off by revoking it from the desktop. It takes only settings.json keys; a value those checks refuse writes
   nothing and shows its reason under its box. Saves run one at a time, and each lands by a temporary file and a
-  rename, so a quick second save never drops the first. `/health` on TCP leaves out the workspace path. A failed New idea
-  save answers with an allowlisted code (`request-refused`, `storage-unavailable`), never
-  the system's error text, which can hold paths.
+  rename, so a quick second save never drops the first. `/health` on TCP leaves out the workspace path.
 - **Rate limit and audit.** 10 failed logins in a sliding 5-minute window close
   `POST /auth/login/options`, `/auth/login/verify`, `/auth/enroll`,
   `/auth/enroll/:id/options` and `/auth/enroll/:id/verify` with 429. It is one global
@@ -530,8 +526,7 @@ folder is refused, never written into the new one. Saves go through the same gua
 check, no `..` or links out, File protection's locked names). The separate Chat Focus read-only exception for an
 In P9 project's files does not open a Dev Focus folder (row MC-18).
 
-New File and Save As reach the daemon's POST /files (also the `/next` Files panel's, below), which calls the same create-only writer as
-Mission's New idea: it makes a new name and refuses locked names while File protection is on. Once made, the file
+New File and Save As reach the daemon's POST /files (also the `/next` Files panel's, below), which calls a create-only writer: it makes a new name and refuses locked names while File protection is on. Once made, the file
 saves like any opened file. A name that already exists is replaced the way a file explorer does it: VS Code asks
 Replace or Cancel (Cancel picks another name), then the editor reads the file and sends a guarded save on those bytes,
 so a change on disk in between is a conflict, not a lost edit. An extension writing an existing name gets the same
@@ -2292,14 +2287,6 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   nothing and P9 asks again the next time it opens); see Auto-update
   below (threat model row 39). A source checkout never does. On Windows, a rollback (threat model row 40) can download the
   installer of the version you had from that release on GitHub, when it was not kept.
-- **Mission Control tile icons.** A link tile with no picture and no text icon of its own shows the site's icon
-  (threat model row 44). The daemon asks that site itself for its page head and icon (GET only, no cookies, 5 s,
-  128 KB for the page and 200 KB for the icon, at most 4 icons), never a favicon service, so the site learns your IP
-  address and that P9 looked. A link you saved to a host on your own network is asked as you saved it; a redirect or
-  an icon on another site is followed only to a public address, never to your router or another private address. The
-  icon must be a PNG, JPEG, WebP or ICO by its bytes, is cached in P9's state folder (7 days, a miss 1 day) and is
-  shown as an image only. Your own pictures (the Picture button in Edit names and icons) are saved beside your
-  registry only after you confirm, at most 256 KB, and agents cannot set them.
 - **Bento's community widgets.** Opening Bento's Add panel (or its Try again) has the daemon read
   `community/widgets` on P9's GitHub main branch: main's commit and the folder list from `https://api.github.com` (no
   token, 2 calls, kept 5 minutes unless a widget failed to load), then each widget's `widget.json` and `card.html` at that commit from
@@ -2389,7 +2376,7 @@ removed (an A/B run; logs in the private phase 12 folder).
 | An ssh button takes one plain word | `test/mission.test.mjs` "surface 8" | Spaces, quotes, glob and brace characters refused for ssh buttons only; fails without the rule |
 | A remote device cannot fill the disk with operation IDs | auth-races "cold-read M2" | 600 new operation IDs an hour per device, then 429 `operation-quota`; the desktop and other devices are unaffected. Rows are never deleted, so a device held at the cap adds about 0.8 GB a year at worst |
 | The 10 minutes to finish enrolling count from the desktop's approval; an unapproved request still lapses at 10 (v0.1.3 F1) | auth-races "Phase 10: the 10 minutes to finish enrolling count from the approval" | Approved at 9 minutes, registered 9 minutes later; an unapproved request is 404 at 11 minutes; fails (403) when the clock starts at the request |
-| A phone learns a chat’s starting path only through the chat folder view; health and setup still hide the workspace path (F2, row 24) | "PASS F2" in `test/phone.test.mjs` "Phase 11: malformed and stale usage" (not in `gate:12`; run on its own) | TCP `/health` has no workspace, TCP `/setup` is 404, a refused New idea names no path; fails with the old routes |
+| A phone learns a chat’s starting path only through the chat folder view; health and setup still hide the workspace path (F2, row 24) | "PASS F2" in `test/phone.test.mjs` "Phase 11: malformed and stale usage" (not in `gate:12`; run on its own) | TCP `/health` has no workspace, TCP `/setup` is 404, the phone's `/usage` names no command; fails with the old routes |
 
 ## Usage ping
 

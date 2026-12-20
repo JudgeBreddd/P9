@@ -27,7 +27,7 @@ const ALLOW = {
   'test/sprint-done-merged.test.mjs': 1, 'test/sprint-hooks.test.mjs': 45, 'test/sprint-lead-start.test.mjs': 2,
   'test/sprint-owner-v.test.mjs': 3, 'test/sprint-pause.test.mjs': 10,
   'test/sprint-role-title.test.mjs': 1, 'test/sprint-setup-framing.test.mjs': 3,
-  'test/sprint-setup-seen.test.mjs': 2, 'test/sprint-start.test.mjs': 48, 'test/sprint.test.mjs': 6,
+  'test/sprint-setup-seen.test.mjs': 2, 'test/sprint-start.test.mjs': 48,
   'test/telemetry.test.mjs': 11, 'test/usage-pace.test.mjs': 2, 'test/usage-tabs.test.mjs': 8,
   'test/usage-turns.test.mjs': 33, 'test/work-queue.test.mjs': 26, 'test/worker-repick.test.mjs': 6,
   'test/worker-window.test.mjs': 2, 'test/fixtures/acp/claude.json': 56, 'test/fixtures/acp/codex.json': 36,

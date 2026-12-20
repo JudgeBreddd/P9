@@ -57,8 +57,6 @@ export const WIDGETS = Object.freeze([
   { id: 'notifications', label: 'Notifications' }, { id: 'primary', label: 'Main project' },
   { id: 'idea', tile: true, label: '+ New idea' }, { id: 'sprint', tile: true, label: 'Sprint status' }, { id: 'edit', tile: true, label: 'Edit names and icons' },
 ].map((w) => Object.freeze(w)));
-// CAT-2: the guide's and the onboarding card's closing line about File protection.
-export const PROTECT_AFTER = 'Turn File protection back on once the build is done.';
 // CAT-2: the pace mark (A3), for the Usage page (helpers.mjs), the plan_usage tool (limits.mjs) and the history table's CHECK
 // (usage-history.mjs). A plan window that is used evenly reaches 100% exactly when it resets, so "how far through the window
 // is the clock" is also "how much should be used by now". elapsed: that share, 0 to 1. gap: used % minus that, in points.

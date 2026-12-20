@@ -6,7 +6,7 @@
 // ponytail: MCP by hand (JSON-RPC, tools and resources only, no SDK in the daemon); the SDK if P9 needs more of the protocol.
 import { DELEGATE_TOOLS, createDelegate } from './delegate.mjs';
 import { MACRO_TOOLS, TOO_LONG, createMacroTools, quote } from './macro-tools.mjs';
-import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename, readdir, unlink } from 'node:fs/promises';
+import { readFile as readText, writeFile as writeText, open, mkdir, lstat, chmod, realpath, rename } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -15,8 +15,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
-import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, draftNames, spaceFile, fileId } from './mission.mjs';
-import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, TEMPLATES, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, pickedText, COMMUNITY } from './mission-fields.mjs';
+import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, spaceFile, fileId } from './mission.mjs';
+import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, pickedText, COMMUNITY } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
 import pkg from '../../package.json' with { type: 'json' };
@@ -526,79 +526,6 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     } catch (error) { return { error: 'save-failed', file: drafts, code: error.code }; }
     return makeSpace(file);
   }
-  // A template into the space Mission shows, or into a named scratch space (threat model row 72): only when that space is missing or has no
-  // sections, so nothing the user built is replaced. The user's click on the card is the write; File protection still asks.
-  async function install(name, space, confirm) {
-    const template = TEMPLATES.find((entry) => entry.name === name) ?? await userTemplate(name);
-    if (!template) return { error: 'unknown-template' };
-    if (space !== undefined && !draftAt(drafts, space)) return badName();
-    return drafting.run(space, () => edit('space', undefined, (data) => {
-      if (!Array.isArray(data.sections)) return { error: 'invalid-space' };
-      if (data.sections.length) return { error: 'space-not-empty', detail: 'The space has sections already, so P9 adds no template to it.' };
-      data.sections = structuredClone(template.space.sections);
-      if (template.space.board && boardProblem(template.space.board) === undefined && data.board === undefined) data.board = structuredClone(template.space.board); // #667 r1: a saved template keeps its layout
-      return { changed: { action: 'installed', template: name, ...(space !== undefined ? { space } : {}) } };
-    }, { user: true, confirm: confirm === true }));
-  }
-  // Finding 4 adds (threat model rows A and B): Delete a space, and user templates in the settings folder.
-  const home = settingsFile ? path.dirname(settingsFile) : null, templatesDir = home && path.join(home, 'templates');
-  async function plainFolder(dir) {
-    try {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const folder = await lstat(dir);
-      return folder.isSymbolicLink() || !folder.isDirectory() ? { error: 'request-refused', detail: dir + ' is not a plain folder, so P9 will not write there.' } : {};
-    } catch (error) { return { error: 'save-failed', code: error.code }; }
-  }
-  // Main is never in the spaces folder, so it is never deleted; the last space is kept (Main counts when settings name its file).
-  async function deleteSpace(name, confirm) {
-    const file = draftAt(drafts, name);
-    if (!file) return badName();
-    const names = await draftNames(drafts), settings = need();
-    if (!names.includes(name)) return { error: 'unknown-space' };
-    if (names.length === 1 && !settings.space) return { error: 'last-space', detail: 'This is the only space, so P9 keeps it. Add another space first.' };
-    if (protection() && confirm !== true) return { error: 'registry-read-only', detail: 'File protection is on: the user confirms the move with a second click.' };
-    // A real delete (no deleted folder, no trash) after the confirm that names the space; a link is never in names.
-    try { await unlink(file); } catch (error) { return { error: 'save-failed', code: error.code }; }
-    return { deleted: name, next: settings.space ? null : names.find((entry) => entry !== name) };
-  }
-  // A user template read back: a plain file under 6 MB, { title, about, space }, and a space validate_space accepts; else left out.
-  async function userTemplate(name) {
-    if (!templatesDir || !spaceName(name) || TEMPLATES.some((entry) => entry.name === name)) return null;
-    try {
-      const handle = await open(path.join(templatesDir, name + '.json'), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-      let text;
-      try { const info = await handle.stat(); if (!info.isFile() || info.size > 6 * 1024 * 1024) return null; text = await handle.readFile('utf8'); } finally { await handle.close(); }
-      const data = JSON.parse(stripBom(text));
-      if (!object(data) || typeof data.title !== 'string' || typeof data.about !== 'string' || !object(data.space) || !Array.isArray(data.space.sections)) return null;
-      return (await validate('space', JSON.stringify(data.space))).ok ? { name, title: data.title.slice(0, 80), about: data.about.slice(0, 200), space: data.space, user: true } : null;
-    } catch { return null; }
-  }
-  async function userTemplates() {
-    if (!templatesDir) return [];
-    const names = await readdir(templatesDir, { withFileTypes: true }).then((list) => list.filter((entry) => entry.isFile() && entry.name.endsWith('.json')).map((entry) => entry.name.slice(0, -5)).sort(), () => []);
-    return (await Promise.all(names.map(userTemplate))).filter(Boolean);
-  }
-  // The space Mission shows, as it is now, saved as <settings folder>/templates/<name>.json. A clash asks Replace or Rename.
-  async function saveTemplate(name, about, replace) {
-    if (!templatesDir || !spaceName(name)) return badName();
-    if (TEMPLATES.some((entry) => entry.name === name)) return { error: 'builtin-template', detail: 'A built-in template has that name.' };
-    const settings = need(), { space } = await files(settings);
-    if (!space?.content) return noSpace();
-    const check = await validate('space', space.content);
-    if (!check.ok) return { error: 'invalid-space', detail: 'Mission Control would drop part of this space, so it was not saved as a template.', invalid: check.invalid ?? [] };
-    const made = await plainFolder(templatesDir);
-    if (made.error) return made;
-    const file = path.join(templatesDir, name + '.json'), there = await lstat(file).then(() => true, () => false);
-    if (there && replace !== true) return { error: 'template-exists' };
-    // Replace: written beside it under a temporary name, then renamed over it, so a failed write leaves the old template whole.
-    const to = there ? path.join(templatesDir, '.' + name + '.' + Date.now() + '.tmp') : file;
-    let handle;
-    try { handle = await open(to, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600); }
-    catch (error) { return { error: 'save-failed', code: error.code }; }
-    try { await handle.writeFile(JSON.stringify({ title: name, about, space: JSON.parse(stripBom(space.content)) }, null, 2) + '\n'); await handle.sync(); } finally { await handle.close(); }
-    if (there) try { await rename(to, file); } catch (error) { await unlink(to).catch(() => {}); return { error: 'save-failed', code: error.code }; }
-    return { saved: name };
-  }
   // A copy of the space's old text beside it, owner-only, under a new name (never over a file).
   async function keep(file, text) {
     const [root, name] = spaceAt(workspace, file), copy = name + '.' + Date.now() + '.bak';
@@ -1074,13 +1001,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         + (card.frame === false ? ' frame is false, so it draws with no box or title of its own.' : ' It draws in a box under its title.'),
       document: head + html };
   }
-  // The desktop's edit form (/mission/edit): the file hashes it edits against (the space Mission shows, W-B), and the same update() the tools use.
-  async function editState() {
-    const { registry, space } = await files(need());
-    // The records as the files hold them, for the field editor (W-N): each section, app and page whole, unknown keys included.
-    const read = (file) => { try { const data = JSON.parse(stripBom(file?.content ?? '{}')); return object(data) ? data : {}; } catch { return {}; } };
-    const reg = read(registry), spc = read(space), lists = (data, key) => (Array.isArray(data[key]) ? data[key].filter(object) : []);
-    return { registry: registry.hash, space: space?.hash ?? null, protection: protection(), records: { scripts: lists(reg, 'scripts'), apps: lists(reg, 'apps'), pages: lists(reg, 'pages'), sections: lists(spc, 'sections') } };
-  }
-  return { handle, update, patch, move, saveBoard, editState, install, deleteSpace, saveTemplate, userTemplates, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, ownerAsks, scriptSay };
+  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, ownerAsks, scriptSay };
 }

@@ -1971,9 +1971,9 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   // Its New file, New folder, rename and delete reach main too (each body here is one main refuses by shape, so nothing is made).
   for (const act of ['fileMake', 'fileRename', 'fileRemove'])
     assert.equal(await said(a => window.p9.mission(a, { path: 'x.md', extra: 1 }).then(r => r.status), act), 400, `the Files panel's ${act} reaches main`);
-  // The Bento board's run reaches main too (an unknown id, so the daemon runs nothing); the old screen's own actions stay refused.
+  // The Bento board's run reaches main too (an unknown id, so the daemon runs nothing); the old Mission screen's actions, gone from main, are refused.
   assert.equal(typeof (await said(() => window.p9.mission('run', { id: 'no-such-button' }).then(r => r.status))), 'number', 'the board\'s run reaches main');
-  for (const act of ['deleteSpace', 'space', 'editState']) assert.equal(await said(a => window.p9.mission(a, {}), act), 'refused', `${act} stays the old screen's`);
+  for (const act of ['deleteSpace', 'space', 'editState']) assert.equal(await said(a => window.p9.mission(a, {}), act), 'refused', `${act} is refused`);
   // Settings → Bento's Pick reaches main's dialog from /next (stubbed: a real one would wait for a click), and a cancel is undefined.
   await apps[0].evaluate(({ dialog }) => { dialog.showOpenDialog = async (w, o) => { globalThis.pickAsked = o.title; return { canceled: true, filePaths: [] }; }; });
   assert.equal(await said(() => window.p9.pickFolder('setup-folder')), undefined);

@@ -20,7 +20,7 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
   .then((r) => ({ status: r.status, body: JSON.parse(r.text || 'null') }));
 
-test('server checks: install bodies take every catalog agent in any order and nothing else; + Add refuses a built-in name', { timeout: 60000 }, async (t) => {
+test('server checks: install bodies take every catalog agent in any order and nothing else', { timeout: 60000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const every = (value) => Object.fromEntries([...AGENT_IDS].reverse().map((id, i) => [id, value ?? i === 0]));
   // A checkout is not a bundle: a body that passes the check gets not-a-bundle, one that does not gets request-refused.
@@ -28,8 +28,5 @@ test('server checks: install bodies take every catalog agent in any order and no
   for (const body of [every(false), { ...every(), constructor: true }, JSON.parse('{"__proto__": true, ' + JSON.stringify(every()).slice(1)), { toString: true }]) {
     assert.deepEqual(await call(instance, '/setup/agents-fetch', 'POST', body), { status: 400, body: { error: 'request-refused' } }, JSON.stringify(body));
   }
-  for (const provider of ['constructor', '__proto__', 'toString', AGENT_IDS, 'nope']) {
-    assert.deepEqual(await call(instance, '/mission/build', 'POST', { provider }), { status: 400, body: { error: 'request-refused' } }, JSON.stringify(provider));
-  }
-  console.log('PASS install bodies follow the catalog in any key order; built-in names and other keys refused; + Add refuses non-agents');
+  console.log('PASS install bodies follow the catalog in any key order; built-in names and other keys refused');
 });
