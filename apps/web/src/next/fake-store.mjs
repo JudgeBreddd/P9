@@ -679,7 +679,7 @@ export function createSeededFakeStore() {
         ],
       },
       { id: 'next-chat-map.md', name: 'next-chat-map.md', kind: 'file', size: '5 KB' },
-      { id: 'solid-glass-source.json', name: 'solid-glass-source.json', kind: 'file', size: '4 KB' },
+      { id: 'duwop-source.json', name: 'duwop-source.json', kind: 'file', size: '4 KB' },
     ],
     artifacts: [
       { id: 'art-1', title: 'next-chat-map.md', kind: 'Markdown', detail: 'Component mapping' },

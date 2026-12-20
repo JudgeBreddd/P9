@@ -268,9 +268,8 @@ body {
   background-color: color-mix(in srgb, var(--ring) 45%, transparent);
 }
 
-/* A reply drawn as Markdown (NextApp Markdown): spacing, lists, quotes, code and tables come from @duwop/typeset (typeset.css);
-   these are P9's own links. Colours for code come from code-colours.css. */
-[data-md] a.link { color: var(--ring); text-decoration: underline; text-underline-offset: 2px; }
+/* A reply drawn as Markdown (NextApp Markdown): spacing, lists, quotes, code, tables and links come from @duwop/typeset
+   (typeset.css); colours for code come from code-colours.css. Below: the file paths P9 adds to a reply. */
 /* A path in a reply the daemon found (chat-paths.mjs): a link to the file, opened in the Files editor. */
 [data-md] [data-path-link] { color: var(--ring); text-decoration: underline; text-underline-offset: .15em; cursor: pointer; }
 [data-md] [data-path-link]:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }

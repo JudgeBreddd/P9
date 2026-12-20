@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { paths, scan } from './scan.mjs';
+import { checkComponentPins } from './check-component-pins.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 function run(command, args, cwd = root) {
@@ -69,11 +69,8 @@ async function gate() {
 }
 
 export async function duwopPins(directory) {
-  const manifest = JSON.parse(await readFile(path.join(directory, 'duwop-source.json'), 'utf8'));
-  for (const file of manifest.files) {
-    const bytes = await readFile(path.join(directory, 'apps/web', file.target));
-    if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error('duwop-pin-mismatch: ' + file.target);
-  }
+  const { mismatches } = await checkComponentPins(directory);
+  if (mismatches.length) throw new Error('duwop-pin-mismatch: ' + mismatches.map((m) => m.path ?? m).join(', '));
   console.log('PASS phase4 DUWOP: every unmodified vendor file matches its pinned sha256');
 }
 

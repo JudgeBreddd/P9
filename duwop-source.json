@@ -12,42 +12,42 @@
       "source": "_engine/registry/theme/duwop.css",
       "target": "src/lib/duwop.css",
       "sha256": "aea5bc3f246f2f9db5dd98287b20fdd876f20ee61cc67d1459a3cd8fe8a199c5",
-      "customizations": "P9 edits since the pinned commit (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "theme",
       "source": "_engine/registry/theme/theme.ts",
       "target": "src/lib/theme.ts",
       "sha256": "7b7dae3c67a3123ad6346458a2635e14cee75aeb110f1d8e8c8f149cdbf233c7",
-      "customizations": "P9 edits since the pinned commit (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "command-center",
       "source": "_engine/registry/command-center/command-center.css",
       "target": "src/lib/command-center.css",
       "sha256": "4b40fb2f5c42ae80dec8adfd566f395af27e302df6b7c6693a66a92b99cb18e6",
-      "customizations": "Comments only: personal names replaced (Builder, the Windows desktop), 2026-10-19. P9 edits since the pinned commit (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
+      "customizations": "Comments only: personal names replaced (Builder, the Windows desktop), 2026-10-19. No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "command-center",
       "source": "_engine/registry/command-center/command-center.ts",
       "target": "src/lib/command-center.ts",
       "sha256": "dc4bed9fe4b0af6ad439bd4e234cb7eb1d58d0d6d61bb567370fe99fc384f27b",
-      "customizations": "P9 edits since the pinned commit (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "boot",
       "source": "_engine/registry/boot/duwop-boot.js",
       "target": "public/duwop-boot.js",
       "sha256": "9fbf200ecfee8a6024655632b816db1b10d8060e4e1e97926a90cd692144f961",
-      "customizations": "P9 edits since the pinned commit (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "boot-astro",
       "source": "_engine/registry/boot/DuwopBoot.astro",
       "target": "src/components/DuwopBoot.astro",
       "sha256": "ebd0225f7adb03135f14674abaa5311eac0a5e06ef90870de24d457766c4c5f3",
-      "customizations": "P9 edits since the pinned commit (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "gods",
@@ -55,7 +55,7 @@
       "target": "src/lib/gods.ts",
       "commit": "7bc53c2e10ba10be29f70a3bf1458d47e252ae9e",
       "sha256": "4390e8354a5339fabdf4d5bad269fb1a9a67611150ea11ff1ca0fde5ef2e5227",
-      "customizations": "P9 edits since the pinned commit (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "gods",
@@ -63,7 +63,7 @@
       "target": "src/lib/gods.css",
       "commit": "7bc53c2e10ba10be29f70a3bf1458d47e252ae9e",
       "sha256": "897339ea5113c32efe35455576ea143c122865e1130925f60c176c1f710c3132",
-      "customizations": "P9 edits since the pinned commit (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "aphrodite",

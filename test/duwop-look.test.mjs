@@ -29,10 +29,13 @@ test('/next Chat, Dev and Bento draw with no errors at 1440 px, and Chat at 390 
     const page = await browser.newPage({ viewport: { width, height: width > 400 ? 900 : 844 } });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`http://127.0.0.1:${server.address().port}/next/`, { waitUntil: 'networkidle' });
+    const res = await page.goto(`http://127.0.0.1:${server.address().port}/next/`, { waitUntil: 'networkidle' });
+    assert.equal(res.status(), 200, 'dist/next is built'); // a missing dist would draw a blank page with no errors
     await page.evaluate(() => document.fonts.ready);
     for (const [i, view] of views.entries()) {
       if (view !== 'chat') await page.keyboard.press(`Control+${i + 1}`);
+      // The key really switched views: the browser build draws each one's placeholder.
+      if (view !== 'chat') await page.getByText(view === 'dev' ? 'Dev Focus opens in the P9 desktop app' : /The widget board did not (start|load)/).first().waitFor({ timeout: 10000 });
       await page.waitForTimeout(1200);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       console.log(`${view}@${width}: errors ${errors.length}; sideways ${overflow}px`);
