@@ -962,7 +962,7 @@ test('#667 board save: base conflict, confirm past File protection, first Main f
   assert.deepEqual([junk.status, junk.body.board], [409, null]);
   assert.equal((await save({ space: null, board: moved, base: junk.body.board })).status, 200, 'the base the conflict named is the one compared');
 
-  // #667 r2: a save names the file it was drawn from; one drawn from another file is refused even with the same board.
+  // A save names the file it was drawn from; one drawn from another file is refused even with the same board.
   const mainId = (await call(instance, '/mission')).body.spaceId;
   assert.equal((await save({ space: null, board, base: moved, file: 42 })).status, 400);
   assert.deepEqual([(await save({ space: null, board, base: moved, file: 'another-file' })).body.error, (await call(instance, '/mission')).body.board], ['space-changed', moved]);
