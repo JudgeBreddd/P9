@@ -107,8 +107,9 @@ export function oneLineChange(before, after, kind) {
   return Boolean(kind === 'mark' && m && n && m[1] === n[1] && m[3] === n[3] && m[4] === n[4]);
 }
 
-// The free-form space (settings.space, one JSON file): sections, each with optional text, buttons, log views and notes.
-// A button is a registry script record and runs the same way, by ID; a log view shows the end of one workspace file;
+// The free-form space (settings.space, one JSON file): sections, each with optional text, buttons, log views (kept in the
+// file; no page shows them now) and notes.
+// A button is a registry script record and runs the same way, by ID;
 // notes names a folder from settings.notes_roots by its key, never by path.
 
 // Strict (M1): an unknown field is listed by name (kept, so an older or newer file still draws), and a section repeating an

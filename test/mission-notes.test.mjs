@@ -65,6 +65,16 @@ test('notes: create makes only .md files, and no dot names', async (t) => {
   console.log('PASS notes .md: create refuses run.sh, a .obsidian note and .md.txt');
 });
 
+test('notes: create never writes outside the root, by .., an absolute path or a link', async (t) => {
+  const instance = await start(t), outside = instance.directory;
+  for (const file of ['../escape.md', 'sub/../../escape.md', 'linkdir/escape.md', path.join(outside, 'escape.md')]) {
+    const result = await call(instance, '/mission/notes/create', 'POST', { root: 'vault', path: file.split(path.sep).join('/'), content: 'x' });
+    assert.notEqual(result.status, 201, file);
+    await assert.rejects(access(path.join(outside, 'escape.md')), file);
+  }
+  console.log('PASS notes escape: create refuses .., an absolute path and a link out of the root, and writes nothing outside');
+});
+
 test('notes: a root must be in settings and named by a space section, and may not hold the workspace or home', async (t) => {
   const instance = await start(t);
   assert.deepEqual((await call(instance, '/mission/notes?root=ghost')).body.error, 'unknown-root');
