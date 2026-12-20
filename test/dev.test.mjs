@@ -229,7 +229,10 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   await dev.waitForFunction(() => document.querySelector('.monaco-workbench') && !document.documentElement.dataset.look, null, { timeout: 30000 });
   const p9Bg = await editorBg();
   const theme = async (name, id) => {
-    await shell.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    // Dev Focus's sidebar may be shut: Settings opens from the Command list (Ctrl+K), there in every focus.
+    await shell.keyboard.press('Control+k');
+    await shell.getByRole('dialog').locator('input').fill('Settings');
+    await shell.getByRole('option', { name: 'Settings', exact: true }).click();
     await shell.locator('[data-slot="settings-window"]').getByRole('button', { name: 'Theme' }).click();
     await shell.getByRole('menuitemradio', { name }).click();
     await shell.keyboard.press('Escape');

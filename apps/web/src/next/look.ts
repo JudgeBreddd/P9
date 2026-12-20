@@ -21,10 +21,11 @@ function editorLook() {
 }
 
 export function applyTheme(id: string, save = true) {
-  const html = document.documentElement, css = () => { const c = getComputedStyle(html); return EDITOR_TOKENS.map((t) => c.getPropertyValue("--" + t)).join() }
+  const html = document.documentElement, set = () => { const c = getComputedStyle(html); return EDITOR_TOKENS.every((t) => c.getPropertyValue("--" + t).trim()) }
   delete html.dataset.theme
-  // An id /next does not offer (no theme by that name, or one with no dark colours in next-themes.css) leaves P9's colours: it is dropped.
-  if (id) { const p9 = css(); html.dataset.theme = id; if (css() === p9) { delete html.dataset.theme; id = "" } }
+  // An id /next does not offer (no theme by that name, or one with no dark colours in next-themes.css) is dropped: DUWOP's shared
+  // dark rule builds the colours from a theme's own --nc and --nh, so under an unknown id they come out empty.
+  if (id && set()) { html.dataset.theme = id; if (!set()) { delete html.dataset.theme; id = "" } }
   if (save) try { localStorage.setItem(KEY, id) } catch { /* a private window: this visit only */ }
   ;(window as any).p9?.look?.(editorLook()).catch(() => {})
 }
