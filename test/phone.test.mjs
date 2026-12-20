@@ -86,10 +86,9 @@ test('Phase 11: malformed and stale usage are explicit and never stop the daemon
   console.log('PASS Close sprint phone: the close route answers the desktop and is absent for a signed-in phone');
   console.log('PASS S20 phone: the switch and Approve are 404 for a signed-in phone');
   console.log('PASS S18 phone: the script library answers the desktop and is 404 for a signed-in phone, read and write');
-  // The old hub's code (still run by mission-control.service) and the space (it holds commands) are read-only from a phone,
-  // and a log view is reached only by its ID.
+  // The old hub's code (still run by mission-control.service) and the space (it holds commands) are read-only from a phone.
   await mkdir(path.join(server.workspace, 'p9'));
-  await writeFile(path.join(server.workspace, 'p9', 'mission-space.json'), JSON.stringify({ sections: [{ title: 'Backups', text: 'x', logs: [{ id: 'backup-log', title: 'Backup log', path: 'p9/backup.log' }] }] }));
+  await writeFile(path.join(server.workspace, 'p9', 'mission-space.json'), JSON.stringify({ sections: [{ title: 'Backups', text: 'x' }] }));
   for (const file of ['hub/mission_control.py', 'p9/mission-space.json']) {
     const read = await server.remote('/files?path=' + encodeURIComponent(file), { session: auth });
     assert.equal((await server.remote('/files', { method: 'PUT', session: auth, body: { path: file, hash: read.body.hash, content: 'x\n' }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 403, file);

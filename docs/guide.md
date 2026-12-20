@@ -263,13 +263,12 @@ A button's output opens in a window you can copy from. Add `"terminal": true` to
 
 ### Your own sections
 
-The `space` file adds sections to Mission Control. Each section can have text, buttons and log views (the last 200 lines of a file; a log view's `heading`, `from` and `lines` show one Markdown heading's part, the top of the file, or another number of lines):
+The `space` file adds sections to Mission Control. Each section can have text, buttons, links, folder lists, checklists, data tiles and cards:
 
 ```json
 { "sections": [
   { "title": "Backups", "text": "Nightly backup tools.",
-    "buttons": [{ "id": "backup-now", "title": "Backup now", "cmd": ["bash", "scripts/backup.sh"] }],
-    "logs": [{ "id": "backup-log", "title": "Backup log", "path": "logs/backup.log" }] }
+    "buttons": [{ "id": "backup-now", "title": "Backup now", "cmd": ["bash", "scripts/backup.sh"] }] }
 ] }
 ```
 
@@ -438,7 +437,7 @@ A path box shows the end of the path (the file name); hover it for the full path
 - **Folder of items waiting on you** (`waiting`): a folder of .md files, one for each thing waiting on you (for the Mission Control Waiting on you list, the Chat Focus cards and the Files pane's Needs you view).
 - These three are the same paths as in [first start](#first-start), each inside the workspace. **Pick** opens a picker there.
 - **Folder your buttons run in** (`scripts_root`, optional): a full path where your buttons and apps run, and the one ~/workspace stands for. Empty: the workspace.
-- **Extra sections file** (`space`, optional): the JSON file with your own sections, buttons and log views (for the extra sections on the Mission Control page). Empty: no extra sections.
+- **Extra sections file** (`space`, optional): the JSON file with your own sections and buttons (for the extra sections on the Mission Control page). Empty: no extra sections.
 - **Extra link types for pages** (`page_schemes`, optional): link types besides http and https that a Mission Control page may open, separated by commas (for example `obsidian`). A page link of that type asks before it opens.
 - **Notes folders** (`notes_roots`, optional): one `name = /full/path` per line (for the notes an extra Mission Control section shows, by that name). Your home folder, a folder holding the workspace and P9's recovery folder are refused.
 

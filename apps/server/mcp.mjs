@@ -58,7 +58,7 @@ const input = (properties, required = []) => ({ type: 'object', properties, requ
 // have their own tools. A new item type with fields and an example (M2, M3) joins this tool with nothing else to change.
 // Scratch spaces (threat model row 71): these tools write a named draft instead of the live space when given space.
 const spaceField = { type: 'string', description: 'Optional. Without it a tool reads and writes the space Mission shows (the main space, or the scratch space '
-  + 'picked in Mission\'s space picker); every reply names the file. A name (' + SPACE_NAME_RULE + ') writes that scratch space instead, made on the first write; '
+  + 'settings.space_name names); every reply names the file. A name (' + SPACE_NAME_RULE + ') writes that scratch space instead, made on the first write; '
   + '"" writes the main space while a scratch space is shown.' };
 const newBoard = () => ({ active: 'Main', layouts: [{ name: 'Main', items: {}, hidden: [], sections: [] }] }); // a space's first board
 const SPACE_TOOLS = new Set(['validate_space', 'preview_card', 'add_button', 'add_section', 'update_button', 'update_section', 'remove_button', 'remove_section', 'set_section_items', 'patch_section', 'patch_item', 'move_section', 'move_button', 'place_tile', 'community_widget', 'set_section_view', 'show_layout']);
@@ -97,7 +97,7 @@ export const TOOLS = [
   ['remove_button', 'Remove a script button by ID from the registry, or from a space section.', input({ id: { type: 'string' }, section: sectionField, space: spaceField, hash: hashField }, ['id'])],
   ['remove_app', 'Remove an app by ID.', input({ id: { type: 'string' }, hash: hashField }, ['id'])],
   ['remove_page', 'Remove a link by ID.', input({ id: { type: 'string' }, hash: hashField }, ['id'])],
-  ['remove_section', 'Remove a space section, its buttons and log views, by id (or a title only one section has).', input({ title: { type: 'string', description: sectionName }, space: spaceField, hash: hashField }, ['title'])],
+  ['remove_section', 'Remove a space section and everything in it, by id (or a title only one section has).', input({ title: { type: 'string', description: sectionName }, space: spaceField, hash: hashField }, ['title'])],
   ['allow_folder', 'Ask the user, in this chat, to let Mission Control list a folder outside the workspace: read-only, except that a space checklist can change review and mark lines in it, a section\'s Quick note can add new files of any type to it, and a folders list with archive can move a listed file into its archive subfolder and back (nothing is replaced or deleted). On yes it is added to settings.notes_roots '
     + 'as name: use name as a space folders item\'s root, or as a section\'s notes. A folder holding the workspace, the home folder or P9\'s own files is refused.',
     input({ name: { type: 'string', description: 'The root\'s name: 1 to 64 of a-z 0-9 -, starting with a letter or digit, not already in settings.notes_roots.' },

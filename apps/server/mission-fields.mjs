@@ -87,19 +87,6 @@ export const PAGE = {
   url: { type: 'string', required: true, check: pageUrl,
     doc: 'An http(s) link, or a link whose scheme is listed in settings.page_schemes (never javascript, file, data, vbscript or blob). A non-http(s) link asks the user before it opens.' },
 };
-export const LOG = {
-  id,
-  title: { type: 'string', required: true, check: text, doc: 'The log view label.' },
-  path: { ...relative('The file it shows (the last 200 lines unless lines and from say otherwise), inside root or the workspace.'), required: true },
-  root: { type: 'string', check: (value) => typeof value === 'string' && ID.test(value),
-    doc: 'A key of settings.notes_roots (allow_folder asks the user to add one, e.g. a logs folder in the home folder): path is inside that folder. Without it, the workspace.' },
-  heading: { type: 'string', check: (value) => typeof value === 'string' && Boolean(value.trim()) && value.length <= 200 && !/[\r\n\0]/.test(value),
-    doc: 'Only the part of the file under this Markdown heading: from the first line that is a heading (#, ##, ...) with exactly this text (spaces at either end and '
-      + 'a closing run of # ignored) to the next heading of the same or a higher level. A file without that heading shows a line saying so. lines and from then apply to that part.' },
-  from: { type: 'string', check: (value) => value === 'start' || value === 'end',
-    doc: 'Which end the lines are taken from: end (the default, the newest lines of a log) or start (the top, e.g. a status file).' },
-  lines: { type: 'integer', check: (value) => Number.isSafeInteger(value) && value >= 1 && value <= 2000, doc: 'How many lines it shows, 1 to 2000. Default 200.' },
-};
 // A folder list (threat model row M2-a): file names and times only, read through packages/files. Its only write is archive: one
 // file moved into a subfolder and back, never over a name.
 export const FOLDER = {
@@ -214,7 +201,7 @@ export function dataShape(value) {
 }
 // A section's items: each array or key below with an example is one item type. describe_mission shows every one, so a
 // new item type is a field here with doc and example, nothing else (M2 adds its own the same way).
-// The widget ids, from packages/protocol's WIDGETS (CAT-2); its tile ones are P9's built-in tiles (W-D).
+// The widget ids, from packages/protocol's WIDGETS (CAT-2).
 export const WIDGETS = WIDGET_LIST.map((w) => w.id);
 // Where a section draws on the desktop page: a top-row tile that opens its window, or open in one of up to six columns (W-G).
 export const PLACES = ['tile', 'col1', 'col2', 'col3', 'col4', 'col5', 'col6'];
@@ -227,8 +214,6 @@ export const SECTION = {
   text: { type: 'string', check: text, doc: 'A paragraph shown under the heading.' },
   buttons: { type: 'array', check: Array.isArray, fields: RECORD, doc: 'Buttons, each a script record. They share the registry scripts\' IDs: an ID used in both drops both.',
     example: [{ id: 'disk-free', title: 'Disk free', icon: '💾', cmd: ['df', '-h'] }, { id: 'greet', title: 'Greet', cmd: ['echo', 'hello'], args: ['Name'] }] },
-  logs: { type: 'array', check: Array.isArray, fields: LOG, doc: 'Log views, each a read-only view of one text file: by default its last 200 lines; heading, from and lines pick another part.',
-    example: [{ id: 'backup-log', title: 'Backup log', path: 'logs/backup.log' }, { id: 'status-now', title: 'Status now', path: 'notes/status.md', heading: 'Now', from: 'start', lines: 40 }] },
   notes: { type: 'string', check: (value) => typeof value === 'string' && ID.test(value),
     doc: 'A key of settings.notes_roots: the section shows that folder\'s .md notes (threat model row 34). Never a path.', example: 'vault' },
   // Threat model row 76: a create-only form for one folder; no example, so the build guide's item list leaves it out.
@@ -251,14 +236,11 @@ export const SECTION = {
   // Fresh-install finding 3a (threat model row 72): P9's built-in panels draw on a space only where a section names them.
   widget: { type: 'string', check: (value) => WIDGETS.includes(value),
     doc: 'One of P9\'s built-in panels, drawn as this section: ' + 'waiting (Waiting on you), usage (Usage: the plan limits; its window adds Tokens and Cost tabs unless Settings > General hides them), apps (Apps and pages) or notifications (Notifications)'
-      + ' or primary (the Main project card). Without a space the first four show; on a space only the ones a section names. Or one of P9\'s built-in tiles, '
-      + 'drawn where the section is under its title: idea (+ New idea), sprint (Sprint status; its window has this section\'s buttons and script refs in its footer, '
-      + 'beside Open tmux) or edit (Edit names and icons). While no section names a built-in tile, all three '
-      + 'show at the end of the top row (that unnamed Sprint status window offers the registry scripts sprint-start, sprint-close and sprint-heavy); once one does, only the named ones show.', example: 'waiting' },
+      + ' or primary (the Main project card). Without a space the first four show; on a space only the ones a section names.', example: 'waiting' },
   widgets: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= WIDGETS.length && value.every((item) => WIDGETS.includes(item)),
     doc: 'Built-in panels drawn inside this section, after its other parts unless order says otherwise; unlike widget, the section keeps its title, icon, text and buttons. Any of ' + WIDGETS.join(', ')
-      + ' (idea, sprint and edit draw their tile\'s button). A panel named here shows as if a section named it in widget. On the phone each is a row that opens the phone\'s own window for it '
-      + '(waiting, primary, idea, sprint, apps), or a line saying where it is (usage, notifications, edit).', example: ['notifications'] },
+      + '. A panel named here shows as if a section named it in widget. On the phone each is a row that opens the phone\'s own window for it '
+      + '(waiting, primary, apps), or a line saying where it is (usage, notifications).', example: ['notifications'] },
   order: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length <= 32 && value.every((item) => typeof item === 'string'),
     doc: 'The order the section\'s parts draw in, by field name, any of: ' + PARTS.join(', ') + ' (buttons are its button rows, widgets its panels). Parts left out follow '
       + 'the named ones in their usual order, the order of that list; an unknown name is ignored. At most 32. The phone keeps it too.', example: ['cards', 'checklists', 'folders', 'buttons'] },
@@ -408,9 +390,9 @@ export const SETTINGS = {
   // Read by the old built-in hub, gone since 0.1.6; still accepted so a settings file that names it keeps loading.
   hub: relative('Ignored: the workspace-hub folder the old built-in hub read.'),
   space: { type: 'string', check: (value) => relativePath(value) || (typeof value === 'string' && path.isAbsolute(value) && !value.includes('\0') && path.basename(value) === SPACE_FILE),
-    doc: 'The space JSON file (free-form sections with buttons and log views): a relative workspace path, or the absolute path of a file named ' + SPACE_FILE + ' (P9 makes one beside settings.json on the first space write). A relative workspace path has / separators and no empty, . or .. parts.' },
+    doc: 'The space JSON file (free-form sections with text, buttons and the rest): a relative workspace path, or the absolute path of a file named ' + SPACE_FILE + ' (P9 makes one beside settings.json on the first space write). A relative workspace path has / separators and no empty, . or .. parts.' },
   space_name: { type: 'string', check: spaceName,
-    doc: 'The scratch space Mission shows instead of the main space, set by the space picker: ' + SPACE_NAME_RULE + '. Absent: the main space.' },
+    doc: 'The scratch space Mission shows instead of the main space: ' + SPACE_NAME_RULE + '. Absent: the main space.' },
   page_schemes: { type: 'array', items: 'string', check: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 16 && value.every((scheme) => typeof scheme === 'string' && SCHEME.test(scheme)),
     doc: 'Extra link schemes pages may use (e.g. obsidian), 1 to 16 lowercase schemes of 2 to 32 characters. javascript, file, data, vbscript and blob never open.' },
   server_host: { type: 'string', check: (value) => typeof value === 'string' && /^[\w.-]{1,64}$/.test(value), doc: 'Ignored: the server\'s host name the old built-in hub read, letters, digits, _ . and -, at most 64.' },
@@ -500,9 +482,9 @@ export const SCHEMAS = {
   registry: { type: 'object', description: 'The registry. Each list is optional; a malformed record or a duplicated ID is dropped and listed as invalid, never run.',
     properties: { scripts: list(jsonSchema(RECORD), 'Buttons whose output Mission Control shows.'), apps: list(jsonSchema(RECORD), 'Programs launched and left running.'),
       pages: list(jsonSchema(PAGE), 'Links.') } },
-  space: { type: 'object', required: ['sections'], additionalProperties: false, description: 'The space: free-form sections. A malformed section, button or log view, '
+  space: { type: 'object', required: ['sections'], additionalProperties: false, description: 'The space: free-form sections. A malformed section or button, '
     + 'and a section repeating an earlier one\'s id, is dropped (titles may repeat) and listed as invalid. An unknown field of a section or an item is listed by name and kept as it is.',
-    properties: { sections: list(jsonSchema(SECTION, { buttons: { items: jsonSchema(RECORD) }, logs: { items: jsonSchema(LOG) }, folders: { items: jsonSchema(FOLDER) },
+    properties: { sections: list(jsonSchema(SECTION, { buttons: { items: jsonSchema(RECORD) }, folders: { items: jsonSchema(FOLDER) },
       data: { items: jsonSchema(DATA) }, cards: { items: jsonSchema(CARD) }, links: { items: jsonSchema(WEBLINK) }, checklists: { items: jsonSchema(CHECKLIST) },
       widgets: { items: { type: 'string', enum: WIDGETS } } }), 'Sections in order.'), board: BOARD_SCHEMA } },
 };
@@ -526,7 +508,7 @@ export function describeMission() {
       + 'preview_card returns a card\'s page with sample data as one HTML document: show it to the user as an html artifact to see how it looks before placing it. '
       + 'add_button and patch_item refuse a field a button does not have (a misspelt confirm would run it without asking); a section and its other items keep one. '
       + 'Bento (the board view) keeps its layouts in the space\'s board field (schema.properties.board): move, size, hide or set the view of one tile with place_tile, and fold, open or size a whole board section (its sections[].folded and its tiles\' view) with set_section_view, and pick the layout shown (the board\'s active field) with show_layout; the user\'s own drags and views save there too. community_widget installs a community widget into the board\'s pins field (or removes it); place_tile then puts it on a layout. A layout\'s optional views field sets how its tiles show (one line, normal or expanded).',
-    file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1), logs: SECTION.logs.example.slice(0, 1) }] },
+    file: { sections: [{ id: 'ops', title: 'Ops', text: 'Server chores.', place: SECTION.place.example, buttons: SECTION.buttons.example.slice(0, 1) }] },
     items, templates: TEMPLATES, schema: SCHEMAS.space,
   };
 }

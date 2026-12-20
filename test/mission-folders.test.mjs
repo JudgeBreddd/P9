@@ -14,7 +14,7 @@ const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const SETTINGS = { primary: 'projects/AGENTS.md', registry: 'hub/registry.json', waiting: '_waiting', space: 'hub/space.json' };
 const SPACE = { sections: [
   { id: 'plans', title: 'Plans', refs: ['hello', 'editor', 'dash', 'gone'], quick_note: { root: 'vault', path: 'plans' },
-    logs: [{ id: 'vault-log', title: 'Vault log', root: 'vault', path: 'plans/a.md' }, { id: 'no-root-log', title: 'No root', root: 'nope', path: 'x.log' }], folders: [
+    folders: [
     { id: 'open-plans', title: 'Open plans', root: 'vault', path: 'plans', pattern: '*.md', recursive: true, match: 'Status: open' },
     { id: 'all-plans', title: 'All plans', root: 'vault', path: 'plans', pattern: '*.md' },
     { id: 'run-logs', title: 'Run logs', path: 'logs', pattern: 'run-??.log' },
@@ -91,7 +91,7 @@ test('folder list: workspace folders, ? patterns, refused roots and malformed it
 });
 
 // Wall 10: logs outside the workspace (~/icm-logs, ~/.local/state/sprint). allow_folder takes a folder in the home folder,
-// never the home folder itself, and a log view reads its file inside an allowed root.
+// never the home folder itself.
 test('a root may be a home subfolder, never home itself', async () => {
   const home = os.homedir(), guard = { workspace: path.join(home, 'no-such-workspace'), recovery: path.join(home, 'no-such-recovery') };
   assert.deepEqual([await rootRefused(path.join(home, 'icm-logs'), guard), await rootRefused(path.join(home, '.local/state/sprint'), guard), await rootRefused(home, guard)], [false, false, true]);
