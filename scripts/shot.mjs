@@ -1,6 +1,6 @@
 // O146: a read-only screenshot of a running P9 page, for troubleshooting.
 //   node scripts/shot.mjs <page path> [desktop|phone]   prints the PNG's path
-//   node scripts/shot.mjs --list <shots.json>           shots.json: [{ "row": "O12", "claim": "...", "path": "/next/", "size": "phone" }];
+//   node scripts/shot.mjs --list <shots.json>           shots.json: [{ "row": "...", "claim": "...", "path": "/next/", "size": "phone" }];
 //                                                       takes every shot and prints the path of one page that shows them all, each with its claim
 // Environment: P9_SHOT_BASE the P9 origin (required); P9_SHOT_TOKEN the session cookie's value (optional; read here only, never
 // printed or written); P9_SHOT_CHROMIUM a browser binary (Playwright's own when unset); P9_SHOT_OUT the folder that gets one
