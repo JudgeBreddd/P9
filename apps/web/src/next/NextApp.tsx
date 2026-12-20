@@ -3888,7 +3888,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 <DialogFooter>
                   <Button variant="outline" autoFocus onClick={() => answer("no")}>Cancel</Button>
                   <Button variant="outline" onClick={() => answer("never")}>Turn on, don't show again</Button>
-                  <Button variant="destructive" className="bg-destructive text-[#1a0508] hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90" onClick={() => answer("yes")}>Turn on</Button>
+                  <Button variant="destructive" className="bg-destructive text-background hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90" onClick={() => answer("yes")}>Turn on</Button>
                 </DialogFooter>
               </DialogContent>
             </Dialog>
