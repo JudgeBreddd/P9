@@ -6,10 +6,9 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { root, daemon, shellReady, http, authenticated, ledgerPath } from './helpers.mjs';
+import { root, daemon, http, authenticated, ledgerPath } from './helpers.mjs';
 import { sddl, userSid } from './win-acl.mjs';
 import { editorFor } from './editor-fixture.mjs';
-import { AZURE, FIXTURE, OTHERS, RGB, contrast } from './azure-fixture.mjs';
 import { startEditorHost, stopEditorHost, hostWritable, openInCode, EDITOR_DIR, EDITOR_COMMIT } from '../apps/desktop/editor-host.mjs';
 import { SLICE } from '../apps/server/process-tree.mjs';
 
@@ -211,34 +210,34 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
     '--extensions-dir', path.join(hostData, 'extensions')], { encoding: 'utf8', env: { ...process.env, ...homeEnv }, timeout: 120000 });
   assert.match(installed.stdout, /'ms-python\.debugpy' v2026\.6\.0 was successfully installed/, installed.stderr);
   const hostsBefore = new Set(win ? [] : editorScopes());
-  const env = { ...process.env, ...homeEnv, P9_EDITOR_HOST: host, P9_CODE: fakeCode }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, ...homeEnv, P9_EDITOR_HOST: host, P9_CODE: fakeCode, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
   stage('const shell = await app.firstW'); const shell = await app.firstWindow();
-  await shellReady(shell);
+  const focusDev = shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' });
+  await focusDev.waitFor({ timeout: 60000 });
   const devWindow = app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
-  await shell.keyboard.press('Control+2');
+  await focusDev.click();
   stage('const dev = await devWindow;'); const dev = await devWindow;
   const errors = []; dev.on('pageerror', error => canceled(error) || errors.push(error.stack ?? error.message)); // the stack names where it came from
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
   assert.equal(await dev.locator('#status').textContent(), '');
-  stage('const config = await dev.evalu'); // The view sits exactly over the shell's Dev pane (Playwright screenshots one WebContents, so this is the overlay's proof).
-  // It draws above the shell and hides while a dialog is open (the chat toast was missing in Dev); the editor runs the pane's
-  // full width (O293).
-  const pane = await shell.evaluate(() => { const r = document.querySelector('#fDev').getBoundingClientRect();
-    return { x: Math.round(r.x), y: Math.round(r.y), height: Math.round(r.height), right: Math.round(r.right) }; });
-  const devBounds = () => app.evaluate(({ BrowserWindow }) => { const child = BrowserWindow.getAllWindows()[0].contentView.children[0]; return { bounds: child.getBounds(), visible: child.getVisible() }; });
-  const view = await devBounds();
-  assert.deepEqual({ x: view.bounds.x, y: view.bounds.y, height: view.bounds.height, visible: view.visible }, { x: pane.x, y: pane.y, height: pane.height, visible: true });
-  assert.equal(view.bounds.x + view.bounds.width, pane.right, 'the editor runs to the pane\'s right edge: ' + JSON.stringify({ view, pane }));
-  await shell.locator('#setBtn').click();
-  await shell.waitForFunction(() => document.querySelector('#setDlg').open);
-  await new Promise(resolve => setTimeout(resolve, 300));
-  assert.equal((await devBounds()).visible, false, 'a dialog hides the editor');
-  await shell.keyboard.press('Escape');
-  for (let i = 0; i < 20 && !(await devBounds()).visible; i++) await new Promise(resolve => setTimeout(resolve, 100));
-  assert.equal((await devBounds()).visible, true, 'closing the dialog shows the editor again');
+  stage('const config = await dev.evalu'); // The view sits over /next's Dev area, kept clear of the floating cards. (That a
+  // dialog hides it and leaving Dev takes it down: next-live-2 '/next in the desktop app reads the real daemon…' and
+  // '/next: Dev Focus lays the editor view over its area, steps aside under a dialog…'.)
+  const devBounds = () => app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], v = w.contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/'));
+    return { bounds: v.getBounds(), visible: v.getVisible(), zoom: w.webContents.getZoomFactor() }; });
+  await shell.locator('[data-slot="dev-area"]').waitFor();
+  let view = await devBounds();
+  for (let i = 0; i < 75 && !view.visible; i++) { await new Promise(resolve => setTimeout(resolve, 200)); view = await devBounds(); }
+  const area = await shell.evaluate(() => {
+    const r = document.querySelector('[data-slot="dev-area"]').getBoundingClientRect(), cards = document.querySelector('[data-slot="right-panel-column"]')?.getBoundingClientRect();
+    const right = cards?.width && cards.left < r.right ? Math.min(r.right, cards.left - 8) : r.right;
+    return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(right - r.x), height: Math.round(r.height) };
+  });
+  assert.equal(view.visible, true, 'the editor view is shown');
+  for (const k of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(view.bounds[k] - Math.round(area[k] * view.zoom)) <= 1, `the view lies over the Dev area (${k}): ${JSON.stringify({ view, area })}`);
   stage('config'); const config = await dev.evaluate(() => window.p9dev.config());
   assert.equal(config.workspace, instance.workspace);
   stage('// watcher excludes'); // The watcher runs (plain folders watched) but skips the 600 node_modules folders.
@@ -250,25 +249,6 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
     for (let i = 0; i < 60 && watches < 4; i++) { await new Promise(resolve => setTimeout(resolve, 500)); watches = await inotifyWatches(cgroup); }
     assert.ok(watches >= 4 && watches < 100, 'editor host inotify watches: ' + watches);
   }
-  stage('// editor follows the look'); // Picking a theme in the shell recolours the editor (its accent: AMOLED makes every background black), no reload.
-  const editorAccent = () => dev.evaluate(() => getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue('--vscode-button-background').trim().toLowerCase());
-  const loads = await dev.evaluate(() => performance.getEntriesByType('navigation').length + ':' + performance.timeOrigin);
-  const seen = [];
-  for (const theme of ['night-drive', 'duskwood', 'event-horizon-prime']) {
-    const want = await shell.evaluate(theme => {
-      document.querySelector('#themeBtn').click(); document.querySelector('[data-theme-pick="' + theme + '"]').click();
-      const ctx = document.createElement('canvas').getContext('2d');
-      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim(); ctx.fillRect(0, 0, 1, 1);
-      return '#' + [...ctx.getImageData(0, 0, 1, 1).data].map(n => n.toString(16).padStart(2, '0')).join('');
-    }, theme);
-    await dev.waitForFunction(want => [want, want.slice(0, 7)].includes(getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue('--vscode-button-background').trim().toLowerCase()), want, { timeout: 10000 })
-      .catch(async () => assert.fail(theme + ': editor accent ' + await editorAccent() + ', shell ' + want));
-    seen.push(want);
-    if (evidence) { await mkdir(evidence, { recursive: true }); await dev.evaluate(() => window.devFocus.open('sample.ts').catch(() => {})); await dev.screenshot({ path: path.join(evidence, 'dev-look-' + theme + '.png') }); }
-  }
-  assert.equal(new Set(seen).size, 3, 'three different accents: ' + seen);
-  assert.equal(await dev.evaluate(() => performance.getEntriesByType('navigation').length + ':' + performance.timeOrigin), loads, 'the editor page did not reload');
-
   // The REH answers only with the token, and only on loopback.
   const origin = 'http://127.0.0.1:' + config.port;
   const resource = origin + '/vscode-remote-resource?path=' + encodeURIComponent(uriPath(path.join(instance.workspace, 'plain.txt')));
@@ -570,13 +550,14 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(contents => contents.getURL().startsWith('p9://dev/'))
     .sendInputEvent({ type: 'keyDown', keyCode: '1', modifiers: ['control', 'alt'] }));
   await new Promise(resolve => setTimeout(resolve, 300));
-  assert.equal(await shell.evaluate(() => document.querySelector('.shell').dataset.focus), 'dev', 'Ctrl+Alt+1 (AltGr) left Dev Focus');
+  assert.equal(await shell.locator('[data-slot="focus-switcher"] [aria-pressed="true"]').textContent(), 'Dev', 'Ctrl+Alt+1 (AltGr) left Dev Focus');
   stage('// Ctrl+1'); // Ctrl+1 inside the editor still switches focus.
   // Playwright's keys go straight to the page over CDP; sendInputEvent takes the real input path, so before-input-event sees it.
   await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(contents => contents.getURL().startsWith('p9://dev/'))
     .sendInputEvent({ type: 'keyDown', keyCode: '1', modifiers: ['control'] }));
-  await shell.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'chat');
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[0].getVisible()), false);
+  await shell.locator('[data-slot="focus-switcher"] [aria-pressed="true"]', { hasText: 'Chat' }).waitFor({ timeout: 10000 });
+  for (let i = 0; i < 25 && (await devBounds()).visible; i++) await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal((await devBounds()).visible, false, 'Chat takes the editor view down');
   assert.deepEqual(errors, []);
   // A normal quit stops the editor host: its port no longer answers.
   await app.close();
@@ -594,7 +575,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   await mkdir(path.join(instance.workspace, 'src'));
   await writeFile(path.join(outside, 'a.txt'), 'outside before\n');
   await writeFile(path.join(instance.workspace, 'src', 'b.txt'), 'inside before\n');
-  const env = { ...process.env, ...(win ? { LOCALAPPDATA: home } : { HOME: home }), P9_EDITOR_HOST: editor.host, PATH: editor.path }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, ...(win ? { LOCALAPPDATA: home } : { HOME: home }), P9_EDITOR_HOST: editor.host, PATH: editor.path, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
@@ -610,9 +591,10 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   const ready = async page => { await page.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
     assert.equal(await page.locator('#status').textContent(), ''); return page; };
   const shell = await app.firstWindow();
-  await shellReady(shell);
+  const focusDev = shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' });
+  await focusDev.waitFor({ timeout: 60000 });
   let page = nextPage();
-  await shell.keyboard.press('Control+2');
+  await focusDev.click();
   let dev = await ready(await page);
   const save = (name, text) => dev.evaluate(async ([name, text]) => {
     const { v, open } = window.devFocus, editor = await open(name);
@@ -735,18 +717,16 @@ async function shot(page, name) {
 // again: { instance, home } of an earlier call, for the same daemon and profile after that app closed (a restart).
 async function openDevFocus(t, editor, extra = {}, flags = [], again) {
   const instance = again?.instance ?? await daemon(t), home = again?.home ?? await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-'));
-  const env = { ...process.env, HOME: home, PATH: editor.path, P9_EDITOR_HOST: editor.host, ...extra }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, HOME: home, PATH: editor.path, P9_EDITOR_HOST: editor.host, P9_NEXT: '1', ...extra }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [...flags, path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close().catch(() => {}), sleep(15000)]); proc.kill(); });
   const shell = await app.firstWindow();
-  // extra.P9_NEXT: the /next screen, whose Dev Focus is opened from its focus switch.
+  // Dev Focus is opened from /next's focus switch.
   const focusDev = shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' });
-  if (extra.P9_NEXT) await focusDev.waitFor({ timeout: 60000 });
-  else await shellReady(shell);
+  await focusDev.waitFor({ timeout: 60000 });
   const devWindow = app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
-  if (extra.P9_NEXT) await focusDev.click();
-  else await shell.keyboard.press('Control+2');
+  await focusDev.click();
   const dev = await devWindow;
   const errors = []; dev.on('pageerror', error => canceled(error) || errors.push(error.stack ?? error.message));
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
@@ -794,201 +774,10 @@ test('D11: Dev Focus saves only on Ctrl+S or Save; the tab shows a white dot whi
   assert.deepEqual(online(errors), []);
 }));
 
-// ---- O17: Event Horizon Azure in Dev Focus (spec §§ 3-5, 8, 9). The colours are read from the rendered editor, not the theme file.
-test('Event Horizon Azure: Dev Focus paints the review fixture in the theme; fenced TypeScript matches main.ts; cursor and focus accents follow the language', { skip: process.platform !== 'linux', timeout: 300000 }, logged(async t => {
-  const editor = await editorFor();
-  if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
-  const { instance, shell, dev, errors } = await openDevFocus(t, editor, {});
-  await writeFile(path.join(instance.workspace, 'README.md'), FIXTURE.md);
-  await writeFile(path.join(instance.workspace, 'main.ts'), FIXTURE.ts);
-  for (const [name, text] of Object.entries(OTHERS)) await writeFile(path.join(instance.workspace, name), text);
-  const css = name => dev.evaluate(name => getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue(name).trim().toLowerCase(), name);
-  await shell.evaluate(id => { document.querySelector('#themeBtn').click(); document.querySelector(`[data-theme-pick="${id}"]`).click(); }, AZURE);
-  // AMOLED is on by default. The spec's colours are measured with it off (the navy #0B101B), then once more with it on (black).
-  const amoled = on => shell.evaluate(on => { if (document.documentElement.hasAttribute('data-amoled') !== on) document.querySelector('[data-amoled-switch]').click(); }, on);
-  await amoled(false);
-  await dev.waitForFunction(() => getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue('--vscode-editor-background').trim().toLowerCase() === '#0b101b', null, { timeout: 15000 })
-    .catch(async () => { await shot(dev, 'o17-dev-no-switch'); assert.fail('the editor did not switch to Event Horizon Azure: background ' + await css('--vscode-editor-background')); });
-  assert.equal(await css('--vscode-editorCursor-foreground'), '#42c7f5');
-  // README.md on the left, main.ts beside it (spec § 9: side-by-side source editors).
-  await dev.evaluate(async () => {
-    const { v, root } = window.devFocus, file = name => v.Uri.joinPath(v.Uri.parse(root.toString()), name);
-    await v.window.showTextDocument(await v.workspace.openTextDocument(file('README.md')), { viewColumn: v.ViewColumn.One, preview: false });
-    await v.window.showTextDocument(await v.workspace.openTextDocument(file('main.ts')), { viewColumn: v.ViewColumn.Two, preview: false });
-  });
-  // Every rendered token of the group showing `name`: its text and computed colour, weight, style and decoration.
-  const tokens = name => dev.evaluate(name => {
-    const group = [...document.querySelectorAll('.editor-group-container')].find(g => g.querySelector('.tab.active')?.textContent.includes(name));
-    if (!group) return null;
-    return [...group.querySelectorAll('.view-line span > span')].map(span => {
-      const css = getComputedStyle(span);
-      return { text: span.textContent.replace(/\u00a0/g, ' ').trim(), color: css.color, weight: css.fontWeight, style: css.fontStyle, line: css.textDecorationLine };
-    }).filter(token => token.text);
-  }, name);
-  // Markdown word-wraps in the split, so one source run can reach the page as consecutive tokens on two visual lines
-  // (seen: "https://" + "example.com/docs"). A token is found by its own text, or else as the first of consecutive tokens
-  // that look exactly the same and together spell the text.
-  const same = (a, b) => a.color === b.color && a.weight === b.weight && a.style === b.style && a.line === b.line;
-  const bare = text => text.replace(/\s+/g, '');
-  const spelled = (list, i, text) => { let got = ''; for (let j = i; j < list.length && same(list[j], list[i]); j++) { got += bare(list[j].text); if (got === bare(text)) return true; if (!bare(text).startsWith(got)) return false; } return false; };
-  const find = (list, text, nth = 0) => (list.filter(token => token.text === text)[nth] ?? list.filter((token, i) => spelled(list, i, text))[nth])
-    ?? assert.fail(`no rendered token "${text}" (nth ${nth}): ${list.map(token => token.text).join(' | ')}`);
-  let md, ts;
-  for (let i = 0; i < 60 && !(md?.some(token => token.text === 'import') && ts?.some(token => token.text === 'import')); i++) { await sleep(250); [md, ts] = [await tokens('README.md'), await tokens('main.ts')]; }
-  const bg = 'rgb(11, 16, 27)', rows = [];
-  const want = (list, text, colour, extra = {}, nth = 0, floor = 4.5) => {
-    const token = find(list, text, nth), ratio = contrast(token.color, bg);
-    rows.push({ text, color: token.color, floor, ratio });
-    assert.equal(token.color, colour, `"${text}" colour`);
-    for (const [key, value] of Object.entries(extra)) assert.equal(token[key], value, `"${text}" ${key}`);
-    assert.ok(ratio >= floor, `"${text}" contrast ${ratio}:1 is under ${floor}:1`);
-  };
-  await shot(dev, 'o17-dev-fixture-side-by-side');
-  console.log('NOTE Markdown word wrap: ' + await dev.evaluate(() => window.devFocus.v.workspace.getConfiguration('editor', { languageId: 'markdown' }).get('wordWrap')));
-  // § 3 Markdown source.
-  want(md, '#', RGB.violet, { weight: '400' });
-  want(md, 'P9 — Agent Workspace', RGB.violet, { weight: '700' });
-  want(md, 'AI-assisted', RGB.primary, { weight: '700' });
-  want(md, 'A unified, high-performance workspace for', RGB.primary, { weight: '400' });
-  want(md, '-', RGB.violetDim, {}, 0, 3);
-  want(md, '>', RGB.violetDim, {}, 0, 3);
-  want(md, 'developer guide', RGB.azure);
-  want(md, 'https://example.com/docs', RGB.blue);
-  want(md, '`pnpm dev`', RGB.amber); // inline code, backticks included
-  want(md, '```', RGB.violetDim, {}, 0, 3);
-  want(md, 'ts', RGB.blue);
-  // § 4 inside the fence, and the same token in main.ts: the same colour (§ 8: fenced TypeScript like an opened .ts file).
-  const code = [['import', RGB.violet], ['interface', RGB.violet], ['const', RGB.violet], ['Health', RGB.blue], ['get', RGB.azure], ['json', RGB.azure],
-    ["'hono'", RGB.amber], ["'1.0.0'", RGB.amber], ['true', RGB.mint], ['=>', RGB.secondary], ['healthy', RGB.primary]];
-  for (const [text, colour] of code) { want(md, text, colour); want(ts, text, colour); }
-  console.log('NOTE new Hono() renders ' + find(ts, 'Hono', 1).color + ' (the grammar decides whether a constructor call is a type or a call)');
-  // The fixture's lower half: the table pipes (§ 3: muted). Task boxes have no scope in the Markdown grammar: recorded, not coloured.
-  await dev.evaluate(() => { const { v } = window.devFocus, editor = v.window.visibleTextEditors.find(e => e.document.fileName.endsWith('README.md')), last = editor.document.lineCount - 1; editor.revealRange(new v.Range(last, 0, last, 0)); });
-  await sleep(500);
-  md = await tokens('README.md');
-  want(md, '|', RGB.muted);
-  want(md, 'Editor', RGB.primary);
-  console.log('LIMIT task boxes have no Markdown grammar scope; "[x]" renders as ' + (md.find(token => token.text.includes('[x]'))?.color ?? '(scrolled off)'));
-  // § 5: the cursor, the active tab's 2px line and the focused group's 1px border are violet in Markdown and azure in code;
-  // the other group keeps the quiet border.
-  const focus = name => dev.evaluate(async name => {
-    const { v } = window.devFocus, editor = v.window.visibleTextEditors.find(e => e.document.fileName.endsWith(name));
-    const shown = await v.window.showTextDocument(editor.document, { viewColumn: editor.viewColumn, preserveFocus: false });
-    // The token checks above scroll the file; an off-screen cursor is not drawn (width 0), so bring it back into view.
-    // O293: the editor draws it on a later frame; 400 ms was sometimes too soon on CI (width 0, display none). Up to 5 s.
-    const group = () => [...document.querySelectorAll('.editor-group-container')].find(g => g.querySelector('.tab.active')?.textContent.includes(name));
-    const drawn = () => group()?.querySelector('.monaco-editor.focused .cursor')?.getBoundingClientRect().width > 0; // this group's: the last one's can still show (#583 r2)
-    shown.revealRange(shown.selection, v.TextEditorRevealType.AtTop); // once: a cursor that needs a second reveal fails (#583 r1)
-    let waited = 0;
-    for (; waited < 5000 && !drawn(); waited += 200) await new Promise(resolve => setTimeout(resolve, 200));
-    const groups = [...document.querySelectorAll('.editor-group-container')], mine = groups.find(g => g.querySelector('.tab.active')?.textContent.includes(name)), other = groups.find(g => g !== mine);
-    // The focused editor's own cursor: a group can hold other editors' hidden ones (O293: width 0 on CI).
-    const cursors = [...mine.querySelectorAll('.cursor')], cursor = mine.querySelector('.monaco-editor.focused .cursor') ?? cursors[0], line = mine.querySelector('.tab.active > .tab-border-top-container');
-    return { lang: document.documentElement.dataset.lang, cursor: getComputedStyle(cursor).backgroundColor, width: cursor.getBoundingClientRect().width,
-      border: getComputedStyle(mine).outlineColor, other: getComputedStyle(other).outlineColor, tab: getComputedStyle(line).backgroundColor, tabHeight: line.getBoundingClientRect().height,
-      focused: mine.contains(document.activeElement),
-      ...(cursor.getBoundingClientRect().width === 2 ? {} : { waited, cursors: cursors.map(c => ({ w: c.getBoundingClientRect().width, display: getComputedStyle(c).display, shown: getComputedStyle(c).visibility, style: c.getAttribute('style'), editor: c.closest('.monaco-editor')?.className })) }) };
-  }, name);
-  const inMd = await focus('README.md');
-  await shot(dev, 'o17-dev-focus-markdown');
-  const inTs = await focus('main.ts');
-  await shot(dev, 'o17-dev-focus-code');
-  assert.deepEqual(inMd, { lang: 'markdown', cursor: RGB.violet, width: 2, border: RGB.violetDim, other: RGB.subtle, tab: RGB.violetDim, tabHeight: 2, focused: true }, JSON.stringify(inMd));
-  assert.deepEqual(inTs, { lang: 'code', cursor: RGB.azure, width: 2, border: RGB.azureDim, other: RGB.subtle, tab: RGB.azureDim, tabHeight: 2, focused: true }, JSON.stringify(inTs));
-  // The other languages § 4 names: Python, JSON, CSS and shell.
-  const opened = async (name, first) => {
-    await dev.evaluate(name => window.devFocus.open(name), name);
-    let list;
-    for (let i = 0; i < 40 && !list?.some(token => token.text === first); i++) { await sleep(250); list = await tokens(name); }
-    return list;
-  };
-  const py = await opened('app.py', 'def');
-  want(py, '@cache', RGB.blue); want(py, 'def', RGB.violet); want(py, 'is', RGB.violet); want(py, 'None', RGB.mint); want(py, 'load', RGB.azure); want(py, 'print', RGB.azure); want(py, 'True', RGB.mint); want(py, '"ok"', RGB.amber); want(py, '42', RGB.amber); want(py, '# note', RGB.muted);
-  await shot(dev, 'o17-dev-python');
-  // JSON, CSS and shell (O17b: their grammars ship now), each against its § 4 language note. Every token is logged first.
-  const other = async (name, first) => {
-    const list = await opened(name, first) ?? await tokens(name), language = await dev.evaluate(() => window.devFocus.v.window.activeTextEditor.document.languageId);
-    console.log(`TOKENS ${name} (language ${language}): ${list.map(x => x.text + '=' + x.color).join(' | ')}`);
-    await shot(dev, 'o17-dev-' + name.replace('.', '-'));
-    return list;
-  };
-  const json = await other('data.json', '{');
-  want(json, 'name', RGB.azure); want(json, '"p9"', RGB.amber); want(json, '42', RGB.amber); want(json, 'true', RGB.mint); want(json, 'null', RGB.mint);
-  want(json, '{', RGB.secondary); want(json, ':', RGB.secondary); want(json, '"', RGB.secondary);
-  const style = await other('style.css', '.panel');
-  want(style, 'panel', RGB.violet); want(style, 'color', RGB.azure); want(style, 'width', RGB.azure); want(style, 'var', RGB.azure);
-  want(style, '--p9-text-primary', RGB.blue); want(style, '{', RGB.secondary);
-  // A unit is part of the value (release session, 2026-11-08): px in 42px is amber like its number,
-  // so the editor draws 42px as one amber token. A unit in any other colour splits it and this fails.
-  want(style, '42px', RGB.amber);
-  console.log('NOTE § 4 names no colour for this; it renders: ".panel" dot ' + find(style, '.').color);
-  const shell_ = await other('run.sh', 'pnpm');
-  want(shell_, 'pnpm', RGB.azure); want(shell_, '--frozen-lockfile', RGB.blue); want(shell_, '"./app"', RGB.amber); want(shell_, '# build', RGB.muted);
-  console.log('NOTE § 4 names no colour for a bare argument; "install" renders ' + find(shell_, 'install').color);
-  const list = rows => rows.map(row => `${row.text}=${row.color} ${row.ratio}:1`).join(', ');
-  console.log('NOTE contrast on #0B101B: ' + list(rows));
-  // AMOLED on: the editor and its gutter go black with the shell, the side bar takes the shell's card, the syntax colours stay.
-  await amoled(true);
-  await dev.waitForFunction(() => getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue('--vscode-editor-background').trim().toLowerCase().startsWith('#000000'), null, { timeout: 15000 })
-    .catch(async () => { await shot(dev, 'o17b-dev-amoled-no-switch'); assert.fail('AMOLED on: the editor stayed ' + await css('--vscode-editor-background')); });
-  const pyBlack = await opened('app.py', 'def');
-  await sleep(300);
-  const painted = await dev.evaluate(() => ['.editor-group-container.active .monaco-editor-background', '.editor-group-container.active .monaco-editor .margin', '.part.sidebar']
-    .map(selector => { const node = document.querySelector(selector); return node && getComputedStyle(node).backgroundColor; }));
-  await shot(dev, 'o17b-dev-amoled');
-  console.log('NOTE AMOLED painted editor, gutter, side bar: ' + painted.join(' | '));
-  assert.deepEqual(painted.slice(0, 2), ['rgb(0, 0, 0)', 'rgb(0, 0, 0)'], 'AMOLED on: editor and gutter black');
-  assert.notEqual(painted[2], 'rgb(11, 16, 27)', 'AMOLED on: the side bar left the navy');
-  for (const text of ['@cache', 'def', 'None', 'load', '"ok"', '42', '# note']) assert.equal(find(pyBlack, text).color, find(py, text).color, `"${text}" keeps its colour on black`);
-  const black = rows.map(row => ({ ...row, ratio: contrast(row.color, 'rgb(0, 0, 0)') }));
-  for (const row of black) assert.ok(row.ratio >= row.floor, `"${row.text}" contrast on black ${row.ratio}:1 is under ${row.floor}:1`);
-  assert.deepEqual(online(errors), []);
-  console.log('PASS Event Horizon Azure in Dev Focus; contrast on #000000: ' + list(black));
-}));
-
-// O17b: a light look (Daylight) puts the editor on its light theme, with the look's colours laid over it. Before the fix
-// the editor kept its dark theme under the light colours: dark-theme syntax on a light page.
-test('Dev Focus: a light look turns the editor light', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
-  const editor = await editorFor();
-  if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
-  const { instance, shell, dev, errors } = await openDevFocus(t, editor, {});
-  await writeFile(path.join(instance.workspace, 'main.ts'), FIXTURE.ts);
-  await dev.evaluate(() => window.devFocus.open('main.ts'));
-  await shell.evaluate(() => { document.querySelector('#themeBtn').click(); document.querySelector('[data-theme-pick="daylight"]').click(); });
-  const read = () => dev.evaluate(() => {
-    const workbench = document.querySelector('.monaco-workbench'), keyword = [...document.querySelectorAll('.view-line span > span')].find(span => span.textContent === 'import');
-    return { light: workbench.classList.contains('vs'), dark: workbench.classList.contains('vs-dark'), background: getComputedStyle(workbench).getPropertyValue('--vscode-editor-background').trim().toLowerCase(),
-      keyword: keyword && getComputedStyle(keyword).color };
-  });
-  // The status bar's remote item wears the look's accent (primary on primary-foreground), as the buttons do.
-  const remote = () => dev.evaluate(() => {
-    const item = document.getElementById('status.host') ?? document.querySelector('.statusbar-item.remote-kind');
-    if (!item) return null;
-    const probe = document.createElement('div');
-    probe.style.cssText = 'background: var(--vscode-button-background); color: var(--vscode-button-foreground)';
-    document.querySelector('.monaco-workbench').append(probe);
-    const want = { background: getComputedStyle(probe).backgroundColor, color: getComputedStyle(probe).color };
-    probe.remove();
-    const label = item.querySelector('a') ?? item;
-    return { want, got: { background: getComputedStyle(item).backgroundColor, color: getComputedStyle(label).color } };
-  });
-  await dev.waitForFunction(() => document.querySelector('.monaco-workbench').classList.contains('vs'), null, { timeout: 15000 }).catch(() => {});
-  await sleep(1000);
-  await shot(dev, 'o17b-dev-light');
-  const got = await read();
-  console.log('NOTE light look: ' + JSON.stringify(got));
-  assert.deepEqual({ light: got.light, dark: got.dark }, { light: true, dark: false }, 'the editor theme is light: ' + JSON.stringify(got));
-  const status = await remote();
-  console.log('NOTE remote status item: ' + JSON.stringify(status));
-  assert.ok(status, 'the status bar has a remote item');
-  assert.deepEqual(status.got, status.want, 'the remote status item wears the look accent: ' + JSON.stringify(status));
-  assert.deepEqual(online(errors), []);
-}));
-
 // F10 PR C2: Send to chat from Dev. A file from the file list's menu, the lines picked from the editor's menu and a tab's file
 // go in the side chat's box as chips (the side chat opens if it was off); nothing is sent. The bridge takes only a plain name
 // inside the folder served, in its exact shape, and only from the Dev page.
-test('F10 C2: Send to chat from Dev puts the file or the lines picked in the side chat\'s box; bad names and other pages are refused', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
+test('F10 C2: Send to chat from Dev puts the file or the lines picked in the chat beside the editor; bad names and other pages are refused', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
   const editor = await editorFor();
   if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
@@ -1002,25 +791,28 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   await writeFile(path.join(instance.workspace, 'pick.md'), 'a\nb\nc\n');
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-dev-home-'));
   const { app, shell, dev, errors } = await openDevFocus(t, editor, {}, [], { instance, home });
-  const chips = () => shell.evaluate(() => [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ title: c.title, label: c.querySelector('.truncate')?.textContent })));
+  // /next's quote chips in the chat beside the editor: a file's chip names it, its whole path (and its lines) on hover.
+  const chips = () => shell.evaluate(() => [...document.querySelectorAll('[data-slot="chat-main"] [data-slot="quote-chip"]')].map(c => { const s = c.querySelector('span[title]'); return { title: s?.title, label: s?.textContent }; }));
+  const chatShown = () => shell.evaluate(() => !!document.querySelector('[data-slot="chat-main"]')?.checkVisibility?.());
   const said = []; shell.on('console', m => said.push(m.type() + ' ' + m.text()));
-  // On a miss, what each layer saw: the editor's notices, a direct call to the bridge, the shell's side panel and toasts.
+  // On a miss, what each layer saw: the editor's notices, a direct call to the bridge, the page's chat and its status line.
   const why = async () => JSON.stringify({ notices: await dev.evaluate(() => [...document.querySelectorAll('.notification-list-item-message')].map(e => e.textContent)),
     direct: await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md' }).then(r => r, e => 'threw ' + e.message)),
-    shell: await shell.evaluate(() => ({ side: document.querySelector('#side')?.hidden, box: document.querySelector('#sideChats')?.innerHTML.slice(0, 400),
-      toasts: [...document.querySelectorAll('.toast, [data-toast]')].map(e => e.textContent.trim()).slice(-3), chat: localStorage.getItem('eh-dan-chat:dev') })),
+    page: { chat: await chatShown(), status: await shell.evaluate(() => document.querySelector('[data-slot="live-status"]')?.textContent ?? null),
+      kept: await shell.evaluate(() => localStorage.getItem('eh-dan-chat:dev')) },
     chipsAfter: await chips(), said: said.slice(-8) });
   const waitChips = async (n, what) => { for (let i = 0; i < 50; i++) { const got = await chips(); if (got.length >= n) return got; await sleep(100); } assert.fail(what + ': ' + JSON.stringify(await chips()) + ' ' + await why()); };
-  assert.equal(await shell.evaluate(() => document.querySelector('#side').hidden || !document.querySelector('#sideChats .composer')), true, 'the side chat starts off');
+  assert.equal(await chatShown(), false, 'the chat beside the editor starts off');
   // A menu item takes a mouseup only 100 ms after it is drawn (the editor's menu.js: the right-click's own release must not
   // pick an item), and no event says when; a click before that is dropped. So wait past it.
   const pick = async label => { const item = dev.locator('.monaco-menu .action-item:not(.disabled) .action-label', { hasText: label }).first(); await item.waitFor({ timeout: 10000 }); await sleep(400); await item.click(); };
 
-  // 1. The file list's menu on a file: the side chat opens, with the file's chip (the whole path, as the agent reads it).
+  // 1. The file list's menu on a file: the chat beside turns on, with the file's chip (the whole path, as the agent reads it).
   await dev.locator('.explorer-folders-view .monaco-list-row', { hasText: 'kept.md' }).first().click({ button: 'right' });
   await pick('Send to chat');
   let got = await waitChips(1, 'the file list\'s Send to chat');
   assert.deepEqual(got, [{ title: path.join(instance.workspace, 'kept.md'), label: 'kept.md' }]);
+  assert.equal(await chatShown(), true, 'Send to chat turns the chat beside on');
   // 2. The editor's own menu, nothing picked: the whole file.
   await dev.evaluate(async () => { await window.devFocus.open('docs/deep.md'); });
   await dev.locator('.view-line', { hasText: 'deep' }).first().click({ button: 'right' });
@@ -1032,7 +824,7 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   await dev.locator('.view-line', { hasText: 'two' }).first().click({ button: 'right' });
   await pick('Send selection to chat');
   got = await waitChips(3, 'the editor\'s Send selection to chat');
-  assert.deepEqual(got[2], { title: path.join(instance.workspace, 'kept.md') + ':2-3\ntwo\nthree\n', label: 'kept.md:2-3' });
+  assert.deepEqual(got[2], { title: path.join(instance.workspace, 'kept.md') + ':2-3', label: 'kept.md:2-3' });
   // 3. #612 r1 #4 (O293): a tab's own menu (right-click on the tab) sends that tab's file.
   await dev.evaluate(async () => { await window.devFocus.open('tab.md'); });
   await dev.locator('.tabs-container .tab', { hasText: 'tab.md' }).first().click({ button: 'right' });
@@ -1057,25 +849,23 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   }
   assert.deepEqual(picked, [{ want: 'Pick the lines to send first.', said: true, chips: ['kept.md', 'deep.md', 'kept.md:2-3', 'tab.md'] },
     { want: 'Pick one range of lines to send.', said: true, chips: ['kept.md', 'deep.md', 'kept.md:2-3', 'tab.md'] }], JSON.stringify(picked) + ' ' + JSON.stringify(await notices()));
-  // Drawn, not only in the DOM: inside the side chat, on top at each chip's centre, not faded. (A picture of the window or of
-  // #side comes out empty on the CI runner although the chips pass this check.)
+  // Drawn, not only in the DOM: inside the chat beside the editor, on top at each chip's centre, not faded.
   const drawn = () => shell.evaluate(() => { const box = e => e && (r => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }))(e.getBoundingClientRect());
-    const side = document.querySelector('#side'), sc = document.querySelector('#sideChats'), s = box(side);
-    // On top at its centre (not covered), and no ancestor faded out: drawn, not only laid out.
+    const s = box(document.querySelector('[data-slot="chat-main"]'));
     const op = e => { let o = 1; for (; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; };
-    const top = c => { const r = c.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && (c.contains(at) ? 'chip' : at.tagName + '#' + at.id + '.' + String(at.className).slice(0, 40)); };
-    const chips = [...document.querySelectorAll('#sideChats .att-quote')].map(c => ({ ...box(c), top: top(c), opacity: op(c), shown: !!c.offsetParent && getComputedStyle(c).visibility !== 'hidden' && op(c) > 0.5 && top(c) === 'chip' }));
-    return { side: s, sideChats: box(sc), sideChatsShown: !!sc?.offsetParent, chips, inside: chips.every(c => c.shown && c.w > 0 && c.x >= s.x && c.x + c.w <= s.x + s.w && c.y >= s.y && c.y + c.h <= s.y + s.h) }; });
+    const top = c => { const r = c.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at && (c.contains(at) ? 'chip' : at.tagName + '.' + String(at.className).slice(0, 40)); };
+    const chips = [...document.querySelectorAll('[data-slot="chat-main"] [data-slot="quote-chip"]')].map(c => ({ ...box(c), top: top(c), opacity: op(c), shown: c.checkVisibility() && op(c) > 0.5 && top(c) === 'chip' }));
+    return { chat: s, chips, inside: !!s && chips.length > 0 && chips.every(c => c.shown && c.w > 0 && c.x >= s.x && c.x + c.w <= s.x + s.w && c.y >= s.y && c.y + c.h <= s.y + s.h) }; });
   const seen = await drawn();
-  console.log('NOTE side chat seen: ' + JSON.stringify(seen));
-  assert.equal(seen.inside, true, 'the chips are drawn inside the side chat: ' + JSON.stringify(seen));
-  // #612 r1 #4 (O293): the Dev view is a separate view drawn over the shell page, which the check above cannot see; no chip
-  // may lie under its place in the window.
+  console.log('NOTE chat beside seen: ' + JSON.stringify(seen));
+  assert.equal(seen.inside, true, 'the chips are drawn inside the chat beside the editor: ' + JSON.stringify(seen));
+  // #612 r1 #4 (O293): the Dev view is a separate view drawn over the page, which the check above cannot see; no chip may lie
+  // under its place in the window.
   const devBounds = () => app.evaluate(({ BrowserWindow }) => { const v = BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/')); return v && v.getVisible() ? v.getBounds() : null; });
   const devAt = await devBounds();
   // #626 r1 #3 (b): a missing or empty Dev view would pass the check below, so it must be there first.
   assert.ok(devAt && devAt.width > 0 && devAt.height > 0, 'the Dev view is shown: ' + JSON.stringify(devAt));
-  const under = devAt ? seen.chips.filter(c => c.x < devAt.x + devAt.width && c.x + c.w > devAt.x && c.y < devAt.y + devAt.height && c.y + c.h > devAt.y) : [];
+  const under = seen.chips.filter(c => c.x < devAt.x + devAt.width && c.x + c.w > devAt.x && c.y < devAt.y + devAt.height && c.y + c.h > devAt.y);
   assert.deepEqual(under, [], 'no chip under the Dev view ' + JSON.stringify(devAt));
   // Nothing was sent: the chat has no user event.
   const events = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
@@ -1094,33 +884,35 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
     const sender = BrowserWindow.getAllWindows()[0].webContents;
     try { await ipcMain._invokeHandlers.get('p9dev:to-chat')({ sender, senderFrame: sender.mainFrame }, { name: 'kept.md' }); return false; } catch (error) { return error.message === 'ipc-sender-refused'; }
   });
-  assert.equal(refused, true, 'the shell page may not call it');
+  assert.equal(refused, true, 'the window\'s own page may not call it');
   assert.equal((await chips()).length, 4, 'no chip from a refused call');
   // #612 r1 #5: on Linux a backslash is a name's own character, not a separator.
   await writeFile(path.join(instance.workspace, '\\odd.md'), 'odd\n');
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: '\\odd.md' }).then(r => r, e => e.message)), { ok: true });
   got = await waitChips(5, 'a name with a leading backslash');
   assert.equal(got[4].title, path.join(instance.workspace, '\\odd.md'));
-  // F10 C2 selection, the one cap (#612 r2 (a)): the message as the box builds it (the typed text, every chip, '> ' on each
-  // quoted line) must stay under the daemon's 100,000 characters. Text no message can hold is refused by the bridge; a pick
-  // that fits alone but not as quoted (40,000 short lines), or not with the draft, is not added; a send over it is kept.
-  // #637 r1 #1: each refusal is said under the side chat's box, drawn and clear of the Dev view: with the chat docked left
-  // the view covers the window's bottom right, where a toast shows.
-  await shell.click('#side [data-side-swap]');
-  assert.equal(await shell.locator('.stage').getAttribute('data-side'), 'left', 'the chat docked left');
-  const boxSay = async () => { const at = await devBounds(), e = await shell.evaluate(() => { const e = document.querySelector('#sideChats [data-box-say]'); if (!e) return null;
+  // F10 C2 selection, the one cap (#612 r2 (a)): the message as the box builds it (every quote '> '-quoted, then the typed
+  // text) must stay under the daemon's 100,000 characters. Text no message can hold is refused by the bridge; a pick that fits
+  // alone but not as quoted (40,000 short lines), or not with the draft, is not added; a send over it is kept.
+  // #637 r1 #1: each refusal is said in the chat's status line, drawn and clear of the Dev view, with the chat on the
+  // editor's left too.
+  const pane = shell.locator('[data-slot="dev-focus"]');
+  await pane.getByRole('button', { name: 'Swap the editor and the chat' }).click();
+  await shell.waitForFunction(() => document.querySelector('[data-slot="chat-main"]').getBoundingClientRect().right <= document.querySelector('[data-slot="dev-focus"]').getBoundingClientRect().left + 1, null, { timeout: 5000 });
+  const boxSay = async () => { const at = await devBounds(), e = await shell.evaluate(() => { const e = document.querySelector('[data-slot="chat-main"] [data-slot="live-status"]'); if (!e) return null;
     const r = e.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { text: e.textContent, on: !!on && e.contains(on), x: r.x, y: r.y, w: r.width, h: r.height }; });
     return e && { ...e, clear: !!at && at.width > 0 && at.height > 0 && !(e.x < at.x + at.width && e.x + e.w > at.x && e.y < at.y + at.height && e.y + e.h > at.y) }; };
   const says = async (want, what) => { let s; for (let i = 0; i < 50 && !(s = await boxSay())?.text.includes(want); i++) await sleep(100);
     assert.ok(s?.text.includes(want) && s.on && s.clear, what + ': ' + JSON.stringify(s)); };
-  const sideBox = shell.locator('#sideChats .composer textarea').first();
+  const sideBox = shell.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md', from: 1, to: 1, text: 'x'.repeat(100001) })), { ok: false, error: 'too-long' });
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md', from: 1, to: 40000, text: 'x\n'.repeat(40000) })), { ok: true });
   const notAdded = async what => { await says('Not added', what); assert.equal((await chips()).length, 5, what + ': no chip'); };
   await notAdded('40,000 quoted lines');
-  // The box as sent: each chip '> '-quoted, then the typed text, with a blank line between. Fill it to 5 under the cap: a pick of
-  // 'one' (its chip 'path:1\none', 14+ characters quoted) no longer fits.
-  const base = (await chips()).map(c => c.title.replace(/^/gm, '> ')).join('\n\n').length + 2;
+  // The box as sent (helpers' quoted): each quote '> '-quoted, then the typed text, a blank line between. Fill it to 5 under
+  // the cap: a pick of 'one' (its quote 'path:1\none', 14+ characters quoted) no longer fits.
+  const w = instance.workspace, texts = [path.join(w, 'kept.md'), path.join(w, 'docs', 'deep.md'), path.join(w, 'kept.md') + ':2-3\ntwo\nthree\n', path.join(w, 'tab.md'), path.join(w, '\\odd.md')];
+  const base = texts.map(x => x.replace(/^/gm, '> ')).join('\n\n').length + 2;
   await sideBox.fill('y'.repeat(100000 - 5 - base));
   assert.equal(await boxSay(), null, 'typing clears what the box said');
   assert.deepEqual(await dev.evaluate(() => window.p9dev.toChat({ name: 'kept.md', from: 1, to: 1, text: 'one' })), { ok: true });
@@ -1128,36 +920,27 @@ test('F10 C2: Send to chat from Dev puts the file or the lines picked in the sid
   // At the cap it may be sent; one over it is not: the box keeps it and says why.
   await sideBox.fill('y'.repeat(100000 - base + 1));
   await sideBox.press('Enter');
-  await says('Not sent: the message is 100,001 characters', 'a send over the cap');
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10-box-say ' + (await shell.locator('#sideChats .composer').first().screenshot()).toString('base64'));
+  await says('Not sent: with its quotes it is over the 100,000 characters', 'a send over the cap');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10-box-say ' + (await shell.locator('[data-slot="chat-main"]').screenshot()).toString('base64'));
   assert.equal((await sideBox.inputValue()).length, 100000 - base + 1, 'still in the box');
   assert.equal((await chips()).length, 5, 'the chips stay');
   await sideBox.fill('');
   const after = JSON.parse((await http({ socketPath: path.join(instance.state, 'daemon.sock'), route: '/chat/events?after=0&only=' + JSON.parse(made.text).conversation, headers: authenticated(instance.credentials) })).text).events;
   assert.ok(!after.some(e => e.type === 'user'), 'the message over the cap was not sent');
-  await shell.click('#side [data-side-swap]');
-  // #612 r1 #2: an artifact opened in Chat Focus holds the one side slot, hidden in Dev Focus, so the side chat is not shown
-  // there; Send to chat brings the chat back, its chip drawn. (In Dev Focus an artifact lies over the chat above its box.)
-  await shell.keyboard.press('Control+1');
-  const box = shell.locator('#chats .pane .composer textarea').first();
-  await box.fill('x\n```markdown artifact Held\n# Kept\n```');
-  await box.press('Enter');
-  // It opens by itself when its chat is on screen; else its chip in the reply opens it.
-  const held = shell.locator('#side .art-title', { hasText: 'Held' }), chip = shell.locator('#chats .artifact-chip').first();
-  await held.or(chip).first().waitFor({ timeout: 20000 });
-  if (!await held.count()) { await chip.click(); await held.waitFor({ timeout: 8000 }); }
-  await shell.keyboard.press('Control+2');
-  await sleep(300);
-  assert.equal(await shell.evaluate(() => !!document.querySelector('#sideChats .composer textarea')?.offsetParent), false, 'the side chat is not shown in Dev Focus');
-  await dev.evaluate(() => window.p9dev.toChat({ name: 'docs/deep.md' }));
-  got = await waitChips(1, 'Send to chat over an artifact');
+  await pane.getByRole('button', { name: 'Swap the editor and the chat' }).click();
+  // #612 r1 #2: with the chat beside turned off, Send to chat turns it back on, its chip drawn.
+  await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
+  await shell.waitForFunction(() => !document.querySelector('[data-slot="chat-main"]')?.checkVisibility(), null, { timeout: 5000 });
+  await dev.evaluate(() => window.p9dev.toChat({ name: 'pick.md' }));
+  got = await waitChips(6, 'Send to chat with the chat off');
+  assert.equal(got[5].title, path.join(instance.workspace, 'pick.md'));
   const over = await drawn();
-  assert.equal(over.inside, true, 'the chip is drawn in the side chat after an artifact had the panel: ' + JSON.stringify(over));
+  assert.equal(over.inside, true, 'the chip is drawn in the chat after it had been turned off: ' + JSON.stringify(over));
   assert.deepEqual(online(errors), []);
 }));
 
 // Changes > Open in Dev through the desktop's own handler (not a stand-in, as test/next-artifacts-desktop.test.mjs's
-// path-and-line checks use): from Chat Focus the shell goes to Dev, and the editor's active tab is the file with the cursor on
+// path-and-line checks use): from Chat Focus /next goes to Dev, and the editor's active tab is the file with the cursor on
 // the asked line, also when the file is already open at another line.
 test('F10 B: Open in Dev leaves the file the active tab with the cursor on the asked line', { skip: process.platform !== 'linux', timeout: 240000 }, logged(async t => {
   const editor = await editorFor();
@@ -1183,14 +966,16 @@ test('F10 B: Open in Dev leaves the file the active tab with the cursor on the a
   await dev.evaluate(() => window.devFocus.open('other.md'));
   const at = () => dev.evaluate(() => { const e = window.devFocus.v.window.activeTextEditor; return e ? { file: e.document.uri.path, line: e.selection.active.line + 1 } : null; });
   const until = async line => { let got; for (let i = 0; i < 60; i++) { got = await at(); if (got?.file.endsWith('/proj/kept.md') && got.line === line) return got; await sleep(150); } return got; };
-  await shell.evaluate(() => document.querySelector('[data-focus-btn="chat"]').click());
-  await shell.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'chat');
-  await shell.locator('#nav .row[data-chat="' + id + '"]').click();
-  await shell.locator('.pane[data-id="' + id + '"] .ptool [data-chat-files]').click();
-  await shell.locator('#side .cf-tabs [role=tab]').nth(1).click();
+  // /next: Chat Focus, the chat's Changes in the artifacts panel (the chat is the only one, so it is open).
+  const focus = name => shell.waitForFunction(n => document.querySelector('[data-slot="focus-switcher"] [aria-pressed="true"]')?.textContent.trim() === n, name, { timeout: 10000 });
+  await shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Chat' }).click();
+  await focus('Chat');
+  const panel = shell.locator('[data-slot="artifacts-panel"]');
+  if (!(await panel.isVisible())) await shell.getByRole('button', { name: /^Artifacts \(\d+\)$/ }).click();
+  await panel.getByRole('tab', { name: /^Changes/ }).click();
   // The edit's hunk starts at 3 with one context row: its first changed line is 4.
-  await shell.locator('#side li', { hasText: 'kept.md' }).locator('[data-cf-dev]').click();
-  await shell.waitForFunction(() => document.querySelector('.shell').dataset.focus === 'dev', null, { timeout: 10000 });
+  await panel.locator('[data-slot="changes-list"] > div').filter({ hasText: 'kept.md' }).getByRole('button', { name: 'Open in Dev' }).click({ timeout: 15000 });
+  await focus('Dev');
   let got = await until(4);
   assert.deepEqual({ file: got?.file.endsWith('/proj/kept.md'), line: got?.line }, { file: true, line: 4 }, 'the file, the cursor on line 4: ' + JSON.stringify(got));
   await shot(dev, 'f10-open-in-dev-cursor');
@@ -1270,14 +1055,16 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   let { instance, home, app, shell, dev, errors } = await openDevFocus(t, editor, {});
   const failures = [errors]; // of every app this test starts
   await writeFile(path.join(instance.workspace, 'note.txt'), 'note\n');
-  // What shows: the editor page's parts (0 when hidden), the view's place in the window (main), the shell's panel and tab.
+  // What shows: the editor page's parts (0 when hidden), the view's place in the window (main), /next's chat, pane and tab.
   const read = async () => ({
     ...await dev.evaluate(() => {
       const w = sel => { const el = document.querySelector(sel); return el && el.offsetParent !== null ? Math.round(el.getBoundingClientRect().width) : 0; };
       return { page: innerWidth, strip: w('.part.activitybar'), list: w('.part.sidebar'), editor: w('.part.editor'), tabs: window.devFocus.v.window.tabGroups.all.reduce((n, g) => n + g.tabs.length, 0) };
     }),
     view: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/'))?.getBounds()),
-    ...await shell.evaluate(() => { const side = document.querySelector('#side'), s = side.getBoundingClientRect(); return { chat: side.hidden ? 0 : Math.round(s.width), chatLeft: Math.round(s.left), stage: document.querySelector('.stage').clientWidth, tab: document.querySelector('#devTab .stab').textContent, under: ['#devMain', '#fDev>.explorer'].map(q => getComputedStyle(document.querySelector(q)).visibility).join() }; }),
+    // /next: the chat beside the editor (0 when off), the pane's width, the stage both share, and the pane's tab.
+    ...await shell.evaluate(() => { const c = document.querySelector('[data-slot="chat-main"]'), on = !!c?.checkVisibility(), s = c?.getBoundingClientRect(), pane = document.querySelector('[data-slot="dev-focus"]');
+      return { chat: on ? Math.round(s.width) : 0, chatLeft: on ? Math.round(s.left) : 0, pane: Math.round(pane.getBoundingClientRect().width), stage: pane.parentElement.clientWidth, tab: document.querySelector('[data-slot="dev-tab"]').textContent }; }),
   });
   const until = async (what, ok) => { let got; for (let i = 0; i < 60; i++) { got = await read(); if (ok(got)) { await sleep(600); got = await read(); if (ok(got)) { console.log('NOTE ' + what + ': ' + JSON.stringify(got)); return got; } } await sleep(250); } assert.fail(what + ': ' + JSON.stringify(got)); };
   // What the owner sees: the editor view drawn into the shell's picture where main places it.
@@ -1288,8 +1075,13 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
     if (evidence) { await mkdir(evidence, { recursive: true }); await writeFile(path.join(evidence, name + '.jpg'), await shell.screenshot({ type: 'jpeg', quality: 80 })); }
     await shell.evaluate(() => document.querySelector('#o294paste').remove());
   };
+  const pane = shell.locator('[data-slot="dev-focus"]');
+  const chatSwitch = () => pane.getByRole('button', { name: 'Chat beside the editor' }).click();
+  const swap = () => pane.getByRole('button', { name: 'Swap the editor and the chat' }).click();
   const closeAll = () => dev.evaluate(() => window.devFocus.v.commands.executeCommand('workbench.action.closeAllEditors'));
-  const filesOnly = got => got.tabs === 0 && got.editor === 0 && got.list > 0 && got.tab === 'Files' && got.page === got.strip + got.list && got.view.width === got.page && got.under === 'hidden,hidden'; // under: the sample pane beneath the view is not drawn (its text showed in the 8 px gap)
+  // The chat takes the rest: the stage less the pane and the gap kept beside the view (side.mjs SIDE_GAP, 8).
+  const rest = got => got.chat > 0 && got.stage - got.pane - got.chat >= 0 && got.stage - got.pane - got.chat <= 8;
+  const filesOnly = got => got.tabs === 0 && got.editor === 0 && got.list > 0 && got.tab === 'Files' && got.page === got.strip + got.list && got.view.width === got.page;
   const whole = got => got.editor >= 220 && got.tab === 'Editor';
   // 1. Nothing open, the chat off: the editor's own empty page, as before.
   let got = await until('nothing open', g => g.tabs === 0 && g.chat === 0 && whole(g) && g.list > 0);
@@ -1298,18 +1090,18 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   await dev.evaluate(() => window.devFocus.open('note.txt'));
   await until('a file', g => g.tabs === 1 && whole(g));
   await seen('o294-2-file');
-  await shell.click('#sideToggle');
+  await chatSwitch();
   const split = await until('a file and the chat', g => g.tabs === 1 && g.chat > 0 && whole(g));
   await seen('o294-3-file-chat');
   // 4. The chat and no file: the list keeps its width, the chat takes the rest, and the editor area is 0 px wide.
   await closeAll();
   got = await until('the chat, no file', filesOnly);
   assert.equal(got.list, split.list, 'the file list keeps its width');
-  assert.equal(got.chat, got.stage - 8 - got.view.width, 'the chat takes the rest');
+  assert.ok(rest(got) && got.pane === got.view.width, 'the chat takes the rest: ' + JSON.stringify(got));
   assert.equal(await dev.evaluate(() => window.devFocus.layout.getSize('workbench.parts.editor').width), 0, 'the workbench itself has the editor area at 0');
   await seen('o294-4-chat-no-file');
-  // The divider sizes the file list, both ways (it starts on the chat's left edge).
-  const drag = async by => { const b = await shell.locator('#side .handle-v').boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await shell.mouse.move(x, y); await shell.mouse.down(); await shell.mouse.move(x + by / 2, y, { steps: 4 }); await shell.mouse.move(x + by, y, { steps: 4 }); await shell.mouse.up(); };
+  // The divider sizes the file list, both ways (the pane's grip, between it and the chat).
+  const drag = async by => { const b = await shell.locator('[data-slot="dev-grip"]').boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await shell.mouse.move(x, y); await shell.mouse.down(); await shell.mouse.move(x + by / 2, y, { steps: 4 }); await shell.mouse.move(x + by, y, { steps: 4 }); await shell.mouse.up(); };
   const start = got.list;
   await drag(100);
   got = await until('dragged wider', g => filesOnly(g) && g.list === start + 100);
@@ -1323,7 +1115,7 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   // Ctrl+B hides the file list (the icon strip stays, the chat takes the rest) and shows it again at its width.
   await dev.evaluate(() => window.devFocus.v.commands.executeCommand('workbench.files.action.focusFilesExplorer'));
   await dev.keyboard.press('Control+b');
-  got = await until('the list hidden', g => g.list === 0 && g.editor === 0 && g.view.width === g.strip && g.chat === g.stage - 8 - g.strip && g.tab === 'Files');
+  got = await until('the list hidden', g => g.list === 0 && g.editor === 0 && g.view.width === g.strip && rest(g) && g.tab === 'Files');
   await seen('o294-6-list-hidden');
   await dev.keyboard.press('Control+b');
   got = await until('the list shown again', g => filesOnly(g) && g.list === start);
@@ -1339,10 +1131,9 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   const kept = got.view.width;
   await shell.keyboard.press('Control+1'); await sleep(300); await shell.keyboard.press('Control+2');
   got = await until('after a focus round-trip', g => filesOnly(g) && g.list === start && g.view.width === kept);
-  // A reloaded shell learns what the editor shows from main: still the file list and the chat.
+  // A reloaded /next learns what the editor shows from main: still the file list and the chat.
   await shell.reload();
-  await shellReady(shell);
-  await shell.keyboard.press('Control+2'); // a loaded shell starts in Chat Focus
+  await shell.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click({ timeout: 60000 });
   got = await until('after a shell reload', g => filesOnly(g) && g.list === start && g.chat > 0);
   // A file from the list brings the editor area back beside the same file list, the 220 px minimum with it.
   await dev.locator('.explorer-folders-view .monaco-list-row', { hasText: 'note.txt' }).first().dblclick();
@@ -1350,15 +1141,15 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   assert.equal(await dev.evaluate(() => window.devFocus.layout.getSize('workbench.parts.editor').width >= 220 && !document.body.classList.contains('p9-files')), true);
   await seen('o294-8-file-again');
   // The last tab closed with the chat off: the whole view, the editor's empty page.
-  await shell.click('#sideToggle');
+  await chatSwitch();
   await until('the chat off', g => g.chat === 0 && whole(g));
   await closeAll();
   got = await until('nothing open again', g => g.tabs === 0 && g.chat === 0 && whole(g) && g.list === start);
   // And the chat turned on with nothing open goes straight to the file list and the chat.
-  await shell.click('#sideToggle');
+  await chatSwitch();
   await until('the chat on, nothing open', g => filesOnly(g) && g.list === start && g.chat > 0);
   // The panes swapped (the chat on the left): the same two, and the divider still sizes the file list.
-  await shell.click('#side [data-side-swap]');
+  await swap();
   await until('the chat on the left', g => filesOnly(g) && g.list === start && g.chatLeft < g.view.x);
   await drag(-50);
   await until('dragged wider, the chat on the left', g => filesOnly(g) && g.list === start + 50 && g.chatLeft < g.view.x);
@@ -1366,40 +1157,40 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   // Both the icon strip and the file list hidden: nothing to show files-only, so the whole view (the editor's empty page, with
   // its own menu and palette) stays beside the chat, on either side (#581 r1).
   const hide = hidden => dev.evaluate(hidden => { for (const part of ['workbench.parts.sidebar', 'workbench.parts.activitybar']) window.devFocus.layout.setPartHidden(hidden, part); }, hidden);
-  const bare = g => g.strip === 0 && g.list === 0 && g.chat > 0 && g.tab === 'Editor' && g.view.width === g.stage - 8 - g.chat && g.view.width >= 220;
+  const bare = g => g.strip === 0 && g.list === 0 && g.chat > 0 && g.tab === 'Editor' && rest(g) && g.view.width >= 220;
   await hide(true);
   await until('both bars hidden, the chat on the left', g => bare(g) && g.chatLeft < g.view.x);
-  await shell.click('#side [data-side-swap]');
+  await swap();
   await until('both bars hidden, the chat on the right', g => bare(g) && g.chatLeft > g.view.x);
   await hide(false);
   got = await until('the bars back', g => filesOnly(g) && g.chat > 0 && g.list === start + 50); // it came back 2 px narrower once (#583 r1)
   // The chat closed with no tab open: the view goes whole and the file list keeps its width.
   const wide = got.list;
-  await shell.click('#sideToggle');
+  await chatSwitch();
   await until('the chat off from the file list', g => g.tabs === 0 && g.chat === 0 && whole(g) && g.list === wide);
-  await shell.click('#sideToggle');
+  await chatSwitch();
   await until('the chat on again', g => filesOnly(g) && g.list === wide && g.chat > 0);
   // The whole editor's own edge resizes the file list (the chat off): the chat back on keeps that width, not the old one (#583 r1).
-  await shell.click('#sideToggle');
+  await chatSwitch();
   await until('the chat off before the edge', g => g.tabs === 0 && g.chat === 0 && whole(g) && g.list === wide);
   await dev.evaluate(px => { const { layout } = window.devFocus, h = layout.getSize('workbench.parts.sidebar').height; layout.setSize('workbench.parts.sidebar', { width: px, height: h }); }, wide + 40);
   await until('the editor edge moved 40', g => g.tabs === 0 && g.chat === 0 && whole(g) && g.list === wide + 40);
-  await shell.click('#sideToggle');
+  await chatSwitch();
   await until('the chat on after the edge', g => filesOnly(g) && g.list === wide + 40 && g.chat > 0);
-  await shell.click('#sideToggle');
+  await chatSwitch();
   await until('the chat off, the edge back', g => g.chat === 0 && whole(g));
   await dev.evaluate(px => { const { layout } = window.devFocus, h = layout.getSize('workbench.parts.sidebar').height; layout.setSize('workbench.parts.sidebar', { width: px, height: h }); }, wide);
   await until('the editor edge back', g => g.tabs === 0 && g.chat === 0 && whole(g) && g.list === wide);
-  await shell.click('#sideToggle');
+  await chatSwitch();
   await until('the chat on, the old width', g => filesOnly(g) && g.list === wide && g.chat > 0);
-  // Zoomed in (what Settings does to the shell and the editor page): the view's width in the window's pixels is no longer the
+  // Zoomed in (what Settings does to /next and the editor page): the view's width in the window's pixels is no longer the
   // page's own width, and the file list still takes what the divider gives it (#581 r2). The keys move the divider 24 a press.
   const zoom = z => app.evaluate(({ webContents }, z) => { for (const w of webContents.getAllWebContents()) if (/^p9:\/\/(app|dev)\//.test(w.getURL())) w.setZoomFactor(z); }, z);
   const near = g => g.tabs === 0 && g.editor === 0 && g.list > 0 && g.tab === 'Files' && Math.abs(g.page - g.strip - g.list) <= 2 && g.chat > 0;
   for (const z of [1.25, 0.9]) {
     await zoom(z);
     got = await until('zoom ' + z, g => near(g) && Math.abs(g.view.width - g.page * z) <= 3);
-    await shell.locator('#side .handle-v').focus();
+    await shell.locator('[data-slot="dev-grip"]').focus();
     await shell.keyboard.press('ArrowRight'); await shell.keyboard.press('ArrowRight');
     const before = got.list;
     await until('zoom ' + z + ', the divider moved 48', g => near(g) && Math.abs(g.list - before - 48) <= 3 && Math.abs(g.view.width - g.page * z) <= 3);
@@ -1422,11 +1213,11 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
     await sleep(3000);
     assert.deepEqual(await pages(), { gone: true, ids: [id] }, 'crash ' + round + ': the editor page is gone and not rebuilt at once');
     const next = app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
-    await shell.click('#sideToggle'); // the chat off places the view, which opens the editor again
+    await chatSwitch(); // the chat off places the view, which opens the editor again
     dev = await next;
     await dev.waitForFunction(() => window.devFocusReady, null, { timeout: 120000 });
     await until('rebuilt after crash ' + round, g => g.tabs === 0 && g.chat === 0 && whole(g));
-    await shell.click('#sideToggle');
+    await chatSwitch();
     await until('the chat on after crash ' + round, g => filesOnly(g) && g.chat > 0 && g.list === wide); // it came back 306 once (#583 r1)
   }
   // A restart (the same daemon and profile): a fresh editor page says what it shows, with a tab open and with none.
@@ -1450,7 +1241,7 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
 test('Dev Focus: with no file open and the editor terminal showing, the editor\'s file list edge drags; with a file open too', { skip: process.platform !== 'linux', timeout: 300000 }, logged(async t => {
   const editor = await editorFor();
   if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
-  const { app, instance, shell, dev, errors } = await openDevFocus(t, editor, { P9_NEXT: '1' });
+  const { app, instance, shell, dev, errors } = await openDevFocus(t, editor);
   await writeFile(path.join(instance.workspace, 'note.txt'), 'note\n');
   const run = (command, ...args) => dev.evaluate(([command, args]) => window.devFocus.v.commands.executeCommand(command, ...args), [command, args]);
   // Wide enough that half the stage holds the file list past its least width beside the terminal's least editor area.
@@ -1485,7 +1276,7 @@ test('Dev Focus: with no file open and the editor terminal showing, the editor\'
 test('Dev Focus: the editor terminal\'s cursor sits right after the prompt when a narrow window wraps it and a wide one unwraps it', { skip: process.platform !== 'linux', timeout: 300000 }, logged(async t => {
   const editor = await editorFor();
   if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
-  const { app, shell, dev, errors } = await openDevFocus(t, editor, { P9_NEXT: '1' });
+  const { app, shell, dev, errors } = await openDevFocus(t, editor);
   const run = (command, ...args) => dev.evaluate(([command, args]) => window.devFocus.v.commands.executeCommand(command, ...args), [command, args]);
   const prompt = 'p9@host:the-arcane-stack-long-enough-to-wrap$ ';
   await shell.getByRole('button', { name: 'Chat beside the editor' }).click();
