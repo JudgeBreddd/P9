@@ -922,6 +922,22 @@ test('live store: Show earlier ends an older stopped tool whose status update is
     await until(store, () => steps(a(store)).length === 1);
     assert.deepEqual(steps(a(store)).map(x => [x.label, x.status]), [['Run an agent', 'running']], 'no turn end below this read: it may still run');
   }
+  {
+    // The newest turn is longer than a page: the turn end comes in with the first Show earlier, and still ends the
+    // stopped tool the second one brings in.
+    const many = Array.from({ length: 600 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+    many[49] = ev(50, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'old', title: 'Run the tests', kind: 'execute', status: 'in_progress' });
+    many[249] = ev(250, A, 'turn-end', { stopReason: 'cancelled' });
+    const b = bridge({ history: many }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, () => a(store)?.messages.length);
+    store.showEarlier(A);
+    await until(store, () => a(store).messages.some(m => m.text === 'm201'));
+    assert.equal(steps(a(store)).length, 0, 'the tool call is two pages up');
+    store.showEarlier(A);
+    await until(store, () => steps(a(store)).length === 1);
+    assert.deepEqual(steps(a(store)).map(x => [x.label, x.status]), [['Run the tests', 'done']], 'ended by the turn end on the page below it');
+  }
 });
 
 // MIGRATION-PLAN Part 2 PR 3: send, Stop and approve through liveCall, each under its own operation ID.
