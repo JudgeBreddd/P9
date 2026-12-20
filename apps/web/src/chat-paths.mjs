@@ -63,7 +63,7 @@ export function openFilesAt(outer, folder) {
   if (!outer.S.files) { outer.S.files = true; const p = document.getElementById('files'); if (p) p.hidden = false; }
   outer.renderTree();
 }
-// The desktop (chat-view.mjs set pathAsk.outer): a text file opens in P9's file window to read and edit, a picture or an svg
+// The desktop: a text file opens in P9's file window to read and edit, a picture or an svg
 // there as a picture, a workspace folder in the files pane; a pdf or any other kind goes to main (p9:open-found), which asks
 // the daemon again (a remote chat's file comes over the tunnel first) and shows a pdf in its own window or opens the rest in
 // this computer's default app. A file outside the

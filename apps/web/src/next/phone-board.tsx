@@ -30,7 +30,7 @@ const mission = (): P9Mission => (window as unknown as { p9: { mission: P9Missio
 
 // The desktop's Bento focus: the full, editable board, as the old screen's (k9-board.mjs startBoard, window.p9 its bridge).
 // openChat shows a chat the board made; openFolder opens the Files panel on that workspace folder; a card's p9open(path)
-// opens its folder file here, as the old screen's file window (mission-view.mjs hubtext). An empty space's setup button
+// opens its folder file here, as the old screen's file window. An empty space's setup button
 // says where the setup is: Settings, on the Bento page.
 // startChat makes Omakase's chat as New chat does (the saved New chats model, effort and mode, as the old
 // screen's liveChat.create), and sends its prompt as the chat box does.

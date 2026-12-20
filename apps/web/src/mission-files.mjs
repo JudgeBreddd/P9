@@ -20,7 +20,6 @@ export const missionValue = (k, text) => {
   return text;
 };
 
-// Kept here, not in mission-editor.mjs, so that form loads only when it opens (next-bundle.test.mjs BUDGET).
 // The rows for what Mission holds now: M is the controller's mission state ([title, desc, terminal, id, icon] apps,
 // [title, url, id, icon] pages, {id, title, icon} sections, {id, title, icon, section} buttons). A section is keyed by its id (W-C): titles may repeat.
 // Buttons come last: registry scripts, then each space button, which names its section.

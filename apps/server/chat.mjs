@@ -395,7 +395,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: one crash or memory kill of that process stops every chat of the agent, and they share one scope's cap.
   const pools = new Map();
   const heldPools = new Map(); // a pool an update kept, by its reattached process: never joined by a new chat (poolOf)
-  // preview: the list's second line for a chat whose events the phone has not read, by its own rule (digest() in phone.ts):
+  // preview: the list's second line for a chat whose events the phone has not read, by its own rule:
   // the newest prompt or reply, the reply being its run of chunks since the prompt or tool call before it, warnings left
   // out. Each read walks the events_conversation index back from the chat's end, as used does.
   // A malformed event row is skipped: json_extract throws on it, and that took the whole chat list down.
@@ -2684,7 +2684,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (imageDir) for (const hash of unused) if (/^[0-9a-f]{64}$/.test(hash)) for (const ext of new Set(Object.values(EXT))) rmSync(path.join(imageDir, hash + ext), { force: true });
       return usage;
     } });
-  // MC-16: the option each picker marks "(Default)" for the phone, by the desktop's rule (controller.mjs isDefault): the
+  // MC-16: the option each picker marks "(Default)" for the phone, by the desktop's rule: the
   // Settings start default (Default model, Default effort) while the agent still offers it, else what the agent starts on.
   const markOf = (agent, l) => {
     const mine = api.newChatDefaults()[agent] ?? {}, offered = (list, v) => Boolean(v) && Array.isArray(list) && list.some((o) => o?.value === v);
@@ -2817,8 +2817,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       FROM conversations c ${only ? 'WHERE c.id IN (SELECT value FROM json_each(?))' : ''} ORDER BY used DESC, created DESC`).all(...(only ? [JSON.stringify([...only])] : []))
       // named: the title stays over the agent's (the user's rename, or O172 a sprint chat's role name, as the title update above).
       // unprompted (O253): a run nobody prompted is open (its state stays 'idle'), so a list row not loaded yet says Working.
-      // waiting: a question or approval not answered since the chat's last turn ended (the phone's own rule, digest() in
-      // phone.ts), so the phone's list says Needs you for a chat whose events it has not read.
+      // waiting: a question or approval not answered since the chat's last turn ended (the phone's own rule), so
+      // the phone's list says Needs you for a chat whose events it has not read.
       // turnAt: when the open turn started, by the client's rule (chat-events.mjs, case 'update'): the first prompt after the
       // last end (an error ends a turn only with ends, as the client's case 'error'; a retried 529 does not); with none, the
       // first agent output after the later of the last end and the last costed usage_update (an unprompted run ends there).

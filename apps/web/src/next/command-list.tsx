@@ -1,4 +1,4 @@
-// Ctrl+K on /next: the command list (the old screen's #palette, controller.mjs). Its rows are the shared registry's
+// Ctrl+K on /next: the command list. Its rows are the shared registry's
 // (commands.mjs rows: [label, run, icon, hint]) then the chats to jump to; the caller builds them for what was typed.
 // Lazy-loaded, so the page pays for it only on the first Ctrl+K.
 import * as React from "react"

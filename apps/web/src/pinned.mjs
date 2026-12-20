@@ -38,8 +38,8 @@ export function openReport(s, shut, gone) {
   return top && !shut.has(reportKey(s, top)) && !gone?.(top.id) ? top : null;
 }
 // window-4 (row 730): the phone passes close (its report's x) and keeps the open report in the strip; the desktop passes none and
-// the open report is drawn apart, folded to its title above the bottom (tuck.mjs, which draws its own x). TUCK: tuck.mjs's
-// exports once loaded; want: a report waits for it (chat-view loads it then). Both keep the desktop's startup JS in its budget.
+// the open report is drawn apart, folded to its title above the bottom. TUCK: the folded
+// report's drawer, set by nobody now (pinned() has no caller); want: a report waits for one.
 export const TUCK = {};
 export function pinned(s, mdOf, shut, gone, close) {
   const plan = s.events.find(e => e.t === 'plan'), all = [...(s.cards?.values() ?? [])];

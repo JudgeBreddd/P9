@@ -193,7 +193,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
   // I3 worker window: what the Sprint View shows under a chat's row (look, in view() below): its folder's branch, head
   // commit and changed files, the last lines of its notes file and its last reply. The page reads the status every 5 s
-  // while it is open (projects-view.mjs loadView) and agents call sprint_status too, so one look per chat is kept LOOK_MS
+  // while it is open and agents call sprint_status too, so one look per chat is kept LOOK_MS
   // and shared by every read meanwhile (a read during the look waits for it); git is one status call with a timeout,
   // read-only (no optional locks, no hooks, no fsmonitor). A closed sprint answers with its record, so it runs no git.
   const looks = new Map();

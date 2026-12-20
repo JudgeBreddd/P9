@@ -25,7 +25,7 @@
       "registry": "command-center",
       "source": "_engine/registry/command-center/command-center.css",
       "target": "src/lib/command-center.css",
-      "sha256": "4b40fb2f5c42ae80dec8adfd566f395af27e302df6b7c6693a66a92b99cb18e6",
+      "sha256": "6c4e8f4d2cb34f35d7f09b4bd75707db240ab7f4b077dfc5190e64859bc0d714",
       "customizations": "Comments only: personal names replaced (Builder, the Windows desktop), 2026-10-19. No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {

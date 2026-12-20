@@ -1,6 +1,6 @@
 // O128 (threat model row O128): the phone's uncaught errors, rejected promises, failed script and style loads and its
-// service worker's failures go to the daemon's journal (POST /phone-error, one line each). Imported first by phone.ts, so
-// it listens before the rest of the app runs. Reports wait in this phone's storage (at most 20) while it is offline or
+// service worker's failures go to the daemon's journal (POST /phone-error, one line each). Imported by /next on the phone
+// (pages/next.astro), on its own. Reports wait in this phone's storage (at most 20) while it is offline or
 // signed out, and go when it is back online or on the next open. A send that got no answer is tried again by itself:
 // after 2 s, then doubling to once a minute, one timer at a time, while the phone is online (the 'online' event can come
 // a moment before the network is really back). A report is structure only, made here before it is

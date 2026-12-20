@@ -1,4 +1,4 @@
-// The add/edit macro form on /next (the old screen's macro-form.mjs macroForm). NextApp loads it lazily, on the
+// The add/edit macro form on /next. NextApp loads it lazily, on the
 // first New or edit. The rules, words and fields are macro-rules.mjs's, shared with the old form; the daemon checks again.
 import * as React from "react"
 import { lazy } from "./lazy"
@@ -210,7 +210,7 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
   )
 }
 
-// The old screen's askInputs (macro-form.mjs): one box per input, a pick of its choices for one with choices (the first picked); Run sends them in order,
+// The old screen's askInputs: one box per input, a pick of its choices for one with choices (the first picked); Run sends them in order,
 // Cancel or closing sends null (nothing runs).
 export type MacroArg = string | { label: string; choices: string[] }
 export function MacroInputs({ macro, done }: { macro: { name: string; args: MacroArg[] }; done: (values: string[] | null) => void }) {

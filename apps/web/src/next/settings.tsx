@@ -1,4 +1,4 @@
-// Settings on /next: the old screen's six pages (settings-view.mjs settingsPages) and General's plain rows. The saved
+// Settings on /next: the old screen's six pages and General's plain rows. The saved
 // settings come from main (p9:settings); a save sends the whole object back, so the fields this window does not draw
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
@@ -30,7 +30,7 @@ const Profiles = lazy(() => import("./settings-profiles"))
 const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
 const BentoPage = lazy(() => import("./settings-bento"))
 const Sessions = lazy(() => import("./session-controls"))
-// Mission Control's page is Bento's on /next (Bento replaces Mission): its switch and its files (settings-view.mjs missionGroup).
+// Mission Control's page is Bento's on /next (Bento replaces Mission): its switch and its files.
 export const PAGES = ["General", "Chat Focus", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
 // Settings opened at one row (a send limit): its page, then that row focused (a new object for each ask).
 export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
@@ -78,7 +78,7 @@ export function Row({ title, note, bad, children }: { title: string; note?: stri
     </div>
   )
 }
-// The old Focus modes rows (settings-view.mjs), one on each mode's page. /next has no Mission: Bento stands for both, so it
+// The old Focus modes rows, one on each mode's page. /next has no Mission: Bento stands for both, so it
 // shows while either is on (an older file has Mission on and no Bento) and its switch sets both. At least one stays on.
 export type Focus = "chat" | "dev" | "bento"
 export const focusOn = (s: Saved | null, f: Focus) => {
@@ -186,7 +186,7 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
   )
 }
 
-// The old screen's Delegation group (settings-view.mjs delegationGroup): who may start workers, how many, and each worker's
+// The old screen's Delegation group: who may start workers, how many, and each worker's
 // provider, model and effort. The daemon keeps it (GET and POST /delegation, a phone's straight to them); each change sends
 // the whole setting back and shows what P9 answers. A worker's models and efforts are the ones its agent's chats have reported.
 export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[]; baseUrl: string; secret?: "key" | "command" | "none" }[] }
@@ -359,7 +359,7 @@ function Privacy() {
   )
 }
 
-// The Maintenance fixes, for this page's buttons and Ctrl K's rows alike (the old screen's controller.mjs maintain): busy
+// The Maintenance fixes, for this page's buttons and Ctrl K's rows alike: busy
 // marks the page's button while one runs. Restart and Repair say the old screen's notice (serviceNote).
 type Busy = (id: string | null) => void
 const service = async (repair: boolean, setBusy: Busy) => {

@@ -1,4 +1,4 @@
-// New project on live /next: the old screen's dialog (projects-view.mjs newProject) on the same daemon routes. NextApp
+// New project on live /next: the old screen's dialog on the same daemon routes. NextApp
 // loads it lazily, on the first Add project. The words and checks are project-rules.mjs's, the same as the old dialog's;
 // the daemon checks again on create.
 import * as React from "react"

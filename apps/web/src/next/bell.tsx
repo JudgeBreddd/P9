@@ -1,4 +1,4 @@
-// The bell and the Notification Center (the old screen's #rBell and its center window, controller.mjs): chats that need
+// The bell and the Notification Center: chats that need
 // you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
 // opens and shuts it, as the old palette's key. A chat row opens that chat in Chat focus; a notice row opens its
 // one-notice window (the old kind 'alert'), whose Back and Dismiss return here. A notice says how long ago it happened

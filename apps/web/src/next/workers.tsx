@@ -15,7 +15,7 @@ type Queue = { done: number; total: number; items: { id?: string; text?: string;
 export type WorkerSprint = { task: { item?: string } | null; ready: Mark; verdict: Mark; idleSince: number | null; work: Queue; paused: boolean }
 export type WorkerRow = { id: string; title: string; agent: string; state: "running" | "idle" | "stopped" | "needs-review"; sprint?: WorkerSprint }
 
-// The old card's statuses (macro-card.mjs workerStatus): an ask first, then a paused sprint, then P9's review of the commit
+// The old card's statuses: an ask first, then a paused sprint, then P9's review of the commit
 // it reported ready (a verdict on an older commit is not one of this version), then ready, then how the chat stands.
 const LABEL = { asked: "Asked", paused: "Paused", passed: "Passed", fix: "Fix", ready: "Ready", stopped: "Stopped", idle: "Idle", working: "Working" }
 export function workerStatus(w: WorkerRow): keyof typeof LABEL {

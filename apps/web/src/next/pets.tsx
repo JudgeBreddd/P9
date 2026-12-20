@@ -1,4 +1,4 @@
-// Pets on /next, the old screen's (cards-modal.mjs tickPets, settings-view.mjs petSettings), in a lazy chunk: the page loads
+// Pets on /next, the old screen's, in a lazy chunk: the page loads
 // it only once a focus on screen has pets on (ChatPet) or Settings opens in a window that keeps pets (PetsGroup). Pets
 // start off, so a fresh install loads no pet code and no sheet.
 import * as React from "react"

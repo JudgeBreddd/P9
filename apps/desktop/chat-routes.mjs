@@ -139,7 +139,7 @@ export const chatRoutes = (AGENT_IDS) => {
   return {
     list: () => ['GET', '/chat?lists=fresh'], // with each agent's model lists
     // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
-    // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places (chat-view.mjs).
+    // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
     events: ({ after = 0, wait = 0, only, until, tail }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
       && (only === undefined || Array.isArray(only) && only.length <= 100 && only.every(uuid)) && (until === undefined || Number.isSafeInteger(until) && until >= 0)
       && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= TAIL_MAX)

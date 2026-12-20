@@ -1,5 +1,5 @@
 // The unused-chats check archived chats (each live 'archived' event carries auto: { hours, at }): one quiet line in the
-// bell per check, never a toast, as on the old screen (controller.mjs autoArchived). Each check counts its chats once
+// bell per check, never a toast, as on the old screen. Each check counts its chats once
 // (ids), or an older P9's record's count, which names none. A line closed stays closed while its check's last events come
 // in. The checks said are kept on this machine (p9-archived-said, the newest 50, shared with the old screen), so a reload
 // does not say them again.

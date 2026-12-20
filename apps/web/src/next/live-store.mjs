@@ -208,7 +208,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Text going back in a chat's box (a refused send, or a held one the daemon hands back unsent): the page puts it there.
   // keep: what the screen gave with the send (sendMessage opts.keep), handed back with it untouched.
   const back = (id, text, files = [], keep) => { for (const fn of backs) fn(id, text, files, keep); };
-  // A queued message edited where it waits (the old screen's pencil, chat-view.mjs heldEdit): held ID -> { chat, text, was,
+  // A queued message edited where it waits: held ID -> { chat, text, was,
   // saving }. was: the daemon's words the edit started from (a save sends it, so another window's save meanwhile is a
   // 409 changed, never overwritten); saving: the words sent, the box read-only until the answer.
   const edits = new Map();
@@ -447,7 +447,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
-  // The chat's lists as the old screen reads them (chat-view.mjs liveModels): a profile chat has its one model; otherwise its
+  // The chat's lists as the old screen reads them: a profile chat has its one model; otherwise its
   // own report, with the agent's newer list's options when that is newer. A pick the lists no longer offer, or one that is
   // what the chat reported it is on, is no pick: it is not shown pending and not sent.
   const live = s => {
@@ -552,7 +552,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // chats (the old Mode pill's p9-mode:).
   let ask = null;
   const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch { return null; } };
-  // The phone's own queue (the old phone page's p9-queue:<id>, phone.ts): a message sent with the phone offline, or on the
+  // The phone's own queue: a message sent with the phone offline, or on the
   // phone while the chat waits on a question or approval (sent then, it would decline it), waits in this phone's storage,
   // through a reload, and goes once it can, with when 'queue' under its own operation ID (its qid): a lost answer or a
   // reload sends it again under that ID and the daemon replays it, never a second copy. One behind it queues too, so the
@@ -754,7 +754,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let agentList = null, asking = false, agentsAsk = 0;
   // Each agent's modes as GET /agents lists them ({ name, tier }); fillAgents fills the shared tables (modes, LOOSE).
   const agentModes = {};
-  // Until GET /agents answers, this computer's catalog over the preload (the old screen's, controller.mjs), so a first send
+  // Until GET /agents answers, this computer's catalog over the preload, so a first send
   // made before it answers starts in the start mode.
   const seed = agents => { for (const a of agents) if (/^[a-z0-9-]+$/.test(a?.id)) agentModes[a.id] = Array.isArray(a.modes) ? a.modes : []; };
   if (Array.isArray(preload?.agents)) { fillAgents(preload.agents, preload.local === true); seed(preload.agents); }
@@ -1255,7 +1255,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       });
       return true;
     },
-    // A macro row's button on the open chat (macro-card.mjs's runMacro and stopMacro): a running one stops (the run the card
+    // A macro row's button on the open chat: a running one stops (the run the card
     // shows), a prompt macro is sent as a message, a command macro starts a run. A refusal says why under the box. One
     // request per macro at a time (the old card disabled its button), so a double click never starts or stops twice.
     // The card shows the plan windows (NextApp, while its usage section is on screen); the returned function stops it.
@@ -1277,7 +1277,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // reads as daemon-unavailable; a 200 puts the daemon's macro in the card's list.
     saveMacro: (pid, macro, rev, fields) => macroWrite(pid, call('saveMacro', { id: pid, macro, ...(rev && { rev }), fields })),
     deleteMacro: (pid, macro, rev) => macroWrite(pid, call('deleteMacro', { id: pid, macro, rev }), macro),
-    // A chat's scheduled prompts (the old card's schedule-card.mjs calls): no answer reads as daemon-unavailable.
+    // A chat's scheduled prompts: no answer reads as daemon-unavailable.
     schedules: id => sure(call('schedules', { id })),
     saveSchedule: (id, schedule) => sure(call('saveSchedule', { id, schedule })),
     removeSchedule: (id, schedule, by) => sure(call('removeSchedule', { id, schedule, by })),
@@ -1301,7 +1301,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return r?.body?.terminal ? { name, terminal: r.body.terminal }
         : { name, say: MACRO_WHY[r?.body?.error] ?? `Output did not show: ${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}.` };
     },
-    // The open chat's goal line (macro-card.mjs saveGoal): one save at a time per chat, and the newest text always goes; a
+    // The open chat's goal line: one save at a time per chat, and the newest text always goes; a
     // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).
     saveGoal(id, text) {
       const s = chats.get(id); if (!s?.loaded) return;

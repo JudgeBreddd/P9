@@ -1,4 +1,4 @@
-// A3 (2): the Usage window's Tokens and Cost tabs, loaded the first time one opens (mission-view.mjs turnsBody), so the
+// A3 (2): the Usage window's Tokens and Cost tabs, loaded the first time one opens, so the
 // shell's startup bundle does not carry them. page: the /usage/turns answer (server usage-turns.mjs): one row per day,
 // provider, model and profile, chats per provider. The figures are summed here; a sum covers only the turns that reported
 // it, and the lines under each view say how many did. A cost is shown only where a turn has a price: no price is never $0.

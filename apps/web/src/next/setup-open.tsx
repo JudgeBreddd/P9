@@ -1,11 +1,11 @@
-// The setup wizard's opener on /next (the old screen's welcome() and firstStart, settings-view.mjs and controller.mjs):
+// The setup wizard's opener on /next:
 // what /setup said last, the bell's Set up row, the one open on the first start, and the dialog that says so in words
-// when the wizard's own chunk (setup-steps.tsx; not setup-wizard, so the old screen keeps the one chunk of that name) could not load. Kept small: the screens load on first use.
+// when the wizard's own chunk (setup-steps.tsx) could not load. Kept small: the screens load on first use.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
-// settings-view.mjs's setupDone and STEP_NAMES, copied: exporting them from there put an export in the startup code
-// (the next-bundle budget). pick: an agent installed or signed in; off Linux tmux is null and counts as done.
+// setupDone and STEP_NAMES are kept here, out of setup-steps.tsx, so the startup code stays in the next-bundle budget.
+// pick: an agent installed or signed in; off Linux tmux is null and counts as done.
 export function setupDone(s: any): Record<string, boolean> { return { workspace: s.writable, pick: !!(s.claudeCli || s.codexCli || s.agyCli || s.claude || s.codex || s.agy), agents: !!(s.claude || s.codex || s.agy), mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
 export const STEP_NAMES: Record<string, string> = { workspace: 'workspace folder', agents: 'agent sign-in', mission: 'Bento files', terminal: 'terminal' };
 

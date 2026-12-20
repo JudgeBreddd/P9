@@ -1,4 +1,4 @@
-// Settings → General's Sessions (the old screen's #stopDlg, shell.html and controller.mjs): what closing and stopping do,
+// Settings → General's Sessions: what closing and stopping do,
 // Stop all (the daemon's: every P9-owned agent, script and terminal, verified, after one confirm) and, in a desktop
 // window, Persistent: off, quitting P9 runs Stop all first. One chat's session stops from its ⋯ menu in the side bar.
 import * as React from "react"

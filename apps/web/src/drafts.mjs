@@ -1,5 +1,5 @@
-// A2 step 7: the saved drafts menu, opened by Drafts beside the paperclip or by Ctrl+S in an empty box. Loads on first use
-// (chat-view.mjs drafts). A draft clicked leaves the list and goes back in the box; its x deletes it; Esc or a click outside
+// A2 step 7: the saved drafts menu, opened by Drafts beside the paperclip or by Ctrl+S in an empty box. Loads on first use.
+// A draft clicked leaves the list and goes back in the box; its x deletes it; Esc or a click outside
 // closes the menu. The list is chat-view's DRAFTS key: newest first, text, quotes and when it was saved.
 import { ageOf } from './helpers.mjs';
 let shut = null;

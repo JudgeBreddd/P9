@@ -1,4 +1,4 @@
-// Anymouse on /next: the old screen's idea / bug / gripe box (controller.mjs Anymouse, shell.html #amDlg). The desktop
+// Anymouse on /next: the old screen's idea / bug / gripe box. The desktop
 // main process sends it; the daemon files it as an issue or main opens GitHub's prefilled page. Loaded when first
 // opened, so startup carries only the top bar's button.
 import * as React from "react"

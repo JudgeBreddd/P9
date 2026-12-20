@@ -1,4 +1,4 @@
-// Git actions on /next's Workspace card (the old screen's git-card.mjs): the row's button (Commit, Push or Pull, as
+// Git actions on /next's Workspace card: the row's button (Commit, Push or Pull, as
 // git-state.mjs quickAction picks), its menu with View PR and Open PR, the open PR's row (its checks and one action),
 // the commit, push, Open PR and merge dialogs, and Write it in the commit and Open PR dialogs. NextApp loads it lazily, only for a live chat with a git status. The
 // rules and words are git-state.mjs's, shared with the old card.
@@ -24,14 +24,14 @@ type PrAsk = { act: Act; c: { source: string; branch: string; base: string; base
 // The PR read as the daemon gave it (gitPr), or null while none is shown.
 export type GitPr = { pr: { number: number; title: string; url: string; detail?: { headOid: string; base: string; failing?: { name: string; url?: string }[] } } | null; [k: string]: unknown } | null
 
-// What an action says while it is out (git-card.mjs send).
+// What an action says while it is out.
 const runOf = (a: Act) => a.action === "merge" ? (a.confirm ? "Merging…" : "Asking GitHub…") : a.action === "ready" ? "Marking ready…"
   : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…" } as Record<string, string>)[a.action]
-// What the Open PR dialog held, per chat, source repository and branch, until a PR is opened or found (git-card.mjs
-// prDrafts): a refused or failed one reopens with it, never on another branch's PR.
+// What the Open PR dialog held, per chat, source repository and branch, until a PR is opened or found:
+// a refused or failed one reopens with it, never on another branch's PR.
 const prDrafts = new Map<string, { title: string; body: string; draft: boolean }>()
 const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => [chatId, x.source, x.branch].join("\0")
-// What the commit dialog held, per chat, until a commit lands (git-card.mjs drafts): a refused one reopens with it.
+// What the commit dialog held, per chat, until a commit lands: a refused one reopens with it.
 const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
 
 // NextApp keys it by chat; an answer's notice shows wherever the person is, as the old card's toasts do.
@@ -171,7 +171,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   )
 }
 
-// The commit dialog (git-card.mjs commitDialog): the files, all ticked (untick to leave one out), the message, an optional
+// The commit dialog: the files, all ticked (untick to leave one out), the message, an optional
 // new branch, Commit and Cancel. On the default branch, or one P9 cannot tell is not it, it says so and the button names it.
 function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string; st: GitStatus; close: () => void; send: (a: Act) => Promise<void>; write: (a: Act) => Promise<GitAnswer> }) {
   // The status as the dialog opened: a read meanwhile (a turn's end) adds no file, and the head and stamp sent are the
@@ -240,7 +240,7 @@ function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string
   )
 }
 
-// Open PR (git-card.mjs prDialog): where it goes (the source and base repositories and branches, as GitHub has them), with
+// Open PR: where it goes (the source and base repositories and branches, as GitHub has them), with
 // the title and description started from the commit. Draft is ticked: a PR opened from P9 asks for review only when the
 // person says. What it held reopens a refused or failed one, for the same source repository and branch only.
 function PrDialog({ chatId, ask, close, send, write }: { chatId: string; ask: PrAsk; close: () => void; send: (a: Act) => Promise<void>; write: (a: Act) => Promise<GitAnswer> }) {

@@ -1631,7 +1631,7 @@ export async function mountK9(outer, opts = {}) {
     || (outer.contains(document.activeElement) && !!document.activeElement.matches?.('input, textarea, select'));
   // This page's own board: the same space and the same file (Settings can point Main at another file).
   const ownBoard = (b) => b.spaceName === space && (b.spaceId ?? null) === (fileNow ?? b.spaceId ?? null);
-  // Only what changed is drawn again (as P9's panes are, morph.mjs): the same tiles on the same board repaint just the tiles
+  // Only what changed is drawn again: the same tiles on the same board repaint just the tiles
   // whose own part of the overview moved, so the others keep their place, scroll and frames. A tile added or gone, a tile's
   // starting size, the board, a deleted space, a new day or any other field draws the whole board as before.
   const PARTS = { waiting: ['queue', 'space', 'scripts'], section: ['space', 'scripts'], apps: ['apps', 'pages'], primary: ['primary'], usage: [], folder: [] };

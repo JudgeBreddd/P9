@@ -74,8 +74,8 @@ export const defaultMode = agent => { const m = ls('p9-mode-default:' + agent); 
 export const startMode = agent => { const last = ls('p9-mode:' + agent), m = defaultMode(agent) || (!LOOSE[last] || ls('p9-mode-ok:' + last) ? last : ''); return modes[agent]?.includes(m) ? m : AUTO[agent] ?? ''; };
 export const sentMode = (agent, mode) => (!CATALOG.ours || modes[agent]?.includes(mode)) && mode || undefined;
 export const modesNote = () => CATALOG.ours ? SECURITY.noLoose : SECURITY.noModes;
-// Review 14: Unrestricted mode as one change of the daemon's two settings, File protection then the agent lock (desktop
-// settings-view.mjs, phone phone.ts). write(key, on, rev) makes one change and answers the daemon's { on, rev } (the
+// Review 14: Unrestricted mode as one change of the daemon's two settings, File protection then the agent lock (the
+// desktop's and the phone's Settings). write(key, on, rev) makes one change and answers the daemon's { on, rev } (the
 // setting as it now is), or { error } when it was refused or not answered; read(key) answers the same without a change.
 // A refusal, a "keep it" answer (on comes back unchanged), or (turning on) no loosened mode known once the writes are done
 // (the catalog can land meanwhile) puts back every setting this changed, newest first, and names any it could not put back.

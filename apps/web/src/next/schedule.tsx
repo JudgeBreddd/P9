@@ -1,4 +1,4 @@
-// A live chat's scheduled prompts on /next: the old card's Scheduled list and its Schedule a prompt form (schedule-card.mjs)
+// A live chat's scheduled prompts on /next: the old card's Scheduled list and its Schedule a prompt form
 // in one dialog, opened from the clock beside the paperclip. NextApp loads it lazily. The words and checks are
 // schedule-rules.mjs's, shared with the old card; the daemon keeps and sends them (schedules.mjs) and checks again.
 // ScheduledSection is the same list on the Workspace card, as the old card's Scheduled rows; its Edit opens the dialog on that row.

@@ -1244,7 +1244,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     setProtection(on); protectRev = randomUUID();
     return c.json({ on: protection(), rev: protectRev });
   });
-  // The Mission edit form (mission-editor.mjs), desktop only: names and icons of buttons, apps, links and sections, through the
+  // The Mission edit form, desktop only: names and icons of buttons, apps, links and sections, through the
   // MCP tools' own update() with its guards. File protection asks first: the form sends confirm once the user agreed.
   const editing = async (c, next) => { await reloadSettings(true); return settings ? next() : c.json({ error: settingsInvalid ? 'settings-invalid' : 'settings-missing' }, 503); };
   app.get('/mission/edit', editing, async (c) => c.json(await mcp.editState()));

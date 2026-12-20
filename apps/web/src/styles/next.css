@@ -279,7 +279,7 @@ body {
 /* Continue on phone (phone-link.mjs's body), as the old screen draws it. */
 .next-phone .qr{background:#fff;padding:8px;border-radius:8px;width:min(240px,70vw);margin:0 auto}.next-phone .qr svg{display:block;width:100%;height:auto}.next-phone input{width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--foreground);font:12px ui-monospace,monospace}.next-phone .muted{color:var(--muted-foreground)}.next-phone .sm{font-size:12px}.next-phone code{font-family:ui-monospace,monospace;font-size:.9em}
 
-/* The status bar under /next (the old bar's look, shell.css .statusbar). */
+/* The status bar under /next. */
 .next-status { display: flex; height: 24px; flex-shrink: 0; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); min-width: 0; white-space: nowrap; }
 .next-status [data-slot="button"] { height: 20px; padding: 0 6px; font-size: 11px; }
 /* A phone's bottom nav (the old phone page's tab bar): one even column a tab, the home indicator's room under it, gone while
@@ -321,7 +321,7 @@ body.kbd .next-phone-nav { display: none; }
   -webkit-app-region: no-drag;
 }
 
-/* The Usage page's Tokens and Cost tabs (usage-history.mjs HTML), copied from shell.css and d1.css's .dot, which /next does not load. */
+/* The Usage page's Tokens and Cost tabs (usage-history.mjs HTML), and their .dot. */
 .next-usage .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted-foreground)}
 .next-usage{--agent-claude:#d97757;--agent-codex:#3b82f6}  /* the agents' own colours, as the old screen's */
 .next-usage .dot[data-agent="claude"]{background:var(--agent-claude)}
@@ -358,7 +358,7 @@ body.kbd .next-phone-nav { display: none; }
 .next-usage button{font-size:12px;padding:3px 8px;border-radius:6px;color:var(--muted-foreground)}
 .next-usage button:hover,.next-usage button[aria-pressed=true]{color:var(--foreground)}.next-usage button:hover{background:var(--accent)}
 .next-usage .uh-provs li span{white-space:nowrap}
-/* The Limits tab's rows (helpers.mjs paceRow HTML), shell.css's .prow on /next's tokens. */
+/* The Limits tab's rows (helpers.mjs paceRow HTML), on /next's tokens. */
 [data-page="usage"] .prow{--pc:var(--primary);margin:0 0 10px}[data-page="usage"] .prow[data-hot="1"]{--pc:var(--status-interrupted)}[data-page="usage"] .prow[data-hot="2"]{--pc:var(--destructive)}
 [data-page="usage"] .prow-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;margin-bottom:5px;font-size:12px;color:var(--muted-foreground)}
 [data-page="usage"] .prow-l{min-width:64px}[data-page="usage"] .prow-h b{font-size:15px;font-weight:600;color:var(--foreground);font-variant-numeric:tabular-nums}

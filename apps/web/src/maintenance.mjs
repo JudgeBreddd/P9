@@ -1,6 +1,6 @@
 import { esc, info } from './helpers.mjs';
 
-// MT1: Settings → Maintenance, for when P9 misbehaves. Each button also has a Ctrl K entry (controller.mjs cmds); `when`
+// MT1: Settings → Maintenance, for when P9 misbehaves. Each button also has a Ctrl K entry; `when`
 // says whether this window offers it (the desktop's window.p9; Rebuild only in a source checkout); focus: its Ctrl K row only while that focus is on
 // (U8: Mission is off in Settings, or a slim Temporary remote has none).
 // With Bento on, a row's words name Mission as Bento (as missionName does), in Settings and in Ctrl K alike. No import here:

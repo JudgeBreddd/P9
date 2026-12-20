@@ -1,5 +1,5 @@
-// The Workspace card's machine line on the desktop: a click opens the old screen's server menu (controller.mjs
-// renderServerMenu): the machines to work on, This computer, Disconnect, and Add a machine (Settings > Remote Connect).
+// The Workspace card's machine line on the desktop: a click opens the server menu:
+// the machines to work on, This computer, Disconnect, and Add a machine (Settings > Remote Connect).
 // Connect and This computer: main reloads the window onto the chosen P9, so nothing here draws again.
 import * as React from "react"
 import { ChevronDownIcon } from "lucide-react"
@@ -19,7 +19,7 @@ type Bridge = {
   remoteState?: (host: string) => Promise<string>; getStatus?: () => Promise<{ status?: string; error?: string }>
   remoteAgents?: (names: null) => Promise<unknown>
 }
-// Each machine's row says how it stands, as the old menu (controller.mjs PROBE_STATE, SERVER_STATE): a saved or last-used
+// Each machine's row says how it stands, as the old menu: a saved or last-used
 // remote is asked whether P9 runs there; the remote in use, whether this window still reaches its P9.
 type Said = [dot: "off" | "ok" | "warn" | "bad" | "wait", say: string]
 const PROBE: Record<string, Said> = { p9: ["ok", "P9 running"], "no-p9": ["warn", "P9 not running"], unreachable: ["bad", "Unreachable"] }

@@ -1,4 +1,4 @@
-// /next's live Files panel (the old screen's files-view.mjs tree and mission-view.mjs file modal): the Current project's or
+// /next's live Files panel: the Current project's or
 // the workspace's folders, and a file opened in the modal editor (edit, save with the daemon's hash check, the changed-on-disk
 // choice) or as an image. FileTree and FileEditor read only through a Files object, so the phone's Files view (PhoneFiles,
 // over this origin's /files routes) uses them too. Loaded on first open.

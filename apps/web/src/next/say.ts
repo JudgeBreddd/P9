@@ -1,4 +1,4 @@
-// /next's bottom-right notices (the old screen's toast in cards-modal.mjs): its words, level and kind, on the pinned
+// /next's bottom-right notices: its words, level and kind, on the pinned
 // toast.tsx. A notice fades after 6 s (the old --toast-life); hovering the stack holds it. done: the old toast's second
 // argument; a notice not done also waits in the Notification Center (kept) until dismissed there, as the old S.alerts.
 // Every notice opens its one-notice window (shown, drawn by bell.tsx) from its toast's Open or its row in the center.
