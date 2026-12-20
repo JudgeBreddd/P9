@@ -613,7 +613,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }));
     // An Ask's change comes on the asking chat, or on a chat its answer opened: it is kept by its ID either way.
     if (ev.type === 'ask' && typeof ev.data?.id === 'string') { asks.set(ev.data.id, ev.data); askTouched.add(ev.data.id);
-      globalThis.dispatchEvent?.(new Event('p9:asks')); // Bento's widgets that use Asks read them again (k9/widgets/card.mjs), as chat-view.mjs
+      globalThis.dispatchEvent?.(new Event('p9:asks')); // Bento's widgets that use Asks read them again (k9/widgets/card.mjs)
       // A note goes when the Ask ends (answered, withdrawn), never on 'delivering': that push and the reopen can both land
       // after the reply. On 'open' an own answer still on its way did not land; a note about another window's answer goes with
       // it (the buttons are back); an own not-sent note stays.

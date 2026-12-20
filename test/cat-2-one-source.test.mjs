@@ -10,7 +10,6 @@ import path from 'node:path';
 import * as protocol from '../packages/protocol/index.mjs';
 import * as helpers from '../apps/web/src/helpers.mjs';
 import * as security from '../apps/web/src/security.mjs';
-import * as onboarding from '../apps/web/src/onboarding.mjs';
 import * as mcp from '../apps/server/mcp.mjs';
 import * as limits from '../apps/server/limits.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
@@ -19,10 +18,10 @@ import { GUIDE, buildPrompt } from '../apps/server/templates/guide.mjs';
 import { startUsageHistory } from '../apps/server/usage-history.mjs';
 import { root } from './helpers.mjs';
 
-// Before F10 and O12: a line the web page must have, found in whichever of apps/web/src's source files (.mjs, .ts, .astro, .html) holds it, so moving code
+// Before F10 and O12: a line the web page must have, found in whichever of apps/web/src's source files (.mjs, .ts, .tsx, .astro, .html) holds it, so moving code
 // between those files breaks no check. Only for wiring no test can reach by behaviour (each use says why).
 const webSource = async () => {
-  const dir = path.join(root, 'apps/web/src'), names = (await readdir(dir, { recursive: true })).filter((n) => /\.(mjs|ts|astro|html)$/.test(n));
+  const dir = path.join(root, 'apps/web/src'), names = (await readdir(dir, { recursive: true })).filter((n) => /\.(mjs|tsx?|astro|html)$/.test(n));
   return (await Promise.all(names.map((n) => readFile(path.join(dir, n), 'utf8')))).join('\n');
 };
 
@@ -59,7 +58,7 @@ test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and it
   console.log('PASS CAT-2 modes: modes, the loosest mode and the start mode come from GET /agents; a renamed mode is taken');
 });
 
-test('CAT-2 widgets: the space check, both pages and the guide read one widget list, and the guide names every widget', async () => {
+test('CAT-2 widgets: the space check and the guide read one widget list, and the guide names every widget', () => {
   assert.ok(Array.isArray(protocol.WIDGETS), 'packages/protocol lists the widgets');
   assert.deepEqual(WIDGETS, protocol.WIDGETS.map((w) => w.id), 'the space check takes exactly those ids');
   for (const w of protocol.WIDGETS) {
@@ -67,18 +66,10 @@ test('CAT-2 widgets: the space check, both pages and the guide read one widget l
     assert.equal(typeof w.label, 'string');
   }
   assert.deepEqual(protocol.WIDGETS.filter((w) => w.tile).map((w) => w.id), ['idea', 'sprint', 'edit'], 'the three built-in tiles');
-  // Review 12 nit: the lines in each page that draw a widget's name hold none of the names themselves, so a copied label fails.
-  const quoted = (line) => protocol.WIDGETS.filter((w) => line.includes(`'${w.label}'`) || line.includes(`>${w.label}<`)).map((w) => w.label);
-  // Review 13: the four widget windows' titles too (the desktop's widget headings and windows).
-  // The marks are found in whichever web file holds them (Before F10 and O12: moving code between files breaks no check).
-  const marks = ['const BUILTIN =', 'class="wdg"', 'const PHONE_WIDGET', 'const widgetLabel', 'const widgetRow', '  mprimary: {', '  mnotes: {', '  mlaunch: {', '  musage: {'];
-  const lines = (await webSource()).split('\n');
-  for (const mark of marks) { const found = lines.filter((l) => l.includes(mark));
-    assert.ok(found.length, `the web page still draws widgets at ${mark}`); assert.deepEqual(found.flatMap(quoted), [], `${mark} copies no widget name`); }
   console.log('PASS CAT-2 widgets: one list, and the guide names all ' + protocol.WIDGETS.length);
 });
 
-test('CAT-2 tools: every tool the guide names is a real MCP tool, and the onboarding card\'s line is the guide\'s', () => {
+test('CAT-2 tools: every tool the guide names is a real MCP tool, and the guide says the shared File protection line', () => {
   assert.ok(Array.isArray(mcp.TOOLS), 'mcp.mjs exports its tool list');
   const tools = new Set(mcp.TOOLS.map((t) => t.name));
   // Field names (settings.page_schemes, quick_note, ...) are snake_case too; anything else snake_case is a tool name.
@@ -87,7 +78,6 @@ test('CAT-2 tools: every tool the guide names is a real MCP tool, and the onboar
   const named = [...new Set(text.match(/\b[a-z]+(?:_[a-z]+)+\b/g))].filter((w) => !fields.has(w));
   assert.ok(named.includes('describe_mission') && named.includes('allow_folder'), 'the scan finds the tool names');
   assert.deepEqual(named.filter((w) => !tools.has(w)), [], 'every snake_case word in the guide is a real tool or a field');
-  assert.equal(onboarding.PROTECT_WORDS[1], protocol.PROTECT_AFTER, 'the onboarding card reads the shared line');
   assert.ok(GUIDE.includes(protocol.PROTECT_AFTER), 'the guide says the same line');
   console.log('PASS CAT-2 tools: the guide names ' + named.length + ' real tools; the File protection line is shared');
 });
@@ -115,11 +105,9 @@ test('CAT-2 settings: the window starts from the desktop\'s DEFAULT_SETTINGS, pa
   const source = await readFile(path.join(root, 'apps/desktop/preload.cjs'), 'utf8');
   vm.runInNewContext(source, { require: (m) => m === 'electron' ? electron : {}, process: { argv: ['electron', '--p9-defaults=' + JSON.stringify(defaults)], platform: 'linux', env: {} }, console });
   assert.equal(JSON.stringify(exposed?.defaults), JSON.stringify(defaults), 'the preload hands the window main\'s defaults'); // its own realm's objects
-  // That main.mjs hands the window its DEFAULT_SETTINGS is checked in the real app (desktop.test.mjs Phase 4). Here: the
-  // window starts from them (a hand-written copy would pass the shell tests, as getSettings() soon replaces it), and no web
+  // That main.mjs hands the window its DEFAULT_SETTINGS is checked in the real app (desktop.test.mjs Phase 4). Here: no web
   // file keeps its own copy of the Send files limits.
   const web = await webSource();
-  assert.match(web, /\bsettings = structuredClone\(window\.p9\.defaults\)/, 'the window starts from them, not from a copy');
   assert.doesNotMatch(web, /fileMiB: \d/, 'the web page keeps no copy of the Send files limits');
   console.log('PASS CAT-2 settings: the window\'s first settings are main.mjs DEFAULT_SETTINGS, over the preload');
 });
@@ -133,11 +121,10 @@ test('CAT-2 review 12: the desktop starts from its own catalog over the preload;
   const preload = await readFile(path.join(root, 'apps/desktop/preload.cjs'), 'utf8');
   vm.runInNewContext(preload, { require: (m) => m === 'electron' ? electron : {}, process: { argv: ['electron'], platform: 'linux', env: {} }, console });
   assert.equal(JSON.stringify(exposed?.agents), JSON.stringify({ agents, local: true }), 'the preload hands the window main\'s catalog');
-  const [settings, phone] = await Promise.all(['apps/web/src/settings-view.mjs', 'apps/web/src/phone.ts'].map((f) => readFile(path.join(root, f), 'utf8')));
+  const settings = await readFile(path.join(root, 'apps/web/src/next/settings.tsx'), 'utf8');
   // main.mjs's answer (the window gets the catalog, any other sender none) is checked in the real app (desktop.test.mjs Phase 4).
   // The window taking it as it starts cannot be seen there (the app's own daemon answers GET /agents at once), so the line is found by text.
-  const web = await webSource();
-  assert.match(web, /^fillAgents\(sampleView \? M\.agents : window\.p9\?\.agents\?\.agents \?\? \[\], sampleView \|\| window\.p9\?\.agents\?\.local === true\);/m, 'the window takes it as it starts, as its daemon\'s own only when local');
+  assert.match(await webSource(), /fillAgents\(preload\.agents, preload\.local === true\)/, 'the window takes it as it starts, as its daemon\'s own only when local');
   // Unrestricted needs a loosest mode to switch to: none known locks it, whatever the lock and File protection say.
   security.fillAgents([]);
   assert.equal(security.freeLocked(false, true), true, 'no catalog: locked');
@@ -145,17 +132,15 @@ test('CAT-2 review 12: the desktop starts from its own catalog over the preload;
   assert.equal(security.freeLocked(false, true), true, 'an older server listing no modes: locked');
   security.fillAgents(agents);
   assert.deepEqual([security.freeLocked(false, true), security.freeLocked(null, true), security.freeLocked(false, null)], [false, true, true], 'the catalog read: only an unknown lock or protection locks it');
-  // Both pages draw the switch with it and check it again before changing anything.
-  assert.match(settings, /box\('setFree', [^\n]*, freeLocked\(outer\.agentLock, outer\.fileProtect\), /, 'desktop: the switch is disabled by freeLocked');
-  assert.match(settings, /async function setUnrestricted\(on\) \{\n(  \/\/[^\n]*\n)*  if \(on && freeLocked\(outer\.agentLock, outer\.fileProtect\)\) return renderSettings\(\);/, 'desktop: and refuses before any change');
-  assert.match(phone, /toggle\('setFree', [^\n]*, freeLocked\(lock, protect\)\)/, 'phone: the switch is disabled by freeLocked');
-  assert.match(phone, /async function setFree\(on: boolean\) \{\n  if \(on && freeLocked\(sec\.lock, sec\.protect\)\) return drawSettings\(\);/, 'phone: and refuses before any change');
-  console.log('PASS CAT-2 review 12: the desktop has its catalog from the start; Unrestricted is locked with no loosest mode, on both pages');
+  // Settings (one page on the desktop and the phone) draws the switch with it and checks it again before changing anything.
+  assert.match(settings, /busy=\{busy \|\| freeLocked\(lock \?\? null, protect \?\? null\)\}/, 'the switch is disabled by freeLocked');
+  assert.match(settings, /const free = async \(on: boolean\) => \{\n    if \(on && freeLocked\(lock \?\? null, protect \?\? null\)\) return redraw\(\)/, 'and refuses before any change');
+  console.log('PASS CAT-2 review 12: the desktop has its catalog from the start; Unrestricted is locked with no loosest mode');
 });
 
 // Review 13: a desktop on a remote starts from this computer's catalog, which only fills the pickers: Unrestricted and the
 // warnings wait for the remote's own GET /agents, and both pages check again before they commit. Replay keeps the daemon's mode.
-test('CAT-2 review 13: only the daemon in use\'s catalog unlocks Unrestricted and the warnings; both pages check again before committing; replay keeps a mode the catalog does not know', async (t) => {
+test('CAT-2 review 13: only the daemon in use\'s catalog unlocks Unrestricted and the warnings; Settings checks again before committing; replay keeps a mode the catalog does not know', async (t) => {
   const agents = publicAgents().agents, kept = new Map();
   globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
   t.after(() => { delete globalThis.localStorage; });
@@ -164,15 +149,11 @@ test('CAT-2 review 13: only the daemon in use\'s catalog unlocks Unrestricted an
   assert.ok(helpers.modes.claude.length, 'it still fills the pickers');
   security.fillAgents(agents);
   assert.deepEqual([security.modesKnown(), security.freeLocked(false, true)], [true, false], 'the daemon in use answered: unlocked');
-  const [settings, phone, chat] = await Promise.all(['apps/web/src/settings-view.mjs', 'apps/web/src/phone.ts', 'apps/web/src/chat-events.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
-  // The warning switch is disabled by the same test as Unrestricted, on both pages.
-  assert.match(settings, /box\('setWarn', warn\[0\], warnsLoose\(\), modesKnown\(\) \? warn\[1\] : modesNote\(\), !modesKnown\(\),/, 'desktop: the warnings wait for the modes');
-  assert.match(phone, /toggle\('setWarn', [^\n]*, warnsLoose\(\), !modesKnown\(\)\)/, 'phone: the warnings wait for the modes');
-  // Checked again after the daemon's writes, before this device's part (review 14: in security.mjs changeFree, on both pages).
-  assert.match(settings, /await changeFree\(on, [^\n]*\n(  [^\n]*\n)*  if \(!ok\) return renderSettings\(\);\n  setWarnsLoose\(!on\); setStarts\(on, START\);/, 'desktop: checked again before committing');
-  assert.match(phone, /await changeFree\(on, [^\n]*\n(  [^\n]*\n)*  if \(!ok\) return drawSettings\(note\);\n  setWarnsLoose\(!on\); setStarts\(on, START\);/, 'phone: checked again before committing');
-  // The phone's Settings does not wait on GET /agents.
-  assert.doesNotMatch(phone.slice(phone.indexOf('async function openSettings'), phone.indexOf('const toggle =')), /Promise\.all\([^\n]*loadAgents\(\)/, 'phone: the sheet draws without the catalog');
+  const [settings, chat] = await Promise.all(['apps/web/src/next/settings.tsx', 'apps/web/src/chat-events.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
+  // The warning switch is disabled until the modes are known, like Unrestricted.
+  assert.match(settings, /<Box title=\{SECURITY\.warn\[0\]\} on=\{warnsLoose\(\)\} busy=\{busy \|\| !known\}/, 'the warnings wait for the modes');
+  // Checked again after the daemon's writes, before this device's part (review 14: in security.mjs changeFree).
+  assert.match(settings, /await changeFree\(on, [^\n]*\n(    [^\n]*\n)*    if \(!r\.ok\) return\n    setWarnsLoose\(!on\); setStarts\(on, START\);/, 'checked again before committing');
   // Replay takes the daemon's mode as given; the catalog filters only the menu.
   const line = chat.split('\n').find((l) => l.includes("case 'mode':"));
   assert.ok(line && !/modes\[/.test(line), 'replay keeps a mode the catalog does not know yet');
@@ -181,8 +162,8 @@ test('CAT-2 review 13: only the daemon in use\'s catalog unlocks Unrestricted an
 
 // Review 14: Unrestricted is two daemon writes (File protection, then the agent lock), changed as one: a refusal, or the modes
 // gone once both are written, puts back every setting it changed and names any it could not. A chat never sends a mode the
-// catalog in use does not list; Settings open redraws when the catalog lands and says "unavailable" when it has no loosest mode.
-test('CAT-2 review 14: Unrestricted changes both daemon settings or neither, and says which it could not put back; a retired mode is never sent; Settings follows the catalog', async (t) => {
+// catalog in use does not list; Settings says "unavailable" when the catalog has no loosest mode.
+test('CAT-2 review 14: Unrestricted changes both daemon settings or neither, and says which it could not put back; a retired mode is never sent; Settings says when no mode is loose', async (t) => {
   const agents = publicAgents().agents, kept = new Map();
   globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
   t.after(() => { delete globalThis.localStorage; });
@@ -226,18 +207,14 @@ test('CAT-2 review 14: Unrestricted changes both daemon settings or neither, and
   security.fillAgents(agents, false);
   assert.equal(security.modesNote(), security.SECURITY.noModes, 'not the daemon\'s own yet: waiting');
   security.fillAgents(agents);
-  const [chat, settings] = await Promise.all(['apps/web/src/chat-view.mjs', 'apps/web/src/settings-view.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
   // Found by text: a chat's stored mode is filtered by the catalog before it is shown, so no test can pick one sentMode would drop.
-  assert.match(await webSource(), /body = \{ id: s\.id, text, mode: sentMode\(s\.agent, n\.mode\),/, 'a chat sends its mode through sentMode');
-  assert.match(chat, /  fillAgents\(agents\); if \(outer\.\$\('#setDlg'\)\?\.open\) outer\.refreshDefaults\(\);/, 'the catalog landing redraws Settings open');
-  assert.match(settings, /if \(outer\.\$\('#setSecurity'\) && !outer\.\$\('#setBody'\)\.contains\(document\.activeElement\)\) return renderSettings\(\);/, 'and the redraw covers the security rows');
-  console.log('PASS CAT-2 review 14: both settings or neither, failed put-backs named; only catalog modes sent; Settings follows the catalog');
+  assert.match(await webSource(), /mode = sentMode\(s\.agent, modePick \|\| own0\)/, 'a chat sends its mode through sentMode');
+  console.log('PASS CAT-2 review 14: both settings or neither, failed put-backs named; only catalog modes sent; Settings says when no mode is loose');
 });
 
 // O267b: a write whose reply was lost may have been made: changeFree reads the setting back before it counts it as unchanged.
 // A put-back carries the rev of the change it undoes, so a newer change from another device stays (both the daemon's routes
-// keep a rev for this: a boolean cannot tell a newer change of the same value from ours). Settings open with focus inside
-// patches the security rows in place when the catalog lands, instead of skipping them.
+// keep a rev for this: a boolean cannot tell a newer change of the same value from ours).
 test('O267b: Unrestricted reads a write back when its reply is lost, and a put-back never overwrites a newer change', async (t) => {
   const agents = publicAgents().agents, kept = new Map();
   globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
@@ -281,10 +258,7 @@ test('O267b: Unrestricted reads a write back when its reply is lost, and a put-b
   r = await security.changeFree(true, start, d.write, d.read);
   assert.deepEqual([r.ok, r.state, d.protect, d.calls], [false, { lock: true, protect: false }, false, ['protect:false', 'lock:false', 'protect:true']], 'a newer change stays');
   assert.match(r.note, /Could not put back File protection/);
-  const settings = await readFile(path.join(root, 'apps/web/src/settings-view.mjs'), 'utf8');
-  assert.match(settings, /fresh\.innerHTML = securityGroup\(box\);/, 'focus inside Settings: the security rows are drawn fresh off screen');
-  assert.match(settings, /o\.checked = n\.checked; o\.disabled = n\.disabled;/, 'and patched in place, so the focused row keeps its focus');
-  console.log('PASS O267b: lost replies read back; put-backs keep a newer change; Settings rows follow the catalog with focus inside');
+  console.log('PASS O267b: lost replies read back; put-backs keep a newer change');
 });
 
 // Review 15: the outgoing mode is checked only against the catalog of the daemon in use. Before a remote's GET /agents

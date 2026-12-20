@@ -313,6 +313,6 @@ test('an Ask being answered is not offered again, and a second answer to it says
 
 test('the live push and the Settings switch both tell Asks widgets to read again', () => {
   const src = (f) => readFileSync(path.join(root, 'apps/web/src', f), 'utf8');
-  assert.match(src('chat-view.mjs'), /if \(ev\.type === 'ask'\) dispatchEvent\(new Event\('p9:asks'\)\)/);
-  assert.match(src('settings-view.mjs'), /asksOn = r\.body\.on;[^\n]*dispatchEvent\(new Event\('p9:asks'\)\)/);
+  assert.match(src('next/live-store.mjs'), /if \(ev\.type === 'ask' [^\n]*\n\s*globalThis\.dispatchEvent\?\.\(new Event\('p9:asks'\)\)/);
+  assert.match(src('next/settings-chat.tsx'), /setAsks\(r\.body\.on\);[^\n]*dispatchEvent\(new Event\("p9:asks"\)\)/);
 });
