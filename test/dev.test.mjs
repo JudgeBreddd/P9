@@ -223,6 +223,23 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   const errors = []; dev.on('pageerror', error => canceled(error) || errors.push(error.stack ?? error.message)); // the stack names where it came from
   await dev.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
   assert.equal(await dev.locator('#status').textContent(), '');
+  // The editor follows /next's theme: one picked in Settings → General → Theme gives it the theme's id and colours, and P9
+  // gives back P9's.
+  const editorBg = () => dev.evaluate(() => getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue('--vscode-editor-background').trim());
+  await dev.waitForFunction(() => document.querySelector('.monaco-workbench') && !document.documentElement.dataset.look, null, { timeout: 30000 });
+  const p9Bg = await editorBg();
+  const theme = async (name, id) => {
+    await shell.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await shell.locator('[data-slot="settings-window"]').getByRole('button', { name: 'Theme' }).click();
+    await shell.getByRole('menuitemradio', { name }).click();
+    await shell.keyboard.press('Escape');
+    await dev.waitForFunction(id => (document.documentElement.dataset.look ?? '') === id, id, { timeout: 20000 });
+  };
+  await theme('Midnight', 'midnight');
+  await dev.waitForFunction(bg => getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue('--vscode-editor-background').trim() !== bg, p9Bg, { timeout: 20000 });
+  if (process.env.CI !== 'true') console.log('P9_SHOT dev-theme ' + (await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].capturePage()).toPNG().toString('base64'))));
+  await theme('P9', '');
+  await dev.waitForFunction(bg => getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue('--vscode-editor-background').trim() === bg, p9Bg, { timeout: 20000 });
   stage('const config = await dev.evalu'); // The view sits over /next's Dev area, kept clear of the floating cards. (That a
   // dialog hides it and leaving Dev takes it down: next-live-2 '/next in the desktop app reads the real daemon…' and
   // '/next: Dev Focus lays the editor view over its area, steps aside under a dialog…'.)

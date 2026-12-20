@@ -20,6 +20,7 @@ import { runnerChoices, profileModel, PING_NOTE } from "../helpers.mjs"
 import { FILE_PROTECTION_RISK } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
+import { applyTheme, savedTheme, themeChoices } from "./look"
 
 const ChatFocusPage = lazy(() => import("./settings-chat"))
 const PhoneAsks = lazy(() => import("./settings-chat").then((m) => ({ default: m.Asks })))
@@ -117,6 +118,7 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
   const [want, setWant] = React.useState<boolean>() // the value being saved, shown until the daemon answers
   const [tab, setTab] = React.useState<{ on: boolean; busy: boolean; failed: boolean }>({ on: true, busy: true, failed: false })
+  const [theme, setTheme] = React.useState(savedTheme)
   React.useEffect(() => {
     p9()?.terminal?.("greeting", {}).then((r: any) => setGreet(r?.status === 200 ? r.body.show : null), () => setGreet(null))
     p9()?.usage?.().then((r: any) => setTab({ on: r?.status !== 200 || r.body?.telemetryTab !== false, busy: false, failed: r?.status !== 200 }),
@@ -155,6 +157,9 @@ function General({ follow, runners, close, stop, show, updates }: { follow: (on:
           <Button variant="ghost" size="sm" onClick={() => zoomTo(1)}>Reset</Button>
         </Row>
       )}
+      <Row title="Theme" note="The colours of P9 on this device. The Dev Focus editor takes them too.">
+        <Pick label="Theme" value={theme} choices={themeChoices} off={false} change={(id) => { applyTheme(id); setTheme(id) }} />
+      </Row>
       {s && (
         <Row title="Your name" note={'Items waiting on you put this name after "needs". Empty: no name.'}>
           <Input key={s.name} data-slot="settings-name" aria-label="Your name" className="w-44" maxLength={40} autoComplete="off" spellCheck={false}

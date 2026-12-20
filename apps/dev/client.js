@@ -388,7 +388,8 @@ const followLook = async look => {
     return;
   }
   await themeService.setColorTheme(await named(look?.dark === false ? 'Light Modern' : 'P9 Prime'), 2);
-  if (!look) return;
+  // No look, or /next's own colours (no theme id): P9 Prime as it ships, without the colours a theme put over it.
+  if (!look?.theme) return v.workspace.getConfiguration().update('workbench.colorCustomizations', undefined, v.ConfigurationTarget.Global);
   const c = look.colors, bg = c.background, card = c.card, fg = c.foreground, dim = c['muted-foreground'], accent = c.primary;
   await v.workspace.getConfiguration().update('workbench.colorCustomizations', { ...surfaces(bg, card),
     'editor.foreground': fg, foreground: fg, descriptionForeground: dim,

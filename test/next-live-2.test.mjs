@@ -5811,6 +5811,70 @@ test('/next: the waiting folder in the bell: new items need you, old ones wait, 
   assert.deepEqual(errors, []);
 });
 
+// A DUWOP theme from Settings → General → Theme repaints /next in its colours, stays after a reload, and its colours go to the
+// Dev Focus editor (window.p9.look); P9 puts P9's own back. A saved theme P9 does not offer loads as P9.
+test('/next: Settings → General → Theme repaints the page in a DUWOP theme\'s colours, keeps it after a reload, sends the colours to the editor; P9 goes back', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript((LIST) => {
+    if (!sessionStorage.getItem('seeded')) { localStorage.setItem('p9-next-theme', 'not-a-theme'); sessionStorage.setItem('seeded', '1'); }
+    window.looks = [];
+    window.p9 = {
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 } }),
+      setSettings: async s => s,
+      look: async look => { window.looks.push(look); return { ok: true }; },
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  }, LIST);
+  const look = () => page.evaluate(() => [document.documentElement.dataset.theme ?? '', getComputedStyle(document.body).backgroundColor, window.looks.at(-1)]);
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]'), pick = win.getByRole('button', { name: 'Theme' });
+  await pick.waitFor({ timeout: 15000 });
+  const [theme0, bg0, sent0] = await look();
+  assert.deepEqual([theme0, bg0, sent0?.theme], ['', 'rgb(0, 0, 0)', ''], 'a saved theme P9 does not offer loads as P9, and P9\'s colours go to the editor');
+  assert.equal(sent0.colors.background, '#000000ff');
+  assert.equal(await pick.innerText(), 'P9');
+  await pick.click();
+  const names = await page.getByRole('menuitemradio').allInnerTexts();
+  for (const name of ['P9', 'Duskwood', 'Midnight', 'Event Horizon Azure']) assert.ok(names.includes(name), name + ' in ' + names);
+  assert.ok(!names.includes('Daylight') && !names.includes('Linen'), 'no light-only theme: ' + names);
+  await page.getByRole('menuitemradio', { name: 'Midnight' }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'midnight');
+  const [, bg1, sent1] = await look();
+  assert.notEqual(bg1, bg0, 'the page takes the theme\'s background');
+  assert.equal(sent1.theme, 'midnight');
+  assert.notEqual(sent1.colors.background, '#000000ff', 'the editor gets the theme\'s colours');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontFamily), await page.evaluate(() => getComputedStyle(document.body).fontFamily), 'the font stays P9\'s');
+  assert.match(await page.evaluate(() => getComputedStyle(document.body).fontFamily), /Inter Variable/);
+  await page.keyboard.press('Escape');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT theme-midnight ' + (await page.screenshot()).toString('base64')); }
+  await page.reload();
+  await page.locator('[data-slot="sidebar-nav"], nav').first().waitFor({ timeout: 15000 });
+  const [theme2, bg2, sent2] = await look();
+  assert.deepEqual([theme2, bg2, sent2?.theme], ['midnight', bg1, 'midnight'], 'kept after a reload, and sent to the editor at start');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await pick.click();
+  await page.getByRole('menuitemradio', { name: 'P9' }).click();
+  await page.waitForFunction(() => !document.documentElement.dataset.theme);
+  const [, bg3, sent3] = await look();
+  assert.deepEqual([bg3, sent3.theme, sent3.colors.background], ['rgb(0, 0, 0)', '', '#000000ff']);
+  assert.deepEqual(errors, []);
+});
+
 test('/next: the Settings window has the old six pages (Bento for Mission), General\'s rows and each focus mode\'s switch; each saves through the bridge, and Your name reaches the waiting item', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
