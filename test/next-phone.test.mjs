@@ -2462,3 +2462,42 @@ test('tmux missing: a phone\'s /next Terminal says to finish setup in the P9 des
   await shot(page, 'phone-next-no-tmux');
   assert.deepEqual(errors, []);
 });
+
+// The service worker (apps/web/public/sw.js) keeps the build's /_astro/ files, so
+// after the first load a next open, a reload or a new sign-in reads none of them again; and a page it did not take over (a hard
+// reload) asks it to (pages/next.astro).
+test('the phone\'s /next reads its app files once; a next open, a reload or a new sign-in reads none again, and a page the worker did not take over asks it to', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  const { page } = await phonePage(t, server, 'next-load', { serviceWorkers: 'allow' });
+  const context = page.context();
+  let seen = [], kept = 0, loads = 0;
+  context.on('requestfinished', async (request) => {
+    const at = loads; // an answer still pending when the next load starts counts for the load it belonged to, not that one
+    const response = await request.response().catch(() => null), sizes = await request.sizes().catch(() => null);
+    if (at !== loads) return;
+    if (response?.fromServiceWorker()) { if (new URL(request.url()).pathname.startsWith('/_astro/')) kept++; return; } // answered by the worker: not read over the network
+    if (!response) return;
+    seen.push({ url: new URL(request.url()).pathname, status: response.status(), kb: Math.max(0, sizes?.responseBodySize ?? 0) / 1024 }); // a cache hit says -1
+  });
+  const appKb = () => Math.round(seen.filter(r => r.url.startsWith('/_astro/') && r.status === 200).reduce((s, r) => s + r.kb, 0));
+  const load = async (name, go) => {
+    seen = []; kept = 0; loads++;
+    await go();
+    await page.waitForFunction(() => document.readyState === 'complete');
+    await page.waitForTimeout(3000); // the phone keeps a live connection open: networkidle never comes
+    const kb = appKb();
+    console.log('P9_LOAD ' + JSON.stringify({ name, requests: seen.length, appKb: kb, kept }));
+    assert.ok(kept > 0, name + ': the worker served the app files'); // so the 0 below is the worker's, not a load that read none
+    return kb;
+  };
+  // phonePage loaded /next twice already (sign-in, then the CSRF reload); the worker takes the page over and keeps the files.
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20000 });
+  assert.equal(await load('next-open', () => page.goto(server.origin + '/next/')), 0, 'a next open reads no app file again');
+  assert.equal(await load('reload', () => page.reload()), 0, 'a reload reads no app file again');
+  assert.equal(await load('new-login', async () => { await page.goto(server.origin + '/login'); await page.goto(server.origin + '/next/'); }), 0, 'a new sign-in reads no app file again');
+  // A hard reload leaves the page outside the worker; the page asks it to take over.
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Page.reload', { ignoreCache: true });
+  await page.waitForFunction(() => performance.getEntriesByType('navigation')[0]?.type === 'reload' && document.readyState === 'complete', null, { timeout: 20000 });
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 10000 });
+});
