@@ -1,5 +1,5 @@
 // The widget board, loaded by k9-mount.mjs the first time Bento is shown (a dynamic import, its own chunk), so K9,
-// gridstack and their CSS add nothing to the JS the shell parses at startup (test/shell-bundle.test.mjs).
+// gridstack and their CSS add nothing to the JS the shell parses at startup (test/next-bundle.test.mjs).
 // K9 itself sits in apps/web/src/k9/ (a copy of K9's src/), gridstack is the one new package.
 import { GridStack } from 'gridstack';
 import 'gridstack/dist/gridstack.min.css';

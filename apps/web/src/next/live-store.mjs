@@ -42,7 +42,7 @@ const labels = options => {
 };
 const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'failed' ? 'error' : 'running';
 // An Ask (asks.mjs) as a block, applied here and not in chat-events.mjs: only /next draws one, and that file is the old
-// shell's startup JS too (test/shell-bundle.test.mjs). The block stays where it was first asked, each later change
+// shell's startup JS too (test/next-bundle.test.mjs). The block stays where it was first asked, each later change
 // (answered, withdrawn) updating it there; the event also comes on a chat an answer opened in the asker's place, which
 // draws no block for it. 'ask' is in NOT_USE; an open one raises its chat in the list, as the daemon's list (raises).
 // A tool call still going when its turn ends (a Stop writes no closing update for it) is over too, so it stops running;

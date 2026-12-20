@@ -35,11 +35,6 @@ export function signInUrl(agent, text) {
 }
 // A space section's parts (mission-fields.mjs SECTION.order), in the order the desktop draws them when the section names none.
 export const PARTS = Object.freeze(['text', 'quick_note', 'notes', 'folders', 'refs', 'logs', 'buttons', 'data', 'cards', 'links', 'checklists', 'widgets']);
-// The parts in a section's order: the ones order names that defaults has, once each, then the rest in the order defaults lists them.
-export const partOrder = (order, defaults = PARTS) => {
-  const named = Array.isArray(order) ? order.filter((part, index) => defaults.includes(part) && order.indexOf(part) === index) : [];
-  return [...named, ...defaults.filter((part) => !named.includes(part))];
-};
 // The most events one history read returns (events with only and tail): the daemon refuses more, the desktop's bridge
 // too, and every screen loads a chat and each Show earlier page in reads of this size.
 export const TAIL_MAX = 200;

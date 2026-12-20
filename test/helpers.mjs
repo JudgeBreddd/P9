@@ -11,17 +11,6 @@ import { request } from 'node:http';
 import { randomUUID } from 'node:crypto';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
-// The shell has drawn what waits on you: bell items from loaded data on a visible bell. One render (renderCards) writes the
-// count from the loaded chats, waiting items and the setup row. data-items leaves out kept alerts (a remote-update alert can
-// come before the data has loaded), so an alert alone never passes this.
-export const shellReadyCheck = () => Number(document.querySelector('#rBell')?.dataset.items) > 0 && document.querySelector('#rBell').checkVisibility({ visibilityProperty: true });
-// The Set up row in the Notification Center (setup not done): open the bell, then the row, which opens the setup wizard.
-export const welcomeRow = (page) => page.locator('#mdlBody .mlist [data-i]', { hasText: 'Set up · ' });
-export async function welcomeFromBell(page, opts = {}) {
-  await page.locator('#rBell').click(opts);
-  await welcomeRow(page).click(opts);
-}
-export const shellReady = (page, opts) => page.waitForFunction(shellReadyCheck, null, opts);
 // D13: a profile seeded with a desktop's files (p9-settings.json) looks updated from an older P9, and the what's-new popup
 // would cover the window. Tests that seed one mark this version as already run.
 export const versionSeen = async (profile) => writeFile(path.join(profile, 'p9-version.txt'), JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version);
@@ -363,43 +352,4 @@ export async function openFiles(page, timeout = 20000) {
   await page.getByRole('combobox', { name: 'Search commands and chats' }).fill('Toggle files pane');
   await page.locator('[data-slot="command-item"]', { hasText: 'Toggle files pane' }).first().click();
   await tree.waitFor({ state: 'visible', timeout });
-}
-// O58 (l) / O71: the desktop window's startup waits (the live chat row, 'Chat live') timed out on CI and never in the dev space.
-// watchStartup(page) right after firstWindow() keeps the page's console errors and warnings; waitStartup() then waits as before
-// and, on a timeout, prints what the page drew and how long each startup read takes now (the desktop gives each daemon read
-// 10 s, so a read that hangs is the 15 s shape), then throws the same error. Each read here is capped at 3 s so the dump
-// itself cannot hold the test; a capped read prints as '> 3000 ms'.
-export function watchStartup(page) {
-  const watch = { opened: Date.now(), logged: [] };
-  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') watch.logged.push(m.type() + ': ' + m.text().slice(0, 300)); });
-  page.on('pageerror', (e) => watch.logged.push('pageerror: ' + String(e.message).slice(0, 300)));
-  return watch;
-}
-export async function waitStartup(page, watch, locator, { what, chat, timeout }) {
-  const started = Date.now();
-  return locator.waitFor({ timeout }).catch(async (error) => {
-    // O278: the page as it was at the timeout, taken before any read (a row drawn while one is out would hide the empty list).
-    const seen = await Promise.race([page.evaluate(async (chat) => {
-      const nav = document.querySelector('#nav'), r = chat && document.querySelector('#navList .row[data-chat="' + chat + '"]');
-      const drawn = { note: document.querySelector('#dataNote')?.textContent, focus: document.querySelector('.shell')?.dataset.focus, hidden: document.hidden,
-        rows: document.querySelectorAll('#navList .row').length, wrap: r ? r.closest('.rowwrap')?.outerHTML.slice(0, 400) ?? null : null,
-        // The list is never drawn while the panel is folded to the strip (panel.mjs stripped()).
-        panel: { collapsed: nav?.hasAttribute('data-collapsed'), narrow: nav?.parentElement?.hasAttribute('data-narrow'), width: innerWidth, strip: document.querySelectorAll('#rBots > *').length, html: document.querySelector('#navList')?.innerHTML.length } };
-      const timed = async (action, body) => {
-        const at = performance.now();
-        const r = await Promise.race([Promise.resolve().then(() => window.p9.chat(action, body)).catch((e) => ({ status: String(e) })), new Promise((resolve) => setTimeout(() => resolve({ status: 'no answer', capped: true }), 3000))]);
-        return { r, line: action + ' ' + r.status + (r.capped ? ' > 3000' : ' ' + Math.round(performance.now() - at)) + ' ms' };
-      };
-      // Fresh reads now, not the page's own startup reads. The list is drawn only after agents, profiles and start defaults
-      // answer (chat-view list()), so all three are timed; they run together. events needs chat ids: the one waited on, else
-      // every listed chat (none listed: skipped, it would only answer 400).
-      const [list, profiles, agents, starts] = await Promise.all([timed('list', {}), timed('profiles', {}), timed('agents', {}), timed('newChatDefaults', {})]);
-      const only = chat ? [chat] : (list.r.body?.conversations || []).map((c) => c.id);
-      const events = only.length ? await timed('events', { after: 0, only, tail: 200 }) : { r: {}, line: 'events skipped (no chat listed)' };
-      return { ...drawn, reads: [list.line, events.line + ' ' + (events.r.body?.events?.length ?? '-') + ' events', profiles.line, agents.line, starts.line],
-        listed: (list.r.body?.conversations || []).map((c) => ({ id: c.id.slice(0, 8), state: c.state })) };
-    }, chat ?? null).catch((e) => String(e)), new Promise((resolve) => setTimeout(() => resolve('the page did not answer in 8 s'), 8000).unref())]);
-    console.log('startup wait timed out (' + what + '): ' + JSON.stringify({ afterWindowMs: Date.now() - watch.opened, waitedMs: Date.now() - started, seen, logged: watch.logged }));
-    throw error;
-  });
 }

@@ -16,11 +16,11 @@ const ALLOW = {
   // delegate tool's description ("such as Fable's").
   'apps/server/delegate.mjs': 1, 'apps/server/usage-turns.mjs': 5,
   // Tests and the recorded agent fixtures, as of 2026-11-28.
-  'test/acp-v2.test.mjs': 2, 'test/chat-bar.test.mjs': 99, 'test/chat-o267.test.mjs': 41, 'test/chat.test.mjs': 64,
+  'test/acp-v2.test.mjs': 2, 'test/chat-o267.test.mjs': 41, 'test/chat.test.mjs': 64,
   'test/delegate-schedule.test.mjs': 1, 'test/delegate.test.mjs': 19,
-  'test/fake-acp-agent.mjs': 10, 'test/fake-acp-v2-agent.mjs': 2, 'test/mc16-phone-default.test.mjs': 12,
+  'test/fake-acp-agent.mjs': 10, 'test/fake-acp-v2-agent.mjs': 2, 
   'test/mission-checklist.test.mjs': 1, 'test/model-lists.test.mjs': 12, 'test/next-chats-daemon.test.mjs': 7, 'test/o214-v2-delivered.test.mjs': 2,
-  'test/o274-small-fixes.test.mjs': 2, 'test/phone-projects.test.mjs': 3,
+  'test/o274-small-fixes.test.mjs': 2,
   'test/profiles.test.mjs': 3,
   'test/ready-row.test.mjs': 1, 'test/sample-data.mjs': 4,
   'test/script-say.test.mjs': 3,

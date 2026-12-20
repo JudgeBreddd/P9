@@ -1,4 +1,4 @@
-// O208: CI's Linux Tests step runs shell-bundle (it times the shell's warm usable ms against a fixed budget) alone, after the
+// O208: CI's Linux Tests step runs next-bundle (it times /next's warm usable ms against a fixed budget) alone, after the
 // rest of its shard, never in one node --test beside other Electron files. This runs the step's own script from test.yaml with
 // a stand-in xvfb-run that logs each call, for every shard and for a dispatched file list.
 import test from 'node:test';
@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { root } from './helpers.mjs';
 
-const BUNDLE = 'test/shell-bundle.test.mjs';
+const BUNDLE = 'test/next-bundle.test.mjs';
 
 // The `run: |` block of the Linux job's "Tests" step, unindented.
 // C1 (O286), #573 r1 blockers 2 and 3: each call skips by the entries of its own files only; quarantined files run with the others.
@@ -25,7 +25,7 @@ const testsStep = async () => {
   return block.join('\n');
 };
 
-test('CI runs shell-bundle alone after its shard, and a failure in either part fails the job', { timeout: 60000, skip: process.platform !== 'linux' && 'the Linux CI Tests step' }, async (t) => {
+test('CI runs next-bundle alone after its shard, and a failure in either part fails the job', { timeout: 60000, skip: process.platform !== 'linux' && 'the Linux CI Tests step' }, async (t) => {
   const script = await testsStep();
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-shard-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -53,8 +53,8 @@ test('CI runs shell-bundle alone after its shard, and a failure in either part f
       assert.equal(skipOf(args[i]), own || null, `shard ${shard}: a call skips by its own files' entries only (${c})`);
     });
     const together = calls[0].split(' ');
-    assert.ok(!together.includes(BUNDLE), `shard ${shard} ran shell-bundle beside other files: ${calls[0]}`);
-    for (const c of calls.slice(1)) assert.equal(c, BUNDLE, `shard ${shard}: after its files, only shell-bundle runs alone`);
+    assert.ok(!together.includes(BUNDLE), `shard ${shard} ran next-bundle beside other files: ${calls[0]}`);
+    for (const c of calls.slice(1)) assert.equal(c, BUNDLE, `shard ${shard}: after its files, only next-bundle runs alone`);
     ran.push(...calls.flatMap((c) => c.split(' ')));
   }
   // C2 (O287): the convention tests run in the quick job instead.
@@ -65,16 +65,16 @@ test('CI runs shell-bundle alone after its shard, and a failure in either part f
   // A dispatched list (Run workflow with files): the same split.
   const named = { FILES: `test/shard.test.mjs ${BUNDLE} test/file-limit.test.mjs`, SHARD: '0' };
   assert.deepEqual(step(named).calls, ['test/shard.test.mjs test/file-limit.test.mjs', BUNDLE]);
-  assert.deepEqual(step({ ...named, FILES: BUNDLE }).calls, [BUNDLE], 'only shell-bundle named: one call, no empty run');
+  assert.deepEqual(step({ ...named, FILES: BUNDLE }).calls, [BUNDLE], 'only next-bundle named: one call, no empty run');
   // A dispatched quarantined file runs in full: the author asked for it (blocker 2).
   for (const q of QFILES) for (const a of step({ FILES: `${q} test/shard.test.mjs`, SHARD: '0' }).args) assert.equal(skipOf(a), null, `dispatched ${q}: no skip: ${a.slice(0, 300)}`);
   // A failure in the files run together, or in the alone run, fails the step; the alone run still runs after a failure.
   const early = step({ ...named, FAIL: 'test/shard.test.mjs' });
   assert.notEqual(early.code, 0, 'a failing file run together fails the step');
-  assert.equal(early.calls.length, 2, 'shell-bundle still runs after the others failed');
-  assert.notEqual(step({ ...named, FAIL: BUNDLE }).code, 0, 'a failing shell-bundle fails the step');
+  assert.equal(early.calls.length, 2, 'next-bundle still runs after the others failed');
+  assert.notEqual(step({ ...named, FAIL: BUNDLE }).code, 0, 'a failing next-bundle fails the step');
 
-  // C1 (O286): the quarantine shard runs shell-bundle's timing, then only the quarantined tests by name, and never fails.
+  // C1 (O286): the quarantine shard runs next-bundle's timing, then only the quarantined tests by name, and never fails.
   const summary = path.join(dir, 'summary.md');
   const qfiles = execFileSync(process.execPath, ['test/shard.mjs', 'quarantine'], { cwd: root, encoding: 'utf8' }).trim();
   const q = step({ SHARD: 'quarantine', FAIL: qfiles.split(' ')[0] || BUNDLE, GITHUB_STEP_SUMMARY: summary });

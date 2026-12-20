@@ -3,12 +3,12 @@
 // counts 8 s). node test/shard.mjs <index> <count>. node scripts/refresh-timings.mjs rebuilds timings.json from a green Tests
 // run; quick's test/timings.test.mjs fails once more than 10 shard files have no time.
 // O208: a file that times the app runs alone, never beside other files: `node test/shard.mjs together|alone <files>` prints
-// the files of the list that run together, or the ones that each run alone after them (test.yaml). shell-bundle's warm usable
+// the files of the list that run together, or the ones that each run alone after them (test.yaml). the old shell's warm usable
 // median (300 ms budget; 221 ms on CI when it was set) went to 334-631 ms when a new file moved it into a busier shard (#398, #406).
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-const ALONE = new Set(['shell-bundle.test.mjs']);
+const ALONE = new Set(['next-bundle.test.mjs']);
 // C2 (O287): convention tests that need no build and no browser run in CI's `quick` job, first, never in a shard.
 // `node test/shard.mjs quick` prints them. acp-contract is the fixture-version check (an adapter bump with a stale fixture).
 const QUICK = new Set(['inventory.test.mjs', 'agent-literals.test.mjs', 'acp-contract.test.mjs', 'ruleset-main.test.mjs', 'next-drift.test.mjs', 'renovate-config.test.mjs', 'comment-history.test.mjs', 'model-literals.test.mjs', 'timings.test.mjs']);

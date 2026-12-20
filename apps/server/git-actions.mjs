@@ -51,7 +51,7 @@ function redact(text) { return text.replace(URL_PARTS, '$1$2$3'); }
 export const urlLabel = (url) => redact(url);
 
 // A PR's hover lines for the side panel (git-state.mjs prMark): title, state, checks, review, merge. Written here, not in
-// the window, so the words cost the shell page nothing (test/shell-bundle.test.mjs).
+// the window, so the words cost the shell page nothing (test/next-bundle.test.mjs).
 const WORDS = {
   state: { OPEN: 'Open', MERGED: 'Merged', CLOSED: 'Closed' },
   checks: { SUCCESS: 'Checks passed', FAILURE: 'Checks failing', ERROR: 'Checks failing', PENDING: 'Checks running', EXPECTED: 'Checks waiting' },

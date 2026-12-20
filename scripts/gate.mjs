@@ -50,7 +50,7 @@ async function gate() {
   if (phase5 || process.argv.includes('--phase4')) {
     run('pnpm', ['build']);
     run('pnpm', ['check']);
-    run(process.execPath, ['--test', '--test-concurrency=1', 'test/desktop.test.mjs', 'test/shell-regressions.test.mjs', 'test/duwop.test.mjs']);
+    run(process.execPath, ['--test', '--test-concurrency=1', 'test/desktop.test.mjs', 'test/duwop.test.mjs']);
   }
   if (phase8) {
     run('pnpm', ['build:dev']);

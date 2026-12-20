@@ -205,15 +205,15 @@ jobs:
             # #573 r1 #4, #580 r1 (O293): each call's exit code and each entry's outcome, so a call that dies before any result
             # shows. Each quarantined file runs alone with only its own entries' pattern, so a same-title test elsewhere never runs.
             touch "$RUNNER_TEMP/tests.log"; timed=0; calls=
-            P9_TIMED=1 run test/shell-bundle.test.mjs || timed=$?
+            P9_TIMED=1 run test/next-bundle.test.mjs || timed=$?
             for f in $(node test/shard.mjs quarantine); do c=0; run --test-name-pattern="$(node test/shard.mjs pattern "$f")" "$f" || c=$?; calls="$calls $f exit $c;"; done
-            { echo '### Quarantined tests (not blocking)'; echo "- shell-bundle timing call: exit $timed"; echo "- quarantined test calls:${calls:- none listed}"
+            { echo '### Quarantined tests (not blocking)'; echo "- next-bundle timing call: exit $timed"; echo "- quarantined test calls:${calls:- none listed}"
               node test/shard.mjs report "$RUNNER_TEMP/tests.log"; grep -E '^\s*(✔|✖) ' "$RUNNER_TEMP/tests.log" | grep -v 'failing tests' || echo 'no result lines'; } >> "$GITHUB_STEP_SUMMARY"
             touch "$RUNNER_TEMP/quarantine-reported"
             grep -E '^\s*(✔|✖) ' "$RUNNER_TEMP/tests.log" || true
             exit 0
           fi
-          # O208: a file that times the app (shell-bundle's warm usable ms) runs alone after the others, one node --test each;
+          # O208: a file that times the app (next-bundle's warm usable ms) runs alone after the others, one node --test each;
           # each call skips the quarantined tests of its own files, and only on automatic shards: a dispatched file runs in
           # full, since its author asked for it (#573 r1). Quarantined files run with the others, so the shards keep their time.
           DISPATCHED=$FILES
@@ -292,7 +292,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # Runs test/quarantine.json's tests and shell-bundle's warm-usable timing (P9_TIMED), prints pass or fail for each, and
+  # Runs test/quarantine.json's tests and next-bundle's warm-usable timing (P9_TIMED), prints pass or fail for each, and
   # never blocks. Its own job, not a leg of linux, so `tests` (which needs linux) never waits for it; the linux job's env
   # and steps (YAML anchors), with a one-entry matrix so matrix.shard reads quarantine.
   quarantine:
