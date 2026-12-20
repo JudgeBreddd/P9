@@ -54,16 +54,21 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
   // Hiding the file list in files-only leaves the icon strip; showing it again brings its width back. A tab opened: the next
   // files-only starts from what the editor shows then. The editor's own edge moved while whole: the same.
   const last = React.useRef<Shows>(shows)
+  const chatOn = React.useRef(chat)
+  chatOn.current = chat
   const said = React.useCallback((s: Shows) => {
     const had = last.current, w = width.current
     if (JSON.stringify(had) === JSON.stringify(s)) return
     last.current = s
+    // A page that is gone (null) changes nothing here: the pane resizing would place the view, and placing it opens the
+    // editor again; a page that crashed is rebuilt on the next placement, not at once (the old screen's rule).
+    if (!s) return
     if (s?.tabs) w.only = null
     else if (w.only !== null && had && s) {
       if (had.list && !s.list) { w.kept = w.only; w.only = s.rest }
       else if (!had.list && s.list) w.only = w.kept ?? s.rest + Math.max(s.list, LIST_START)
     }
-    if (s && had?.tabs && had.list && s.list && had.list !== s.list) w.only = null
+    if (s && (had?.tabs || !chatOn.current) && had?.list && s.list && had.list !== s.list) w.only = null
     setFiles(s)
   }, [])
   React.useEffect(() => {
@@ -85,7 +90,9 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
     if (!chat || !stage) return null
     if (only && files) {
       const least = files.rest + (files.list ? LIST_MIN : 0), most = files.list ? Math.max(least, stage - SIDE_GAP - SIDE_MIN) : least
-      return { least, most, now: width.current.only ?? files.rest + files.list, key: "only" as const }
+      // The first files-only width is kept: an editor page rebuilt after a crash takes it, not its own list's start width.
+      width.current.only ??= files.rest + files.list
+      return { least, most, now: width.current.only, key: "only" as const }
     }
     // A stage too narrow for both sides' least splits in half, so the chat is never squeezed under the editor's least.
     const least = Math.min(SIDE_MIN, stage / 2)

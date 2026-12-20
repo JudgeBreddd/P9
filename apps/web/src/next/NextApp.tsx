@@ -3592,7 +3592,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
               )}
               <Composer
                 value={draft}
-                onValueChange={setDraft}
+                // Typing clears what the box said (a refused add or send), as the old screen's box did.
+                onValueChange={(t) => { setAttachSay(null); setDraft(t) }}
                 onSubmit={(text) => handleSend(text, midTurn ? "steer" : undefined)}
                 canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
                 running={isLive ? !!activeChat?.canStop && !activeChat?.stopping : activeChat?.state === "running"}
