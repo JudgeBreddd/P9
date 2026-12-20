@@ -111,7 +111,7 @@ export function Box({ title, note, on, busy, change }: { title: string; note: st
   )
 }
 
-function General({ back, follow, runners, close, stop, show, updates }: { back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean; updates?: boolean }) {
+function General({ follow, runners, close, stop, show, updates }: { follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean; updates?: boolean }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
@@ -182,7 +182,6 @@ function General({ back, follow, runners, close, stop, show, updates }: { back: 
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
       <Maintenance show={updates} />
-      {back}
     </div>
   )
 }
@@ -429,7 +428,7 @@ function Maintenance({ show }: { show?: boolean }) {
   )
 }
 
-export function SettingsWindow({ open, close, back, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; back: React.ReactNode; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi }) {
+export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   return (
@@ -447,7 +446,7 @@ export function SettingsWindow({ open, close, back, follow, runners, at, reloadP
               ))}
             </nav>}
             <section aria-label={page} className="next-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
-              {page === "General" ? <General back={back} follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} updates={at?.id === "updates"} />
+              {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} updates={at?.id === "updates"} />
                 : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage />{!onPhone() && <Profiles profiles={runners().profiles} reload={reloadProfiles} />}{skills && <div className="mt-6"><Skills id={null} api={skills} scope="every chat" /></div>}</React.Suspense>
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage runners={runners} /></React.Suspense>

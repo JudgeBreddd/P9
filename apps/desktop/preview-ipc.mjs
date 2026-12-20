@@ -74,7 +74,7 @@ export function previewIpc(outer) {
   let queue = Promise.resolve();
   ipcMain.handle('p9:preview', (event, ...args) => {
     const [p] = args, whole = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 100000;
-    // From the page the window shows (fromPage): the old screen, or /next when it is the window's page.
+    // From the page the window shows (fromPage): /next.
     if (!outer.fromPage(event)
         || args.length !== 1 || !p || typeof p !== 'object'
         || !(p.url === null || (typeof p.visible === 'boolean' && (!p.visible || (typeof p.url === 'string' && ['x', 'y', 'width', 'height'].every((k) => whole(p[k]))))))) throw new Error('ipc-sender-refused');

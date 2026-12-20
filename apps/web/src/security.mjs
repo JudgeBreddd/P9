@@ -1,6 +1,6 @@
 import { modes, LOOSE, LOOSE_SAID, AUTO } from './helpers.mjs';
 
-// Settings > Security settings (c18, threat model row 66), on the desktop (controller.mjs) and the phone (phone.ts).
+// Settings > Security settings (c18, threat model row 66), on the desktop and the phone.
 // One toggle per restriction, and an Unrestricted mode toggle that turns them all off, so nobody hunts for them.
 // The defaults are unchanged: agent lock off, File protection on, the red warnings on, new chats in the agents' asking modes.
 // The lock and protection are the daemon's (one for every device); the warnings and the new-chat mode are this device's
@@ -26,7 +26,7 @@ export const SECURITY = {
 export const LOOSEST = {};
 // CAT-2: GET /agents (the catalog, apps/server/agents.mjs publicAgents) is the only list of each agent's modes: its answer
 // replaces helpers' modes, AUTO and LOOSE and this LOOSEST, so a renamed or new mode is offered, warns and starts as the
-// catalog says. Desktop (chat-view.mjs) and phone (phone.ts). ponytail: LOOSE is keyed by mode name, so a name two agents
+// catalog says. Desktop and phone. ponytail: LOOSE is keyed by mode name, so a name two agents
 // share warns for both.
 // Review 13: ours says the modes came from the daemon in use (its GET /agents answered, or the desktop's own catalog while
 // that daemon is this computer's). Only then may they change what that daemon enforces (Unrestricted, the warnings):
@@ -57,7 +57,7 @@ export const setStarts = (on, startKey) => Object.entries(LOOSEST).forEach(([a, 
 // Review 12: Unrestricted mode switches new chats to each agent's loosest mode, so with none known (GET /agents not read, or
 // it lists none) the switch is off and cannot be turned on: it never turns the lock and File protection off by itself.
 // Review 13: known means from the daemon in use (CATALOG.ours). The warning switch is disabled by the same test.
-// Desktop (settings-view.mjs) and phone (phone.ts); each checks freeLocked again before every change it commits.
+// Desktop and phone; each checks freeLocked again before every change it commits.
 export const modesKnown = () => CATALOG.ours && Object.keys(LOOSEST).length > 0;
 export const freeLocked = (lock, protect) => lock === null || protect === null || !modesKnown();
 // Why the warnings and Unrestricted are disabled with no loosened mode known: still loading, or (the daemon in use answered)

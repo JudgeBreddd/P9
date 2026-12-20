@@ -8,13 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { daemon, http, authenticated, root } from './helpers.mjs';
-import { statusHtml, closePress } from '../apps/web/src/sprint-view.mjs';
+import { tally, closeSaid } from '../apps/web/src/sprint-view-rules.mjs';
 import { projectRoutes } from '../apps/desktop/project-routes.mjs';
 
 const call = (instance, route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
   .then((result) => ({ ...result, body: result.text ? JSON.parse(result.text) : null }));
-const esc = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 test('sprint-owner-v: a v line carries Role: owner, is the owner\'s own queue and ring, closes on the owner\'s click, and is never a worker\'s', { timeout: 240000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] }));
@@ -75,38 +74,29 @@ test('sprint-owner-v: a v line carries Role: owner, is the owner\'s own queue an
   assert.equal(first.items.find((i) => i.id === 'O1v').role, 'owner', 'the v line carries Role: owner');
   assert.deepEqual(first.done, { merged: 0, ticked: 0, unproven: 0, total: 2 }, 'the merged counts exclude the owner\'s line; the plan has no tick yet');
 
-  // The render: the owner's own ring and a Close button; the plan list holds only the workers' lines.
-  const page1 = statusHtml(first, esc);
-  assert.match(page1, /aria-label="0 of 1 of your items closed"/);
-  assert.match(page1, /Your items/);
-  assert.ok(page1.includes('data-pj="spclose" data-lead="' + sprint + '" data-item="O1v"'), 'the Close button names the v line');
-  assert.ok(!page1.includes('data-sv-item="O1v" data-review'), 'the owner\'s line is not drawn as a plan item');
-  assert.match(page1, /0 of 2 items merged/, 'the sprint\'s ring counts only the workers\' lines');
+  // What the Sprint page (next/sprint-page.tsx) draws: the plan list holds only the workers' lines, and the ring counts them.
+  // Its Your items ring and Close button are drawn in the browser by next-live's Sprint page test.
+  assert.deepEqual(tally(first).plan.map((i) => i.id), ['a1', 'a2'], 'the owner\'s line is not drawn as a plan item');
+  assert.equal(tally(first).head, '0 of 2 items merged', 'the sprint\'s ring counts only the workers\' lines');
 
   // The owner's click closes it: P9 records the click, and nothing else moves.
-  // The press itself: the page's Close button through closePress and the window's route table, as the shell sends it.
+  // The press itself, as the Sprint page sends it: closeSaid(await call('ownerDone', { sprint, item })) through the window's route table.
   const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
-  const sent = [], press = async (action, body) => { sent.push(action); const [method, route, data] = routes[action](body); return call(instance, route, method, data); };
-  const button = { dataset: { lead: sprint, item: 'O1v' } };
-  const said = await closePress(button, async () => assert.fail('an owner line asks no confirm'), press, () => assert.fail('an owner line is not a sprint close'));
-  assert.deepEqual([said, sent], ['', ['ownerDone']], 'the press closed the line and sent only ownerDone');
+  const press = async (item) => { const [method, route, data] = routes.ownerDone({ sprint, item }); return closeSaid(await call(instance, route, method, data)); };
+  assert.equal(await press('O1v'), '', 'the press closed the line and says nothing');
   const second = (await call(instance, `/sprints/${sprint}/status`)).body;
   assert.equal(second.owner.done, 1, JSON.stringify(second.owner));
   assert.equal(second.owner.items[0].done, true);
   assert.deepEqual(second.done, { merged: 0, ticked: 0, unproven: 0, total: 2 }, 'the click changed no merged count');
   assert.equal(second.workers.find((w) => w.key === 'w1').work.total, 2, 'the worker\'s queue did not move');
   assert.equal(fs.readFileSync(path.join(s.folder, 'sprint.md'), 'utf8'), plan, 'the plan\'s box is untouched: the click is not a tick');
-  const page2 = statusHtml(second, esc);
-  assert.match(page2, /aria-label="1 of 1 of your items closed"/);
-  assert.match(page2, /Closed by you/);
-  assert.ok(!page2.includes('data-item="O1v"'), 'a closed item has no button');
   // A second click on the same line changes nothing and says so.
   assert.deepEqual([(await call(instance, `/sprints/${sprint}/owner-done`, 'POST', { item: 'O1v' })).status, 200], [200, 200]);
 
   // Refusals: a worker's line, a line nobody owns, an unknown sprint, a bad body.
   const theirs = await call(instance, `/sprints/${sprint}/owner-done`, 'POST', { item: 'a1' });
   assert.deepEqual([theirs.status, theirs.body.error], [422, 'not-the-owners']);
-  assert.equal(await closePress({ dataset: { lead: sprint, item: 'a1' } }, null, press, null), 'Not closed: Only a plan line with Role: owner closes on your click.', 'a refused press says why');
+  assert.equal(await press('a1'), 'Not closed: Only a plan line with Role: owner closes on your click.', 'a refused press says why');
   assert.equal((await call(instance, `/sprints/${sprint}/owner-done`, 'POST', { item: 'no-such-line' })).status, 422);
   assert.equal((await call(instance, '/sprints/00000000-0000-4000-8000-000000000000/owner-done', 'POST', { item: 'O1v' })).status, 404);
   assert.equal((await call(instance, `/sprints/${sprint}/owner-done`, 'POST', {})).status, 400);

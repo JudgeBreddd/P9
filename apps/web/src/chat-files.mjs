@@ -1,6 +1,6 @@
-// A chat's Artifacts and changes list (the 'chat-files' side slot; chat-view.mjs keeps the panel's state, CF, and its open and
+// A chat's Artifacts and changes list (the 'chat-files' side slot; the page keeps the panel's state, CF, and its open and
 // follow rules). Loaded by chat-view's renderChatFiles when the panel first opens, so the shell's startup JS stays inside its
-// budget (shell-bundle.test.mjs). Moved out of chat-view.mjs as it was, plus MC-13 and MC-14 below.
+// budget (next-bundle.test.mjs). Moved out of chat-view.mjs as it was, plus MC-13 and MC-14 below.
 import { esc, copy } from './helpers.mjs';
 import { KIND_NAMES } from './artifact.mjs';
 

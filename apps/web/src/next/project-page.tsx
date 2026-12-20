@@ -104,7 +104,7 @@ function Field({ label, value, placeholder, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, onOpenSprint, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, onSprint, onAskSprint, onScripts, folderSprints, newSprint, sprintSettings, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -112,7 +112,6 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   addFile: (id: string, name: string, data: string) => Promise<Read>
   removeFile: (id: string, name: string) => Promise<Read>
   skills?: SkillsApi // the Skills block beside Instructions and Files; its add is missing on a phone
-  onOpenSprint?: (lead: string) => void // missing where there is no old screen to open it on (a phone)
   onSprint?: (lead: string, prep: boolean) => void // a sprint's Setup (prep) or page here; missing on a phone, which the daemon refuses
   onAskSprint?: (text: string, leads: string[]) => void // a phone: types a sprint's Start or Close ask into a chat of the project
   onScripts?: (lead: string) => void // the Sprint scripts window (sprint-scripts.tsx); missing on a phone, which the daemon refuses
@@ -217,12 +216,12 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     const q = pending.current
     if (q) track(q.pid, sendRef.current(q.pid, { instructions: q.v }).then((r) => { if (r?.status === 200 && drafts.get(q.pid) === q.v) drafts.delete(q.pid) }))
   }, [])
-  // Instructions still waiting to be sent go first (the old screen's restart, or Setup here); a refused save stays here with its note.
+  // Instructions still waiting to be sent go first (before Setup opens); a refused save stays here with its note.
   // Text typed while that save was out is no refusal: the sprint opens, and the newer text's own timer saves it.
   const openSprint = async (lead: string, prep?: boolean) => {
     const v = pending.current?.v
     if (v !== undefined && p && !(await saveText(v)) && drafts.get(p.id) === v) return
-    if (onSprint) onSprint(lead, !!prep); else onOpenSprint?.(lead)
+    onSprint?.(lead, !!prep)
   }
   // New sprint: a title, then the new sprint's Setup opens (nothing starts until Start sprint there). Instructions still
   // waiting to be sent go first, as the old page's kept().
@@ -453,7 +452,6 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <h2 id="pj-sprints" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                   Sprints {!!p.sprints?.length && <span className="ml-1 font-normal">{p.sprints.length}</span>}
                 </h2>
-                {onOpenSprint && !onSprint && <span className="ml-auto pr-2 text-xs text-muted-foreground">Each opens on the old screen; P9 restarts, running chats carry on.</span>}
                 {newSprint && p.sprint && <Button type="button" variant="outline" size="xs" className="ml-auto" onClick={() => setNaming("")}><PlusIcon />New sprint</Button>}
               </div>
               {newSprint && p.sprint && !p.sprints?.length && <p className="px-2 text-xs text-muted-foreground">No sprint yet. New sprint makes one to prepare; nothing starts until you press Start sprint on its page.</p>}
@@ -465,10 +463,10 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 // Sprint scripts opens here, beside the row; a closed sprint has none to change (as the old page).
                 const scripts = onScripts && !sp.closed && <Button type="button" variant="ghost" size="xs" className="shrink-0" title="This sprint's scripts and your library: make one, remove one, keep one for other sprints, run an approved one." onClick={() => onScripts(sp.lead)}>Sprint scripts</Button>
                 // A sprint opens here: one not started yet its Sprint Setup, a started or closed one its page.
-                return onSprint || onOpenSprint ? (
+                return onSprint ? (
                   <div key={sp.lead} className="flex items-center gap-1">
                     <Button type="button" variant="ghost" data-slot="project-sprint" className="h-auto min-w-0 flex-1 justify-start gap-3 px-2 py-1.5 text-left font-normal"
-                      title={onSprint ? (sp.prep ? "Open its Sprint Setup" : sp.closed ? "Open its record" : "Open its Sprint View") : sp.prep ? "Open its Sprint Setup on the old screen" : "Open its Sprint View on the old screen"} onClick={() => openSprint(sp.lead, sp.prep)}>{inner}</Button>
+                      title={sp.prep ? "Open its Sprint Setup" : sp.closed ? "Open its record" : "Open its Sprint View"} onClick={() => openSprint(sp.lead, sp.prep)}>{inner}</Button>
                     {scripts}
                   </div>
                 ) : <div key={sp.lead} data-slot="project-sprint" className="flex items-center gap-3 px-2 py-1.5">{inner}{scripts}
@@ -476,7 +474,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 </div>
               })}
               {/* Start and Close stay presses on the desktop: here an agent of the project is asked, and it asks the user in that chat. */}
-              {!onOpenSprint && onAskSprint && <p className="px-2 text-xs text-muted-foreground">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>}
+              {onAskSprint && <p className="px-2 text-xs text-muted-foreground">Start and Close are pressed on the desktop. Here the button types the ask into a chat of this project; send it, and the agent asks you to allow it in that chat.</p>}
               {sprintSettings && set && (
                 <form data-slot="project-sprint-settings" className="mt-2 flex flex-col gap-2 border-t border-border px-2 pt-2" onSubmit={(e) => { e.preventDefault(); void saveSprintSet() }}>
                   <div className="flex items-center gap-2">

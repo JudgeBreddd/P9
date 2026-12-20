@@ -2,7 +2,7 @@
 // it loads) shows up everywhere the two built in do: GET /agents (what the desktop's and the phone's pickers and the
 // sprint pickers read), the usage page's limits, plan_usage, and what the agents are told they can start
 // (list_providers, open_chat, new_sprint's roles.json). The web side of each picker is checked against a made-up agent
-// in GET /agents' answer by chat-bar, phone-parity, cat-1h-web-agents and use-1-web.
+// in GET /agents' answer by chat-bar, cat-1h-web-agents and use-1-web.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

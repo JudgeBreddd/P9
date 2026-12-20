@@ -5,7 +5,7 @@ import { sendToServer } from './move.mjs';
 import { randomUUID } from 'node:crypto';
 
 export function sendIpc(outer) {
-  // Send to remote and Send files are on both screens (next/move.tsx), so the loaded page may ask; the server update stays the old screen's.
+  // Send to remote and Send files are on /next (next/move.tsx), so the loaded page may ask.
   // Send to server (D14, move.mjs): this computer's chat moves to the server used last. From Local only: in Server mode the
   // chats are on the server already. One move per chat at a time; each has its Cancel.
   // Its progress goes to the window on p9:move (specs/move-progress-events.md, threat row 3): phase, percent, bytes and the
@@ -54,7 +54,7 @@ export function sendIpc(outer) {
   // Item 14: the server update's progress (server-update.mjs), and its last event for a window that loads after it.
   outer.tellUpdate = event => { if (!outer.window.isDestroyed()) outer.window.webContents.send('p9:server-update', event); };
   outer.updateWindow = outer.window;
-  ipcMain.handle('p9:server-update', event => { if (!(outer.fromApp(event) || outer.fromPage(event))) throw new Error('ipc-sender-refused'); return outer.serverUpdate; });
+  ipcMain.handle('p9:server-update', event => { if (!(outer.fromPage(event))) throw new Error('ipc-sender-refused'); return outer.serverUpdate; });
   // Send files (item 23, xfer.mjs): 'plan' compares a workspace folder here and on the server used last and keeps the plan
   // here by id; the page shows what it asks and answers with 'run', id, choice, deleteToo. The page never sees a path's
   // bytes or the server's credentials. One send at a time; progress comes as p9:xfer events.

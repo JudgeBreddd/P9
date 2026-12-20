@@ -20,12 +20,7 @@ apps/server/sprint.mjs needs you 1
 apps/server/sprint.mjs status.json  1
 apps/server/telemetry.mjs plan.md  1
 apps/server/templates/icm.json icm workspace 1
-apps/web/src/checklist.mjs _private  1
 apps/web/src/components/ui/sidebar-nav.tsx needs you 1
-apps/web/src/controller.mjs needs you 8
-apps/web/src/controller.mjs _private  1
-apps/web/src/controller.mjs _tyler  6
-apps/web/src/controller.mjs workspace-hub  4
 apps/web/src/k9/k9.css needs you 1
 apps/web/src/mission-files.mjs needs you 1
 apps/web/src/next/bell.tsx needs you 2
@@ -35,12 +30,6 @@ apps/web/src/next/live-store.mjs plan.md  1
 apps/web/src/next/NextApp.tsx plan.md  1
 apps/web/src/next/project-page.tsx needs you 1
 apps/web/src/next/waiting.tsx needs you 2
-apps/web/src/phone.ts needs you 1
-apps/web/src/phone.ts _private  1
 apps/web/src/security.mjs _private  2
-apps/web/src/styles/phone.css needs you 1
-apps/web/src/styles/shell.css needs you 1
-apps/web/src/walkthrough.mjs needs you 1
-apps/web/src/walkthrough.mjs _private  1
 packages/files/index.mjs _private  4
 packages/protocol/index.mjs _private  2

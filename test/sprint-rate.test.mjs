@@ -4,12 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHooks } from '../apps/server/sprint-hooks.mjs';
 import { budgetOf } from '../apps/server/sprint-files.mjs';
-import { statusHtml, usedText } from '../apps/web/src/sprint-view.mjs';
+import { facts, usedText } from '../apps/web/src/sprint-view-rules.mjs';
+
+// The Sprint page (next/sprint-page.tsx) draws facts(s) as its numbers beside the ring: [key, label, value].
+const fact = (s, key) => facts(s).find((f) => f[0] === key);
 
 const id = '55555555-5555-4555-8555-555555555555', w = '66666666-6666-4666-8666-666666666666';
 const plan = '# Plan\n\n- [x] A1: one; role w1\n- [x] A2: two; role w1\n- [x] A3: three; role w1\n- [ ] A4: four; role w1\n';
 const merged = (item) => ({ state: 'passed', commit: 'a'.repeat(40), fixes: 0, merged: true, at: 1 });
-const esc = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 function hooksAt(startedAt, closed = null) {
   const chat = { lock: () => ({ on: false }), allowScripts: () => true, mergedNow: async () => undefined, gauge: () => null, startFolder: async () => '.',
@@ -26,13 +28,13 @@ test('Sprint View PRs an hour: merged items over hours since Start, from the sta
   assert.equal(got.done.merged, 3, JSON.stringify(got.done));
   assert.equal(got.prs_per_hour, Math.round((got.done.merged * 10) / (got.running_ms / 3_600_000)) / 10);
   assert.equal(got.prs_per_hour, 1.5);
-  assert.match(statusHtml(got, esc), /<dt>PRs an hour<\/dt><dd data-sv-fact="rate">1\.5<\/dd>/);
+  assert.deepEqual(fact(got, 'rate'), ['rate', 'PRs an hour', '1.5']);
   // Ten minutes in with 3 merged: the count so far (that hour's), not 18 an hour.
   assert.equal((await hooksAt(Date.now() - 600_000).status(id, id)).prs_per_hour, 3);
   // A record closed before O162 has no prs_per_hour: no row, never "undefined".
   const { prs_per_hour: _gone, ...old } = got;
-  const html = statusHtml({ ...old, closed: { at: '2026-11-01T10:00:00.000Z', by: 'owner' } }, esc);
-  assert.doesNotMatch(html, /PRs an hour|data-sv-fact="rate"|undefined/);
+  const rows = facts({ ...old, closed: { at: '2026-11-01T10:00:00.000Z', by: 'owner' } });
+  assert.ok(!rows.some((f) => f[0] === 'rate') && !rows.flat().some((v) => /undefined/.test(v)), JSON.stringify(rows));
   console.log('PASS O162 PRs an hour: 3 merged in 2 h answers 1.5 and the page draws 1.5; 3 in 10 min answers 3; an older record draws no row');
 });
 
@@ -53,7 +55,7 @@ test('Sprint View usage: the sum of the sprint\'s chats\' spent, from the status
   assert.deepEqual(got.spent, { inputTokens: 1_500_000, outputTokens: 45_000, cachedTokens: 1_000_000, costUsd: 3.25, turns: 6 });
   assert.deepEqual(got.workers.map((x) => x.spent), [lead, one], 'each chat keeps its own spent');
   assert.equal(usedText(got.spent), '1.5M in · 45K out · 1M cached · $3.25');
-  assert.match(statusHtml(got, esc), /<dt>Used<\/dt><dd data-sv-fact="spent">1\.5M in · 45K out · 1M cached · \$3\.25<\/dd>/);
+  assert.deepEqual(fact(got, 'spent'), ['spent', 'Used', '1.5M in · 45K out · 1M cached · $3.25']);
   // A chat that has reported nothing adds nothing; a field one does not report (or a bad one) counts 0.
   const half = await hooksWith({ [w]: { inputTokens: 10, outputTokens: 5, cachedTokens: NaN, turns: 1 } }).status(id, id);
   assert.deepEqual(half.spent, { inputTokens: 10, outputTokens: 5, cachedTokens: 0, costUsd: 0, turns: 1 });
@@ -61,10 +63,11 @@ test('Sprint View usage: the sum of the sprint\'s chats\' spent, from the status
   // No chat has reported any: null, and the page says so.
   const none = await hooksWith({}).status(id, id);
   assert.equal(none.spent, null);
-  assert.match(statusHtml(none, esc), /data-sv-fact="spent">Nothing reported yet</);
+  assert.deepEqual(fact(none, 'spent'), ['spent', 'Used', 'Nothing reported yet']);
   // A record closed before the usage total existed has no spent: no row, never "undefined".
   const { spent: _gone, ...old } = got;
-  assert.doesNotMatch(statusHtml({ ...old, closed: { at: '2026-11-01T10:00:00.000Z', by: 'owner' } }, esc), /<dt>Used<|data-sv-fact="spent"|undefined/);
+  const oldRows = facts({ ...old, closed: { at: '2026-11-01T10:00:00.000Z', by: 'owner' } });
+  assert.ok(!oldRows.some((f) => f[0] === 'spent') && !oldRows.flat().some((v) => /undefined/.test(v)), JSON.stringify(oldRows));
   console.log('PASS O162 usage: two chats sum to 1.5M in, 45K out, 1M cached, $3.25 on the page; a silent chat adds nothing; none reported says so; an older record draws no row');
 });
 
@@ -76,7 +79,7 @@ test('Sprint View budget: the plan\'s Budget line reaches the status answer, and
   const lead = { inputTokens: 1_200_000, outputTokens: 30_000, cachedTokens: 900_000, costUsd: 11.65, turns: 4 };
   const got = await hooksWith({ [id]: lead }, budgeted).status(id, id);
   assert.equal(got.budget, 40);
-  assert.match(statusHtml(got, esc), /data-sv-fact="spent">1\.2M in · 30K out · 900K cached · \$11\.65 of \$40 budget \(29%\)</);
+  assert.deepEqual(fact(got, 'spent'), ['spent', 'Used', '1.2M in · 30K out · 900K cached · $11.65 of $40 budget (29%)']);
   assert.equal(usedText(null, 40), 'Nothing reported yet · $40 budget');
   assert.equal(usedText({ inputTokens: 10, outputTokens: 5, cachedTokens: 0 }, 12.5), '10 in · 5 out · 0 cached · no cost reported of $12.50 budget', 'tokens but no cost: never a $0.00 reading');
   // No Budget line: null, and Used reads as before.

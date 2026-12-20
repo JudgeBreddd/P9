@@ -42,7 +42,7 @@ const labels = options => {
 };
 const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'failed' ? 'error' : 'running';
 // An Ask (asks.mjs) as a block, applied here and not in chat-events.mjs: only /next draws one, and that file is the old
-// shell's startup JS too (test/shell-bundle.test.mjs). The block stays where it was first asked, each later change
+// shell's startup JS too (test/next-bundle.test.mjs). The block stays where it was first asked, each later change
 // (answered, withdrawn) updating it there; the event also comes on a chat an answer opened in the asker's place, which
 // draws no block for it. 'ask' is in NOT_USE; an open one raises its chat in the list, as the daemon's list (raises).
 // A tool call still going when its turn ends (a Stop writes no closing update for it) is over too, so it stops running;
@@ -613,7 +613,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }));
     // An Ask's change comes on the asking chat, or on a chat its answer opened: it is kept by its ID either way.
     if (ev.type === 'ask' && typeof ev.data?.id === 'string') { asks.set(ev.data.id, ev.data); askTouched.add(ev.data.id);
-      globalThis.dispatchEvent?.(new Event('p9:asks')); // Bento's widgets that use Asks read them again (k9/widgets/card.mjs), as chat-view.mjs
+      globalThis.dispatchEvent?.(new Event('p9:asks')); // Bento's widgets that use Asks read them again (k9/widgets/card.mjs)
       // A note goes when the Ask ends (answered, withdrawn), never on 'delivering': that push and the reopen can both land
       // after the reply. On 'open' an own answer still on its way did not land; a note about another window's answer goes with
       // it (the buttons are back); an own not-sent note stays.

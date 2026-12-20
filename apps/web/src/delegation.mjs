@@ -1,4 +1,4 @@
-// Settings > Delegation, Sprints, Notices and Chats: the words both screens show (settings-view.mjs on the old screen, next/settings.tsx).
+// Settings > Delegation, Sprints, Notices and Chats: the words /next shows (next/settings.tsx).
 // The settings themselves are the daemon's (GET and POST /delegation); Sprints is text only.
 export const DELEGATION = {
   info: 'Delegate: your agent starts worker chats to help with the job in front of it.',

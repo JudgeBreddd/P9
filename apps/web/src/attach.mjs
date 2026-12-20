@@ -1,5 +1,5 @@
 // The paperclip, paste, drop and the phone's + (P8, A2 step 1): what a person attaches, read and checked before sending.
-// Out of helpers.mjs so the desktop shell loads it on the first attach or send, not at startup (shell-bundle budget).
+// Out of helpers.mjs so the desktop shell loads it on the first attach or send, not at startup (next-bundle budget).
 import { IMG_OK, MAX_IMAGES, MAX_FILES, MAX_SENT } from './helpers.mjs';
 export { MAX_IMAGES, MAX_FILES, MAX_SENT };
 // An image a person attaches (threat model row 20; the daemon checks the same limits): desktop paperclip, paste and drop,

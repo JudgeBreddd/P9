@@ -215,7 +215,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // time; the error carries only the last 3 lines of stderr, at most 300 characters. P9_BUILD is the tests' stand-in.
   const checkout = fileURLToPath(new URL('../../', import.meta.url));
   const buildable = () => !rebuildStandIns(process.env).packaged
-    && ['package.json', 'pnpm-lock.yaml', 'apps/web/src/pages/phone.astro'].every((name) => existsSync(path.join(checkout, name)));
+    && ['package.json', 'pnpm-lock.yaml', 'apps/web/src/pages/next.astro'].every((name) => existsSync(path.join(checkout, name)));
   let building = null;
   const rebuild = (device) => new Promise((resolve) => {
     const stand = rebuildStandIns(process.env).build;
@@ -1443,10 +1443,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       return c.json(row.state === 'done' ? { state: 'done', status: row.status, body: row.body } : { state: row.state });
     });
     remoteApp.get('/', (c) => c.redirect('/next/'));
-    remoteApp.get('/phone', (c) => c.redirect('/phone/'));
-    remoteApp.get('/phone/', async (c) => c.html(await readAsset(path.join(webRoot, 'phone', 'index.html'), 'utf8')));
+    // The old phone page's address, kept by home-screen apps and bookmarks, with any #chat= link (kept by the browser).
+    remoteApp.get('/phone', (c) => c.redirect('/next/'));
+    remoteApp.get('/phone/', (c) => c.redirect('/next/'));
     // A phone's /next: the desktop's build, marked so its chats talk to this listener over HTTP (next/phone-chat.mjs). Behind
-    // the same session as every other page here; the routes it calls are the ones the phone page already may.
+    // the same session as every other page here.
     // p9-host: this machine's hostname, the Workspace card's machine line.
     remoteApp.get('/next', (c) => c.redirect('/next/'));
     remoteApp.get('/next/', async (c) => c.html((await readAsset(path.join(webRoot, 'next', 'index.html'), 'utf8'))
@@ -1455,9 +1456,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       { 'content-type': types['.webmanifest'] }));
     remoteApp.get('/sw.js', async (c) => c.body(await readAsset(path.join(webRoot, 'sw.js')), 200,
       { 'content-type': types['.js'], 'service-worker-allowed': '/' }));
-    // The theme's boot script (DuwopBoot): puts the phone's saved look on the page before it paints.
-    remoteApp.get('/duwop-boot.js', async (c) => c.body(await readAsset(path.join(webRoot, 'duwop-boot.js')), 200,
-      { 'content-type': types['.js'] }));
     remoteApp.get('/p9-mark.png', async (c) => c.body(await readAsset(path.join(webRoot, 'p9-mark.png')), 200,
       { 'content-type': 'image/png' }));
     remoteApp.get('/p9-icon.png', async (c) => c.body(await readAsset(path.join(webRoot, 'p9-icon.png')), 200,

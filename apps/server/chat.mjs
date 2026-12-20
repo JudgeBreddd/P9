@@ -1025,7 +1025,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
   }
   // Streamed updates wake long polls once per tick, not once per event: a burst is one read for each poller (finding 16).
-  // Every other event wakes them now, so 'created' reaches a window before the create's reply (controller.mjs relies on it).
+  // Every other event wakes them now, so 'created' reaches a window before the create's reply (/next's store relies on it).
   // Each wake is passed the chat the event is of (none: every chat); changed(ms, id) below waits for one chat's.
   let waking = null;
   const wakeAll = (type, conversation) => {

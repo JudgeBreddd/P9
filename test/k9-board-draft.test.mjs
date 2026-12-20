@@ -362,7 +362,7 @@ test('Bento names: Makunouchi, Tezukuri and Ekiben in the Add panel, Share to Ek
   const BENTO_OLD = /(Share to|Install from) Community\b|\bK9\b/;
   const dir = path.join(root, 'apps/web/src/k9'), web = path.join(root, 'apps/web/src');
   const files = [...(await readdir(dir, { recursive: true })).filter((n) => n.endsWith('.mjs')).map((n) => [path.join(dir, n), OLD]),
-    ...['k9-mount.mjs', 'k9-board.mjs', 'settings-view.mjs'].map((n) => [path.join(web, n), BENTO_OLD])];
+    ...['k9-board.mjs', 'next/settings-bento.tsx', 'next/phone-board.tsx', 'next/settings.tsx'].map((n) => [path.join(web, n), BENTO_OLD])];
   const found = [];
   for (const [file, old] of files) {
     const code = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');

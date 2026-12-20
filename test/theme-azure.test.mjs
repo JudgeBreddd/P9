@@ -98,6 +98,5 @@ test('Event Horizon Azure: the shipped editor theme, shell CSS and picker entry 
   assert.match(config, /defaultLook:[^\n]*event-horizon-prime/);
   assert.match(pack, new RegExp(`id: "${ID}"[\\s\\S]*dark: true`));
   assert.ok(client.includes(`'${ID}'`) && client.includes('./event-horizon-azure-theme.json'));
-  for (const page of ['index.astro', 'phone.astro']) assert.match(await read('apps/web/src/pages/' + page), /import '\.\.\/lib\/event-horizon-azure\.css';/, page);
   console.log(`PASS azure contract: ${Object.keys(props).length} palette properties, ${Object.keys(CHROME).length} chrome colours, ${SCOPES.length} scopes`);
 });

@@ -255,10 +255,9 @@ test('every action the live store asks the bridge for is one the desktop lets /n
   assert.match(main, /action === 'newChatDefaults' && Object\.keys\(payload\)\.some\(k => k !== 'op' && k !== 'set'\)/, 'from /next the New chats defaults are read and saved one field at a time (set), never moved (onlyEmpty)');
 });
 
-// A handler that checks only fromApp (the old screen's address) refuses /next, so every desktop call a /next page makes
-// must reach one that also takes fromPage (the loaded page), whether it checks fromApp or APP_URL by hand. The mocked
-// page tests never go through main's handlers.
-test('every desktop call a /next page makes reaches a handler that takes /next, not only the old screen', async () => {
+// Every desktop call a /next page makes must reach a handler that checks its sender is the loaded page (fromPage, or
+// PAGE_URL by hand): one with no such check takes a call from any frame. The mocked page tests never go through main's handlers.
+test('every desktop call a /next page makes reaches a handler that checks it comes from the loaded /next page', async () => {
   // main.mjs and the handlers split out of it (pets-ipc.mjs and the other *-ipc.mjs files).
   const desk = new URL('../apps/desktop/', import.meta.url);
   const main = (await Promise.all(['main.mjs', ...(await readdir(desk)).filter(f => f.endsWith('-ipc.mjs'))].map(f => readFile(new URL(f, desk), 'utf8')))).join('\n');
@@ -267,17 +266,25 @@ test('every desktop call a /next page makes reaches a handler that takes /next, 
   let pages = ''; for (const f of await readdir(dir)) if (/\.tsx?$/.test(f)) pages += await readFile(new URL(f, dir), 'utf8');
   const used = [...new Set([...pages.matchAll(/\bp9(?:\(\))?\??\.([a-zA-Z]+)\??\.?\(/g)].map(m => m[1]))]; // p9().x( and a kept p9.x(
   assert.ok(['remotes', 'remoteKeepSetting', 'sshKeySetting', 'chat', 'remoteState'].every(f => used.includes(f)), 'the pages\' calls were found: ' + used);
-  const refused = used.filter(fn => {
+  let checked = 0;
+  const open = used.filter(fn => {
     const ch = new RegExp('\\b' + fn + ':[^\\n]*?ipcRenderer\\.invoke\\(\'(p9:[a-z-]+)\'').exec(preload)?.[1];
     const at = ch ? main.indexOf(`ipcMain.handle('${ch}'`) : -1;
     if (at < 0) return false;
-    const next = main.indexOf('ipcMain.handle(', at + 10), body = main.slice(at, next < 0 ? undefined : next);
-    return /fromApp\(event\)|APP_URL/.test(body) && !/fromPage\(event\)|PAGE_URL/.test(body);
+    checked += 1;
+    const next = main.indexOf('ipcMain.handle(', at + 10);
+    let body = main.slice(at, next < 0 ? undefined : next);
+    // A handler made by a shared factory (ipcMain.handle('p9:x', service(false))) is checked in that factory's body.
+    const made = new RegExp(`ipcMain\\.handle\\('${ch}', (\\w+)\\(`).exec(body)?.[1], def = made ? main.indexOf(`const ${made} = `) : -1;
+    if (def >= 0) body = main.slice(def, main.indexOf('ipcMain.handle(', def));
+    return !/fromPage\(event\)|senderFrame\.url !== PAGE_URL/.test(body);
   });
-  assert.deepEqual(refused, [], 'the desktop refuses these from /next');
-  // The folder picker names both addresses: from the loaded page it takes a kind too (Settings, Bento page, Pick).
+  assert.ok(checked >= 5, 'the handlers were found: ' + checked);
+  assert.deepEqual(open, [], 'these take a call from any frame');
+  // The folder picker takes a kind from the loaded page (Settings, Bento page, Pick) and nothing from any other.
   const pick = main.slice(main.indexOf("ipcMain.handle('p9:pick-folder'"), main.indexOf("ipcMain.handle('p9:pick-folder'") + 600);
-  assert.match(pick, /senderFrame\.url !== PAGE_URL && !\(args\.length && event\.senderFrame\.url === APP_URL\)/, 'a pick with a kind is taken from /next');
+  assert.match(pick, /senderFrame\.url !== PAGE_URL\s*\|\| args\.length > 1 \|\| \(args\.length && !Object\.hasOwn\(PICKS, args\[0\]\)\)/, 'a pick with a kind is taken from /next');
+  assert.doesNotMatch(main, /APP_URL|fromApp\(/, 'no old screen address is left');
 });
 
 test('every Mission action /next and its Bento board ask the bridge for is one the desktop lets /next ask', async () => {
@@ -1628,6 +1635,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'schedules' && window.schedFail) return { status: 503, body: { error: 'daemon-unavailable' } };
       if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
       if (action === 'saveSchedule' || action === 'removeSchedule') return { status: 200, body: {} };
       return new Promise(() => {});
@@ -1696,7 +1704,19 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
   await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-phone ' + (await page.screenshot()).toString('base64'));
-  assert.deepEqual(errors, []);
+  // A read that fails keeps the last list and says it may be out of date; a first read that fails says so instead of looking empty.
+  const stale = dlg.getByText("Couldn't read the scheduled prompts; the list may be out of date.");
+  assert.equal(await stale.count(), 0);
+  await page.evaluate(() => { window.schedFail = true; });
+  await dlg.locator('[data-slot="schedule-row"]').nth(0).getByRole('button', { name: 'Pause' }).click();
+  await stale.waitFor();
+  assert.equal(await dlg.locator('[data-slot="schedule-row"]').count(), 2, 'the last list stays');
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await stale.waitFor();
+  assert.equal(await dlg.locator('[data-slot="schedule-row"]').count(), 0);
+  assert.deepEqual(errors.filter(e => !/503/.test(e)), []);
 });
 
 test('/next live: the Schedule a prompt dialog fits the window with a long prompt in its list, the title wrapped, nothing cut off on the right', { timeout: 60000 }, async (t) => {
@@ -1925,10 +1945,10 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   const open = async (extra, kept) => {
     // One cleanup, registered before launch (a launch that fails leaves no profile behind): the app is closed, killed if
     // it has not exited in 15 s, and only then its profile removed (node runs t.after hooks in the order they were added).
-    // kept: an earlier launch's folder, opened again with its profile (the Settings switch is read at startup).
+    // kept: an earlier launch's folder, opened again with its profile, to read its settings file at startup.
     const dir = kept ?? await mkdtemp(path.join(os.tmpdir(), 'p9-next-'));
     opened.push(dir);
-    let app, proc; // proc is kept at launch: an app that already quit (the Settings switch) has none to ask for
+    let app, proc; // proc is kept at launch: an app that already quit has none to ask for
     const within = (p, ms) => { let timer; return Promise.race([p, new Promise(r => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer)); };
     t.after(async () => {
       if (app) await within(app.close().catch(() => {}), 15000);
@@ -2056,37 +2076,22 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.equal(await said(() => window.p9.devStill().then(r => r === null || r.startsWith('data:image/jpeg') ? 'answered' : r)), 'answered', 'the still answers /next');
   await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Chat' }).click();
   for (const end = Date.now() + 5000; (view = await devView())?.visible; ) { assert.ok(Date.now() < end, 'leaving Dev takes the view down'); await new Promise(r => setTimeout(r, 100)); }
-  const packaged = await open({ P9_NEXT: '1', P9_PACKAGED: '1' });
-  await packaged.waitForLoadState();
-  assert.equal(packaged.url(), 'p9://app/');
-  // The installed app's Settings switch: on from the old screen, saved, and the app quits to start again (P9_NO_RELAUNCH
-  // keeps it to the save here); the next start opens /next, whose way back saves it off again.
-  const settingsOf = dir => readFile(path.join(dir, 'profile', 'p9-settings.json'), 'utf8').then(JSON.parse);
-  const quits = async (win, on) => {
-    const proc = launched.at(-1), gone = new Promise(r => proc.once('exit', r));
-    assert.equal(await win.evaluate(v => window.p9.nextChat('yes').then(() => 'answered', e => /ipc-sender-refused/.test(e.message) ? 'refused' : e.message), on), 'refused', 'only a boolean');
-    // The app quits as soon as it has saved, so the page may close before the answer comes back.
-    await win.evaluate(v => { window.p9.nextChat(v); }, on).catch(e => { if (!/has been closed/.test(e.message)) throw e; });
-    await gone;
-  };
-  const installed = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' });
-  await installed.locator('#setDlg').waitFor({ state: 'attached', timeout: 30000 });
-  assert.equal(installed.url(), 'p9://app/');
-  const dir = opened.at(-1);
-  // With "Dies with app" on, the switch's restart is not a quit, so the open chat is not stopped.
-  assert.deepEqual(await installed.evaluate(() => window.p9.lifecycle('mode', { persistent: false })), { ok: true });
-  const before = (await call('/chat/events?after=0&wait=0')).body.cursor;
-  await quits(installed, true);
-  assert.equal((await settingsOf(dir)).nextChat, true, 'the switch is saved');
-  const since = (await call(`/chat/events?after=${before}&wait=0`)).body.events;
-  assert.equal(since.some(e => e.conversation === id && e.type === 'stopped'), false, 'the chat keeps running');
-  const switched = await open({ P9_PACKAGED: '1', P9_NO_RELAUNCH: '1' }, dir);
-  await switched.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 });
-  assert.equal(switched.url(), 'p9://app/next/index.html', 'the installed app starts on /next with the switch on');
-  await switched.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await switched.getByRole('button', { name: 'Back to the old screen', exact: true }).waitFor({ timeout: 5000 });
-  await quits(switched, false);
-  assert.equal('nextChat' in (await settingsOf(dir)), false, 'off again');
+  // The installed app opens /next as well; a settings file an older app saved with its old-screen switch (nextChat) still
+  // loads, and the next save drops the switch.
+  const installed = await open({ P9_PACKAGED: '1' });
+  await installed.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(installed.url(), 'p9://app/next/index.html', 'the installed app starts on /next');
+  const dir = opened.at(-1), file = path.join(dir, 'profile', 'p9-settings.json');
+  const saved = await installed.evaluate(() => window.p9.getSettings());
+  await apps.at(-1).close();
+  await writeFile(file, JSON.stringify({ ...saved, zoom: 1.25, nextChat: true }));
+  const again = await open({ P9_PACKAGED: '1' }, dir);
+  await again.getByText('echo:hello from next', { exact: true }).waitFor({ timeout: 30000 });
+  const loaded = await again.evaluate(() => window.p9.getSettings());
+  assert.equal(loaded.zoom, 1.25, 'the older file loads');
+  assert.equal('nextChat' in loaded, false);
+  await again.evaluate(s => window.p9.setSettings(s), loaded);
+  assert.equal('nextChat' in JSON.parse(await readFile(file, 'utf8')), false, 'the next save drops it');
 });
 
 // Transcript replay: a stored chat's shape (test/fixtures/replay/codex-short.json, scrubbed by scripts/export-chat.mjs
@@ -5783,7 +5788,6 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
       telemetryTab: async show => { window.calls.push(['tab', show]); await new Promise(r => { window.release = r; }); return { status: 200, body: { show } }; },
       openLink: async url => { window.calls.push(['link', url]); return { opened: true }; },
       openDocs: async (...a) => { window.calls.push(['docs', ...a]); return { opened: true }; },
-      nextChat: async on => { window.calls.push(['nextChat', on]); },
       mission: async action => action === 'overview' ? { status: 200, body: { waiting: '/w/_inbox', queue: waits } } : new Promise(() => {}),
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -5860,11 +5864,10 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   await page.waitForFunction(() => { const b = document.querySelector('[role="checkbox"][aria-label="Show Tokens and Cost in Usage"]');
     return b && !b.hasAttribute('data-disabled') && b.getAttribute('aria-checked') === 'false'; });
   await win.getByRole('button', { name: 'P9 docs on GitHub' }).click();
-  await win.getByRole('button', { name: 'Back to the old screen' }).click();
-  await page.waitForFunction(() => window.calls.some(c => c[0] === 'nextChat'));
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'docs'));
   const all = await calls();
   assert.deepEqual(all.find(c => c[0] === 'docs'), ['docs'], 'the desktop picks the docs address');
-  assert.deepEqual(all.find(c => c[0] === 'nextChat'), ['nextChat', false]);
+  assert.equal(await win.getByRole('button', { name: 'Back to the old screen' }).count(), 0, '/next is the only screen');
   // Each focus mode's switch is on its page; one switched off leaves the top bar. Bento stands for Mission: an older
   // file with Mission on and no Bento shows it on, and its switch sets both.
   const nav = win.getByRole('navigation', { name: 'Settings pages' }), bar = page.locator('[data-slot="focus-switcher"]');

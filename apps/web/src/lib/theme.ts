@@ -100,10 +100,10 @@ export const isDark = (theme: Theme, mode: Mode = "dark") =>
 export const allowedThemes = () =>
   duwopConfig.themes === "all" ? allThemes : allThemes.filter((t) => duwopConfig.themes.includes(t.id));
 
-/** Theme ids that were renamed, so looks saved under the old id keep working. duwop-boot.js has its own copy. */
+/** Theme ids that were renamed, so looks saved under the old id keep working. */
 export const renamedThemes: Record<string, string> = { trove: "duskwood" };
-/** A saved look made under a renamed theme takes the new id. One whose theme P9 no longer has (O119 took out 16
- *  themes) gets the default look, as duwop-boot.js does; an effect it no longer has (Horizon, Neon) is dropped. */
+/** A saved look made under a renamed theme takes the new id. One whose theme P9 no longer has gets the default look;
+ *  an effect it no longer has (Horizon, Neon) is dropped. */
 const current = (look: Look): Look => {
   const theme = renamedThemes[look.theme] ?? look.theme;
   if (!allThemes.some((t) => t.id === theme)) return duwopConfig.defaultLook;

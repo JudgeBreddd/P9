@@ -87,7 +87,7 @@ test('the phone chat\'s sign-in hands back the chat on screen, only an exact cha
   assert.deepEqual(went, ['/login#chat=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '/login', '/login', '/login']);
 });
 
-test('the phone chat signs in again on a 401 or a missing token, and a lost write or a cut-off answer is unsure', async () => {
+test('the phone chat signs in again on a 401 or a missing token, a lost write or a cut-off answer is unsure, and a locked device is a plain refusal', async () => {
   let logins = 0;
   const id = '99999999-8888-4777-8666-555555555555';
   const none = fakeFetch();
@@ -106,6 +106,12 @@ test('the phone chat signs in again on a 401 or a missing token, and a lost writ
   assert.deepEqual(await cut('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } }, 'a body cut off mid-read is no answer');
   const odd = phoneChat({ fetch: async () => ({ status: 200, json: async () => { throw new SyntaxError('bad'); } }), csrf: () => 'tok', toLogin: () => logins++ });
   assert.deepEqual(await odd('cancel', { op: OP, id }), { status: 200, body: {} }, 'a body that is not JSON is an empty answer');
+  // A locked device (423, answered in front of the daemon's operations): a plain refusal, so the send is back in its box;
+  // nothing ran, so the next send under a new ID arrives once. Not unsure and no sign-in.
+  const before = logins, locked = phoneChat({ fetch: async () => ({ status: 423, json: async () => ({ error: 'locked' }) }), csrf: () => 'tok', toLogin: () => logins++ });
+  assert.deepEqual(await locked('cancel', { op: OP, id }), { status: 423, body: { error: 'locked' } });
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(logins, before);
 });
 
 test('a reopened phone app (no tab storage) still has its CSRF token for 7 days, so a write does not sign it out', (t) => {
@@ -179,7 +185,7 @@ test('a signed-in phone opens /next on the daemon and chats with the real agent'
 
 const shot = async (page, name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 
-test('the phone\'s Usage switch opens /next, and its Back returns to the phone page', { timeout: 120000 }, async (t) => {
+test('the old phone addresses open /next: a bare /, /phone/ (where the installed app and a sign-in land), and a #chat= link with its chat', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
@@ -191,37 +197,23 @@ test('the phone\'s Usage switch opens /next, and its Back returns to the phone p
   await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
   const { page } = device;
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(server.origin + '/phone/');
+  await page.goto(server.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
-  await page.reload();
-  await page.locator('nav [data-nav="usage"]').click();
-  const use = page.getByRole('button', { name: 'Use the new Chat screen', exact: true });
-  await use.scrollIntoViewIfNeeded();
-  await shot(page, 'phone-usage-switch');
-  await use.click();
-  await page.waitForURL((u) => u.pathname === '/next/');
+  for (const at of ['/', '/phone', '/phone/']) {
+    await page.goto(server.origin + at);
+    await page.waitForURL((u) => u.pathname === '/next/');
+  }
   await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
   await shot(page, 'phone-next-chat');
-  // While it is on, the phone page (where a sign-in lands) opens /next.
-  await page.goto(server.origin + '/phone/');
-  await page.waitForURL((u) => u.pathname === '/next/');
-  // A phone has no Dev (row 155): the way back is in Settings, at the drawer's foot.
+  // A Continue-on-phone link or bookmark from before keeps its chat through the move.
+  await page.goto(server.origin + '/phone/#chat=' + created.body.conversation);
+  await page.waitForURL((u) => u.pathname === '/next/' && u.hash === '#chat=' + created.body.conversation);
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  // There is no old screen to go back to.
   await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const back = page.getByRole('button', { name: 'Back to the old screen', exact: true });
-  await back.waitFor({ timeout: 5000 });
-  await shot(page, 'phone-next-back');
-  await back.click();
-  await page.waitForURL((u) => u.pathname === '/phone/');
-  await page.locator('nav [data-nav="terminal"]').waitFor();
-  assert.equal(new URL(page.url()).pathname, '/phone/', 'off again: the phone page stays');
-  assert.equal(await page.evaluate(() => localStorage.getItem('p9-next-chat')), '0');
-  // The choice stays: a bare / (where a sign-in and the installed app land) and a Continue-on-phone link open the old
-  // screen, the link with its chat.
-  await page.goto(server.origin + '/');
-  await page.waitForURL((u) => u.pathname === '/phone/');
-  await page.goto(server.origin + '/next/#chat=' + created.body.conversation);
-  await page.waitForURL((u) => u.pathname === '/phone/' && u.hash === '#chat=' + created.body.conversation);
+  await page.locator('[data-slot="settings-window"]').getByText('Reload window').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Back to the old screen' }).count(), 0);
 });
 
 test('a phone\'s /next hides what only the desktop can do, and its message box keeps its width', { timeout: 120000 }, async (t) => {
@@ -300,11 +292,11 @@ test('a phone\'s Settings shows only General, with what a phone can use (Delegat
   // Only General: no list of pages that would each say there is nothing to set.
   assert.equal(await win.getByRole('navigation', { name: 'Settings pages' }).count(), 0);
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
-  // The docs are a plain link (no window bridge to open them), and the old screen is the phone page.
+  // The docs are a plain link (no window bridge to open them); there is no old screen to go back to.
   const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });
   assert.equal(await docs.getAttribute('href'), 'https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md');
   assert.equal(await docs.getAttribute('target'), '_blank');
-  await win.getByRole('button', { name: 'Back to the old screen' }).waitFor();
+  assert.equal(await win.getByRole('button', { name: 'Back to the old screen' }).count(), 0);
   // The section has the window's width, not half of it beside a page list.
   assert.ok((await win.locator('section[aria-label="General"]').boundingBox()).width >= 280, 'General has the width');
   await shot(page, 'phone-next-settings');

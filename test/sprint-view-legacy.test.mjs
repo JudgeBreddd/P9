@@ -4,8 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHooks } from '../apps/server/sprint-hooks.mjs';
-import { statusHtml } from '../apps/web/src/sprint-view.mjs';
-import { rolesWhy } from '../apps/web/src/sprint-view-rules.mjs';
+import { tally, phaseText, byPhase, rolesWhy } from '../apps/web/src/sprint-view-rules.mjs';
 
 // The record's shape as main saved it at Close: no merged anywhere, done counted the Reviewer's passed.
 const id = '33333333-3333-4333-8333-333333333333', c1 = '44444444-4444-4444-8444-444444444444';
@@ -37,52 +36,31 @@ test('Sprint View legacy: a record saved before done meant merged answers unchan
   assert.equal(got.items[0].review.merged, undefined);
   assert.equal(got.workers[0].work.done, 1);
 
-  // The render: the old words and numbers, never "merged", never "undefined".
-  const esc = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-  const html = statusHtml({ ...got, closed: { at: '2026-11-01T10:00:00.000Z', by: 'owner' } }, esc);
-  assert.match(html, /1 of 2 items passed review/);
-  assert.match(html, /aria-label="1 of 2 items passed review"/);
-  assert.match(html, /1 of 2 steps in Phase one/);
-  assert.match(html, /This record was saved before done meant merged: these counts are its reviews, not merge evidence\./);
-  assert.doesNotMatch(html, /undefined/);
-  assert.doesNotMatch(html, /merged(?!:)/); // only the fixed sentence may say the word; no count is called a merge
-  assert.equal(html.includes('1 of 2 items merged'), false);
-  assert.equal((html.match(/ring/g) || []).length > 0, true);
-  // I1: a record saved before items carried a phase has no item.phase and no phase text: the plain line and the flat list, no plan view.
-  assert.deepEqual([html.includes('data-sv-plan'), html.includes('data-sv-planview'), html.includes('data-sv-flat')], [false, false, true]);
+  // What the Sprint page (next/sprint-page.tsx) draws from it: the old words and numbers, never "merged", never "undefined".
+  const t = tally({ ...got, closed: { at: '2026-11-01T10:00:00.000Z', by: 'owner' } });
+  assert.equal(t.head, '1 of 2 items passed review');
+  assert.equal(t.doneWord, 'passed review');
+  assert.equal(phaseText(got), '1 of 2 steps in Phase one, 0 of 1 phases');
+  assert.equal(t.line, 'This record was saved before done meant merged: these counts are its reviews, not merge evidence. 1 item never passed review.');
+  assert.doesNotMatch(JSON.stringify([t.head, t.line, phaseText(got)]), /undefined|\d merged/, 'no count is called a merge');
+  // I1: a record saved before items carried a phase has no item.phase: the flat list, no plan view.
+  assert.equal(byPhase(got), false);
   console.log('PASS Sprint View legacy: a pre-O164 closed record renders as "1 of 2 items passed review" with its saved numbers, unchanged by the route, never as merge evidence and never "undefined"');
 });
 
-// I1 plan view (web half): the answer's items[].phase (index into phases[], null outside every phase) and phases[].text.
-test('Sprint View plan view: items nest in their phase with their tick, then each phase in full; text is escaped, a cut is said', () => {
-  const esc = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+// I1 plan view (web half): the answer's items[].phase (index into phases[]) groups the plan by phase. The nesting itself is
+// drawn by next-live's Sprint page test ("plan by phase").
+test('Sprint View plan view: a plan whose items carry a phase is drawn by phase; a plan of only the owner\'s lines is not', () => {
   const it = (id, phase, ticked) => ({ id, text: id + ': thing', role: 'w1', ticked, review: null, phase });
-  const html = statusHtml({ ...record, done: { merged: 0, ticked: 1, total: 3 },
-    items: [it('Z1', null, false), it('A1', 0, true), it('A2', 0, false)],
-    phases: [{ title: 'Phase one', merged: 0, total: 2, text: '- [x] A1 <b>x</b>\nCheck: it draws', truncated: true },
-      { title: 'Phase two', merged: 0, total: 0, text: '', truncated: false }] }, esc);
-  assert.match(html, /<button type="button" class="sv-phase" data-sv-phase data-sv-plan="[^"]+" aria-expanded="false"[^>]*>0 of 2 steps in Phase one, 1 of 2 phases<\/button>/);
-  const view = html.slice(html.indexOf('<div data-sv-planview'));
-  assert.ok(view.startsWith('<div data-sv-planview hidden>'), 'closed until the line is pressed');
-  // Each phase in order with its own items, the phase with none says so, then the items outside every phase.
-  const groups = [...view.matchAll(/<h4>([^<]+)<\/h4>(?:<ul class="sv-items">(.*?)<\/ul>|<p class="hint">([^<]+))/gs)].slice(0, 3)
-    .map(([, t, ul, none]) => [t, ul ? [...ul.matchAll(/data-sv-pitem="(\w+)"[^>]*><span class="box" aria-hidden="true">(.)/g)].map((m) => m[1] + m[2]) : none]);
-  assert.deepEqual(groups, [['Phase one', ['A1☑', 'A2☐']], ['Phase two', 'No items in this phase.'], ['Outside every phase', ['Z1☐']]]);
-  assert.equal((view.match(/data-sv-item=/g) || []).length, 0, 'nested rows are not counted as the flat list\'s rows');
-  // Then each phase's section in full, escaped, with the cut said where the server cut it.
-  assert.equal((view.match(/data-sv-phasetext/g) || []).length, 2);
-  assert.ok(view.includes('<pre>- [x] A1 &lt;b&gt;x&lt;/b&gt;\nCheck: it draws</pre><p class="hint">Cut at 4000 characters here; the rest is in sprint.md.</p>'));
-  assert.equal((view.match(/Cut at 4000/g) || []).length, 1, 'only the cut phase says it');
-  assert.ok(view.includes('<h4>Phase two</h4><p class="hint">Nothing is written under this heading.</p>'), 'a heading with nothing under it says so');
-  // A phase the plan-wide cap emptied says it was cut, never that nothing is written under it.
-  const cut = statusHtml({ ...record, done: { merged: 0, ticked: 0, total: 1 }, items: [it('A1', 0, false)],
-    phases: [{ title: 'Phase one', merged: 0, total: 1, text: '', truncated: true }] }, esc);
-  assert.deepEqual([cut.includes('Cut at 4000'), cut.includes('Nothing is written')], [true, false]);
-  // A plan of only the owner's lines has no Plan items to nest: a plain line, no button that opens nothing.
-  const own = statusHtml({ ...record, done: { merged: 0, ticked: 0, total: 0 }, owner: { done: 0, total: 1, items: [{ id: 'O1', text: 'O1: look', done: false }] },
-    items: [{ ...it('O1', 0, false), role: 'owner' }], phases: [{ title: 'Phase one', merged: 0, total: 0, text: '- [ ] O1: look; role owner', truncated: false }] }, esc);
-  assert.deepEqual([own.includes('data-sv-plan'), own.includes('data-sv-planview'), own.includes('data-sv-phase')], [false, false, true]);
-  console.log('PASS Sprint View plan view: Phase one A1☑ A2☐, Phase two none, Outside Z1☐; two phase texts, escaped, one cut');
+  const s = { ...record, done: { merged: 0, ticked: 1, total: 3 }, phase_now: 0, items: [it('Z1', null, false), it('A1', 0, true), it('A2', 0, false)],
+    phases: [{ title: 'Phase one', merged: 0, total: 2, text: '- [x] A1', truncated: true }, { title: 'Phase two', merged: 0, total: 0, text: '', truncated: false }] };
+  assert.equal(byPhase(s), true);
+  assert.equal(phaseText(s), '0 of 2 steps in Phase one, 1 of 2 phases', 'a phase with no steps counts as done');
+  assert.equal(phaseText({ ...s, phases: [{ title: '<b>', merged: 0, total: 1 }] }, (v) => v.replaceAll('<', '&lt;')), '0 of 1 steps in &lt;b>, 0 of 1 phases', 'the title goes through esc');
+  // A plan of only the owner's lines has no Plan items to nest.
+  const own = { ...record, done: { merged: 0, ticked: 0, total: 0 }, owner: { done: 0, total: 1, items: [{ id: 'O1', text: 'O1: look', done: false }] },
+    items: [{ ...it('O1', 0, false), role: 'owner' }], phases: [{ title: 'Phase one', merged: 0, total: 0, text: '- [ ] O1: look; role owner', truncated: false }] };
+  assert.equal(byPhase(own), false);
 });
 
 // Why a sprint's roles.json does not read, as Sprint Setup says it: missing, empty, no roles list, a row with no key, or

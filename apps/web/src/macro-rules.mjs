@@ -1,4 +1,4 @@
-// The add/edit macro form's rules and words, shared by the old form (macro-form.mjs) and /next's
+// The add/edit macro form's rules and words, used by /next's
 // (next/macro-form.tsx). The daemon checks every field again on save (apps/server/macros.mjs save); these say why first.
 import { canonKey } from '../../../packages/protocol/index.mjs';
 

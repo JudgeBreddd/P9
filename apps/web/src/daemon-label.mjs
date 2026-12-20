@@ -1,5 +1,5 @@
-// The daemon line's words and hover text for one window.p9.getStatus() answer, shared by the old screen's status bar
-// (shell-start.ts) and /next's, so both say the same. REMOTE_WHY is also the connecting layer's line.
+// The daemon line's words and hover text for one window.p9.getStatus() answer, for /next's status bar.
+// REMOTE_WHY is also the connecting layer's line.
 // Remote mode (desktop/remote.mjs): why the window is not on the remote yet.
 /** @type {Record<string, string>} */
 export const REMOTE_WHY = {
@@ -36,7 +36,7 @@ export function daemonLabel(r) {
     ? 'Log: %LOCALAPPDATA%\\P9\\daemon.log' : 'Optional for this preview. Start the daemon and launch with --state to connect.'];
 }
 
-// The connecting layer's words (remote mode): the old screen (shell-start.ts) and /next (next/remote-connect.tsx) both draw them.
+// The connecting layer's words (remote mode): /next draws them (next/remote-connect.tsx).
 // Row 78: a changed host key, said plainly, with the known_hosts line ssh pointed at. P9 never edits known_hosts itself.
 export const keyChanged = (host, kh) => 'The ssh host key of ' + host + ' is not the one your known_hosts file has for it, '
   + 'so P9 will not connect and will not ask for your password. A reinstalled remote gets a new key; so does another machine answering in its place. '

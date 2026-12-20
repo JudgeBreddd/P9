@@ -116,7 +116,7 @@ export function devIpc(outer) {
     return checked;
   };
   app.on('second-instance', (_event, _argv, _cwd, data) => { if (data && Object.keys(data).length) request(data); });
-  // Changes > Open in Dev, from the loaded page (the old screen or /next), through the same checks as p9 edit (checkOpen: an absolute path whose
+  // Changes > Open in Dev, from the loaded page, through the same checks as p9 edit (checkOpen: an absolute path whose
   // real path is a regular file inside the workspace, a line from 1), or on a remote its daemon's (checkRemote).
   ipcMain.handle('p9:open-in-dev', async (event, ...args) => {
     const [input] = args;

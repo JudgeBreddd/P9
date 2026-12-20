@@ -1,5 +1,5 @@
 // The live-chat transport: one daemon chat call with its operation ID (the idempotency key) and retry rules.
-// Pure: no page, no toasts. controller.mjs wraps it with its error toast; /next uses it directly.
+// Pure: no page, no toasts. /next uses it directly.
 // chat(action, body) is window.p9.chat; sendCap is how long a prompt keeps asking under its one ID.
 export async function liveCall(chat, action, payload = {}, sendCap = 600000) {
   const body = ['list', 'events', 'lock'].includes(action) ? payload : { op: crypto.randomUUID(), ...payload }, start = Date.now();

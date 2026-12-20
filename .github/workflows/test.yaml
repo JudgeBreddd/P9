@@ -205,15 +205,15 @@ jobs:
             # #573 r1 #4, #580 r1 (O293): each call's exit code and each entry's outcome, so a call that dies before any result
             # shows. Each quarantined file runs alone with only its own entries' pattern, so a same-title test elsewhere never runs.
             touch "$RUNNER_TEMP/tests.log"; timed=0; calls=
-            P9_TIMED=1 run test/shell-bundle.test.mjs || timed=$?
+            P9_TIMED=1 run test/next-bundle.test.mjs || timed=$?
             for f in $(node test/shard.mjs quarantine); do c=0; run --test-name-pattern="$(node test/shard.mjs pattern "$f")" "$f" || c=$?; calls="$calls $f exit $c;"; done
-            { echo '### Quarantined tests (not blocking)'; echo "- shell-bundle timing call: exit $timed"; echo "- quarantined test calls:${calls:- none listed}"
+            { echo '### Quarantined tests (not blocking)'; echo "- next-bundle timing call: exit $timed"; echo "- quarantined test calls:${calls:- none listed}"
               node test/shard.mjs report "$RUNNER_TEMP/tests.log"; grep -E '^\s*(✔|✖) ' "$RUNNER_TEMP/tests.log" | grep -v 'failing tests' || echo 'no result lines'; } >> "$GITHUB_STEP_SUMMARY"
             touch "$RUNNER_TEMP/quarantine-reported"
             grep -E '^\s*(✔|✖) ' "$RUNNER_TEMP/tests.log" || true
             exit 0
           fi
-          # O208: a file that times the app (shell-bundle's warm usable ms) runs alone after the others, one node --test each;
+          # O208: a file that times the app (next-bundle's warm usable ms) runs alone after the others, one node --test each;
           # each call skips the quarantined tests of its own files, and only on automatic shards: a dispatched file runs in
           # full, since its author asked for it (#573 r1). Quarantined files run with the others, so the shards keep their time.
           DISPATCHED=$FILES
@@ -227,48 +227,6 @@ jobs:
             run "${SKIP[@]}" $FILES || rc=$?
           done
           exit $rc
-      # morph.mjs's fallback for browsers without Element.moveBefore (older Safari), in a real WebKit as well as
-      # in Chromium with moveBefore deleted. Shard 0 only, after Tests, so neither hides the other's result. WebKit gets its
-      # own browsers folder, so the cache holds it alone. Never blocks (the owner: WebKit must not hold the gate): a failure
-      # is a warning on the run and a line in the job summary.
-      - name: Playwright version (WebKit cache key)
-        id: pwv
-        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' }}
-        run: echo "v=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
-        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' }}
-        with:
-          path: ${{ runner.temp }}/pw-webkit
-          key: pw-webkit-${{ runner.os }}-${{ steps.pwv.outputs.v }}
-      - name: WebKit (moveBefore fallback)
-        id: webkit
-        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-webkit
-        run: pnpm exec playwright install --with-deps webkit
-      - name: moveBefore fallback tests in WebKit
-        id: webkit-tests
-        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' && steps.webkit.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          P9_WEBKIT: '1'
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-webkit
-        run: |
-          set -o pipefail
-          node --test --test-reporter=spec --test-name-pattern="without moveBefore" test/o152-patch.test.mjs | tee "$RUNNER_TEMP/webkit.log"
-          # A renamed (d) or (d2) matches no test, and node passes 0 tests: count them.
-          grep -q '^ℹ pass 2$' "$RUNNER_TEMP/webkit.log" || { echo "expected 2 passing tests, (d) and (d2)"; exit 1; }
-      - name: WebKit result (not blocking)
-        if: ${{ !cancelled() && matrix.shard == 0 && !inputs.files && steps.install.outcome == 'success' && (steps.webkit.outcome != 'success' && steps.webkit.outcome != 'skipped' || steps.webkit-tests.outcome != 'success' && steps.webkit-tests.outcome != 'skipped') }}
-        env:
-          INSTALL: ${{ steps.webkit.outcome }}
-          TESTS: ${{ steps.webkit-tests.outcome }}
-        run: |
-          echo "::warning::WebKit moveBefore fallback check failed (install $INSTALL, tests $TESTS); it does not block"
-          echo "### WebKit moveBefore fallback check failed (not blocking): install $INSTALL, tests $TESTS" >> "$GITHUB_STEP_SUMMARY"
       # #580 r1 (O293): a setup step that failed (install, build) skips the Tests step and its summary; say so.
       - name: Quarantine summary
         if: ${{ always() && matrix.shard == 'quarantine' }}
@@ -292,7 +250,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # Runs test/quarantine.json's tests and shell-bundle's warm-usable timing (P9_TIMED), prints pass or fail for each, and
+  # Runs test/quarantine.json's tests and next-bundle's warm-usable timing (P9_TIMED), prints pass or fail for each, and
   # never blocks. Its own job, not a leg of linux, so `tests` (which needs linux) never waits for it; the linux job's env
   # and steps (YAML anchors), with a one-entry matrix so matrix.shard reads quarantine.
   quarantine:

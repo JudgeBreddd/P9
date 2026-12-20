@@ -757,41 +757,6 @@ test('r1b (F7): usage fetch passes redirect: "error" so bearer keys never follow
   }
 });
 
-test('r1c (F1): loadUsage redraws an open Usage modal even when renderMission returns early on onboarding', async () => {
-  const { installMission } = await import('../apps/web/src/mission-view.mjs');
-  const prevWindow = globalThis.window;
-  let modalDraws = 0;
-  globalThis.window = {
-    p9: {
-      usage: async () => ({
-        status: 200,
-        body: {
-          state: 'recorded',
-          totals: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-          limits: { ollama: { name: 'Ollama', fiveHour: { usedPercent: 25, resetsAt: NOW + HOUR, windowMins: 300 }, asOf: NOW, stale: false } },
-        },
-      }),
-    },
-  };
-  try {
-    const outer = {
-      S: { modal: { kind: 'win', id: 'musage' }, alerts: [] },
-      M: { space: [] },
-      CTP: ['#8CA6EC'],
-      names: {},
-      renderMission: () => {}, // onboarding early return: does not redraw the modal
-      renderModal: () => { modalDraws += 1; },
-      usageRows: () => '',
-      setTimeout,
-    };
-    const mission = installMission(outer);
-    await mission.loadUsage();
-    assert.equal(modalDraws, 1, 'loadUsage redraws the open musage modal directly');
-  } finally {
-    globalThis.window = prevWindow;
-  }
-});
-
 test('r1c (F5): OpenRouter distinguishes explicitly uncapped (limit: null) from unrecognized response shapes', async () => {
   const { createAccountUsage } = await load();
   let payload = { data: { limit: null, effective_budget: null } };

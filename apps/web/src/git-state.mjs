@@ -185,7 +185,7 @@ export function failText(r) {
     : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
     : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : b.step === 'merge-pr' ? 'GitHub did not merge it: ' + said : b.step === 'ready' ? 'GitHub did not mark it ready: ' + said : `The ${b.step} step failed: ${said}`);
 }
-// What a commit, push or pull's answer says (both screens: git-card.mjs's toast, /next's line under the git row).
+// What a commit, push or pull's answer says (/next's line under the git row).
 // level 'ok' or 'warn'. A push's confirm-push answer is not here: it opens the confirmation.
 export function gitSaid(act, r) {
   const b = r.body ?? {};

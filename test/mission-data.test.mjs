@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated } from './helpers.mjs';
-import { tileHtml, tileAnswer, linkHtml } from '../apps/web/src/data-tiles.mjs';
+import { shapeHtml, answerOf } from '../apps/web/src/k9/widgets/data.mjs';
 import { dataShape } from '../apps/server/mission-fields.mjs';
 
 // Mission data tiles and links (M3, threat model row 70).
@@ -45,7 +45,6 @@ const call = async (instance, route, method = 'GET', body) => {
 const tile = (instance, id) => call(instance, '/mission/data?id=tile-' + id);
 const allow = (instance, id) => call(instance, '/mission/data/allow', 'POST', { id: 'tile-' + id });
 const ran = (instance, id) => readFile(path.join(instance.workspace, 'ran-' + id), 'utf8').catch(() => '');
-const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 test('M3 data tiles: nothing runs before Allow; each shape comes back; slow, oversized and bad output say what happened, as text', { timeout: 90000 }, async (t) => {
   const instance = await start(t);
@@ -88,13 +87,12 @@ test('M3 data tiles: nothing runs before Allow; each shape comes back; slow, ove
   await writeFile(registry, JSON.stringify({ scripts: changed, apps: [], pages: [] }));
   assert.equal((await tile(instance, 'stat')).body.error, 'allow-required', 'a changed command is asked about again');
 
-  // Drawn as text: markup in the output and a bad link arrive escaped or not at all.
+  // Drawn as text by Bento's data widget: markup in the output and a bad link arrive escaped or not at all.
   await allow(instance, 'html');
-  const html = tileHtml((await tile(instance, 'html')).body, esc);
+  const html = shapeHtml(answerOf(await tile(instance, 'html')));
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;') && !html.includes('<img'), html);
-  const drawn = tileHtml({ shape: { type: 'list', rows: [{ title: '<b>x</b>', link: 'javascript:alert(1)' }, { title: 'ok', link: 'https://example.com/a"b' }] } }, esc);
+  const drawn = shapeHtml(answerOf({ status: 200, body: { shape: { type: 'list', rows: [{ title: '<b>x</b>', link: 'javascript:alert(1)' }, { title: 'ok', link: 'https://example.com/a"b' }] } } }));
   assert.ok(!drawn.includes('javascript:') && !drawn.includes('<b>') && drawn.includes('href="https://example.com/a&quot;b"'), drawn);
-  assert.ok(linkHtml({ title: 'Docs', url: 'https://example.com/docs' }, esc).includes('<small>example.com</small>'));
 });
 
 // MC-20, MC-8: a section's refresh keeps its tiles' answers that long; a section without one still runs every 30 s; under 30 s drops the section.
@@ -110,8 +108,8 @@ test('MC-20: refresh 300 on a section runs its tile once in 31 s while a default
   // MC-20 note: before Allow, the ask names the section's interval, and the note under the tile says it.
   const asks = await Promise.all(['list', 'stat'].map(async (id) => (await tile(instance, id)).body));
   assert.deepEqual(asks.map((b) => [b.error, b.every]), [['allow-required', 300], ['allow-required', 30]]);
-  assert.match(tileHtml(tileAnswer(409, asks[0]), esc), /every 300 s while Mission shows this tile/);
-  assert.match(tileHtml(tileAnswer(409, asks[1]), esc, 'card'), /every 30 s while Mission shows this card/);
+  assert.match(shapeHtml(answerOf({ status: 409, body: asks[0] })), /every 300 s while Bento shows this tile/);
+  assert.match(shapeHtml(answerOf({ status: 409, body: asks[1] }), 'card'), /every 30 s while Bento shows this card/);
   for (const id of ['list', 'stat']) { await allow(instance, id); assert.ok((await tile(instance, id)).body.shape, id); }
   await new Promise((done) => setTimeout(done, 31000));
   for (const id of ['list', 'stat']) assert.ok((await tile(instance, id)).body.shape, id);

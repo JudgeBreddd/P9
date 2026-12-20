@@ -4,7 +4,7 @@
 // got Builder's apps killed by oomd (2026-10-17).
 // TEMP/TMP as well: Windows' os.tmpdir() reads those, not TMPDIR (the Windows desktop kept its leftovers, 2026-10-17).
 // P9_FIRST_RUN=off: the desktop skips the first start's setup wizard and walkthrough, whose dialogs would cover the shell the
-// tests click (start-chat.test turns it on).
+// tests click (settings-wizard and agent-setup turn it on).
 // ponytail: a hard kill of this wrapper leaves its one folder; node --test run directly skips the wrapper.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';

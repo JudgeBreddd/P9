@@ -27,20 +27,16 @@ function encode(credential) {
   return { id: credential.id, rawId: text(credential.rawId), type: credential.type, response,
     clientExtensionResults: credential.getClientExtensionResults(), authenticatorAttachment: credential.authenticatorAttachment ?? undefined };
 }
-// The phone lands on /next; the old phone page, which sent us here itself (p9-back), gets its sign-in back, drafts and all.
-// Read once as the page loads, so a sign-in given up on does not send a later one in this tab to the old page.
-const back = sessionStorage.getItem('p9-back') === '/phone/' ? '/phone/' : '/next/';
-sessionStorage.removeItem('p9-back');
 function done(result) {
   if (result.status >= 300) return status('Refused (' + (result.body.error ?? result.status) + ')');
   sessionStorage.setItem('p9-csrf', result.body.csrf);
-  // The phone keeps it as long as the session can last, so a reopened app is still signed in (phone.ts csrfToken).
+  // The phone keeps it as long as the session can last, so a reopened app is still signed in (csrf.mjs).
   localStorage.setItem('p9-csrf', JSON.stringify({ token: result.body.csrf, at: Date.now() }));
   sessionStorage.removeItem('p9-ended');
   status('Logged in.');
   // A "Continue on phone" link that met sign-in keeps its chat; only an exact #chat=<uuid>, so the page bounces nowhere else.
   const chat = /^#chat=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(location.hash) ? location.hash : '';
-  location.replace(back + chat);
+  location.replace('/next/' + chat);
 }
 // P2: the phone app sent us here because its session ended; say so, and that nothing typed was lost.
 if (sessionStorage.getItem('p9-ended')) status('Your sign-in ended. Log in again: what you typed is kept.');

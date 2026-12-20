@@ -1,5 +1,5 @@
 // O305: a pinned chat. The owner's mark, kept by the daemon (prefs pinned:<chat>): the list row carries it, the desktop's
-// list puts pinned chats first (panel.test.mjs), and the unused-chats check (O302) leaves a pinned chat and its workers.
+// list puts pinned chats first (next-live-2), and the unused-chats check leaves a pinned chat and its workers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';

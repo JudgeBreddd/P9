@@ -5,7 +5,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 // settings-view.mjs's setupDone and STEP_NAMES, copied: exporting them from there put an export in the startup code
-// (the shell-bundle budget). pick: an agent installed or signed in; off Linux tmux is null and counts as done.
+// (the next-bundle budget). pick: an agent installed or signed in; off Linux tmux is null and counts as done.
 export function setupDone(s: any): Record<string, boolean> { return { workspace: s.writable, pick: !!(s.claudeCli || s.codexCli || s.agyCli || s.claude || s.codex || s.agy), agents: !!(s.claude || s.codex || s.agy), mission: (!s.settingsPresent && !s.found?.registry && !s.found?.waiting) || s.settings && s.agentsFile !== false && s.registryFile !== false && !(s.agentsFile === null && s.registryFile === null && (s.found?.registry || s.found?.waiting)), terminal: s.tmux !== false }; }
 export const STEP_NAMES: Record<string, string> = { workspace: 'workspace folder', agents: 'agent sign-in', mission: 'Bento files', terminal: 'terminal' };
 
