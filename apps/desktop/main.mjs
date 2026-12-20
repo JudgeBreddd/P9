@@ -42,7 +42,7 @@ import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
 import { localService } from './local-service.mjs';
 import { pingStore, pingUrl, sendPing } from './ping.mjs';
-import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS } from './chat-routes.mjs';
+import { chatRoutes as makeChatRoutes, uuid, NEXT_ACTIONS, NEXT_MISSION } from './chat-routes.mjs';
 
 // The window's one page; every IPC handler that serves the page checks the asking frame is this address.
 export const PAGE_URL = 'p9://app/next/index.html';
@@ -202,6 +202,7 @@ export async function createDesktop({ state, open } = {}) {
     // everything: each build empties its dist, and the open window keeps running on the old build (and after a failed one).
     const files = await assets(webDist, '/', app.isPackaged ? key => key === page : undefined);
     // The page allows only its own inline scripts (the island loader).
+    if (!files.has(page)) throw new Error(`the built site has no ${page}: run pnpm build`);
     return { files, csp: `default-src 'none'; script-src 'self' ${inlineHashes(files.get(page).toString('utf8')).join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src ${FRAME_URL}; frame-ancestors 'none'` };
   };
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2',
@@ -768,7 +769,7 @@ export async function createDesktop({ state, open } = {}) {
   ipcMain.handle('p9:mission', async (event, ...args) => {
     const [action, payload = {}] = args;
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length > 2 || !Object.hasOwn(missionRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
+        || args.length > 2 || !Object.hasOwn(missionRoutes, action) || !NEXT_MISSION.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = missionRoutes[action](payload);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };

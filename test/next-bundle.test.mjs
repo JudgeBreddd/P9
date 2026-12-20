@@ -13,10 +13,9 @@ import { MIME, distDir } from './next-live-shared.mjs';
 // ponytail: one fixed budget, raw bytes parsed before the mark. It only goes down; a raise only during the /next build,
 // never to pass CI. Set to the first measured value with no margin (dev space and CI measure the same bytes).
 const BUDGET = 1142520;
-// ponytail: warm median of four loads, checked only where P9_TIMED is set. CI does not set it for this file (running it
-// beside shell-bundle's timed call breaks shard.test's one-timed-file contract), so today this times nothing in CI.
-// 220 is a guess: dev space warm median 92 ms (loads 175 158 92 91 86), times shell-bundle's CI-to-dev-space ratio
-// (221/123, about 1.8) is about 166, plus a third for runner noise. Lower it, never raise it to fit a change.
+// ponytail: warm median of four loads, checked only where P9_TIMED is set: CI's quarantine job runs this file alone with
+// it set, and that job never blocks. 220 is a guess: dev space warm median 92 ms (loads 175 158 92 91 86), times the old
+// shell's CI-to-dev-space ratio (221/123, about 1.8) is about 166, plus a third for runner noise. Lower it, never raise it to fit a change.
 const USABLE_BUDGET = 220;
 const USABLE = 'p9-next-usable';
 

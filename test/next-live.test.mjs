@@ -3807,7 +3807,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
         if (action === 'project') return { status: 200, body: { project } };
         if (action === 'sprintStatus') return { status: 200, body: status[body.sprint] };
-        if (action === 'prompt' && window.holdPrompt) { window.holdPrompt = false; return new Promise(r => { window.release = () => r({ status: 202, body: { held: true } }); }); }
+        if (action === 'prompt' && window.holdPrompt) { window.holdPrompt = false; return new Promise(r => { window.release = (answer) => { window.release = undefined; r(answer ?? { status: 202, body: { held: true } }); }; }); }
         if (action === 'prompt') return { status: 202, body: body.when === 'steer' ? { steered: true } : { held: true } };
         if (action === 'cancel') return { status: 200, body: {} };
         if (action === 'note') return { status: 200, body: {} };
@@ -3875,13 +3875,24 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   assert.match(prompts[3].text, /send your work for review now: call ready/);
   assert.deepEqual(prompts.slice(2).map(p => [p.id, p.when]), [['A', 'queue'], ['A', 'queue']]);
   assert.equal(await look.getByRole('button', { name: 'Copy path' }).count(), 1);
+  // One press at a time: while one is out the box and every press wait; a refusal says why and keeps the text.
+  await page.evaluate(() => { window.holdPrompt = true; });
+  await box.fill('Try again later');
+  await look.locator('[data-act="queue"]').click();
+  await page.waitForFunction(() => typeof window.release === 'function');
+  assert.equal(await box.isDisabled(), true, 'the box waits');
+  for (const b of await look.locator('[data-act]').all()) assert.equal(await b.isDisabled(), true, await b.getAttribute('data-act'));
+  await page.evaluate(() => window.release({ status: 409, body: { error: 'turn-running' } }));
+  await said.filter({ hasText: 'Not sent: turn-running.' }).waitFor();
+  assert.equal(await box.inputValue(), 'Try again later', 'a refusal keeps the text');
+  await box.fill('');
 
   // Model or effort: nothing picked sends nothing; a pick goes as a queued message with the model and the effort.
   await a.locator('[data-slot="sprint-repick-btn"]').click();
   const rp = a.locator('[data-slot="sprint-repick"]'), rsaid = rp.locator('[data-slot="repick-said"]');
   await rp.getByRole('button', { name: 'Send with a message' }).click();
   await rsaid.filter({ hasText: 'Pick another model or effort first.' }).waitFor();
-  assert.equal((await sent('prompt')).length, 4);
+  assert.equal((await sent('prompt')).length, 5);
   await rp.getByRole('button', { name: 'builder model' }).click();
   await page.getByRole('menuitemradio', { name: 'Model C' }).click();
   await rp.getByRole('button', { name: 'builder effort' }).click();
@@ -3897,7 +3908,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   assert.deepEqual(await rp.locator('[data-value]').evaluateAll(bs => bs.map(b => b.dataset.value)), ['model-c', 'high'], 'the picks stay while the send is out');
   await page.evaluate(() => window.release());
   await rsaid.filter({ hasText: 'Sent: model-c · high from its next turn.' }).waitFor();
-  const moved = (await sent('prompt'))[4];
+  const moved = (await sent('prompt'))[5];
   assert.deepEqual({ ...moved, text: undefined }, { id: 'A', placed: true, when: 'queue', text: undefined, model: 'model-c', config: { reasoning_effort: 'high' } });
   assert.match(moved.text, /^You now run on model-c · high/);
   // A profile chat runs Claude on the model it started on: effort only.
