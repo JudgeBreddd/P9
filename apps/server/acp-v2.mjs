@@ -17,7 +17,7 @@
 //   command output   terminal_update, base64, id = the tool call's;  -> the tool call's text content (its last 20,000 chars)
 //                    streamed as terminal_output_chunk pieces          (O219: each new piece once, marked _meta['p9/append'])
 //   its exit         exitStatus {exitCode, signal}                  -> O220: if not 0 or a signal, a tool_call_update with _meta['p9/exit']
-//   the prompt's echo, running/requires_action states, session_info_update with only _meta (Codex's thread status,
+//   the prompt's echo, Codex's cursor_update (a fork anchor no reader uses), running/requires_action states, session_info_update with only _meta (Codex's thread status,
 //   about eight a turn), sign-in status: dropped. P9 writes the user's message itself, and the sign-in notices
 //   carry the account's email, which must not reach the ledger or a log.
 //
@@ -38,7 +38,7 @@
 // reader above would read both shapes forever, or every old row would be migrated. Either is large, touches the
 // SQL in chat.mjs, ledger.mjs and memory.mjs, and changes nothing the user sees; this one file keeps v2 in one place.
 
-const DROPPED_UPDATES = new Set(['user_message', 'user_message_chunk']);
+const DROPPED_UPDATES = new Set(['user_message', 'user_message_chunk', 'cursor_update']);
 const OUTPUT_CHARS = 20000, OUTPUT_LIVE_CHARS = 2000, OUTPUT_EVERY_MS = 1000;
 // The last n UTF-16 units of a text, never starting with half a surrogate pair.
 const tail = (text, n) => { const t = text.slice(-n); return /^[\uDC00-\uDFFF]/.test(t) ? t.slice(1) : t; };

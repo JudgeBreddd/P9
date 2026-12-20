@@ -101,6 +101,7 @@ async function turn(id, params) {
     update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'exec-2', status: 'completed' });
     update(sessionId, { sessionUpdate: 'plan_update', plan: { type: 'items', planId: 'p1', entries: [{ content: 'Check the file', priority: 'medium', status: 'completed' }] } });
     update(sessionId, { sessionUpdate: 'notice', severity: 'warning', title: 'A setting was ignored.' });
+    update(sessionId, { sessionUpdate: 'cursor_update', cursorId: 'after:m1', capabilities: { fork: {} }, anchor: { type: 'agent_message', messageId: 'm1', position: 'after' } });
     chunk('permission:' + (answer?.outcome?.optionId ?? answer?.outcome?.outcome));
   }
   update(sessionId, { sessionUpdate: 'session_info_update', _meta: { codex: { threadStatus: { type: 'idle' } } } });

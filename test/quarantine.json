@@ -12,6 +12,12 @@
     "since": "2026-12-19"
   },
   {
+    "file": "test/next-phone.test.mjs",
+    "name": "a phone's /next send box sends on one tap, steers mid-turn without a cancel, and still sends after a Stop elsewhere",
+    "row": "O468",
+    "since": "2026-12-20"
+  },
+  {
     "file": "test/shell-resized.test.mjs",
     "name": "Shell: text starts on the first row after another client sized the same shell",
     "row": "O454",
