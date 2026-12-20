@@ -183,7 +183,7 @@ test('O200 FIX1 search: replies of separate turns with no prompt between are not
   assert.equal(Object.keys(found(await chat.search('apple, later'))).length, ends.length, 'the reply after the boundary is still searched');
 });
 
-// O200 FIX1 (only the newest answer is shown: Q, R, Q and a cleared box): next-live's top search test.
+// The top search shows only the newest answer (Q, R, Q and a cleared box): next-live's top search test.
 test('#1250 item 6: search reads through the index: a reply still open, events written behind its back, a deleted chat leaves no trigrams', async (t) => {
   const { db, chat, chatOf, user, say, add } = await setup(t, 'ledger.db');
   chatOf(1); chatOf(2);

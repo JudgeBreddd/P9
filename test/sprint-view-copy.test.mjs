@@ -1,4 +1,4 @@
-// O233: what the Sprint page's "Yes, save to my folder" says (next/sprint-page.tsx apply: applySaid over the answer, or
+// What the Sprint page's "Yes, save to my folder" says (next/sprint-page.tsx apply: applySaid over the answer, or
 // over { body: { error } } when the call throws). The box itself is drawn by next-live's Sprint page test.
 import test from 'node:test';
 import assert from 'node:assert/strict';

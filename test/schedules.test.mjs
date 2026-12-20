@@ -29,4 +29,4 @@ test('O140 FIX1 schedules: a prompt changed, paused or removed while an earlier 
   console.log('PASS O140 FIX1 schedules: ' + JSON.stringify(sent));
 });
 
-// O140 card (a failed read keeps the last list and says so): next-live-2's Schedule a prompt dialog test.
+// A failed schedule read keeps the last list and says so: next-live-2's Schedule a prompt dialog test.

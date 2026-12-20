@@ -494,7 +494,7 @@ export async function createDesktop({ state, open } = {}) {
   }
   // MT1: Rebuild + reload is for source checkouts only; P9_PACKAGED=1 lets a test see what a packaged build shows.
   const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
-  // O25: no OS title bar on Windows and Linux; P9's top row is the title bar (drag region in next.css) and the window
+  // No OS title bar on Windows and Linux; P9's top row is the title bar (drag region in next.css) and the window
   // buttons are drawn over its right end, in the theme's foreground (p9:look). macOS keeps its own title bar.
   const overlay = process.platform !== 'darwin' && { color: '#00000000', symbolColor: '#ffffff', height: 44 };
   const window = new BrowserWindow({ width: 1440, height: 900, minWidth: 720, minHeight: 600, backgroundColor: '#000000',

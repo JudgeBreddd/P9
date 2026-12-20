@@ -1,9 +1,10 @@
-// O208: CI's Linux Tests step runs next-bundle (it times /next's warm usable ms against a fixed budget) alone, after the
+// CI's Linux Tests step runs next-bundle (it times /next's warm usable ms against a fixed budget) alone, after the
 // rest of its shard, never in one node --test beside other Electron files. This runs the step's own script from test.yaml with
 // a stand-in xvfb-run that logs each call, for every shard and for a dispatched file list.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,8 +39,8 @@ test('CI runs next-bundle alone after its shard, and a failure in either part fa
     const calls = path.join(dir, `calls-${n++}`);
     const r = spawnSync('bash', ['-e', '-c', script], { cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: calls, FILES: '', FAIL: '', ...env } });
     let list = [], args = [];
-    try { list = execFileSync('cat', [calls], { encoding: 'utf8' }).trim().split('\n'); } catch {}
-    try { args = execFileSync('cat', [calls + '.args'], { encoding: 'utf8' }).trim().split('\n'); } catch {}
+    try { list = readFileSync(calls, 'utf8').trim().split('\n'); } catch {}
+    try { args = readFileSync(calls + '.args', 'utf8').trim().split('\n'); } catch {}
     return { code: r.status, calls: list, args, out: r.stdout + r.stderr };
   };
 
@@ -74,7 +75,7 @@ test('CI runs next-bundle alone after its shard, and a failure in either part fa
   assert.equal(early.calls.length, 2, 'next-bundle still runs after the others failed');
   assert.notEqual(step({ ...named, FAIL: BUNDLE }).code, 0, 'a failing next-bundle fails the step');
 
-  // C1 (O286): the quarantine shard runs next-bundle's timing, then only the quarantined tests by name, and never fails.
+  // The quarantine shard runs next-bundle's timing, then only the quarantined tests by name, and never fails.
   const summary = path.join(dir, 'summary.md');
   const qfiles = execFileSync(process.execPath, ['test/shard.mjs', 'quarantine'], { cwd: root, encoding: 'utf8' }).trim();
   const q = step({ SHARD: 'quarantine', FAIL: qfiles.split(' ')[0] || BUNDLE, GITHUB_STEP_SUMMARY: summary });

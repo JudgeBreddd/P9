@@ -144,7 +144,7 @@ test('green check: the plan template written before the Tests clause still reads
   assert.equal(isPlan(tests.replace('Goal:\n', 'Goal:\nBudget: $40\n')), false);
 });
 
-// C1 (O286), #573 round 1 blocker 1: the `linux (quarantine)` job reruns next-bundle and the quarantined tests and never
+// The `linux (quarantine)` job reruns next-bundle and the quarantined tests and never
 // blocks; its pass or failure is not evidence, so the gate reads it as it reads a skipped job.
 test('green check ignores the advisory quarantine job: its pass is not a second pass, its failure is not a red', () => {
   const jobs = [{ id: 11, name: 'linux (0)', conclusion: 'success' }, { id: 13, name: 'linux (quarantine)', conclusion: 'success' }];
@@ -345,7 +345,7 @@ test('retry once: a test red only after an earlier test in its file ran stays re
 // the fresh pass of that number is green.
 test('retry once: a repeated place created by two parents running at once is matched by Node\'s number', () => {
   const line = readFileSync(join(ROOT, 'test/fixtures/retry/concurrent-site.test.mjs'), 'utf8').split('\n').findIndex((l) => l.startsWith('const child')) + 1;
-  const at = (occurrence) => new RegExp(`^test/fixtures/retry/concurrent-site\\.test\\.mjs:${line}:\\d+${occurrence.replace(/[()]/g, '\\$&')} :: shared child$`);
+  const at = (occurrence) => new RegExp(`^test/fixtures/retry/concurrent-site\\.test\\.mjs:${line}:\\d+${occurrence.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} :: shared child$`);
   // [slow parent, failing parent, its failure's number]: created in report order, then twice in reverse order.
   for (const [slow, failing, occurrence] of [['second', 'second', ':(1)'], ['first', 'first', ':(1)'], ['first', 'second', '']]) {
     const r = retried('concurrent-site.test.mjs', undefined, { RETRY_SLOW_PARENT: slow, RETRY_FAILING_PARENT: failing }), why = `${slow} slow, ${failing} fails\n` + r.log;

@@ -35,7 +35,7 @@ test('I3 buttons: the owner\'s note starts no turn, is drawn as the owner\'s, an
   assert.equal((await call(instance, '/chat/00000000-0000-4000-8000-000000000000/note', 'POST', { text: 'x' })).status, 404);
 });
 
-// #493 (Reviewer): the page draws from its last read. Held order: W read idle; elsewhere W is stopped and another chat takes
+// The page draws from its last read. Held order: W read idle; elsewhere W is stopped and another chat takes
 // its place; then, before the next read, the stale Restart, Steer, Send after, Send for review and Model or effort presses on
 // W go out against the real daemon. Each is refused (chat-stopped), W stays stopped and gets no message. An idle chat still takes one.
 test('I3 buttons: a press from a stale draw after its chat was stopped elsewhere starts nothing (held order, real daemon)', { timeout: 120000 }, async (t) => {
@@ -66,7 +66,7 @@ test('I3 buttons: a press from a stale draw after its chat was stopped elsewhere
   }
   await press('review');
   assert.deepEqual(sent.map((x) => [x[0], x[2], x[3]]), [['prompt', 409, 'chat-stopped']]);
-  // Model or effort (from #483), the same stale draw: pick High, Send with a message.
+  // Model or effort, the same stale draw: pick High, Send with a message.
   sent.length = 0;
   const moved = await repickPress({ effort: 'high', effortId: 'effort', to: 'high' }, go);
   assert.deepEqual(sent.map((x) => [x[0], x[1].placed, x[1].config?.effort, x[2], x[3]]), [['prompt', true, 'high', 409, 'chat-stopped']]);

@@ -18,7 +18,7 @@ import { GUIDE, buildPrompt } from '../apps/server/templates/guide.mjs';
 import { startUsageHistory } from '../apps/server/usage-history.mjs';
 import { root } from './helpers.mjs';
 
-// Before F10 and O12: a line the web page must have, found in whichever of apps/web/src's source files (.mjs, .ts, .tsx, .astro, .html) holds it, so moving code
+// A line the web page must have, found in whichever of apps/web/src's source files (.mjs, .ts, .tsx, .astro, .html) holds it, so moving code
 // between those files breaks no check. Only for wiring no test can reach by behaviour (each use says why).
 const webSource = async () => {
   const dir = path.join(root, 'apps/web/src'), names = (await readdir(dir, { recursive: true })).filter((n) => /\.(mjs|tsx?|astro|html)$/.test(n));
