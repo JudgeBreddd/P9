@@ -1907,6 +1907,44 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   assert.deepEqual(errors, []);
 });
 
+// While /next's script is still on its way the page shows the P9 mark: drawn inline (no image asked for), bobbing in a
+// turning ring; with reduced motion it stays still.
+test('a phone\'s /next loading mark is drawn, not fetched, bobs in a turning ring and is still with reduced motion', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  const { page } = await phonePage(t, server, 'next-boot', { serviceWorkers: 'block' }); // a worker's cached scripts would skip the hold below
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const images = [];
+  await page.route('**/*', async (route) => {
+    const request = route.request();
+    if (request.resourceType() === 'image') { images.push(new URL(request.url()).pathname); return route.abort(); }
+    if (request.resourceType() === 'script') await held;
+    return route.fallback();
+  });
+  const parts = () => page.evaluate(() => ['.hole', '.shade', '.ring'].map((part) => { const style = getComputedStyle(document.querySelector('#boot ' + part)); return { name: style.animationName, at: style.transform }; }));
+  page.reload().catch(() => {});
+  await page.waitForSelector('#boot svg', { state: 'visible', timeout: 20000 });
+  const mark = await page.evaluate(() => { const boot = document.querySelector('#boot');
+    return { linked: boot.querySelectorAll('img, image, use, [src], [href]').length, core: getComputedStyle(boot.querySelector('.core')).fill,
+      ring: getComputedStyle(boot.querySelector('.ring')).stroke.startsWith('url('),
+      blurs: boot.querySelectorAll('feGaussianBlur').length }; });
+  assert.deepEqual({ ...mark, blurs: mark.blurs <= 1 }, { linked: 0, core: 'rgb(0, 0, 0)', ring: true, blurs: true }, 'inline, black core, gradient ring, light glow');
+  const first = await parts();
+  await page.waitForTimeout(250);
+  const second = await parts();
+  assert.deepEqual(first.map((part) => part.name), ['bob', 'shade', 'spin']);
+  assert.notEqual(first[0].at, second[0].at, 'the hole is not bobbing');
+  assert.notEqual(first[2].at, second[2].at, 'the ring is not turning');
+  const box = await page.locator('#boot svg').boundingBox();
+  assert.ok(Math.abs(box.x + box.width / 2 - 195) < 2 && box.width >= 80, 'the mark is not centred on a 390 px screen: ' + JSON.stringify(box));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.deepEqual((await parts()).map((part) => part.name), ['none', 'none', 'none'], 'reduced motion: the mark is still');
+  assert.equal(images.filter((name) => /p9-icon/.test(name)).length, 0, 'the 512 px icon is not fetched: ' + images.join(', '));
+  release();
+  await page.waitForSelector('#boot', { state: 'detached', timeout: 30000 });
+  console.log('PASS /next loading mark: inline, bobbing and turning, still with reduced motion; ' + images.length + ' image requests refused');
+});
+
 test('a phone\'s /next shows the black hole until it mounts, says Offline and holds New chat and Save while offline, and keeps a memory banner while P9 is near its cap', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup: async (paths) => { await writeFile(path.join(paths.workspace, 'plan.txt'), 'first line\n'); return setup(paths); } });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });

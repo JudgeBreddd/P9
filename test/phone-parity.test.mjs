@@ -64,7 +64,7 @@ const sendSettled = (page) => page.waitForFunction(() => document.querySelector(
 const sendLabel = (page, text) => page.waitForFunction((want) => document.querySelector('#composer button[type="submit"]').textContent === want, text, { timeout: 15000 });
 const said = (page, text) => page.waitForFunction((want) => [...document.querySelectorAll('#events .md')].some((el) => el.textContent.includes(want)), text, { timeout: 15000 });
 // A deliberate tap on the composer's Stop. The phone ignores a tap within 700 ms of Send turning into Stop (it was a second
-// tap meant for Send; phone-stop.test.mjs covers that), and here the swap is the send a moment ago: the tap comes after it.
+// tap meant for Send; next-live's waiting-message test covers it on /next), and here the swap is the send a moment ago: the tap comes after it.
 const stopTap = async (page) => { await sendLabel(page, 'Stop'); await page.waitForTimeout(800); await page.click('#composer button[type="submit"]'); };
 test('O55 round 2: a send that never gets its answer lets go at the deadline, keeps it apart from the box, and the retry sends it once', { timeout: 180000 }, async (t) => {
   const { page } = await phoneOn(t);

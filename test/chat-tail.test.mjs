@@ -1,14 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { remoteDaemon } from './helpers.mjs';
-import { phone } from './phone-c16-helpers.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 
-const BIG = '00000000-0000-4000-8000-0000000000d1', TURNS = 450;
-// A screenshot goes out in the log (P9_SHOT name base64), as agent-setup.test.mjs does.
-const shot = async (page, name) => { const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+const BIG = '00000000-0000-4000-8000-0000000000d1';
 
 // O251: a message still held from early in a long turn comes along when the tail leaves it out; one a later user event
 // took, or an unheld named, does not.
@@ -89,76 +84,9 @@ test('P20: the tail read counts a chunk run as one block and carries the latest 
   assert.equal(all.cursor, 12);
 });
 
-// A running chat as long as the longest real one: TURNS turns of a message, 40 streamed chunks, a tool call; a card,
-// a plan and a mode early on, which the chat screen still shows.
-function seedBig(server) {
-  const db = new DatabaseSync(path.join(server.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
-  db.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(BIG, 'claude', 'Long chat', 'idle', Date.now());
-  const event = db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)'), at = Date.now(), filler = 'x'.repeat(480) + ' ';
-  db.exec('BEGIN');
-  event.run(BIG, 'card', JSON.stringify({ id: 'k1', kind: 'note', text: 'Pinned at the start' }), at);
-  event.run(BIG, 'update', JSON.stringify({ sessionUpdate: 'plan', entries: [{ status: 'completed', content: 'Read' }, { status: 'pending', content: 'Write' }] }), at);
-  for (let turn = 0; turn < TURNS; turn++) {
-    event.run(BIG, 'user', JSON.stringify({ text: 'Question ' + turn }), at);
-    for (let i = 0; i < 40; i++) event.run(BIG, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: (i ? '' : 'Reply ' + turn + ' ') + filler } }), at);
-    event.run(BIG, 'update', JSON.stringify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'end of ' + turn } }), at);
-    event.run(BIG, 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 't' + turn, title: 'Tool ' + turn, status: 'completed' }), at);
-    event.run(BIG, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), at);
-  }
-  db.exec('COMMIT');
-  db.close();
-}
-
-test('P20: a long chat opens on its newest messages; Load earlier adds the next ones above and keeps the place', { timeout: 300000 }, async (t) => {
+test('the tail read is refused with no chat named or a size out of range', { timeout: 60000 }, async (t) => {
   const server = await remoteDaemon(t, {});
-  seedBig(server);
-  const { page } = await phone(t, server);
-  await page.evaluate((id) => history.replaceState(null, '', '#chat=' + id), BIG);
-  // A phone on a good mobile link: 20 Mbit/s down, 50 ms each way. Every byte of chat events read is counted.
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Network.enable');
-  await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 50, downloadThroughput: 2.5e6, uploadThroughput: 1e6 });
-  let bytes = 0;
-  page.on('response', async (response) => { if (response.url().includes('/chat/events')) bytes += (await response.body().catch(() => '')).length; });
-  const started = Date.now();
-  await page.reload();
-  const last = 'end of ' + (TURNS - 1);
-  await page.waitForFunction((text) => document.querySelector('#events')?.textContent.includes(text), last, { timeout: 120000 });
-  const paint = Date.now() - started;
-  console.log('P20 first paint of a ' + (TURNS * 44 + 2) + '-event chat: ' + paint + ' ms, ' + Math.round(bytes / 1024) + ' KB of events');
-  const count = () => page.locator('#events > article').count(), first = await count();
-  assert.ok(first > 0 && first <= 40, 'about the last 30 blocks are shown, not ' + first);
-  await page.waitForSelector('#earlier', { state: 'visible', timeout: 5000 });
-  await page.waitForFunction(() => document.querySelector('#chips')?.textContent.includes('Plan 1/2'), null, { timeout: 5000 });
-  await shot(page, 'p20-first-paint');
-  // The reader goes to the top and taps Load earlier: older blocks come in above, and what was on screen stays put.
-  await page.evaluate(() => { document.querySelector('#chatBody').scrollTop = 0; });
-  await page.waitForTimeout(300); await shot(page, 'p20-button');
-  const oldest = page.locator('#events > article').first(), mark = (await oldest.textContent()).slice(0, 40), before = (await oldest.boundingBox()).y;
-  await page.click('#earlier');
-  await page.waitForFunction((n) => document.querySelectorAll('#events > article').length > n, first, { timeout: 10000 });
-  const kept = page.locator('#events > article', { hasText: mark }).first(), after = (await kept.boundingBox()).y;
-  assert.ok(Math.abs(after - before) < 3, 'the block on screen moved from ' + before + ' to ' + after);
-  assert.ok(await count() > first + 20, 'the next batch came in: ' + first + ' then ' + await count());
-  await page.evaluate(() => { document.querySelector('#chatBody').scrollTop -= 400; });
-  await shot(page, 'p20-load-earlier');
-  // The route refuses a tail with no chat named, or out of range.
-  const status = (query) => page.evaluate((q) => fetch('/chat/events?after=0' + q).then((r) => r.status), query);
+  const status = async (query) => (await server.desk('/chat/events?after=0' + query)).status;
   assert.deepEqual([await status('&tail=5'), await status('&tail=0&only=' + BIG), await status('&tail=201&only=' + BIG), await status('&tail=x&only=' + BIG)], [400, 400, 400, 400]);
-  console.log('PASS P20: ' + first + ' blocks first, ' + await count() + ' after Load earlier; the place held (' + before + ' then ' + after + ')');
-});
-
-test('phone displays a resume restore notice', { timeout: 120000 }, async (t) => {
-  const server = await remoteDaemon(t, {});
-  const db = new DatabaseSync(path.join(server.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
-  db.prepare('INSERT INTO conversations (id, provider, title, state, created) VALUES (?, ?, ?, ?, ?)').run(BIG, 'claude', 'Resume', 'idle', Date.now());
-  const event = db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)');
-  event.run(BIG, 'user', JSON.stringify({ text: 'hello' }), Date.now());
-  event.run(BIG, 'resumed', JSON.stringify({ session: 'fake', restoreNotice: ['Model: Default', 'Mode: Manual'] }), Date.now());
-  event.run(BIG, 'turn-end', JSON.stringify({ stopReason: 'end_turn' }), Date.now());
-  db.close();
-  const { page } = await phone(t, server);
-  await page.evaluate((id) => history.replaceState(null, '', '#chat=' + id), BIG);
-  await page.reload();
-  await page.locator('#events', { hasText: 'Could not restore Model: Default, Mode: Manual' }).waitFor({ timeout: 20000 });
+  assert.equal(await status('&tail=5&only=' + BIG), 200, 'a good tail read is answered');
 });
