@@ -1,4 +1,4 @@
-// The agents' model and picker lists (the daemon's, from GET /chat's lists), shared by the old screen (controller.mjs) and
+// The agents' model and picker lists (the daemon's, from GET /chat's lists), used by
 // /next; each page has its own copy. listsAt: when the kept list was reported; only a newer report replaces it (takeLists,
 // newLists), so replaying an old chat never puts an old list back. listState: 'loading' | 'ok' | 'failed' | 'kept'. listDef:
 // what a new session of that agent starts on, { model, pickers: { id: value } }. listMark: what a new chat starts on, the same

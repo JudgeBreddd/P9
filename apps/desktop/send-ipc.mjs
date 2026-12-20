@@ -5,7 +5,7 @@ import { sendToServer } from './move.mjs';
 import { randomUUID } from 'node:crypto';
 
 export function sendIpc(outer) {
-  // Send to remote and Send files are on both screens (next/move.tsx), so the loaded page may ask; the server update stays the old screen's.
+  // Send to remote and Send files are on /next (next/move.tsx), so the loaded page may ask.
   // Send to server (D14, move.mjs): this computer's chat moves to the server used last. From Local only: in Server mode the
   // chats are on the server already. One move per chat at a time; each has its Cancel.
   // Its progress goes to the window on p9:move (specs/move-progress-events.md, threat row 3): phase, percent, bytes and the

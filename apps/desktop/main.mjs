@@ -113,14 +113,14 @@ export function mergePets(file, side) {
   return { ...file, pet };
 }
 export function checkSettings(file) {
-  // nextChat: the old screen's switch to /next. An older file may still carry it; it is dropped on the next save.
+  // nextChat: the switch to /next from before it was the only page. An older file may still carry it; it is dropped on the next save.
   const { nextChat, ...value } = file && typeof file === 'object' && !Array.isArray(file) ? file : {};
   if (!exactly(value, 'closeOnSend,focus,name,pet,xfer,zoom') || !checkXfer(value.xfer) || typeof value.closeOnSend !== 'boolean' || !Number.isFinite(value.zoom)
       || typeof value.name !== 'string' || !NAME.test(value.name)
       || value.zoom < 0.5 || value.zoom > 3 || !(exactly(value.focus, 'chat,dev,mission') || exactly(value.focus, 'bento,chat,dev,mission'))
       || !exactly(value.pet, 'chat,dev,mission')) return null;
   const focus = value.focus, pet = { chat: checkPet(value.pet.chat), dev: checkPet(value.pet.dev), mission: checkPet(value.pet.mission) };
-  // bento (the widget board, apps/web/src/k9-mount.mjs) is optional and off when missing, so older files load as they are.
+  // bento (the widget board, apps/web/src/k9-board.mjs) is optional and off when missing, so older files load as they are.
   const bento = 'bento' in focus ? [focus.bento] : [];
   if (![focus.chat, focus.dev, focus.mission, ...bento].every(on => typeof on === 'boolean') || !(focus.chat || focus.dev || focus.mission || focus.bento)) return null;
   if (!pet.chat || !pet.dev || !pet.mission) return null;
@@ -494,7 +494,7 @@ export async function createDesktop({ state, open } = {}) {
   }
   // MT1: Rebuild + reload is for source checkouts only; P9_PACKAGED=1 lets a test see what a packaged build shows.
   const source = !app.isPackaged && process.env.P9_PACKAGED !== '1';
-  // O25: no OS title bar on Windows and Linux; P9's top row is the title bar (drag region in shell.css) and the window
+  // O25: no OS title bar on Windows and Linux; P9's top row is the title bar (drag region in next.css) and the window
   // buttons are drawn over its right end, in the theme's foreground (p9:look). macOS keeps its own title bar.
   const overlay = process.platform !== 'darwin' && { color: '#00000000', symbolColor: '#ffffff', height: 44 };
   const window = new BrowserWindow({ width: 1440, height: 900, minWidth: 720, minHeight: 600, backgroundColor: '#000000',
@@ -613,7 +613,7 @@ export async function createDesktop({ state, open } = {}) {
     daemonRequest(state, 'POST', '/stop-all', {}, randomBytes(16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*/, '$1-$2-$3-$4-$5'))
       .catch(() => {}).finally(() => app.quit());
   });
-  // The status bar: the old screen's and /next's (the loaded page's address, as p9:usage).
+  // The status bar, from the loaded page (as p9:usage).
   ipcMain.handle('p9:get-status', async (event, ...args) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length) throw new Error('ipc-sender-refused');
     // savedWorkspace: the saved folder was not there at the daemon's start, so it runs on the default (apps/server/main.mjs).
@@ -646,14 +646,14 @@ export async function createDesktop({ state, open } = {}) {
     await local.wake();
     return { status: 'unavailable', reason: local.reason() };
   });
-  // The plan windows: the old screen and /next's card (Part 2 PR 5b) both read them, so the page that is loaded may ask.
+  // The plan windows: /next's card (Part 2 PR 5b) reads them, so the loaded page may ask.
   ipcMain.handle('p9:usage', async (event, ...args) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL || args.length) throw new Error('ipc-sender-refused');
     if (!state) return { status: 503, body: { state: 'unavailable' } };
     try { return await daemonRequest(state, 'GET', '/usage'); }
     catch { return { status: 503, body: { state: 'unavailable' } }; }
   });
-  // A3 (2): the Usage window's Tokens and Cost tabs (the old screen's, or /next's Usage page: the page that is loaded), one range of the route's (usage-turns.mjs RANGES) a call.
+  // A3 (2): the Usage window's Tokens and Cost tabs (/next's Usage page, from the loaded page), one range of the route's (usage-turns.mjs RANGES) a call.
   ipcMain.handle('p9:usage-turns', async (event, ...args) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
       || args.length !== 1 || ![1, 7, 30, 90].includes(args[0])) throw new Error('ipc-sender-refused');
@@ -665,7 +665,7 @@ export async function createDesktop({ state, open } = {}) {
   // this exact prefix (anymouse.mjs NEW_ISSUE) may open (in the user's browser). ponytail: P9_OPEN_URL swaps the browser for a test logger.
   ipcMain.handle('p9:anymouse', async (event, ...args) => {
     const [payload] = args;
-    // The old screen's top bar and /next's (the loaded page) both send it.
+    // /next's top bar (the loaded page) sends it.
     if (!fromPage(event) || args.length !== 1 || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     if (!state) return { status: 503, body: { error: 'daemon-unavailable' } };
     let result;
@@ -821,7 +821,7 @@ export async function createDesktop({ state, open } = {}) {
     greeting: body => !Object.keys(body).length ? ['GET', '/terminal-greeting'] : Object.keys(body).join() === 'show' && typeof body.show === 'boolean' && ['POST', '/terminal-greeting', { show: body.show }] };
   ipcMain.handle('p9:terminal', async (event, ...args) => {
     const [action, payload = {}] = args;
-    // The loaded page: the old screen's dock and Settings, or /next's (Dev Focus's terminal drawer and Settings).
+    // The loaded page: Dev Focus's terminal drawer and Settings.
     if (!fromPage(event) || args.length > 2 || !Object.hasOwn(terminalRoutes, action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const route = terminalRoutes[action](payload);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
@@ -1047,7 +1047,7 @@ export async function createDesktop({ state, open } = {}) {
     return { remotes };
   });
   sendIpc(outer);
-  // The dock's socket: the loaded page's (the old screen's dock, or /next's Dev Focus drawer).
+  // The dock's socket: the loaded page's (Dev Focus's drawer).
   ipcMain.handle('p9:terminal-open', async (event, ...args) => {
     if (!fromPage(event) || args.length !== 1 || !uuid(args[0])) throw new Error('ipc-sender-refused');
     endDock();
@@ -1324,7 +1324,7 @@ export async function createDesktop({ state, open } = {}) {
     const { folder, workspace } = where.body, join = serverHost ? path.posix : path;
     return openFolder(folderSide, [], join.isAbsolute(folder) ? folder : join.join(workspace, folder));
   });
-  // The loaded page places the view: the old screen's Dev pane, or /next's Dev Focus.
+  // The loaded page places the view (Dev Focus).
   ipcMain.handle('p9:dev-view', async (event, ...args) => {
     const [b] = args, whole = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000;
     if (!fromPage(event) || args.length !== 1 || !b || typeof b.visible !== 'boolean' || (b.visible && !['x', 'y', 'width', 'height'].every(key => whole(b[key])))
@@ -1353,7 +1353,7 @@ export async function createDesktop({ state, open } = {}) {
   });
   // The view draws above the page, so a top-bar menu opened over it
   // would be under it. The shell asks for a still of the editor, shows it in the view's place, then hides the view while the menu
-  // is open. Only the loaded page may ask (the old screen or /next); the still goes only to it.
+  // is open. Only the loaded page may ask; the still goes only to it.
   ipcMain.handle('p9:dev-still', async (event, ...args) => {
     if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     if (!devView?.getVisible()) return null;
@@ -1366,7 +1366,7 @@ export async function createDesktop({ state, open } = {}) {
   previewIpc(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
-    // The loaded page: the old screen's Settings, or /next's (which sends the whole object back, its New Chat switch too).
+    // The loaded page: /next's Settings (which sends the whole object back).
     if (!fromPage(event) || args.length > 1) throw new Error('ipc-sender-refused');
     if (!args.length) return settings;
     const next = checkSettings(args[0]);
@@ -1415,7 +1415,7 @@ export async function createDesktop({ state, open } = {}) {
   });
   // Setup's Change the folder (threat model row 32): workspace-change.mjs; main passes the dialogs and the daemon calls in.
   ipcMain.handle('p9:workspace-change', async (event, ...args) => {
-    // The old screen's Settings and wizard, or /next's wizard (the loaded page).
+    // /next's wizard (the loaded page).
     if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');
     return changeWorkspace({ platform: process.platform, serverHost, state, home: os.homedir(), resources: process.resourcesPath,
       health, daemonRequest, unitFor, unitOf, windowsTask, repairWindowsTask, execFile, devToWorkspace, hold: local.hold,

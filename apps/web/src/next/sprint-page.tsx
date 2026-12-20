@@ -33,7 +33,7 @@ const pill = (text: string) => <span className="shrink-0 rounded-sm border borde
 const muted = (text: string, slot?: string) => <p data-slot={slot} className="text-xs text-muted-foreground">{text}</p>
 
 // One chat of the sprint: its row (a press opens it), then Details (what it reads, and what you can do to it with no lead in
-// between) and Model or effort, as the old screen's worker window (sprint-view.mjs) with the same rules (sprint-view-rules.mjs).
+// between) and Model or effort, with sprint-view-rules.mjs's rules.
 // Its own state, so what is open, typed and answered stays across the 5 s re-reads. A closed sprint's chat: Details, read only.
 function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boolean; doneWord: string; onOpenChat: (id: string) => void }) {
   const [open, setOpen] = React.useState(false)

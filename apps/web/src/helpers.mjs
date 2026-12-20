@@ -65,7 +65,7 @@ export const svg = {
 };
 export const bytes = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 export const esc = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-// A wrapping editor's line numbers (the old screen's small editor and /next's file editor): each line's number on its first
+// A wrapping editor's line numbers (/next's file editor): each line's number on its first
 // row, then one blank row per extra row it wraps onto, measured in a hidden copy with the textarea's font and width. The
 // textarea wraps as the copy does (white-space pre-wrap, overflow-wrap anywhere). Null while the textarea is hidden.
 // ponytail: re-measures the whole file on every change; fine for the files these editors open
@@ -121,7 +121,7 @@ export function chatFailed(action, body, ms, macro) {
   const why = minutes >= 1 ? who + ' did not answer for ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.') : who + ' is not answering.';
   return 'Could not ' + (CHAT_VERB[action] ?? 'reach the chat') + '. ' + why + (action === 'prompt' && !macro ? ' Your message is back in the box.' : ' Try again in a moment.');
 }
-// The cache clock (the old screen's meters, /next's Usage & Pace): minutes since the agent's last output against its
+// The cache clock (/next's Usage & Pace): minutes since the agent's last output against its
 // 1-hour prompt cache, as [text, state]; null minutes is not known.
 export const cacheClock = min => { if (min == null) return ['—', '']; const left = 60 - min; return left <= 0 ? ['cold', 'cold'] : [left + ' min', left < 20 ? 'cooling' : 'warm']; };
 // Only Claude keeps the 1-hour prompt cache: its clock starts at the chat's last output (null until one); undefined = no clock.
@@ -355,7 +355,7 @@ export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
     + (w.agent ? sel('model', 'Model', models, w.model) + sel('effort', 'Effort', efforts, w.effort) : '') };
 }
 
-// The server updates itself on connect (item 14, apps/desktop/server-update.mjs): each step's notice, both screens' words.
+// The server updates itself on connect (item 14, apps/desktop/server-update.mjs): each step's notice, in /next's words.
 // keep: an end, or a server newer than this app, stays in the Notification Center until opened; the steps show at once.
 export function serverUpdateNotice(u) {
   if (!u) return null;
@@ -455,7 +455,7 @@ export function cardLoader(call, later, wait = 2000) {
     reset: () => { reads.clear(); tries.clear(); },
   };
 }
-// The server folder picker's words (the old screen's pickRemoteFolder in chat-view.mjs and /next's next/remote-folders.tsx):
+// The server folder picker's words (next/remote-folders.tsx):
 // why only the workspace is shown, and why a folder was refused (r: the daemon's answer, to: the folder as shown).
 export const FOLDER_WHY = {
   locked: 'Only the workspace is shown because the agent lock or File protection is on. Turn both off in Settings (Unrestricted mode) to choose any folder on the server.',
@@ -491,5 +491,5 @@ const STOPPED = { 'escape-key': 'Stopped by Escape.', 'stop-button': BUTTON, 'ne
   'send-now': NOW, interrupt: NOW };
 export const stopSaid = (d, sep) => Object.hasOwn(STOPPED, d.reason ?? '') ? STOPPED[d.reason] : 'Turn ended' + sep + d.stopReason;
 
-// The usage ping's one sentence: Settings, the setup wizard's You step and What's new, on both screens (SECURITY.md § Usage ping).
+// The usage ping's one sentence: Settings, the setup wizard's You step and What's new (SECURITY.md § Usage ping).
 export const PING_NOTE = 'Sends a random ID for this install, the P9 version and the system (Linux, Windows or Mac), once a day at most, so the project can count who uses which version. Nothing else: no chats, files, names or addresses. Off forgets the ID.';

@@ -1,5 +1,5 @@
 // The Sprint View's words for one status answer (GET /sprints/<id>/status, what sprint_status gives an agent), shared by the
-// old screen's sprint-view.mjs and /next's Sprint page (next/sprint-page.tsx). Nothing here counts on its own: every
+// /next's Sprint page (next/sprint-page.tsx). Nothing here counts on its own: every
 // number is in that answer. Its own module, not helpers.mjs, so the shell's startup bundle does not carry it.
 import { bytes } from './helpers.mjs';
 // Usage: compact counts, the cost only when one was reported; a field not reported counts as 0.

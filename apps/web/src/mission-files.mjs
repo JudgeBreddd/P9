@@ -1,6 +1,6 @@
-// ST1/ST2: Settings → Mission Control files, the rows of settings.json, on the desktop (controller.mjs) and, since c18
-// (threat model row 66), the phone (phone.ts): the same rows, words and text forms; the daemon's checks are the rules.
-// The wizard's path rows; the wizard (controller.mjs) uses them too.
+// ST1/ST2: Settings → Mission Control files, the rows of settings.json, on the desktop and, since c18
+// (threat model row 66), the phone: the same rows, words and text forms; the daemon's checks are the rules.
+// The wizard's path rows; the wizard uses them too.
 export const PATH_KEYS = [['primary', 'Main project folder (optional)', 'setup-folder'], ['registry', 'Buttons, apps and pages file (optional)', 'setup-file'], ['waiting', 'Folder of items waiting on you (optional)', 'setup-folder'], ['scripts_root', 'Folder your buttons run in (optional, full path)', '']];
 const MISSION_TIPS = { primary: 'Folder of your main project, or a file that names it (for the Mission Control Main Project card and the Chat Focus Files pane)',
   registry: "JSON file listing your buttons, apps and pages (for the Mission Control script buttons and the Apps and pages card)",

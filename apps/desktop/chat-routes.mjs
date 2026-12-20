@@ -6,8 +6,8 @@ import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 // The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel, a
-// closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs): with /next the window's page,
-// the old screen is never loaded, so an action not here is refused for good (test/next-live-2.test.mjs checks the list).
+// closed sprint's folder copy and Folder sprints, and the Bento board (k9/, k9-board.mjs). An action not here is refused
+// (test/next-live-2.test.mjs checks the list).
 export const NEXT_MISSION = [
   'folders', 'list', 'overview', 'answer', 'projectList', 'read', 'projectRead', 'image', 'projectImage', 'save', 'fileMake', 'fileRename', 'fileRemove',
   'sprintCopies', 'sprintPreview', 'sprintClose', 'sprintApply',
@@ -18,7 +18,7 @@ export const NEXT_MISSION = [
 // The actions /next may ask for: its chats (list, read, send, stop, answer, pictures, New chat, the row's menu), a project's page (read, edit, delete), the card's
 // macros, runs, folder and git, and its Settings (provider profiles, devices, notices, archive, idle stop, the git writer).
 // missionFiles: settings.json's paths and, on the desktop only, the remote address Continue on phone links to.
-// New chat's saved defaults are read with no fields and saved one field at a time with set; onlyEmpty stays the old screen's.
+// New chat's saved defaults are read with no fields and saved one field at a time with set.
 // One action per line: add a new one beside related actions, not at the end, so two PRs that each add one do not conflict.
 export const NEXT_ACTIONS = [
   'list',
@@ -115,7 +115,7 @@ export const NEXT_ACTIONS = [
   'ownerDone',
   'note',
   'cleanSprint',
-  // Sprint Setup (next/sprint-setup.tsx) and the Sprint page's switches: the old screen's calls. The merge switch stays the
+  // Sprint Setup (next/sprint-setup.tsx) and the Sprint page's switches. The merge switch stays the
   // owner's: these routes are the desktop's alone, and no agent tool sets it.
   'sprintFile',
   'sprintSeen',

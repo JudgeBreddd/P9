@@ -1,4 +1,4 @@
-// Pets, shared by the old screen (cards-modal.mjs, settings-view.mjs) and /next (next/pets.tsx, a lazy chunk): a sheet's
+// Pets, used by /next (next/pets.tsx, a lazy chunk): a sheet's
 // look, one frame drawn, and the words Settings shows. A sheet is 8 x 9 frames of 192 x 208.
 export const PET_W = 192, PET_H = 208;
 export const PET_WHY = { name: 'its folder name must be lowercase letters, digits and dashes', invalid: 'it is not a petdex pet (pet.json and a sheet)', exists: 'a pet with that name is already in P9', command: 'paste the install command from petdex.dev', unknown: 'petdex.dev has no pet by that name', offline: 'petdex.dev could not be reached' };

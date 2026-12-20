@@ -1,7 +1,7 @@
 // A section's Quick note and folder lists (round 5a fix, builder 2026-11-30: "Only the backup is clickable? Also need to be
 // able to insert files."). Pure, no DOM. Saving goes through P9's own mission noteCreate { root, path, content } (mission.mjs
 // notesCreate: a new .md file directly in the section's quick_note folder, never a replace: 409 exists, 413 over 64 KB);
-// the path and the words below are P9's (apps/web/src/data-tiles.mjs quickNotePath, quickNoteWords), so a note saved from
+// the path and the words below are P9's (quickNotePath, quickNoteWords), so a note saved from
 // K9 looks the same as one saved from P9. P9 takes .md text only, so "Add a file" takes a text file (.md, .txt) and puts
 // its text in the note. Every other file (phase 8; builder 2026-12-01: "Brain dump needs to accept all file types") goes
 // through P9's noteAttach { root, path, data } (the draft clone's mission.mjs notesAttach: base64 data, any type, a new

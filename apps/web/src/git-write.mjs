@@ -42,7 +42,7 @@ export function drawGit(outer) {
   if (el) el.outerHTML = html; else if (html && page) page.innerHTML = html; else return;
   bindGit(outer);
 }
-// Settings > Git: settings-view.mjs loads this file with the group's first draw; the group is not redrawn while it has the focus.
+// Settings > Git loads this file with the group's first draw; the group is not redrawn while it has the focus.
 export const refreshGit = (outer) => { if (!outer.$('#setGit')?.contains(document.activeElement)) drawGit(outer); };
 function bindGit(outer) {
   const el = outer.$('#setGit'); if (!el) return;

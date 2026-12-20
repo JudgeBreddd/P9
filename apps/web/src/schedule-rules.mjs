@@ -1,4 +1,4 @@
-// A chat's scheduled prompts: the words and checks shared by the old card (schedule-card.mjs) and /next's dialog
+// A chat's scheduled prompts: the words and checks used by /next's dialog
 // (next/schedule.tsx). The daemon checks every field again (schedules.mjs); these say why first.
 export const EVERY_MAX = 7 * 24 * 60, TEXT_MAX = 4000;
 // A time as the person reads it: the hour today, else the day too.

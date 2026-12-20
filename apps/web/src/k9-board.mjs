@@ -1,4 +1,4 @@
-// The widget board, loaded by k9-mount.mjs the first time Bento is shown (a dynamic import, its own chunk), so K9,
+// The widget board, loaded the first time Bento is shown (a dynamic import, its own chunk), so K9,
 // gridstack and their CSS add nothing to the JS the shell parses at startup (test/next-bundle.test.mjs).
 // K9 itself sits in apps/web/src/k9/ (a copy of K9's src/), gridstack is the one new package.
 import { GridStack } from 'gridstack';
@@ -59,7 +59,7 @@ export function startBoard(outer, pane, opts = {}) {
   pane.style.cssText = 'display:block;overflow:auto';
   const root = document.createElement('main');
   root.className = 'k9-root';
-  pane.append(root); // the first child: k9-mount.mjs sends k9:refresh to it on a space switch
+  pane.append(root); // the first child: k9:refresh goes to it on a space switch
   // Opening a chat K9 made (Omakase, Waiting's Send to Claude): Chat focus, then that chat.
   const openChat = (id) => { document.getElementById('brandBtn')?.click(); try { outer.focus(id); } catch {} };
   // Omakase's chat (k9/omakase.mjs askAgent): started as P9's New chat starts one (liveChat.create: the agent's model and
@@ -113,6 +113,6 @@ export function startBoard(outer, pane, opts = {}) {
     } catch (e) { mark('error'); fallBack(e); }
   };
   void start();
-  // Bento turned off (k9-mount.mjs bentoOff): the board ends (k9.mjs listens for k9:stop on its root) and leaves the pane.
+  // Bento turned off: the board ends (k9.mjs listens for k9:stop on its root) and leaves the pane.
   return { root, stop() { clearTimeout(retryT); root.dispatchEvent(new Event('k9:stop')); root.remove(); if (testing() && window.k9) delete window.k9; delete pane.dataset.k9; } };
 }
