@@ -1069,7 +1069,7 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
     view: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/'))?.getBounds()),
     // /next: the chat beside the editor (0 when off), the pane's width, the stage both share, and the pane's tab.
     ...await shell.evaluate(() => { const c = document.querySelector('[data-slot="chat-main"]'), on = !!c?.checkVisibility(), s = c?.getBoundingClientRect(), pane = document.querySelector('[data-slot="dev-focus"]');
-      return { chat: on ? Math.round(s.width) : 0, chatLeft: on ? Math.round(s.left) : 0, pane: Math.round(pane.getBoundingClientRect().width), stage: pane.parentElement.clientWidth, tab: document.querySelector('[data-slot="dev-tab"]').textContent }; }),
+      return { chat: on ? Math.round(s.width) : 0, chatLeft: on ? Math.round(s.left) : 0, pane: Math.round(pane.getBoundingClientRect().width), stage: pane.parentElement.clientWidth, tab: document.querySelector('[data-slot="dev-tab"]').textContent, under: document.querySelector('[data-slot="dev-area"]').innerText.trim() }; }),
   });
   const until = async (what, ok) => { let got; for (let i = 0; i < 60; i++) { got = await read(); if (ok(got)) { await sleep(600); got = await read(); if (ok(got)) { console.log('NOTE ' + what + ': ' + JSON.stringify(got)); return got; } } await sleep(250); } assert.fail(what + ': ' + JSON.stringify(got)); };
   // What the owner sees: the editor view drawn into the shell's picture where main places it.
@@ -1084,9 +1084,10 @@ test('O294: no editor tab and the chat beside: the file list and the chat, no ed
   const chatSwitch = () => pane.getByRole('button', { name: 'Chat beside the editor' }).click();
   const swap = () => pane.getByRole('button', { name: 'Swap the editor and the chat' }).click();
   const closeAll = () => dev.evaluate(() => window.devFocus.v.commands.executeCommand('workbench.action.closeAllEditors'));
-  // The chat takes the rest: the stage less the pane and the gap kept beside the view (side.mjs SIDE_GAP, 8).
-  const rest = got => got.chat > 0 && got.stage - got.pane - got.chat >= 0 && got.stage - got.pane - got.chat <= 8;
-  const filesOnly = got => got.tabs === 0 && got.editor === 0 && got.list > 0 && got.tab === 'Files' && got.page === got.strip + got.list && got.view.width === got.page;
+  // The chat takes the rest: /next's pane and chat share the stage edge to edge.
+  const rest = got => got.chat > 0 && got.stage - got.pane - got.chat === 0;
+  // under: nothing of the pane's own area is drawn beneath the view (the old shell's sample pane once showed in a gap).
+  const filesOnly = got => got.tabs === 0 && got.editor === 0 && got.list > 0 && got.tab === 'Files' && got.page === got.strip + got.list && got.view.width === got.page && got.under === '';
   const whole = got => got.editor >= 220 && got.tab === 'Editor';
   // 1. Nothing open, the chat off: the editor's own empty page, as before.
   let got = await until('nothing open', g => g.tabs === 0 && g.chat === 0 && whole(g) && g.list > 0);
