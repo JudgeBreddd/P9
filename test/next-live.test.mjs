@@ -1754,10 +1754,12 @@ test('/next opens a long call to its whole command and its output\'s first and l
     ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'L1', title: 'Terminal', kind: 'execute', status: 'pending', rawInput: {} }),
     ev(3, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'L1', status: 'in_progress', rawInput: { command, description: 'Find the needle' } }),
     ev(4, A, 'update', { sessionUpdate: 'tool_call_update', toolCallId: 'L1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: output } }] }),
-    ev(5, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'L2', title: 'Build', kind: 'execute', status: 'completed', rawInput: { command: 'make' },
-      content: [{ type: 'content', content: { type: 'text', text: '```console\n\u001b[31mfailed\u001b[0m one\n```' } }] }),
     ev(5, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Found it.' }, messageId: 'm9' }),
-    ev(6, A, 'turn-end', { stopReason: 'end_turn' })];
+    // After the reply, so it is a step of its own and not folded in with the long call.
+    ev(6, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'L2', title: 'Build', kind: 'execute', status: 'completed', rawInput: { command: 'make' },
+      content: [{ type: 'content', content: { type: 'text', text: '```console\n\u001b[31mfailed\u001b[0m one\n```' } }] }),
+    ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Built.' }, messageId: 'm10' }),
+    ev(8, A, 'turn-end', { stopReason: 'end_turn' })];
   await page.addInitScript(({ LIST, HISTORY }) => {
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -1768,7 +1770,7 @@ test('/next opens a long call to its whole command and its output\'s first and l
     } };
   }, { LIST, HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  await page.getByText('Found it.', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('Built.', { exact: true }).waitFor({ timeout: 15000 });
   await page.getByText('Terminal', { exact: true }).click();
   const blocks = page.locator('[data-slot="output-block"]');
   await blocks.first().waitFor({ timeout: 5000 });

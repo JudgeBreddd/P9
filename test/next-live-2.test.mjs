@@ -741,7 +741,8 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   // Copy copies the block and says so; the link asks first, showing the whole address, then opens through main.
   // Copy copies the plain text and, for rich text, the same lines with their colours written in.
   await cb.locator('[data-slot="code-block-copy-button"]').click();
-  await page.waitForFunction(() => window.__copied?.length === 1);
+  await page.waitForFunction(() => window.__copied?.length, null, { timeout: 5000 }).catch(() => {});
+  assert.equal(await page.evaluate(() => window.__copied?.length), 1, 'one copy: ' + JSON.stringify(errors));
   assert.equal(await page.evaluate(() => window.__copied[0]), 'const x = 1');
   const html = await page.evaluate(() => window.__html);
   assert.match(html, /^<pre[^>]*>.*<span style="color: [a-z]+\(/s, 'the colours go with it');
