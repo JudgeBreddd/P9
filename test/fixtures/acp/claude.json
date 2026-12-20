@@ -747,40 +747,6 @@
    "dir": "out",
    "msg": {
     "jsonrpc": "2.0",
-    "method": "quota/status_update",
-    "params": {
-     "pools": [
-      {
-       "poolId": "plan",
-       "label": "Plan usage",
-       "url": "https://claude.ai/settings/usage",
-       "state": "available",
-       "meters": [
-        {
-         "meterId": "seven_day",
-         "label": "Weekly limit",
-         "usedPercent": 32,
-         "window": "P7D",
-         "resetsAt": "2026-12-25T04:00:00.000Z",
-         "status": "ok"
-        }
-       ]
-      },
-      {
-       "poolId": "extra_usage",
-       "label": "Extra usage",
-       "description": "Disabled by your organization",
-       "state": "unavailable",
-       "meters": []
-      }
-     ]
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
      "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
@@ -837,54 +803,6 @@
       "outcome": "selected",
       "optionId": "allow-once"
      }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "quota/status_update",
-    "params": {
-     "pools": [
-      {
-       "poolId": "plan",
-       "label": "Plan usage",
-       "url": "https://claude.ai/settings/usage",
-       "state": "available",
-       "meters": [
-        {
-         "meterId": "seven_day",
-         "label": "Weekly limit",
-         "usedPercent": 31.7,
-         "window": "P7D",
-         "resetsAt": "2026-12-25T04:00:00.000Z",
-         "status": "ok"
-        }
-       ]
-      },
-      {
-       "poolId": "seven_day_fable",
-       "label": "Fable weekly",
-       "state": "available",
-       "meters": [
-        {
-         "meterId": "seven_day",
-         "label": "Weekly limit",
-         "usedPercent": 0,
-         "window": "P7D",
-         "resetsAt": "2026-12-25T04:00:00.000Z"
-        }
-       ]
-      },
-      {
-       "poolId": "extra_usage",
-       "label": "Extra usage",
-       "description": "Disabled by your organization",
-       "state": "unavailable",
-       "meters": []
-      }
-     ]
     }
    }
   },

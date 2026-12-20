@@ -1239,48 +1239,6 @@
    "dir": "out",
    "msg": {
     "jsonrpc": "2.0",
-    "method": "quota/status_update",
-    "params": {
-     "pools": [
-      {
-       "poolId": "codex",
-       "meters": [
-        {
-         "meterId": "primary",
-         "usedPercent": 3,
-         "window": "PT5H",
-         "label": "5h limit",
-         "resetsAt": "2026-12-21T01:41:11.000Z"
-        },
-        {
-         "meterId": "secondary",
-         "usedPercent": 2,
-         "window": "P7D",
-         "label": "Weekly limit",
-         "resetsAt": "2026-12-26T23:33:44.000Z"
-        }
-       ]
-      },
-      {
-       "poolId": "credits",
-       "label": "Credits",
-       "state": "available",
-       "meters": [
-        {
-         "meterId": "balance",
-         "unit": "credits",
-         "remaining": 619.0377495
-        }
-       ]
-      }
-     ]
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
      "sessionId": "01a29539-7a66-78e1-b7e2-0d1f946b83a3",
@@ -1470,7 +1428,7 @@
      "update": {
       "sessionUpdate": "terminal_output_chunk",
       "terminalId": "exec-0f529124-e00b-483f-b224-f0bd2567ed81",
-      "data": "SFRUUC8yIDIwMCANCmRhdGU6IFN1biwgMjAgRGVjIDIwMjYgMjA6NTE6NDkgR01UDQpjb250ZW50LXR5cGU6IHRleHQvaHRtbDsgY2hhcnNldD11dGYtOA0Kc2VydmVyOiBjbG91ZGZsYXJlDQpsYXN0LW1vZGlmaWVkOiBTdW4sIDIwIERlYyAyMDI2IDE3OjMzOjM5IEdNVA0KYWxsb3c6IEdFVCwgSEVBRA0KYWNjZXB0LXJhbmdlczogYnl0ZXMNCmFnZTogNzU5Mw0KY2YtY2FjaGUtc3RhdHVzOiBISVQNCmNmLXJheTogYTZkMTg2Zjc5ZjYwYjAzYS1BVEwNCmFsdC1zdmM6IGgzPSI6NDQzIjsgbWE9ODY0MDANCg0K"
+      "data": "SFRUUC8yIDIwMCANCmRhdGU6IFN1biwgMjAgRGVjIDIwMjYgMjA6NTE6NDkgR01UDQpjb250ZW50LXR5cGU6IHRleHQvaHRtbDsgY2hhcnNldD11dGYtOA0Kc2VydmVyOiBjbG91ZGZsYXJlDQpsYXN0LW1vZGlmaWVkOiBTdW4sIDIwIERlYyAyMDI2IDE3OjMzOjM5IEdNVA0KYWxsb3c6IEdFVCwgSEVBRA0KYWNjZXB0LXJhbmdlczogYnl0ZXMNCmFnZTogNzU5Mw0KY2YtY2FjaGUtc3RhdHVzOiBISVQNCmFsdC1zdmM6IGgzPSI6NDQzIjsgbWE9ODY0MDANCg0K"
      }
     }
    }
@@ -1521,48 +1479,6 @@
       "used": 17612,
       "size": 258400
      }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "quota/status_update",
-    "params": {
-     "pools": [
-      {
-       "poolId": "codex",
-       "meters": [
-        {
-         "meterId": "primary",
-         "usedPercent": 4,
-         "window": "PT5H",
-         "label": "5h limit",
-         "resetsAt": "2026-12-21T01:41:11.000Z"
-        },
-        {
-         "meterId": "secondary",
-         "usedPercent": 2,
-         "window": "P7D",
-         "label": "Weekly limit",
-         "resetsAt": "2026-12-26T23:33:44.000Z"
-        }
-       ]
-      },
-      {
-       "poolId": "credits",
-       "label": "Credits",
-       "state": "available",
-       "meters": [
-        {
-         "meterId": "balance",
-         "unit": "credits",
-         "remaining": 619.0377495
-        }
-       ]
-      }
-     ]
     }
    }
   },

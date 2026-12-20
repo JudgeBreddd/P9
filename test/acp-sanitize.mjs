@@ -1,4 +1,5 @@
-// Turns a raw recording (acp-record.mjs) into test/fixtures/acp/<provider>.json: drops _auth/* and auth/* account notices,
+// Turns a raw recording (acp-record.mjs) into test/fixtures/acp/<provider>.json: drops _auth/*, auth/* and quota/* account
+// notices (sign-in, plan usage, credit balance), the cf-ray header in command output (it names the nearest Cloudflare edge),
 // replaces the available-command list, replaces the scratch workspace with /workspace and the repo with /p9, its folder with /scratch, the home directory with ~,
 // redacts email addresses, and drops account metadata (_meta: rate limits and models, cost, usage) and plugin-provided
 // agent options (values with a colon), which carry Builder's own plugins.
@@ -32,22 +33,30 @@ if (raw === '--fixture') {
     .replace(/[^"\s]*\/(apps\/server\/)/g, '/p9/$1').split(os.homedir()).join('~')
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, 'user@example.invalid');
   const lines = readFileSync(raw, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
-    .map(({ dir, line }) => ({ dir, msg: JSON.parse(clean(line)) }))
-    .filter(({ msg }) => !/^_?auth\//.test(msg.method ?? '')); // v2 has auth/status_update too
-  // A reply streams a path split over its chunks, where the per-line clean above cannot see it: a run of reply chunks
-  // whose joined text still holds one becomes one chunk, cleaned. ponytail: the turn's streaming shape is lost only there.
+    .map(({ dir, line }) => ({ dir, msg: JSON.parse(clean(line)) }));
+  // A reply streams a path split over its chunks, where the per-line clean above cannot see it: in a run of text chunks
+  // of one message whose joined text still holds one, the cleaned text is cut back at the chunks' old lengths, so the
+  // run keeps its chunk count (the last chunk takes what is left).
+  const text = (l) => { const u = l?.msg.params?.update; return u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' ? u : null; };
   for (let i = 0; i < lines.length; i += 1) {
-    const chunk = (l) => l?.msg.params?.update?.sessionUpdate === 'agent_message_chunk';
-    if (!chunk(lines[i])) continue;
-    let j = i; while (chunk(lines[j + 1])) j += 1;
-    const text = lines.slice(i, j + 1).map((l) => l.msg.params.update.content.text ?? '').join('');
-    if (clean(text) !== text) { lines[i].msg.params.update.content.text = clean(text); lines.splice(i + 1, j - i); }
+    if (!text(lines[i])) continue;
+    let j = i; while (text(lines[j + 1]) && text(lines[j + 1]).messageId === text(lines[i]).messageId) j += 1;
+    const run = lines.slice(i, j + 1).map(text), joined = run.map((u) => u.content.text).join('');
+    let rest = clean(joined);
+    if (rest !== joined) run.forEach((u, k) => { const n = k === run.length - 1 ? rest.length : u.content.text.length; u.content.text = rest.slice(0, n); rest = rest.slice(n); });
+    i = j;
   }
   // The command list carries the user's own skills; one placeholder keeps the message shape.
   for (const { msg } of lines) if (msg.params?.update?.sessionUpdate === 'available_commands_update') msg.params.update.availableCommands = [{ name: 'example', description: 'Placeholder for the recorded command list', input: null }];
   fixture = { provider, package: '@agentclientprotocol/' + pkg, version, lines };
 }
-fixture.lines = fixture.lines.map(({ dir, msg }) => ({ dir, msg: scrub(msg) }));
+// Command output is base64: its cf-ray line goes after decoding. Here, so --fixture re-scrubs the committed files too.
+const noRay = (data) => Buffer.from(Buffer.from(data, 'base64').toString('utf8').replace(/^cf-ray:[^\n]*\n/gim, ''), 'utf8').toString('base64');
+fixture.lines = fixture.lines.filter(({ msg }) => !/^_?(auth|quota)\//.test(msg.method ?? '')).map(({ dir, msg }) => {
+  const u = msg.params?.update;
+  if (u?.sessionUpdate === 'terminal_output_chunk' && typeof u.data === 'string') u.data = noRay(u.data);
+  return { dir, msg: scrub(msg) };
+});
 mkdirSync(new URL('./fixtures/acp/', import.meta.url), { recursive: true });
 writeFileSync(target, JSON.stringify(fixture, null, 1) + '\n');
 console.log(provider, fixture.version, fixture.lines.length, 'lines');
