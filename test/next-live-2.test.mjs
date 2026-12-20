@@ -4748,6 +4748,64 @@ test('/next: Dev closes and opens the chats sidebar (button and Ctrl B), drags t
   assert.deepEqual(errors, []);
 });
 
+test('/next: Dev\'s docked terminal grows from its grip, stops at 120 px and at 70% of the window, and steps 24 px by key', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    // A desktop window with a terminal: it opens and stays empty; the grip is the dock's either way.
+    window.p9 = {
+      devView: async () => ({ ok: true, files: { tabs: 1, list: 260, rest: 48 } }), devStill: async () => null,
+      onDevFiles: () => {}, onFocus: () => {}, onToChat: () => {},
+      terminal: async (action) => (action === 'list' ? { status: 200, body: { terminals: [] } } : { status: 201, body: { terminal: 'tm1' } }),
+      terminalOpen: async () => { setTimeout(() => window.relay?.('s1', { open: true }), 50); return 's1'; },
+      terminalSend: () => {}, terminalClose: () => {}, onTerminal: (cb) => { window.relay = cb; },
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: [] } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+        if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+        return new Promise(() => {});
+      } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="focus-switcher"] button', { hasText: /^Dev$/ }).click({ timeout: 15000 });
+  const pane = page.locator('[data-slot="dev-focus"]');
+  await pane.waitFor({ timeout: 15000 });
+  await pane.getByRole('button', { name: 'Terminal' }).click();
+  const dock = page.locator('[data-slot="dev-terminal"]'), grip = dock.getByRole('separator', { name: /Resize terminal/ });
+  await grip.waitFor();
+  const height = async () => Math.round((await dock.boundingBox()).height);
+  const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const pull = async (dy) => {
+    const g = await grip.boundingBox(), x = g.x + 40, y = g.y + g.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + dy, { steps: 6 }); await page.mouse.up(); await settle();
+  };
+  const h0 = await height();
+  await pull(-100);
+  assert.ok(Math.abs(await height() - (h0 + 100)) <= 2, `the dock grew 100 px: ${h0} → ${await height()}`);
+  await pull(2000);
+  assert.equal(await height(), 120, 'and stops at 120 px');
+  await pull(-2000);
+  assert.equal(await height(), Math.round(900 * 0.7), 'and at 70% of the window');
+  await grip.focus(); await page.keyboard.press('ArrowDown'); await settle();
+  assert.equal(await height(), Math.round(900 * 0.7) - 24, 'ArrowDown shrinks it 24 px');
+  await page.keyboard.press('ArrowUp'); await settle();
+  assert.equal(await height(), Math.round(900 * 0.7), 'ArrowUp grows it back');
+  assert.deepEqual(errors, []);
+});
+
 test('/next: Chat closes its chats sidebar too (button, Ctrl B from the message box), one state with Dev, kept over a reload', { timeout: 60000 }, async (t) => {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
@@ -5295,6 +5353,62 @@ test('/next: a press on the toast stack does not close an open dialog', { timeou
   await page.waitForTimeout(400); // a close would have started by now
   assert.equal(await center.count(), 1, 'the center stays open');
   assert.equal(await center.getAttribute('data-closed'), null, 'and is not closing');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a toast raised before Settings opened is on top of it, and a plain click on its Open opens its notice', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const ST = { root: '/w', branch: 'main', isDefault: true, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/main', upRemote: 'origin', upBranch: 'main',
+      ahead: 0, behind: 1, stamp: 's1', files: [] };
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      if (action === 'gitStatus') return { status: 200, body: ST };
+      if (action === 'macros') return { status: 200, body: { macros: [] } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+      if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
+      if (action === 'gitAct') return { status: 409, body: { error: 'step-failed', step: 'pull', output: 'not possible to fast-forward' } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  // A notice raised, then Settings opened over it (toasts.test.mjs D7 on the old screen): the toast is still what a
+  // person's click at its middle hits, and a plain click on its Open (no force) opens its notice over Settings.
+  const pull = page.locator('[data-slot="git-go"]').filter({ hasText: 'Pull' });
+  await pull.waitFor({ timeout: 15000 });
+  await pull.click();
+  const toast = page.locator('[data-slot="toast"][data-type="warning"]');
+  await toast.waitFor();
+  const title = (await toast.locator('[data-slot="toast-title"]').textContent()).trim();
+  await toast.hover(); // held past its 6 s while this runs
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]');
+  await win.waitFor({ timeout: 15000 });
+  await page.waitForTimeout(400); // the window's fade-in done, so the hit test reads the screen as drawn
+  assert.equal(await toast.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), true, 'the toast is on top of Settings');
+  await toast.locator('[data-slot="toast-action"]', { hasText: 'Open' }).click({ timeout: 5000 });
+  const notice = page.locator('[data-slot="alert-window"]');
+  await notice.waitFor({ timeout: 5000 });
+  assert.ok((await notice.textContent()).includes(title), 'its notice opens: ' + title);
   assert.deepEqual(errors, []);
 });
 
@@ -6681,6 +6795,65 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop
   assert.deepEqual(await page.evaluate(() => window.calls), [
     ['notices', { set: { ready: 'note' } }], ['autoArchive', { hours: 168 }], ['idleStop', { minutes: 240 }], ['notices', { set: { sprint: 'note' } }],
   ]);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: an agent name, mode or id with markup in it shows as text in the chat pane and in Settings, and an id outside a-z 0-9 - is not taken', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    const lists = { twelfth: { state: 'ok', at: 1, model: { options: [{ value: 'm', name: 'M' }] }, pickers: [] } };
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 } }),
+      setSettings: async s => s,
+      mission: async () => new Promise(() => {}),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [{ id: '44444444-4444-4444-8444-444444444444', provider: 'twelfth', title: 'Markup chat', folder: '/w', project: null, created: 1, used: 2, state: 'idle' }], lists } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [
+          { id: 'twelfth', name: 'Twelfth agent', short: '<b data-x>Cl"</b>', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }, { name: '<i data-x>Go</i>', tier: 9 }] },
+          { id: 'x" data-x="1', name: 'Odd', short: 'Odd', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: { rev: 0 } };
+        if (['autoArchive', 'idleStop', 'notices'].includes(action)) return { status: 404, body: {} };
+        if (action === 'events' && body.only?.length) return { status: 200, body: { events: [
+          { cursor: 1, conversation: body.only[0], type: 'user', at: 1000, data: { text: 'Hello' } },
+          { cursor: 2, conversation: body.only[0], type: 'update', at: 2000, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Plain reply.' }, messageId: 'r1' } },
+          { cursor: 3, conversation: body.only[0], type: 'turn-end', at: 3000, data: { stopReason: 'end_turn' } }], cursor: 3 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+  // The chat pane: the agent's name heads its reply as text (chat-bar:374 on the old screen).
+  await page.getByText('Markup chat', { exact: true }).first().click();
+  await page.getByText('Plain reply.', { exact: true }).waitFor({ timeout: 15000 });
+  assert.ok((await page.locator('[data-slot="chat-main"]').textContent()).includes('<b data-x>Cl"</b>'), 'the name shows as its text in the chat pane');
+  assert.equal(await page.locator('[data-x]').count(), 0, 'no element or attribute from the name in the chat pane');
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.locator('[data-slot="settings-window"] nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  const w = page.locator('[data-slot="settings-window"]');
+  await w.locator('[data-slot="settings-starts"]').waitFor({ timeout: 15000 });
+  const bad = '<b data-x>Cl"</b>';
+  await w.getByText(bad, { exact: true }).waitFor();
+  await w.getByRole('button', { name: 'Default mode for ' + bad, exact: true }).click();
+  await page.getByRole('menuitemradio').first().waitFor();
+  const modes = (await page.getByRole('menuitemradio').allInnerTexts()).map((x) => x.trim());
+  assert.ok(modes.includes('<i data-x>Go</i>'), 'the mode shows as its text: ' + JSON.stringify(modes));
+  assert.equal(await page.locator('[data-x]').count(), 0, 'no element or attribute from the name, mode or id');
+  await page.keyboard.press('Escape');
+  assert.equal(await w.getByText('Odd', { exact: true }).count(), 0, 'the agent with an odd id is not listed');
   assert.deepEqual(errors, []);
 });
 
@@ -9053,4 +9226,381 @@ test('live store: a streamed piece keeps every unchanged message the same object
   const after = (await until(store, s => s.chats.find(c => c.id === A).messages.at(-1).text === ' Done. More.')).chats.find(c => c.id === A).messages;
   assert.equal(after.length, before.length);
   assert.deepEqual(after.map((m, i) => m === before[i]), [...before.slice(0, -1).map(() => true), false]);
+});
+
+// While a turn streams tool calls: the reader's place, draft, selection and open menu all stay put (the old chat view's
+// streaming guarantees, ported for the flip).
+// One chat streaming tool calls under a reader who is busy in it (o313:83, :87 and shell-regressions:38 on the old screen).
+async function streamingKeeps(t, phone) {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const live = LIST.map(c => (c.id === A ? { ...c, state: 'running' } : c));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); HISTORY.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST: live, HISTORY: HISTORY.slice(0, -1) });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const reply = page.locator('[data-reply] p').last();
+  await reply.waitFor({ timeout: 15000 });
+  let n = 9;
+  // Three tool calls, each drawn before the next: a step row in the thread.
+  const stream = async () => {
+    for (let i = 0; i < 3; i++, n++) {
+      const title = `Read part${n}.md`;
+      const before = await page.evaluate(() => document.querySelector('[data-slot="chat-main"]').textContent);
+      await page.evaluate(([c, title]) => window.push({ cursor: c, conversation: '11111111-1111-4111-8111-111111111111', type: 'update', at: Date.now(), data: { sessionUpdate: 'tool_call', toolCallId: 's' + c, title, kind: 'read', status: 'pending' } }), [n, title]);
+      // The steps fold under a closed "Running N steps" line, so wait for the thread's text to change, not for the title.
+      await page.waitForFunction((was) => document.querySelector('[data-slot="chat-main"]').textContent !== was, before);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+  };
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('half a thought');
+  await box.evaluate((el) => { window.__box = el; });
+  // Scrolled up from the end (a tall space above its first row makes the short thread scroll; padding on the scroller itself would grow the box): the view holds still while steps arrive.
+  await page.evaluate(() => new Promise((ok) => { const el = document.querySelector('[data-slot="chat-main"] .next-gutter-stable'), frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const to = async (top) => { el.scrollTop = top; el.dispatchEvent(new Event('scroll')); await frame(); };
+    el.firstElementChild.style.marginTop = '2000px';
+    // At the end first, then up 40 px (the last reply stays on screen), as a reader moves: a move down to the same place would keep the follow on.
+    frame().then(() => to(el.scrollHeight)).then(() => to(el.scrollHeight - el.clientHeight - 40)).then(ok); }));
+  const top = () => page.evaluate(() => document.querySelector('[data-slot="chat-main"] .next-gutter-stable').scrollTop);
+  const at = await top();
+  assert.ok(at > 0, 'the chat scrolls');
+  await stream();
+  assert.equal(await top(), at, 'a scrolled-up chat holds still while tool calls arrive');
+  // The last reply on screen selected (scrolled up, the newest one is below the view, and a pick out of sight has no
+  // Comment): its Comment stays, on the same words, and the draft keeps its box and text.
+  const shown = await page.evaluate(() => {
+    const v = document.querySelector('[data-slot="thread-scroll"]').getBoundingClientRect();
+    return [...document.querySelectorAll('[data-reply] p')].findLastIndex((p) => { const r = p.getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; });
+  });
+  assert.ok(shown >= 0, 'a reply is on screen');
+  const pick = page.locator('[data-reply] p').nth(shown);
+  if (phone) await pick.tap(); // a touch: the phone reads the selection once its handles settle, 250 ms on
+  await pick.evaluate((p) => {
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT), nodes = [];
+    for (let x = w.nextNode(); x; x = w.nextNode()) nodes.push(x);
+    const r = document.createRange(); r.setStart(nodes[0], 0); r.setEnd(nodes.at(-1), nodes.at(-1).data.length);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    p.closest('[data-reply]').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  const pop = page.locator('[data-slot="comment-pop"]');
+  await pop.waitFor({ timeout: 5000 });
+  if (phone) await page.waitForTimeout(300); // past the settle, so the stream below is what would move it
+  const words = await page.evaluate(() => getSelection().toString());
+  assert.ok(words.length > 0, 'something is selected');
+  await stream();
+  assert.equal(await pop.count(), 1, 'the Comment stays, once');
+  assert.equal(await page.evaluate(() => getSelection().toString()), words, 'on the same words');
+  assert.deepEqual(await box.evaluate((el) => [el === window.__box, el.value]), [true, 'half a thought'], 'the draft keeps its box and text');
+  if (phone) {
+    // The box focused, typing (a focus there drops the selection, so on its own): it keeps its node, text and focus.
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await box.tap();
+    await stream();
+    assert.deepEqual(await box.evaluate((el) => [el === window.__box, el.value, document.activeElement === el]), [true, 'half a thought', true], 'the box keeps its node, text and focus');
+    assert.deepEqual(errors, []);
+    return;
+  }
+  await pop.click();
+  await page.locator('[data-slot="quote-box"]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="quote-box"]').waitFor({ state: 'detached' });
+  // The model menu, open: it stays open with the focus in it.
+  await page.locator('[data-slot="model-menu-trigger"]').first().click();
+  const menu = page.locator('[data-slot="model-menu-popover"]');
+  await menu.waitFor();
+  const inMenu = () => page.evaluate(() => !!document.activeElement?.closest('[data-slot="model-menu-popover"]'));
+  assert.equal(await inMenu(), true, 'the focus is in the menu');
+  await stream();
+  assert.equal(await menu.count(), 1, 'the model menu stays open');
+  assert.equal(await inMenu(), true, 'with the focus still in it');
+  assert.equal(await box.inputValue(), 'half a thought');
+  assert.deepEqual(errors, []);
+}
+
+test('/next live: while tool calls stream in, a scrolled-up chat holds still, the draft, selection and its Comment stay, and the model menu stays open', { timeout: 60000 }, (t) => streamingKeeps(t, false));
+test('/next live on a phone: while tool calls stream in, a scrolled-up chat holds still, a touch selection keeps its Comment, and the box keeps its node, text and focus', { timeout: 60000 }, (t) => streamingKeeps(t, true));
+
+test('/next live: a chat hidden behind a footer page or Dev gets steps and text meanwhile, and comes back at the reader\'s place', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // One chat long enough to read from the middle (o212-hidden-chats:15 on the old screen).
+  const history = [];
+  for (let i = 0; i < 40; i++) history.push(ev(history.length + 1, A, 'user', { text: `Question ${i}` }),
+    ev(history.length + 2, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Answer ${i}. `.repeat(30) }, messageId: 'm' + i }),
+    ev(history.length + 3, A, 'turn-end', { stopReason: 'end_turn' }));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); HISTORY.push(...e); wake?.(); };
+    window.waiting = () => queue.length;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 999 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 999 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST: LIST.filter(c => c.id === A), HISTORY: history });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('Question 39', { exact: true }).waitFor({ timeout: 15000 });
+  const scroller = page.locator('[data-slot="thread-scroll"]');
+  const top = () => scroller.evaluate(e => Math.round(e.scrollTop));
+  await scroller.hover();
+  await page.mouse.wheel(0, -1500);
+  await page.waitForTimeout(500);
+  const before = await top();
+  assert.ok(before > 1000, 'read from the middle');
+  let n = 1000;
+  // A step and a line of text land while the chat is hidden, and are taken in (the poll emptied) before it shows again.
+  const arrive = async () => {
+    await page.evaluate(([c, conv]) => window.push(
+      { cursor: c, conversation: conv, type: 'update', at: Date.now(), data: { sessionUpdate: 'tool_call', toolCallId: 's' + c, title: 'Read notes.md', kind: 'read', status: 'completed' } },
+      { cursor: c + 1, conversation: conv, type: 'update', at: Date.now(), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Hidden line ${c}. `.repeat(20) }, messageId: 'h' + c } },
+      { cursor: c + 2, conversation: conv, type: 'turn-end', at: Date.now(), data: { stopReason: 'end_turn' } }), [n, A]);
+    n += 3;
+    await page.waitForFunction(() => window.waiting() === 0);
+    await page.waitForTimeout(300); // drawn into the hidden thread
+  };
+  // A footer page draws in the chat's own scroller (its short body clamps it to the top).
+  for (const name of ['Usage', 'Terminal']) {
+    await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name, exact: true }).click();
+    await page.locator('[data-slot="footer-page"]').waitFor();
+    await arrive();
+    await page.locator('[data-slot="footer-page"]').getByRole('button', { name: 'Done', exact: true }).click();
+    await page.locator('[data-slot="footer-page"]').waitFor({ state: 'detached' });
+    await page.getByText(`Hidden line ${n - 3}.`, { exact: false }).first().waitFor({ state: 'attached' });
+    await page.waitForTimeout(300);
+    assert.equal(await top(), before, `${name}: back at the reader's place after steps came in`);
+  }
+  // Dev hides the chat beside the editor.
+  const modes = page.getByRole('group', { name: 'Focus mode' });
+  await modes.getByRole('button', { name: 'Dev', exact: true }).click();
+  await page.waitForTimeout(300);
+  await arrive();
+  await modes.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.getByText('Question 39', { exact: true }).waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await top(), before, 'Dev: back at the reader\'s place after steps came in');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a window opens in Chat with no landing media asked for, and with Chat Focus off opens on the first focus still on', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // start-chat:24 and :82 on the old screen: the landing's video and poster are never asked for.
+  const MEDIA = /horizon-loop[^/]*\.mp4|black-hole[^/]*\.webp/;
+  const open = async (focus) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    const asked = []; page.on('request', r => asked.push(r.url()));
+    await page.addInitScript(({ LIST, focus }) => {
+      window.p9 = { version: '0.1.9', setSettings: async s => s, mission: async () => new Promise(() => {}),
+        getSettings: async () => ({ zoom: 1, closeOnSend: false, focus, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 } }),
+        chat: async (action, body) => {
+          if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [] } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+          return new Promise(() => {});
+        } };
+    }, { LIST, focus });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 15000 });
+    const pressed = page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]');
+    const seen = [];
+    for (let i = 0; i < 20; i++) { seen.push((await pressed.allInnerTexts()).map(x => x.trim()).join()); await page.waitForTimeout(100); }
+    await page.waitForTimeout(1000); // any late media fetch
+    const media = await page.evaluate((re) => [...performance.getEntriesByType('resource').map(e => e.name), ...[...document.querySelectorAll('[src], [poster]')].flatMap(e => [e.getAttribute('src'), e.getAttribute('poster')])].filter(u => u && new RegExp(re).test(u)), MEDIA.source);
+    assert.deepEqual(asked.filter(u => MEDIA.test(u)), [], 'no request for the landing video or poster');
+    assert.deepEqual(media, [], 'no landing media in the page');
+    assert.deepEqual(errors, []);
+    return [...new Set(seen)];
+  };
+  assert.deepEqual(await open({ chat: true, dev: true, mission: true }), ['Chat'], 'Chat is the first and only focus shown');
+  const off = await open({ chat: false, dev: true, mission: true });
+  assert.equal(off.at(-1), 'Dev', 'Chat Focus off: opens on Dev, the first still on: ' + JSON.stringify(off));
+});
+
+test('/next: Settings New chats saves go one at a time, a thrown save does not hold the next, an older answer is not shown, and reopening reads what another window saved', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // chat-bar:460-704 on the old screen. The stub keeps the daemon's rule: each save merges its field and counts up rev.
+  await page.addInitScript(() => {
+    window.sent = []; window.held = []; window.mode = '';
+    window.starts = { twelfth: { model: '', effort: '' }, rev: 0 };
+    const lists = { twelfth: { state: 'ok', at: 1, model: { options: [{ value: 'quick', name: 'Quick' }, { value: 'deep', name: 'Deep' }] },
+      pickers: [{ id: 'effort', category: 'thought_level', name: 'Effort', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }] } };
+    window.p9 = {
+      version: '0.1.9',
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 } }),
+      setSettings: async s => s,
+      mission: async () => new Promise(() => {}),
+      chat: async (action, body) => {
+        if (action === 'newChatDefaults' && !body.set) return { status: 200, body: structuredClone(window.starts) };
+        if (action === 'newChatDefaults') {
+          window.sent.push(body.set);
+          if (window.mode === 'hold') await new Promise(r => window.held.push(r));
+          if (window.mode === 'throw') { window.mode = ''; throw new Error('gone'); }
+          for (const [a, f] of Object.entries(body.set)) window.starts = { ...window.starts, [a]: { ...window.starts[a], ...f }, rev: window.starts.rev + 1 };
+          if (window.mode === 'old') { window.mode = ''; return { status: 200, body: { twelfth: { model: 'deep', effort: '' }, rev: 0 } }; }
+          return { status: 200, body: structuredClone(window.starts) };
+        }
+        if (action === 'list') return { status: 200, body: { conversations: [], lists } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'twelfth', name: 'Twelfth agent', short: 'Twelfth', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }] }] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
+        return new Promise(() => {});
+      },
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-footer"]'));
+  const w = page.locator('[data-slot="settings-window"]');
+  const openSettings = async () => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await w.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+    await w.locator('[data-slot="settings-starts"]').waitFor({ timeout: 15000 });
+  };
+  const value = name => page.evaluate(n => document.querySelector(`[data-slot="settings-window"] button[aria-label="${n}"]`)?.dataset.value, name);
+  const settled = (name, want) => page.waitForFunction(([n, v]) => { const b = document.querySelector(`[data-slot="settings-window"] button[aria-label="${n}"]`);
+    return b && !b.disabled && b.dataset.value === v; }, [name, want]);
+  const choose = async (name, item) => { await page.getByRole('menu').waitFor({ state: 'detached' }); await w.getByRole('button', { name, exact: true }).click(); await page.getByRole('menuitemradio', { name: item, exact: true }).click(); };
+  const MODEL = 'Default model for Twelfth', EFFORT = 'Default effort for Twelfth';
+  await openSettings();
+  await settled(MODEL, '');
+  // One at a time: the effort is not sent while the model's save is out, and goes once that one is answered.
+  await page.evaluate(() => { window.mode = 'hold'; });
+  await choose(MODEL, 'Quick');
+  await page.waitForFunction(() => window.held.length === 1);
+  await choose(EFFORT, 'High');
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.sent), [{ twelfth: { model: 'quick' } }], 'the second waits for the first');
+  assert.equal(await value(MODEL), '', 'nothing shown as saved before the daemon answers');
+  await page.evaluate(() => { window.mode = ''; window.held.shift()(); });
+  await page.waitForFunction(() => window.sent.length === 2);
+  await page.evaluate(() => window.held.splice(0).forEach(r => r()));
+  await settled(MODEL, 'quick'); await settled(EFFORT, 'high');
+  // A save that throws says so and does not hold the next.
+  await page.evaluate(() => { window.mode = 'throw'; });
+  await choose(MODEL, 'Deep');
+  await w.getByRole('alert').filter({ hasText: 'Not saved' }).waitFor();
+  await settled(MODEL, 'quick');
+  await choose(EFFORT, 'Low');
+  await settled(EFFORT, 'low');
+  // An answer older than one already shown (a lower rev) is not shown.
+  await page.evaluate(() => { window.mode = 'old'; });
+  await choose(EFFORT, 'High');
+  await page.waitForFunction(() => window.mode === '');
+  await page.waitForTimeout(300);
+  assert.equal(await value(MODEL), 'quick', 'the rev 0 answer did not put back Deep');
+  // Another window saves; Settings opened again reads it.
+  await page.keyboard.press('Escape');
+  await w.waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.starts = { ...window.starts, twelfth: { ...window.starts.twelfth, model: 'deep' }, rev: window.starts.rev + 1 }; });
+  await openSettings();
+  await settled(MODEL, 'deep');
+  assert.deepEqual(errors, []);
+});
+
+test('/next live: a resumed chat\'s own model, effort and mode show on its pills after the window reloads', { timeout: 60000 }, async (t) => {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // chat-bar:727 on the old screen; the daemon's half (the session put back on them) is chat.test 'resume: a chat keeps its
+  // model, effort and mode across a daemon restart'. Here the chat's history as the daemon replays it after the restarts.
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const history = [
+    ev(1, A, 'config', { model: { current: 'default', options: o('default', 'opus', 'haiku') }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'medium', options: o('low', 'medium', 'high') }] }),
+    ev(2, A, 'user', { text: 'config' }),
+    ev(3, A, 'config', { model: { current: 'opus', options: o('default', 'opus', 'haiku') }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'medium', 'high') }] }),
+    ev(4, A, 'mode', { mode: 'plan', name: 'Plan' }),
+    chunk(5, A, 'config:model=opus,effort=high'), ev(6, A, 'turn-end', { stopReason: 'end_turn' }),
+    ev(7, A, 'resumed', { model: 'Opus' }),
+    ev(8, A, 'config', { model: { current: 'opus', options: o('default', 'opus', 'haiku') }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'medium', 'high') }] }),
+    ev(9, A, 'mode', { mode: 'plan', name: 'Plan' }),
+  ];
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { version: '0.1.9', setSettings: async s => s, mission: async () => new Promise(() => {}),
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', xfer: { fileMiB: 512, files: 20000, sendGiB: 4 } }),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', short: 'Claude', first: 'Manual', modes: [{ name: 'Plan', tier: 0 }, { name: 'Manual', tier: 1 }, { name: 'Accept edits', tier: 2 }] }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 999 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 999 } };
+        return new Promise(() => {});
+      } };
+    localStorage.setItem('p9-mode:claude', 'Manual'); // this computer's last mode, not the chat's own
+  }, { LIST: LIST.filter(c => c.id === A), HISTORY: history });
+  const pills = async () => {
+    await page.getByText('config:model=opus,effort=high', { exact: true }).waitFor({ timeout: 15000 });
+    const trigger = page.locator('[data-slot="model-menu-trigger"]');
+    await page.waitForFunction(() => /Opus · High/.test(document.querySelector('[data-slot="model-menu-trigger"]')?.innerText ?? ''), null, { timeout: 5000 })
+      .catch(async () => assert.fail('model pill: ' + await trigger.innerText()));
+    await trigger.click();
+    const perm = page.locator('[data-slot="permissions-trigger"]');
+    await perm.waitFor();
+    assert.equal((await perm.innerText()).trim(), 'Plan', 'the mode is the chat\'s own');
+    await page.keyboard.press('Escape');
+    await page.locator('[data-slot="model-menu-popover"]').waitFor({ state: 'detached' });
+  };
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await pills();
+  await page.reload(); // the app restarted
+  await pills();
+  assert.deepEqual(errors, []);
 });
