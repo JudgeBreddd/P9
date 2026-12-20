@@ -90,7 +90,7 @@ const ready = new Map(); // language id -> cutter function, or null while loadin
 const cache = new Map(); // id + code -> pieces, newest last
 let version = 0;
 const listeners = new Set();
-// Bumped when a parser arrives: callers that keep rendered HTML redraw once (controller.mjs mdOf, phone.ts block sig).
+// Bumped when a parser arrives: callers that keep rendered HTML redraw once.
 export const codeColoursVersion = () => version;
 export const onCodeColours = fn => listeners.add(fn);
 // A late parser arrived (a language here, or helpers.mjs's path marks): every keeper of rendered HTML draws again.

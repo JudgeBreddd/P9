@@ -1,4 +1,4 @@
-// /next's New project dialog's words and checks (next/new-project.tsx), the same as the old screen's (projects-view.mjs).
+// /next's New project dialog's words and checks (next/new-project.tsx), the same as the old screen's.
 // The old screen keeps its own copy: importing this from there makes a shared chunk whose entry in the startup preload
 // list costs startup bytes. Change a word in both. The daemon checks again on create (apps/server/projects.mjs); these say why first.
 // daemon-outdated: a remote P9 older than this app answered a route it does not have (scripts/teh.mjs failedReply: its plain-text 404).

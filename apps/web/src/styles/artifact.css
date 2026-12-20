@@ -1,4 +1,4 @@
-/* Item 19 (desktop shell.css tokens, else the phone's): artifacts. The chip that stands in a reply for an artifact block, and the artifact view (the 'artifact' side
+/* Item 19: artifacts. The chip that stands in a reply for an artifact block, and the artifact view (the 'artifact' side
    slot, or over the Dev Focus side chat above its text box): a bar, the sandboxed frame, and the comments. */
 .artifact-chip{display:flex;align-items:center;gap:8px;max-width:100%;margin:6px 0;padding:8px 12px;border:1px solid var(--border,var(--line));border-radius:calc(var(--radius,10px) - 2px);background:var(--card,var(--raised));color:var(--foreground,var(--text));font:inherit;font-size:13px;text-align:left;cursor:pointer}
 .artifact-chip:hover{border-color:var(--primary,var(--cyan))}

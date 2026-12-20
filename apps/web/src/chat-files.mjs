@@ -1,6 +1,6 @@
 // A chat's Artifacts and changes list (the 'chat-files' side slot; the page keeps the panel's state, CF, and its open and
-// follow rules). Loaded by chat-view's renderChatFiles when the panel first opens, so the shell's startup JS stays inside its
-// budget (next-bundle.test.mjs). Moved out of chat-view.mjs as it was, plus MC-13 and MC-14 below.
+// follow rules). Loaded when the panel first opens, so the shell's startup JS stays inside its
+// budget (next-bundle.test.mjs). MC-13 and MC-14 below.
 import { esc, copy } from './helpers.mjs';
 import { KIND_NAMES } from './artifact.mjs';
 
@@ -65,7 +65,7 @@ export function render({ outer, CF, s, all, GH, cfKey, openArtifact, toChat, cre
     // (server shell-edits.mjs), so a folder outside git lists only the agent's edit calls. The page does not know which
     // folders are in git, so the line says it for both. A linked worktree or submodule (.git is a file) adds nothing yet:
     // following its pointer would take a path from the repo (#496).
-    // O12 piece 1: Create PR asks this chat's agent for one, with the list above (chat-view.mjs createPr). A live chat that takes messages (takes) only.
+    // O12 piece 1: Create PR asks this chat's agent for one, with the list above. A live chat that takes messages (takes) only.
     + (changes && files.length && s?.live && takes(s) ? '<div class="cf-pr"><button type="button" data-slot="button" data-variant="outline" data-size="sm" data-cf-pr title="Ask this chat\'s agent to commit these files on a new branch and open a pull request">Create PR</button></div>' : '')
     + (changes ? '<p class="muted sm cf-foot">Files changed through the shell are listed only when this chat\'s folder is in a normal git repository, not a linked worktree or submodule.</p>' : '');
   if (CF.html === html) return; // called on every chat change: the DOM is left alone when nothing in it changed

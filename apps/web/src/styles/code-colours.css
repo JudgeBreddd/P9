@@ -10,7 +10,7 @@ pre code .cc-comment { --cc: var(--muted-foreground); font-style: italic; }
 pre code .cc-punct { --cc: color-mix(in oklch, var(--foreground) 75%, transparent); }
 pre code [class^="cc-"] { color: var(--cc, inherit); }
 /* Light looks: the hues above are light, and a reply's code block on a light look is the page background mixed with 30%
-   black (shell.css .msg.agent pre), a mid grey. Capping lightness at L .30 keeps every token at about 4.9:1 on daylight's
+   black, a mid grey. Capping lightness at L .30 keeps every token at about 4.9:1 on daylight's
    block. A browser without relative colours keeps the plain mix. */
 :root:not(.dark) pre code [class^="cc-"] { color: oklch(from var(--cc, currentColor) min(l, .30) c h / alpha); }
 pre code .cc-invalid { --cc: var(--destructive, #e5484d); }

@@ -349,7 +349,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       const top = Math.min(until, statements.top.get().n), rows = statements.of.all(cursor, top, JSON.stringify(only), limit);
       return { events: rows.map(parsed), cursor: rows.length === limit ? rows.at(-1).cursor : Math.max(cursor, top) };
     },
-    // P20: the newest blocks of each chat in only, up to until, counted as the phone draws them (phone.ts build()): a
+    // P20: the newest blocks of each chat in only, up to until, counted as the phone draws them: a
     // run of streamed chunks is one block, bookkeeping updates are none. Older events the chat screen still needs come
     // along (pinned cards, the agent's picks, the latest mode, plan and slash commands, every ask still open), and the chat's latest message from
     // the user when the kept blocks hold none, so a turn still running reads as running, and every message still held. O251: it used to read back to
@@ -371,7 +371,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
           if (rows.length < 500) break;
           before = rows.at(-1).cursor - 1;
         }
-        // O249: only the newest slash-command list is used (chat-view.mjs, phone.ts), and each is about 70 KB: a busy chat's
+        // O249: only the newest slash-command list is used, and each is about 70 KB: a busy chat's
         // tail carried ten of them, 0.7 MB of a launch read over a remote. The older ones in the span stay out.
         // The top-level kind only: a tool's input or output may hold the same words (parsed only for a row that does).
         const commands = (e) => { if (e.type !== 'update' || !e.data.includes(COMMANDS)) return false; try { return JSON.parse(e.data)?.sessionUpdate === 'available_commands_update'; } catch { return false; } };

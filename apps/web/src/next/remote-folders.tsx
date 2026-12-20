@@ -1,4 +1,4 @@
-// The server folder picker on /next: the old screen's pickRemoteFolder (chat-view.mjs), the same walk and words.
+// The server folder picker on /next: the old screen's pickRemoteFolder, the same walk and words.
 // A path bar (type or paste, Enter goes there), Up, breadcrumbs, the folder list (a click selects, a double click or Enter
 // opens), Select and Cancel. In Unrestricted mode it walks the whole server ('folders'); with either switch on, or a server
 // P9 older than that route, it walks the workspace ('list') and says why it stops at the workspace's top. The daemon checks

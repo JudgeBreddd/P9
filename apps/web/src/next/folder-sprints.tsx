@@ -1,5 +1,5 @@
-// The project page's Folder sprints (the old screen's Sprint window list, mission-sprint.mjs) and one copy's review (the old
-// screen's sprint-copy-view.mjs). A folder sprint is a sprint from a folder with no remote: its work lives in P9's copy until
+// The project page's Folder sprints and one copy's review.
+// A folder sprint is a sprint from a folder with no remote: its work lives in P9's copy until
 // the user says yes. Applied: the three lists, partial marked partial, a reason for each path. Not applied: the change to
 // show, and the user's yes for exactly that change (its digest, checked again by the daemon); No closes without writing
 // anything. The words are sprint-view-rules.mjs's, shared with the old screen. The list is every copy on this computer,

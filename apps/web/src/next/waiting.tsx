@@ -1,5 +1,4 @@
-// The waiting folder's items (the old screen's S.reviews, mission-view.mjs applyQueue) and their review window (the old
-// kind 'reviews' list and kind 'review' item, controller.mjs). Items there at the first read, and items skipped, are
+// The waiting folder's items and their review window. Items there at the first read, and items skipped, are
 // quiet: the bell lists them as "N items in waiting/"; the rest are "N items need you". Save & Continue writes the answer
 // through the daemon's /mission/answer, as the old answerLive; Skip quiets the item and moves on.
 import * as React from "react"

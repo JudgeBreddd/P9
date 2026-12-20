@@ -1,4 +1,4 @@
-// Settings → Bento on /next: the old Mission Control page's files box (settings-view.mjs missionGroup and wireMission),
+// Settings → Bento on /next: the old Mission Control page's files box,
 // the rows of settings.json that Bento and the Chat Focus cards read. Same keys, text forms and Pick buttons; each row
 // saves when it is left, and the daemon's checks are the rules (its refusal shows under the row).
 import * as React from "react"

@@ -1,4 +1,4 @@
-// The Sprint scripts window on /next (the old screen's sprint-scripts-view.mjs; SECURITY.md § Sprint scripts), opened from a
+// The Sprint scripts window on /next, opened from a
 // sprint row of the project page. One window for a sprint's scripts and the user's own library: the rows the agents' tools read
 // and write too (sprint_scripts, sprint_script_save, _remove, _add, run_sprint_script). P9 checks every row it is sent; a
 // script runs only in a copy that stands (approved at Start, or after it), so Run now is offered on those rows alone.

@@ -55,7 +55,7 @@ export const MIN_FRAME_PX = 48;
 // after a click in this card (the click activates the window and focuses the frame), so a card can't open things on its own.
 // asks: the widget's name, for a widget folder whose widget.json has "uses": ["asks"] (folder.mjs). Instead of a data id it
 // gets { asks: [the open Asks] } as its data, read with p9.chat('asks') every 30 s and at once on P9's live push (the
-// window event 'p9:asks', chat-view.mjs), and its p9answer(askId, text) answers one as 'widget:<name>', only right after a
+// window event 'p9:asks'), and its p9answer(askId, text) answers one as 'widget:<name>', only right after a
 // click or key in it. Any other card's p9answer is ignored and logged. Asks off in Settings: the card gets no Asks.
 export const askOf = (x) => ({ id: x.id, question: x.question, ...(x.recommended && { recommended: x.recommended }), ...(Array.isArray(x.options) && { options: x.options }),
   ...(x.why && { why: x.why }), title: x.title ?? '', folder: x.folder ?? '', at: x.at, age: x.age });

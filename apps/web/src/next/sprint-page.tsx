@@ -1,4 +1,4 @@
-// A started sprint's page on /next (the old screen's Sprint View, sprint-view.mjs statusHtml): where it stands, its chats,
+// A started sprint's page on /next: where it stands, its chats,
 // its plan, Close sprint, and once closed its record with the folder copy's yes. It draws one answer, GET /sprints/<id>/status,
 // what sprint_status gives an agent; the words are sprint-view-rules.mjs's, shared with the old screen. Read again every
 // 5 s while shown, once when closed (a closed record does not change). The merge switch and Pause or Resume are Sprint

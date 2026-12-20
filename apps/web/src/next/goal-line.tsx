@@ -3,7 +3,7 @@ import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
-// The open chat's private goal line, as the old card's (macro-card.mjs pcGoal): only the person sees it, it is never
+// The open chat's private goal line, as the old card's: only the person sees it, it is never
 // sent to the agent. Enter or leaving the box saves, Escape puts back the saved text. The draft stays in the box until
 // the saved text comes back, so a refused save (said in the chat's note line) keeps what was typed, on its own chat:
 // another chat and back finds it again, as the old card kept each chat's goal box.
@@ -33,7 +33,7 @@ export function GoalLine({ chatId, goal, onSave, className }: { chatId: string; 
   )
 }
 
-// The agent's own goal (Codex /goal), beside its bar, as the old screen's goal line (chat-view.mjs data-goal): its state when
+// The agent's own goal (Codex /goal), beside its bar, as the old screen's goal line: its state when
 // not active, else "not met yet" with the agent's check count and its last check; Set again sends the stored goal to an
 // agent started since (a restart drops it), Clear clears it here and in the agent. Both wait for the turn to end, and a
 // chat that cannot take a message has neither.

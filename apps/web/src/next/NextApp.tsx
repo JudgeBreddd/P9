@@ -366,7 +366,7 @@ const FOLDER_SAY: Record<string, string> = {
   missing: "Not added: that folder is not there any more.",
   "no-path": "Not added: P9 could not read where that folder is.",
 }
-// A saved draft as the old screen stores it (chat-view.mjs DRAFTS): one list for both screens.
+// A saved draft as the old screen stores it: one list for both screens.
 type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
 const DRAFTS = "p9-drafts"
 const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
@@ -944,7 +944,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
   const answerAsk = (id: string, text: string, via: "chat" | "list") => (store as { answerAsk?: (id: string, text: string, via: string) => boolean }).answerAsk?.(id, text, via)
   const [cardHidden, setCardHidden] = React.useState<CardSection[]>(readCardHidden)
-  // The Git rows (as the old screen's git-card.mjs commands()); a row opens the side cards and the Git card runs it.
+  // The Git rows; a row opens the side cards and the Git card runs it.
   const [gitAsk, setGitAsk] = React.useState<string | null>(null)
   const gitNow = React.useRef<{ st: GitStatus | null; run: string | null; pr: GitPr; shown: boolean } | null>(null)
   const gitSnap = "live" in snap ? (snap as { git?: { st: GitStatus | null; run: string | null; pr: GitPr } }).git : undefined
@@ -1140,7 +1140,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   const sendFiles = moveBridge?.xferPlan && !daemon?.remote
     ? (folder: string) => loadMove().then((ok) => ok ? new Promise<boolean>((done) => setFilesPress({ folder, done })) : null) : undefined
   const moveView = isLive && activeChat && moveBridge?.sendToServer && !remote ? moves.moveOf?.(activeChat.id) : undefined
-  // A chat moving to the remote, or moved there, is frozen here with the old screen's words (chat-view.mjs): it carries on
+  // A chat moving to the remote, or moved there, is frozen here with the old screen's words: it carries on
   // on the remote. Read without the move bridge's gate, so a moved chat stays frozen however this window was opened.
   const away = isLive && activeChat ? moves.moveOf?.(activeChat.id) : undefined
   const awayLine = away?.state === "moved" ? "Moved to " + (away.movedTo || "the remote") : away?.state === "moving" || away?.leaving ? "Moving to the remote…" : ""
@@ -1489,7 +1489,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
     if (!at || !activeChat || activeChat.loading) return // as the button: nothing is taken into a chat still loading
     draftsMenu({
       // drafts.mjs lines the menu's right edge up with rect.right (the old button sat by Send); here the button is at the
-      // left, so the menu starts at it: its width (shell.css .drafts-menu) past the button's left edge.
+      // left, so the menu starts at it: its width past the button's left edge.
       rect: (({ top, left }) => ({ top, right: left + Math.min(360, innerWidth - 16) }))(at.getBoundingClientRect()), key: DRAFTS, alive: () => activeIdRef.current === id && !!composerBox(),
       // The box's own words and quotes go on the list in the same write as the pick leaves it.
       take: (x: Saved, rest: Saved[]) => {
@@ -1860,7 +1860,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
 
   const visibleChats = chats.filter(matchesProject) // the top search opens a dropdown (chat-search.tsx); it never filters this list
   // One list in the store's order (pinned first, then the last message sent). A chat another chat started sits right
-  // under it, one step in, so a child is never listed above its parent (the old screen's panel.mjs nested()). A chat
+  // under it, one step in, so a child is never listed above its parent. A chat
   // whose parent is not listed here (archived, another project, filtered out) stands on its own.
   // More than three workers under a chat start folded, as the old screen's: the user's own Show or Hide is kept for the
   // session, and a group holding the chat on screen, a pinned chat or one waiting on the user stays open. 8 steps deep at most.

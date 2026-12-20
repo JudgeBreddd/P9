@@ -1,4 +1,4 @@
-/* Shared by the old screen (pages/index.astro) and /next (next/move.tsx); the mark is move-mark.html. */
+/* /next's move effect (next/move.tsx); the mark is move-mark.html. */
 /* Send to server (item 25): the chat blurs and falls into the black hole drawn over its pane; P9 turns in the hole like the
    logo, a light runs round its orbit, the bar (theme colour) and its % sit under it. Reduced motion: the bar only. */
 [data-pulled]{animation:move-pull 1.5s cubic-bezier(.55,0,.75,.2) forwards;pointer-events:none}

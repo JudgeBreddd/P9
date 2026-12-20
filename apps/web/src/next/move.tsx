@@ -1,6 +1,6 @@
 // Send to remote on /next: the press's steps (the plan, the Send files ask, main's answer), the chat falling into the black
 // hole with its progress, "Open it on <host>?" after it lands and "Finish the move?" for a move a reload left; and the Files
-// panel's Send files, through the same ask. The old screen's move-fx.mjs and files-view.mjs's Send files, in its words; main
+// panel's Send files, through the same ask. The old screen's words; main
 // moves the chat and sends the files (desktop/send-ipc.mjs). Loaded on first use.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
@@ -124,7 +124,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     if (r.status !== 200 && !["move-failed", "busy"].includes(r.body?.error ?? "")) store.moveNote(id, "Not sent to the remote: " + (r.body?.message || r.body?.error || "no answer"))
   }
 
-  // The Files panel's Send files (files-view.mjs sendFiles): a plan with nothing to ask sends at once, one press.
+  // The Files panel's Send files: a plan with nothing to ask sends at once, one press.
   // While main plans (up to half a minute, and again after a remote folder is picked) a dialog says so; the plan's own dialog takes its place.
   const sendFiles = async (folder: string): Promise<boolean> => {
     const checking = () => setXfer({ said: { title: "Checking " + (folder || "the workspace") + "…", text: "P9 compares it with the remote. This can take half a minute." } })

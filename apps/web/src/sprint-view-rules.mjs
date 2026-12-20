@@ -64,7 +64,7 @@ export const CLOSE_TITLE = 'Stops every chat of this sprint, keeps its record, t
 export const CHANGE = { A: 'added', M: 'changed', D: 'removed' };
 export const unnamedText = c => c.unnamed ? `The copy's main line has ${c.unnamed} ${c.unnamed === 1 ? 'commit' : 'commits'} since the sprint started that no review names: P9 cannot tie ${c.unnamed === 1 ? 'it' : 'them'} to an item, so the count above leaves ${c.unnamed === 1 ? 'it' : 'them'} out.` : '';
 export const copyAsk = source => `Not applied: this sprint's change is only in P9's copy, not in ${source}. These are the files that were edited during the sprint. Do you want to save them to your linked project folder?`;
-// The Folder sprints list and one copy's review (mission-sprint.mjs, sprint-copy-view.mjs and next/folder-sprints.tsx): plain
+// The Folder sprints list and one copy's review: plain
 // text, each screen escapes it. A copy is named by its folder's last part; a record that does not read, by its id.
 export const copyFolder = c => (c.source || '').split(/[\\/]/).filter(Boolean).pop() || c.id;
 export const copyState = c => c.applied ? 'Applied' : 'Review change';

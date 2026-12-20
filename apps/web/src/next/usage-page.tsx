@@ -110,7 +110,7 @@ function Limits({ data, names }: { data: any; names: Record<string, string> }) {
   return (
     <div className="flex flex-col gap-3">
       {lines.map((l: any) => {
-        // As the phone's plan cards (phone.ts): a tool signed out or not reporting shows its line; else when it was
+        // As the phone's plan cards: a tool signed out or not reporting shows its line; else when it was
         // last read and the shared plan beside the name (the server sends null for a tool never signed in), then helpers.paceRow's rows (escaped HTML).
         const off = !data.limits[l.id] || data.limits[l.id].notReported || data.limits.signedOut?.includes(l.id), note = (off ? l.text
           : "Last read " + l.text.split(" · ").at(-1).replace(/ old$/, " ago") + (l.shared ? " · shared plan with " + l.shared : "")) + l.spent

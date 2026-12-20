@@ -1,4 +1,4 @@
-// Settings > Chat Focus on /next: the old screen's Notices and Chats groups (settings-view.mjs noticesGroup, archiveGroup).
+// Settings > Chat Focus on /next: the old screen's Notices and Chats groups.
 // Both are the daemon's settings (GET and POST /notices, /auto-archive, /idle-stop, /asks); each change shows what P9 answers.
 // Loaded with the page, so startup carries none of it.
 import * as React from "react"
@@ -130,13 +130,13 @@ function Chats() {
   )
 }
 
-// New chats start in: the old screen's rows (settings-view.mjs defaultsRow, bindDefaults). The mode is this computer's
+// New chats start in: the old screen's rows. The mode is this computer's
 // (p9-mode-default:, read by startMode) and also sent to the daemon, which a worker started under Unrestricted starts in;
 // the model and effort are the daemon's (newChatDefaults), which the live store reads at each New chat.
 type Opt = { value: string; name: string }
 type Starts = Record<string, { model?: string; effort?: string }> & { rev?: number }
-// One save out at a time, in the order picked: the daemon could apply two sent at once in the other order (controller.mjs
-// saveStarts). Module scope, so closing and reopening Settings keeps one queue; it never stays rejected.
+// One save out at a time, in the order picked: the daemon could apply two sent at once in the other order.
+// Module scope, so closing and reopening Settings keeps one queue; it never stays rejected.
 let startsQueue: Promise<unknown> = Promise.resolve()
 function StartsIn() {
   const [starts, setStarts] = React.useState<Starts | null>(null)

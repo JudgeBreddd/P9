@@ -1,4 +1,4 @@
-// Sprint Setup on /next (the old screen's Setup page in projects-view.mjs, with sprint-view.mjs's Roles rows and marks): a
+// Sprint Setup on /next: a
 // sprint not started yet, or one started (Start again) or closed (its files, read only). Its roles (who runs each, its mode
 // and what it owns, written to roles.json as the lead's tools write it), the files an agent wrote that the user has not
 // marked seen, the scripts Start approves, the user's standing-merge switch, Start, and every sprint file opened in the

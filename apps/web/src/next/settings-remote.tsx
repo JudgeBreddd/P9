@@ -1,5 +1,5 @@
-// Settings > Remote Connect on /next: the old screen's Remote group (settings-view.mjs serverRow, openOnRow and their wiring)
-// its Devices group (devices-view.mjs drawDevices) and its Send files group (the data-xfer-limit rows).
+// Settings > Remote Connect on /next: the old screen's Remote group
+// its Devices group and its Send files group (the data-xfer-limit rows).
 // The limits are desktop settings (main's settings.xfer, checked by desktop/xfer.mjs before anything is copied), saved
 // through settings.tsx's save like zoom. Loaded with the page, so startup carries none of it.
 import * as React from "react"
@@ -9,7 +9,7 @@ import { Row, Pick, settings, save, type SettingsAt } from "./settings"
 import { chosenName, machineName } from "./machine"
 
 const p9 = () => (window as any).p9
-// files-view.mjs's XFER_SETTINGS (label, unit, most), copied: exporting it from there put an export in the startup code.
+// The Send files limits (label, unit, most).
 // The most of each is desktop/xfer.mjs XFER_LIMITS, which refuses past it whatever is saved.
 const LIMITS: Record<string, [string, string, number]> = { fileMiB: ["Largest file to send", "MiB", 65536], files: ["Most files in one send", "files", 200000], sendGiB: ["Most data in one send", "GiB", 1024] }
 

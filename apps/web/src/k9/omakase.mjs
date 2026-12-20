@@ -30,7 +30,7 @@ export async function loadAgents(bridge) {
   return AGENTS;
 }
 export const AGENT_KEY = 'k9.omakase.agent.v1';
-// P9's own key for the agent last used for a new chat on this computer (controller.mjs lastAgent).
+// P9's own key for the agent last used for a new chat on this computer.
 const P9_LAST = 'p9-agent-last';
 export const agentName = (id) => (AGENTS.find((a) => a.id === id) ?? AGENTS[0])?.name ?? 'an agent';
 // The agent picked for Omakase, else the one last used for a new chat in P9, else the first one offered.

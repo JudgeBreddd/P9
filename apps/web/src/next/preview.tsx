@@ -1,4 +1,4 @@
-// /next's Preview panel (the old screen's preview-panel.mjs): a macro's preview address, shown by the desktop's own view
+// /next's Preview panel: a macro's preview address, shown by the desktop's own view
 // laid over the panel's area (apps/desktop/preview-ipc.mjs, p9:preview). Like the old panel's, the view draws above the
 // page, so it steps aside while a dialog is open or a menu, popover or toast reaches over it. Loaded on first open.
 import * as React from "react"

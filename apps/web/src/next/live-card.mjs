@@ -1,6 +1,6 @@
 // /next's card on a live chat (MIGRATION-PLAN.md, Phase 3 Part 2 PR 5b): the open chat's project macros and its runs, the
 // plan windows and the context meter, the chat's folder and git status, and the artifacts its replies carry. The reads are
-// the old card's (macro-card.mjs, git-card.mjs, mission-view.mjs) through the same bridge actions; the rows are the fake
+// the old card's through the same bridge actions; the rows are the fake
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
 import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
@@ -44,7 +44,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const gitStale = new Set(), listStale = new Set(), gitSeen = new Set(), gitFailed = new Set();
   // gitRun: chat id -> the git action out (its label), one at a time per chat as on the old card.
   const gitRun = new Map();
-  // prs: chat id -> its branch's PR read (gitPr, git-card.mjs readPr): pr (the answer), at (when), reading, again (asked
+  // prs: chat id -> its branch's PR read: pr (the answer), at (when), reading, again (asked
   // while one was out), wanted (the menu opened), moved (the checkout moved while GitHub answered), timer, due (the timer
   // fired while another chat was open).
   // viewed: the open chat, whose PR is read again every 30 s while its checks run.
@@ -73,7 +73,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const s = chat(id); if (s) { for (const run of r.body.runs) mergeRun(s, run); s.mrefused = r.body.refused ?? null; s.goalLine ??= typeof r.body.goal === 'string' ? r.body.goal : ''; }
     runsRead.add(id); return true;
   });
-  // The old screen's rule (chat-view.mjs chatFolder): a chat's folder is read once, marked asked before the read goes out,
+  // The old screen's rule: a chat's folder is read once, marked asked before the read goes out,
   // so a project change or the window's focus during it (both clear folderAsked) reads again; overlapping answers are ordered by their
   // cursors, found or not (folderTakes). The daemon's folder event keeps it current after that. A daemon that did not
   // answer (503, no answer, or liveCall's outcome-unknown at its deadline) is asked again after RETRY; any other answer is
@@ -86,7 +86,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     if (c && folderTakes(at, c.folderAt)) { if (at !== undefined) c.folderAt = at; c.cwd = ok && r.body?.folder || 'Folder unavailable'; c.branch = ok && r.body?.branch || null; }
     emit();
   };
-  // Only a real status shows the git rows (git-card.mjs's rule). No answer (503, none, or outcome-unknown) drops the last
+  // Only a real status shows the git rows. No answer (503, none, or outcome-unknown) drops the last
   // status and says the read failed, then reads again after RETRY. Git saying the folder is gone reads the folder again,
   // so the card does not keep showing an old path as usable.
   const readGit = id => once('git:' + id, async () => {
@@ -97,13 +97,13 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const ok = r.status === 200 && Array.isArray(r.body?.files);
     git.set(id, ok ? { st: r.body } : { error: r.body?.error });
     // The PR, apart from the status (gh asks GitHub; the rows never wait on it): when the menu opened, when the last read
-    // answers another folder, remote, branch or commit, and at most once a minute otherwise (git-card.mjs's rule).
+    // answers another folder, remote, branch or commit, and at most once a minute otherwise.
     const p = prOne(id);
     if (ok && (p.wanted || !prFor(r.body, p.pr) || p.pr.head !== r.body.head || Date.now() - (p.at ?? 0) > 60000)) { const asked = p.wanted; p.wanted = false; readPr(id, asked); }
     const s = chat(id); if (r.body?.error === 'folder-unavailable' && s && s.cwd !== 'Folder unavailable') s.folderAsked = false;
     return true;
   });
-  // The branch's open PR (git-card.mjs readPr). The answer names what it answers and prFor shows it only while the status
+  // The branch's open PR. The answer names what it answers and prFor shows it only while the status
   // still matches; while a read is out only the last answer for the same commit shows (prShown). Asked while one is out:
   // read again when it ends, for the status then. asked: the user asked (the menu opened, View PR), so a failure is said.
   const readPr = async (id, asked) => {
@@ -281,7 +281,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     // A deleted chat's kept artifacts go from memory and this window's storage (else storage fills and other saves fail).
     forget(id) { kept.delete(id); try { globalThis.localStorage?.removeItem('p9-artifacts:' + id); } catch {} },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
-    // A git action on a chat's folder (git-card.mjs send): one at a time; the answer's status replaces the shown one and the
+    // A git action on a chat's folder: one at a time; the answer's status replaces the shown one and the
     // folder is read again. Resolves with the daemon's answer, or null when one is already out.
     async gitAct(s, act, label) {
       if (gitRun.has(s.id)) return null;
@@ -295,10 +295,10 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       gitStale.add(s.id); emit();
       return r;
     },
-    // The menu opened: the status and the PR are read again (git-card.mjs openMenu).
+    // The menu opened: the status and the PR are read again.
     gitPr(s) { prOne(s.id).wanted = true; gitStale.add(s.id); emit(); },
     // View PR asks GitHub again and gives only that answer's link, so a remote repointed since the menu drew never opens
-    // the old repository's PR, and a checkout switched while GitHub answers opens nothing (git-card.mjs viewPull).
+    // the old repository's PR, and a checkout switched while GitHub answers opens nothing.
     async viewPr(s) {
       const id = s.id, p = prOne(id), was = prKey(git.get(id)?.st), seen = viewPr(git.get(id)?.st, prShown(id)).url; p.moved = false;
       await readPr(id, true); while (p.reading) await new Promise(r => later(r, 100));

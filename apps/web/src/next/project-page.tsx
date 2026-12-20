@@ -15,7 +15,7 @@ const FolderSprints = lazy(() => import("./folder-sprints"))
 const ProjectSkills = lazy(() => import("./project-skills"))
 
 // A project's page on /next: its name and line, where its chats start, its instructions and its chats. The daemon's
-// record (GET /projects/:id) as the old page reads it (projects-view.mjs openProject); the chats are the store's own
+// record (GET /projects/:id) as the old page reads it; the chats are the store's own
 // rows, so a chat starting or ending shows without reading the project again. The name, the line and the instructions
 // are edited in place and saved with POST /projects/:id, as on the old page; Delete asks first.
 type Project = {
@@ -45,7 +45,7 @@ const FILE_ERR: Record<string, string> = {
 const MAX_FILE = 4 * 1024 * 1024
 const size = (n: number) => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB"
 
-// A sprint's state in the old page's words (projects-view.mjs stamp).
+// A sprint's state in the old page's words.
 const day = (at: number) => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" })
 const sprintState = (sp: NonNullable<Project["sprints"]>[number]) =>
   sp.prep ? "Not started" : sp.closed ? "Closed " + day(sp.closed.at) : sp.paused ? "Paused" : "Started" + (sp.started ? " " + day(sp.started.at) : "")
@@ -116,7 +116,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   onAskSprint?: (text: string, leads: string[]) => void // a phone: types a sprint's Start or Close ask into a chat of the project
   onScripts?: (lead: string) => void // the Sprint scripts window (sprint-scripts.tsx); missing on a phone, which the daemon refuses
   folderSprints?: boolean // the Folder sprints list and its review (folder-sprints.tsx); off on a phone, which the daemon refuses
-  // New sprint and the project's sprint settings (projects-view.mjs spnew, saveSprintSet): desktop only, as the daemon
+  // New sprint and the project's sprint settings: desktop only, as the daemon
   // serves those routes to the desktop alone; missing on a phone.
   newSprint?: (id: string, title: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }>
   sprintSettings?: (id: string, source: string, setup: string) => Promise<Read>

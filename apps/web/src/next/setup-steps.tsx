@@ -1,4 +1,4 @@
-// The setup wizard on /next (the old screen's setup-wizard.mjs and settings-view.mjs welcome/wizRefresh), loaded on its
+// The setup wizard on /next, loaded on its
 // first open by setup-open.tsx: welcome, the workspace folder (Change the folder), which agent (Continue sets up the CLI
 // P9 ships), each agent's sign-in, the terminal (tmux, with the admin password ask), your name and done, in the old words. It starts on the first check that fails,
 // re-reads /setup every 10 s while one does or a sign-in runs, and each failure says its cause, its fix and Retry (WIZ_ERR).

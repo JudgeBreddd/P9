@@ -194,7 +194,7 @@ const colouredCode = t => {
 };
 const mdText = { html: t => esc(t.text), image: t => esc(t.text), code: colouredCode };
 // F10 b: a path in a reply becomes a link (chat-paths.mjs), loaded with the first reply drawn so the startup JS carries
-// none of it; that reply draws again when it arrives (codeColoursVersion). The desktop (chat-view.mjs) or the phone sets
+// none of it; that reply draws again when it arrives (codeColoursVersion). The desktop or the phone sets
 // ask(chat, list): the daemon's found list (or null), usable(entry): what this screen opens, redraw(chat); the desktop
 // also outer. chat-paths.mjs fills text, code (the marks) and links(html, chat), and marks a markdown link to a path.
 /** @type {{ ask: ((chat: string, paths: string[]) => Promise<any[] | null>) | null, usable: (f: any) => boolean, redraw: (chat: string) => void, outer?: any, text?: any, code?: any, links: (html: string, chat: any) => string }} */
@@ -246,7 +246,7 @@ export const quoteNow = (q) => { while (q && quoteFate.get(q)) q = quoteFate.get
 // the one check is on the message as quoted() builds it: the typed text, every chip, each chip's '> ' per line.
 export const MAX_TEXT = 100_000;
 // What one message may carry (attach.mjs checks each file against them). A box over them: a hand-back that would put it
-// there waits as its own message instead (chat-view.mjs and /next put-back).
+// there waits as its own message instead.
 export const MAX_IMAGES = 4, MAX_FILES = 4, MAX_SENT = 12 * 1024 * 1024 - 64 * 1024;
 export const overLimit = list => list.filter(a => !a.file).length > MAX_IMAGES || list.filter(a => a.file).length > MAX_FILES || list.reduce((n, a) => n + a.data.length, 0) > MAX_SENT;
 export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
@@ -260,7 +260,7 @@ export const pastedFiles = (data, plain) => { const files = [...data.files], tex
 export const archivedWords = (n, hours) => `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
 export const imgSrc = b => b?.type === 'image' && IMG_OK.includes(b.mimeType) && (typeof b.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(b.data) ? `data:${b.mimeType};base64,${b.data}`
   : typeof b.shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(b.shot) ? 'shot:' + b.shot : null) || null; // O249: shot: a place, fetched when seen (agentImgs)
-// O266 review 6: a tool row's own updates (chat-view.mjs ups), with a run of streamed output pieces (acp-v2.mjs: only text,
+// O266 review 6: a tool row's own updates, with a run of streamed output pieces (acp-v2.mjs: only text,
 // marked p9/append) kept as one piece, cut as a row cuts it (grow), so a noisy command keeps one update.
 const bare = d => Object.keys(d).every(k => ['sessionUpdate', 'toolCallId', 'content', '_meta'].includes(k));
 const piece = d => d._meta?.['p9/append'] === true && Object.keys(d._meta).length === 1 && bare(d);
@@ -427,7 +427,7 @@ export const setupHtml = a => `<p>P9 never runs an admin command by itself. To a
 // O12 piece 3 (#617 r2): whether a folder answer replaces what a window shows. A read answers with a 'folder' event, so a
 // cursor newer than the shown one wins; an answer with no cursor (the transport failed, a 503) replaces only an empty line.
 export const folderTakes = (cursor, shownAt) => (typeof cursor === 'number' ? cursor > (shownAt ?? -1) : shownAt === undefined);
-// U11 macro card (#645 rules 7 to 9; chat-view.mjs). A run row is replaced only by the same run at the same or a later
+// U11 macro card. A run row is replaced only by the same run at the same or a later
 // state, so a late snapshot never undoes a newer one. Kept: every live run and the newest run of each macro.
 const RUN_ORDER = { starting: 0, running: 1, ending: 2 }, runOrder = r => RUN_ORDER[r.state] ?? 3, runLive = r => runOrder(r) < 3;
 export function mergeRun(list, run) {

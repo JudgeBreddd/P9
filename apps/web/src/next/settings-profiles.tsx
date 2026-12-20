@@ -1,4 +1,4 @@
-// Settings > Chat Focus on /next: the old screen's Provider profiles group (settings-view.mjs profilesGroup, bindProfiles).
+// Settings > Chat Focus on /next: the old screen's Provider profiles group.
 // The daemon keeps the profiles (GET, POST and DELETE /profiles); the list is the live store's, read again after each
 // change so the New chat menu shows it at once. Loaded with the page, so startup carries none of it.
 import * as React from "react"
