@@ -8385,11 +8385,13 @@ test('/next: the setup wizard\'s welcome screen connects to a remote over ssh wi
   await page.evaluate(() => { window.landed = false; window.hold = new Promise(r => { window.release = r; }); });
   await wiz.getByRole('button', { name: 'Skip' }).click();
   await wiz.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await page.getByRole('button', { name: 'Setup', exact: true }).click();
   await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
   await wiz.getByRole('button', { name: 'Skip' }).click();
   await wiz.waitFor({ state: 'detached' });
   await page.evaluate(() => { window.hold = null; window.writable = true; });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await page.getByRole('button', { name: 'Setup', exact: true }).click();
   await wiz.and(page.locator('[data-step="welcome"]')).waitFor();
   await page.evaluate(() => window.release());
