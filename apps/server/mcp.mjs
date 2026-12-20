@@ -15,7 +15,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { readFile, guardedSave, createFile } from '../../packages/files/index.mjs';
-import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, spaceAt, draftAt, spaceFile, fileId } from './mission.mjs';
+import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, withIds, dropRetired, spaceAt, draftAt, spaceFile, fileId } from './mission.mjs';
 import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, pickedText, COMMUNITY } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
 import { card, KINDS, MAX_TEXT, CARD_ID } from './artifacts.mjs';
@@ -603,6 +603,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         }
       }
       const before = { ...entry };
+      if (kind === 'sections') dropRetired(entry);
       if (title !== undefined) entry.title = title;
       if (icon === '') delete entry.icon; else if (icon !== undefined) entry.icon = icon;
       if (picture === '') delete entry.picture; else if (picture !== undefined) entry.picture = picture;
@@ -643,6 +644,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       const moved = base ? Object.keys(set).filter((name) => JSON.stringify(entry[name] ?? null) !== JSON.stringify(base[name] ?? null)) : [];
       if (moved.length) return { error: 'hash-conflict', fields: moved, detail: 'The file changed since it was read, and so did ' + moved.join(', ') + ': nothing was saved.' };
       const before = structuredClone(entry);
+      if (kind === 'sections') dropRetired(entry);
       for (const [name, value] of Object.entries(set)) if (value === null) delete entry[name]; else entry[name] = value;
       const wrong = kind === 'sections' && entry.id === undefined ? 'id: a section keeps its id; set a new one instead' : problem(entry, fields, false, current()?.page_schemes);
       if (wrong) return { error: 'invalid-record', detail: wrong };

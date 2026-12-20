@@ -33,7 +33,7 @@ export function signInUrl(agent, text) {
   try { const url = new URL(text); return Object.hasOwn(SIGN_IN_ORIGINS, agent) && SIGN_IN_ORIGINS[agent].includes(url.origin) ? url.href : null; } catch { return null; }
 }
 // A space section's parts (mission-fields.mjs SECTION.order), in the order the desktop draws them when the section names none.
-export const PARTS = Object.freeze(['text', 'quick_note', 'notes', 'folders', 'refs', 'logs', 'buttons', 'data', 'cards', 'links', 'checklists', 'widgets']);
+export const PARTS = Object.freeze(['text', 'quick_note', 'notes', 'folders', 'refs', 'buttons', 'data', 'cards', 'links', 'checklists', 'widgets']);
 // The most events one history read returns (events with only and tail): the daemon refuses more, the desktop's bridge
 // too, and every screen loads a chat and each Show earlier page in reads of this size.
 export const TAIL_MAX = 200;

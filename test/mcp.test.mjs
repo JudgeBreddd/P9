@@ -665,6 +665,25 @@ test('W-E patch and move: any section field (unknown kept and named), items whol
 // and allow_folder act without asking (a prompt would hang the call); the other checks stay. Off, they ask as before.
 // #661: the Bento board lives in the space file, so it follows the space. The desktop saves the user's own board (File
 // protection keeps it in the browser), place_tile moves one tile under the agent's rules, and a bad board is named, never drawn.
+test('a section an agent built with the old Mission UI\'s tiles: a rename or patch takes and drops them; naming one is refused', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const space = JSON.parse(await file(instance, SETTINGS.space));
+  space.sections.push({ id: 'ideas', title: 'Ideas', widget: 'idea' }, { id: 'run', title: 'Run', widgets: ['sprint', 'waiting', 'edit'] }, { id: 'old', title: 'Old', widgets: ['sprint'] });
+  await writeFile(path.join(instance.workspace, SETTINGS.space), JSON.stringify(space, null, 2) + '\n');
+  const saved = async (id) => JSON.parse(await file(instance, SETTINGS.space)).sections.find((section) => section.id === id);
+  assert.equal((await tool('update_section', { title: 'Ideas', new_title: 'Inbox' })).isError, false);
+  assert.deepEqual(await saved('ideas'), { id: 'ideas', title: 'Inbox' });
+  assert.equal((await tool('patch_section', { section: 'run', set: { text: 'Runs' } })).isError, false);
+  assert.deepEqual(await saved('run'), { id: 'run', title: 'Run', widgets: ['waiting'], text: 'Runs' });
+  assert.equal((await tool('patch_section', { section: 'old', set: { text: 'x' } })).isError, false);
+  assert.deepEqual(await saved('old'), { id: 'old', title: 'Old', text: 'x' });
+  assert.equal((await tool('update_section', { title: 'Inbox', widget: 'idea' })).error, 'invalid-record');
+  assert.equal((await tool('patch_section', { section: 'run', set: { widgets: ['sprint'] } })).error, 'invalid-record');
+  assert.deepEqual(await saved('run'), { id: 'run', title: 'Run', widgets: ['waiting'], text: 'Runs' }, 'a refused write saves nothing');
+});
+
 test('#661 Bento board: kept in the space; the desktop saves it, place_tile places one tile, a bad one is named', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
   const { tool } = await agent(t, instance);

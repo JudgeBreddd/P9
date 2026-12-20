@@ -124,6 +124,13 @@ function retire(section, index, invalid) {
     ...(widgets !== undefined ? { widgets: Array.isArray(widgets) ? widgets.filter((name) => !RETIRED.has(name)) : widgets } : {}) };
 }
 
+// An MCP write to a section drops a retired tile from it first, so a section an agent built with one still takes a rename
+// or a patch, and the file loses the name. A write naming one is still refused (the SECTION check runs after).
+export function dropRetired(section) {
+  if (RETIRED.has(section.widget)) delete section.widget;
+  if (Array.isArray(section.widgets)) { section.widgets = section.widgets.filter((name) => !RETIRED.has(name)); if (!section.widgets.length) delete section.widgets; }
+}
+
 // Strict (M1): an unknown field is listed by name (kept, so an older or newer file still draws), and a section repeating an
 // earlier one's id is dropped; titles may repeat (W-C), the id is the key. A section with no id gets one from its title here,
 // in memory only (withIds). A button keeps its own group (W-J); section names the section it sits in.
@@ -355,7 +362,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const at = settings; // #667 r1: the space read and the name sent with it come from one settings, even if the picker switches mid-read
     const regFile = await settingFile('registry', (file) => readFile(workspace, file), { content: '{}', hash: 'none' });
     let spaceText = null, spaceHash = 'none';
-    // The space picker's scratch space (settings.space_name) is shown instead of the main one; the main file is not read then.
+    // The scratch space settings.space_name names is shown instead of the main one; the main file is not read then.
     const file = spaceFile(at, drafts);
     if (file || at.space_name) {
       try { ({ content: spaceText, hash: spaceHash } = await readFile(...spaceAt(workspace, file))); }
@@ -425,7 +432,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     return { waiting: settings.waiting, icmFiles: Boolean(settings.registry || settings.waiting), scripts: reg.scripts.filter((script) => !applies.has(script.id)).map((script) => ({ ...strip(script), ...(onCards.has(script.id) ? { hidden: true } : {}), ...(Object.hasOwn(lasts, script.id) ? { last: lasts[script.id] } : {}) })), apps: reg.apps.map(appOf), pages: reg.pages.map(strip), invalid: reg.invalid.filter((entry) => entry.reason !== 'unknown-field'), // shown and kept: only validate names them
      
       // Every field the parser kept goes to the page as it is (W-F), except a section's buttons (scripts above) and what P9 alone reads: a
-      // log's path, a folder's path and filters, a data tile's or card's script and file. Known fields are written last, so an extra cannot replace one.
+      // folder's path and filters, a data tile's or card's script and file. Known fields are written last, so an extra cannot replace one.
       space: reg.space.map(({ buttons, id, title, text, notes, icon, picture, folders, refs, data, cards, links, checklists, widget, place, quick_note, order, widgets, ...rest }) => ({ ...rest, id, title, text,
         ...(widget ? { widget } : {}), ...(place ? { place } : {}), ...(quick_note ? { quick_note } : {}), ...(icon ? { icon } : {}), ...(picture ? { picture } : {}), ...(order ? { order } : {}), ...(widgets ? { widgets } : {}),
         folders: folders.map((item) => ({ ...extras(item, FOLDER), id: item.id, title: item.title, ...(item.root ? { root: item.root } : {}), ...(item.archive ? { archive: item.archive } : {}) })), refs: refs.map((id) => reference(reg, id)), ...(notes ? { notes } : {}),

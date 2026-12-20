@@ -17,7 +17,7 @@ const TIPS: Record<string, string> = {
   registry: "JSON file listing your buttons, apps and pages (for Bento's buttons and its Apps and pages card).",
   waiting: "Folder of .md files, one for each thing waiting on you (for Bento's Waiting on you list and the chat cards).",
   scripts_root: "Full path of the folder your buttons and apps run in, and the one ~/workspace stands for. Empty: the workspace.",
-  space: "JSON file with your own sections, buttons and log views (Bento's board).",
+  space: "JSON file with your own sections and buttons (Bento's board).",
   page_schemes: "Link types besides http and https that a Bento page may open, for example obsidian (a link of that type asks before it opens).",
   notes_roots: "Named folders of .md notes (for the notes a Bento section shows, by that name).",
 }
