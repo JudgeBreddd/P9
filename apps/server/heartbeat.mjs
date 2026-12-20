@@ -88,10 +88,13 @@ export function serviceSample({ running, slice = null }) {
       else {
         try {
           const dir = path.join(slice, unit + '.scope');
-          // memory.max is "max" (or missing) where the scope has no cap: no cap, so no agent-mem pressure.
-          const [memory, max, stat, memoryStat] = await Promise.all(['memory.current', 'memory.max', 'cpu.stat', 'memory.stat'].map((name) => readFile(path.join(dir, name), 'utf8')
-            .catch((error) => { if (name === 'memory.max' || name === 'memory.stat') return ''; throw error; })));
-          Object.assign(line, { mem: workingSet(memory, memoryStat), cap: Number(max.trim()) || null, tree: unit,
+          // cap: the lower of memory.high and memory.max ("max" or missing = none), as memory-guard reads its slice. A
+          // chat's MemoryHigh (process-tree.mjs, 3/4 of its MemoryMax) slows it and, with swap, holds it there, so 90% of
+          // memory.max alone is never reached and no agent-mem pressure is written. Neither set: no cap, no pressure.
+          const [memory, max, high, stat, memoryStat] = await Promise.all(['memory.current', 'memory.max', 'memory.high', 'cpu.stat', 'memory.stat'].map((name) => readFile(path.join(dir, name), 'utf8')
+            .catch((error) => { if (name !== 'memory.current' && name !== 'cpu.stat') return ''; throw error; })));
+          const caps = [max, high].map((text) => Number(text.trim())).filter((n) => n > 0);
+          Object.assign(line, { mem: workingSet(memory, memoryStat), cap: caps.length ? Math.min(...caps) : null, tree: unit,
             cpu: cpuSince(unit, Number(/^usage_usec (\d+)$/m.exec(stat)?.[1])) });
         } catch { line.reason = 'no-scope'; }
       }
