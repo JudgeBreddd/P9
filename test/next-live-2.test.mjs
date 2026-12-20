@@ -5849,6 +5849,7 @@ test('/next: Settings → General → Theme repaints the page in a DUWOP theme\'
   assert.equal(sent0.colors.background, '#000000ff');
   assert.equal(await pick.innerText(), 'P9');
   await pick.click();
+  await page.getByRole('menuitemradio').first().waitFor();
   const names = await page.getByRole('menuitemradio').allInnerTexts();
   for (const name of ['P9', 'Duskwood', 'Midnight', 'Event Horizon Azure']) assert.ok(names.includes(name), name + ' in ' + names);
   assert.ok(!names.includes('Daylight') && !names.includes('Linen'), 'no light-only theme: ' + names);
