@@ -2343,6 +2343,124 @@ test('a phone\'s /next model menu marks the effort saved as the New chats defaul
   assert.deepEqual(errors, []);
 });
 
+// The old phone's controls, on /next's phone: the agent's speed (its Fast mode picker) goes with the next send; an optional
+// question's choice starts at "No answer" and is left out of the reply; a loosened mode's warning is red at its edge and
+// its Turn on is solid red, as the old phone's and the desktop's.
+test('a phone\'s /next picks the agent\'s speed for the next send, starts an optional choice at No answer, and warns in red', { timeout: 120000 }, async (t) => {
+  const { page, errors, chat } = await phoneWithChat(t, 'next-parity-pick');
+  const posts = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === `/chat/${chat}/prompt`) posts.push(r.postDataJSON()); });
+  const trigger = page.getByRole('button', { name: 'Model and reasoning menu' }).first(), pop = page.locator('[data-slot="model-menu-popover"]');
+  await trigger.click();
+  const speed = pop.getByRole('group', { name: 'Response speed' });
+  await speed.waitFor({ timeout: 15000 });
+  assert.deepEqual(await speed.getByRole('button').allTextContents(), ['On', 'Off (Default)'], 'the fake agent\'s Fast mode options, its start value marked');
+  await speed.getByRole('button', { name: 'On', exact: true }).click();
+  await page.keyboard.press('Escape');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('ask');
+  await box.press('Enter');
+  const form = page.locator('[data-slot="question-form"]');
+  await form.waitFor({ timeout: 30000 });
+  assert.equal(posts.at(-1)?.config?.fast, 'on', 'the speed went with the send');
+  const colour = form.getByRole('group', { name: 'colour' });
+  assert.deepEqual(await colour.getByRole('button').allTextContents(), ['No answer', 'red', 'blue']);
+  assert.equal(await colour.getByRole('button', { name: 'No answer' }).getAttribute('aria-pressed'), 'true', 'an optional choice starts at No answer');
+  await colour.getByRole('button', { name: 'red' }).click();
+  await colour.getByRole('button', { name: 'No answer' }).click();
+  assert.equal(await colour.getByRole('button', { name: 'No answer' }).getAttribute('aria-pressed'), 'true', 'and goes back to it');
+  await shot(page, 'phone-next-optional-choice');
+  await form.getByRole('button', { name: 'Submit answer' }).click();
+  const said = page.getByText(/^ask:\{"action":"accept"/);
+  await said.waitFor({ timeout: 30000 });
+  assert.doesNotMatch(await said.textContent(), /colour/, 'No answer is left out of the reply');
+  // A loosened mode asks first: the dialog's edge and Turn on are the red of its title.
+  await trigger.click();
+  await pop.locator('[data-slot="permissions-trigger"]').click();
+  const panel = pop.locator('[data-slot="permissions-panel"]');
+  await panel.locator('[title="Bypass permissions"]').click();
+  const warn = page.locator('[data-slot="mode-ask"]');
+  await warn.waitFor();
+  const red = await warn.locator('h2').evaluate(h => getComputedStyle(h).color);
+  const edge = await warn.evaluate(d => [getComputedStyle(d).borderTopColor, getComputedStyle(d).borderTopWidth, getComputedStyle(d).borderTopStyle]);
+  assert.deepEqual(edge.slice(0, 2), [red, '2px'], 'a red edge: ' + JSON.stringify(edge));
+  assert.equal(await warn.getByRole('button', { name: 'Turn on', exact: true }).evaluate(b => getComputedStyle(b).backgroundColor), red, 'Turn on is solid red');
+  await shot(page, 'phone-next-mode-warning');
+  await warn.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.deepEqual(errors, []);
+});
+
+// An agent's pictures on the phone: a tool's shows once, in view, while its steps stay folded; a tap opens a picture full
+// screen and another tap closes it.
+test('a phone\'s /next shows a tool\'s picture once while its steps stay folded, and opens and closes a picture full screen with a tap', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-parity-pictures', { hasTouch: true });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), send = page.locator('[data-slot="chat-dock"] button[aria-label="Send"]');
+  await box.fill('images in steps');
+  await send.tap(); // a touch screen's Enter is a new line
+  const tool = page.locator('img[alt="Picture from a tool"]'); // inside its full-size button, so no img role of its own
+  await tool.waitFor({ timeout: 30000 }).catch(async (e) => {
+    const seen = await page.evaluate(() => ({ imgs: [...document.querySelectorAll('img')].map(i => [i.alt, i.src.slice(0, 40)]), text: document.querySelector('main')?.innerText.slice(-600) }));
+    throw new Error(e.message.split('\n')[0] + ' | ' + JSON.stringify(seen) + ' | ' + JSON.stringify(errors));
+  });
+  assert.equal(await tool.count(), 1, 'the picture shows once');
+  assert.ok(await tool.isVisible(), 'in view');
+  assert.equal(await page.locator('[data-slot="step-group"] [aria-expanded="true"]').count(), 0, 'the steps stay folded');
+  await shot(page, 'phone-next-tool-picture');
+  await box.fill('images');
+  await send.tap();
+  const thumbs = page.getByRole('button', { name: 'Show the picture full size' });
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label="Show the picture full size"]').length >= 3, null, { timeout: 30000 });
+  const view = page.locator('[data-slot="picture-view"]');
+  await thumbs.last().tap();
+  const big = view.locator('img').first();
+  await big.waitFor();
+  await view.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))); // it zooms in as it opens
+  const vp = page.viewportSize(), b = await view.boundingBox();
+  assert.ok(b.width >= vp.width - 2 && b.height >= vp.height - 2, `full screen: ${JSON.stringify(b)} in ${JSON.stringify(vp)}`);
+  await shot(page, 'phone-next-picture-full');
+  await big.tap();
+  await view.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+// A long paste on the phone: over 5000 characters it goes as pasted.txt, four files a message (a fifth stays text in the
+// box); offline, a message with a file is refused, not queued on the phone, and keeps its words and files.
+test('a phone\'s /next sends a long paste as pasted.txt, four files a message, and refuses a file while offline', { timeout: 120000 }, async (t) => {
+  const { page, errors, chat } = await phoneWithChat(t, 'next-parity-paste');
+  const posts = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === `/chat/${chat}/prompt`) posts.push(r.postDataJSON()); });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), chips = page.locator('[data-slot="attach-chip"]');
+  const paste = (text) => box.evaluate((ta, text) => { ta.focus(); const dt = new DataTransfer(); dt.setData('text/plain', text); return !ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, text); // true: the page took it
+  // A script's paste event inserts nothing itself, so "stays text" is the page leaving the paste to the browser.
+  assert.equal(await paste('x'.repeat(5000)), false, '5000 characters are left to paste as text');
+  await page.waitForTimeout(300);
+  assert.equal(await chips.count(), 0, '5000 characters attach nothing');
+  for (let i = 1; i <= 4; i++) { await paste(String(i).repeat(5001)); await chips.nth(i - 1).waitFor(); }
+  assert.deepEqual(await chips.allTextContents(), Array(4).fill('pasted.txt'));
+  await paste('5'.repeat(5001));
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value.length === 5001, null, { timeout: 5000 });
+  assert.equal(await chips.count(), 4, 'a fifth file does not attach: it goes in the box as text');
+  await box.fill('four pasted');
+  await shot(page, 'phone-next-pasted');
+  // Offline: refused, with the words and files kept.
+  await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true }); dispatchEvent(new Event('offline')); });
+  const before = posts.length;
+  await box.press('Enter');
+  await page.getByText(/Not sent: attachments go only with a message sent now\. Send again when this phone is online\./).waitFor({ timeout: 10000 });
+  assert.equal(posts.length, before, 'nothing went');
+  assert.equal(await chips.count(), 4, 'the files are kept');
+  assert.equal(await box.inputValue(), 'four pasted', 'the words are kept');
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('p9-queue:')).length), 0, 'not queued on the phone');
+  await shot(page, 'phone-next-offline-file');
+  // Online again, it goes with its four files.
+  await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); dispatchEvent(new Event('online')); });
+  await box.press('Enter');
+  for (let i = 0; i < 50 && posts.length === before; i++) await page.waitForTimeout(200);
+  assert.equal(posts.at(-1)?.text, 'four pasted');
+  assert.deepEqual((posts.at(-1)?.files ?? []).map(f => f.name), Array(4).fill('pasted.txt'));
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s model menu', { timeout: 150000 }, async (t) => {
   const { server, page, errors, session } = await phoneWithChat(t, 'next-profile-chat');
   const saved = await server.desk('/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: 'sk-profile-test-phone-0001' });

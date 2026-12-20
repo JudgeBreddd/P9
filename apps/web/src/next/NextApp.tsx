@@ -3875,18 +3875,20 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
             {renderChatStage()}
           </>
         )}
-        {/* A loosened mode asks first, in red, with the old screen's words and buttons (the live store's modeAsk). */}
+        {/* A loosened mode asks first, in red, with the old screen's words and buttons (the live store's modeAsk): a red edge
+            and a solid red Turn on, as the old phone's and desktop's warning (threat model row 25). */}
         {(() => { const ask = (snap as { modeAsk?: { title: string; text: string } | null }).modeAsk, answer = (a: string) => (store as { answerMode?: (a: string) => void }).answerMode?.(a)
           return (
             <Dialog open={!!ask} onOpenChange={(open) => { if (!open) answer("no") }}>
-              <DialogContent data-slot="mode-ask" showCloseButton={false} className="sm:max-w-md">
+              {/* "!": the glass look takes every popover's border and shadow, unlayered; this warning keeps its red edge and glow. */}
+              <DialogContent data-slot="mode-ask" showCloseButton={false} className="border-2! border-destructive shadow-[0_0_24px_color-mix(in_oklch,var(--destructive)_35%,transparent)]! sm:max-w-md">
                 <DialogTitle className="text-destructive">{ask?.title}</DialogTitle>
                 <DialogDescription>{ask?.text}</DialogDescription>
                 <p className="text-[12px] text-muted-foreground">The agent lock in Settings still overrides it. Mode changes back at any time.</p>
                 <DialogFooter>
                   <Button variant="outline" autoFocus onClick={() => answer("no")}>Cancel</Button>
                   <Button variant="outline" onClick={() => answer("never")}>Turn on, don't show again</Button>
-                  <Button variant="destructive" onClick={() => answer("yes")}>Turn on</Button>
+                  <Button variant="destructive" className="bg-destructive text-background hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90" onClick={() => answer("yes")}>Turn on</Button>
                 </DialogFooter>
               </DialogContent>
             </Dialog>
