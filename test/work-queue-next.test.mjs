@@ -6,9 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHooks } from '../apps/server/sprint-hooks.mjs';
-import { statusHtml } from '../apps/web/src/sprint-view.mjs';
+import { workLine, usedText } from '../apps/web/src/sprint-view-rules.mjs';
 
-const esc = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const id = '55555555-5555-4555-8555-555555555555', c1 = '66666666-6666-4666-8666-666666666666';
 const plan = '# Plan\n\n- [ ] a1: first. Role: w1.\n- [ ] b1: second <b>. Role: w1.\n- [ ] c1: third. Role: w1.\n- [ ] P1v: the owner looks. Role: w1.\n';
 const passed = { state: 'passed', commit: 'a'.repeat(40), at: 1 };
@@ -23,34 +22,35 @@ const status = (reviews, queue = null, gauge = () => null) => {
   return createHooks({ chat, usage: () => null, stateOf: () => 'idle', rolesOf: () => ({ error: 'none' }), allowed: async () => true }).status(id, id);
 };
 const w1 = (got) => got.workers.find((w) => w.key === 'w1');
-// The w1 row's item line (the lead's row comes first).
-const item = (html) => /data-sv-worker="w1"[^]*?<span class="sv-item">([^<]*)<\/span>/.exec(html)?.[1];
+// The w1 row's item line, as the Sprint page (next/sprint-page.tsx) draws it.
+const item = (got) => workLine(w1(got));
 
 test('Work Queue next item: the Sprint View row names the worker\'s next queued item, as ready would pick it', async () => {
   // The plan's own lines (no started queue): a1 merged, b1 open, so b1 is next; the owner's v line is never a worker's.
   let got = await status({ a1: { ...passed, merged: true } });
   assert.deepEqual(w1(got).work, { done: 1, total: 3, next: 'b1: second <b>. Role: w1.' }, JSON.stringify(got.workers));
-  assert.equal(item(statusHtml(got, esc)), 'Next: b1: second &lt;b&gt;. Role: w1.', 'escaped, the id once');
+  assert.equal(item(got), 'Next: b1: second <b>. Role: w1.', 'the id once (React escapes it)');
   // a1 passed but not merged: the worker is done with it (the lead merges), so b1 is still next.
   got = await status({ a1: passed });
   assert.equal(w1(got).work.next, 'b1: second <b>. Role: w1.');
   // Every item passed: nothing left to take; the row says so instead of "No item taken yet".
   got = await status({ a1: passed, b1: passed, c1: { ...passed, merged: true } });
   assert.deepEqual(w1(got).work, { done: 1, total: 3, next: null });
-  assert.equal(item(statusHtml(got, esc)), 'All its items passed review');
+  assert.equal(item(got), 'All its items passed review');
   // Merged without a pass (Reviewer, #425 round 1): a fix round's commit landed, mergedNow marked it merged; ready still
   // reports a1, so the row names a1, not b1.
   got = await status({ a1: { state: 'fix', commit: 'a'.repeat(40), fixes: 1, merged: true } });
   assert.deepEqual(w1(got).work, { done: 1, total: 3, next: 'a1: first. Role: w1.' });
-  assert.equal(item(statusHtml(got, esc)), 'Next: a1: first. Role: w1.');
+  assert.equal(item(got), 'Next: a1: first. Role: w1.');
   // A started worker's queue (chat.queue): the same rule on its rows' state.
   const rows = [{ id: 'a1', text: 'a1: first. Role: w1.', state: 'passed', merged: false }, { id: 'b1', text: 'b1: second. Role: w1.', state: 'queued', merged: true }, { id: 'c1', text: 'c1: third. Role: w1.', state: 'todo', merged: false }];
   got = await status({}, { done: 1, total: 3, items: rows });
   assert.deepEqual(w1(got).work, { done: 1, total: 3, next: 'b1: second. Role: w1.' });
   // A worker on a task: its task's item, as before; a record saved before work.next: "No item taken yet", as before.
   const row = { key: 'w1', chat: c1, title: 'w1', state: 'idle', work: { done: 0, total: 2, next: 'b1: second. Role: w1.' } };
-  assert.equal(item(statusHtml({ ...got, workers: [{ ...row, task: { item: 'a1: first. Role: w1.' } }] }, esc)), 'a1: first. Role: w1.');
-  assert.equal(item(statusHtml({ ...got, workers: [{ ...row, work: { done: 0, total: 2 } }] }, esc)), 'No item taken yet');
+  assert.equal(item({ ...got, workers: [{ ...row, task: { item: 'a1: first. Role: w1.' } }] }), 'a1: first. Role: w1.');
+  assert.equal(item({ ...got, workers: [{ ...row, work: { done: 0, total: 2 } }] }), 'No item taken yet');
+  assert.equal(item({ ...got, workers: [{ ...row, work: { done: 0, total: 0 } }] }), 'No items in the plan for this role');
   console.log('PASS Work Queue next item: plan lines and a started queue both name the first item not passed, merged or not, as ready does; all passed says so; a task and an old record show as before');
 });
 
@@ -59,7 +59,7 @@ test('Work Queue next item: the Sprint View row names the worker\'s next queued 
 // with nothing reported shows nothing; a field it did not report counts as 0, never "NaN".
 test('Per-worker usage: the Sprint View row shows the tokens that worker used; nothing when none were reported', async () => {
   const got = await status({}, null, (c) => (c === c1 ? { context: null, spent: { inputTokens: 1200, outputTokens: 300, costUsd: 0.5 } } : null));
-  const html = statusHtml(got, esc), main = (k) => new RegExp(`data-sv-worker="${k}"[^]*?<span class="sv-main">([^]*?)</span></span>`).exec(html)?.[1];
-  assert.match(main('w1'), /1\.2K in · 300 out · 0 cached · \$0\.50/, html);
-  assert.doesNotMatch(main('lead'), / in · /, 'the lead reported nothing: no usage on its row');
+  // The row (next/sprint-page.tsx) shows usedText(w.spent, w.budget) when w.spent is set.
+  assert.equal(usedText(w1(got).spent, w1(got).budget), '1.2K in · 300 out · 0 cached · $0.50');
+  assert.equal(got.workers.find((w) => w.key === 'lead').spent ?? null, null, 'the lead reported nothing: no usage on its row');
 });

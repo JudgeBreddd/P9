@@ -3726,6 +3726,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: project.name, folder: '/w' }] } };
         if (action === 'project') return { status: 200, body: { project } };
         if (action === 'sprintStatus') return { status: 200, body: status[body.sprint] };
+        if (action === 'prompt' && window.holdPrompt) { window.holdPrompt = false; return new Promise(r => { window.release = () => r({ status: 202, body: { held: true } }); }); }
         if (action === 'prompt') return { status: 202, body: body.when === 'steer' ? { steered: true } : { held: true } };
         if (action === 'cancel') return { status: 200, body: {} };
         if (action === 'note') return { status: 200, body: {} };
@@ -3797,7 +3798,15 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   await rp.getByRole('button', { name: 'builder effort' }).click();
   await page.getByRole('menuitemradio', { name: 'High' }).click();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-page-details ' + (await page.screenshot({ fullPage: true })).toString('base64'));
+  // While the send is out, the picks and Send are locked and keep what was picked (a pick changed then would be lost by the 202).
+  await page.evaluate(() => { window.holdPrompt = true; });
   await rp.getByRole('button', { name: 'Send with a message' }).click();
+  await page.waitForFunction(() => typeof window.release === 'function');
+  const held = rp.getByRole('button', { name: /^builder (model|effort)$|^Send with a message$/ });
+  assert.equal(await held.count(), 3);
+  for (const b of await held.all()) assert.equal(await b.isDisabled(), true, await b.getAttribute('aria-label') ?? await b.textContent());
+  assert.deepEqual(await rp.locator('[data-value]').evaluateAll(bs => bs.map(b => b.dataset.value)), ['model-c', 'high'], 'the picks stay while the send is out');
+  await page.evaluate(() => window.release());
   await rsaid.filter({ hasText: 'Sent: model-c · high from its next turn.' }).waitFor();
   const moved = (await sent('prompt'))[4];
   assert.deepEqual({ ...moved, text: undefined }, { id: 'A', placed: true, when: 'queue', text: undefined, model: 'model-c', config: { reasoning_effort: 'high' } });

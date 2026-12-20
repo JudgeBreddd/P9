@@ -21,6 +21,8 @@ export const span = ms => { const m = Math.floor(ms / 60000), h = Math.floor(m /
 const WORD = { working: 'Working', idle: 'Idle', stopped: 'Stopped', failed: 'Failed' };
 // What a worker's row says: a review's answer first, then a question to you, then what the chat is doing.
 export const stands = w => w.verdict?.result === 'fix' ? ['fix', 'Fix asked'] : w.waiting ? ['asked', 'Waiting for you'] : w.ready && !w.verdict ? ['ready', 'Ready for review'] : [w.state, WORD[w.state] ?? w.state];
+// A chat row's item line: its task's item, else the next item of its queue (work.next, as ready picks it; null = every one passed).
+export const workLine = w => w.task?.item ?? (w.work?.total ? (w.work.next ? 'Next: ' + w.work.next : w.work.next === null ? 'All its items passed review' : 'No item taken yet') : 'No items in the plan for this role');
 export const REVIEW = { passed: 'Passed', fix: 'Fix asked', ready: 'In review' };
 const n = (c, one, many) => `${c} ${c === 1 ? one : many}`;
 // A plan item's tag: its review, else whether its box is ticked.

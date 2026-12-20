@@ -1,16 +1,15 @@
 // I3 worker window, what it reads (OPEN-ITEMS 6.5, page half, part A): the Sprint View's Details under a chat's row shows
 // its folder's branch, head and changed files, its items, its notes file's last lines and its last reply. The server's
 // part is look on each sprint_status worker (sprint-hooks.mjs view): one git status per chat, kept 15 s (the page reads
-// the status every 5 s), bounded by a timeout, and none for a closed sprint. The page's part is statusHtml's panel.
+// the status every 5 s), bounded by a timeout, and none for a closed sprint. The page's part is the Sprint page's Details (sprint-view-rules.mjs lookFacts, lookItems).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { chromium } from '@playwright/test';
 import { createHooks, parseStatus } from '../apps/server/sprint-hooks.mjs';
-import { statusHtml } from '../apps/web/src/sprint-view.mjs';
+import { lookFacts, lookItems, ctxPct } from '../apps/web/src/sprint-view-rules.mjs';
 
 const EA = '33333333-3333-4333-8333-333333333333', EB = '44444444-4444-4444-8444-444444444444', EC = '55555555-5555-4555-8555-555555555555', ED = '66666666-6666-4666-8666-666666666666';
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
@@ -105,106 +104,33 @@ test('I3 worker window: a stopped chat keeps the mode it ran in, from its newest
   assert.equal(ws.find((w) => w.chat === EC).mode, null, 'a chat that never told a mode has none');
 });
 
-const esc = (v) => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const s = (workers, items = []) => ({ sprint: { id: 'L' }, closed: null, workers, items, done: { merged: 0, ticked: 0, total: items.length }, spent: null, scripts: { running: 0, additional: 0, waiting: 0 } });
 const w = (chat, more) => ({ chat, key: chat, title: chat, provider: 'fake', profile: null, model: 'm', effort: null, state: 'idle', folder: '/w/' + chat, work: null, ...more });
-const panel = (html, chat) => new RegExp(`<li data-key="${chat}">[^]*?<div class="sv-look" data-sv-look( hidden)?>([^]*?)</div></li>`).exec(html);
+const look = (x) => Object.fromEntries(lookFacts(x));
 
-test('I3 worker window: Details under each row shows the look, items and review; shut until pressed', () => {
-  const sha = 'b'.repeat(40), items = [{ id: 'B4', text: 'B4: build it', role: 'a', ticked: false, review: { state: 'fix', fixes: 1 } }, { id: 'B5', text: 'B5: <next>', role: 'a', ticked: false }, { id: 'D1', text: 'D1', role: 'b' }];
-  const html = statusHtml(s([
-    w('a', { profile: 'p1', mode: 'auto', waiting: true, ready: { item: 'B4', commit: sha }, verdict: { result: 'fix', note: 'add a test' },
-      look: { git: { branch: 'sprint/s/a', head: sha, changed: { count: 22, files: Array.from({ length: 20 }, (_, i) => `f${i}<`) } }, notes: { file: 'notes/a.md', tail: ['- Doing: <B4>'] }, reply: 'Pushed <b>.' } }),
-    w('b', { folder: null, look: { git: null, notes: { file: 'notes/b.md', tail: [] }, reply: null } }),
-    w('c', { look: { git: null, notes: null, reply: null } }),
-    w('d', {})], items), esc);
-  const a = panel(html, 'a');
-  assert.ok(a, 'a Details panel in the row'); assert.equal(a[1], ' hidden', 'shut until pressed');
-  assert.match(html, /<li data-key="a">[^]*?data-sv-lookbtn aria-expanded="false"[^>]*>Details</);
-  for (const want of [/profile p1 · mode auto/, /sprint\/s\/a · bbbbbbbb/, /22 not committed: f0&lt;, [^]*f19&lt;, …/, /Ready: B4 at bbbbbbbb · fix: add a test/,
-    /waiting for you/, /data-sv-litem="B4"[^]*Fix asked · 1 fix</, /data-sv-litem="B5"[^]*B5: &lt;next&gt;[^]*Open/, /notes\/a\.md/, /<pre class="sv-pre" data-sv-notes>- Doing: &lt;B4&gt;<\/pre>/, /data-sv-reply>Pushed &lt;b&gt;\.</])
-    assert.match(a[2], want);
-  assert.doesNotMatch(a[2], /data-sv-litem="D1"/, 'only its own role\'s items');
-  const b = panel(html, 'b')[2];
-  for (const want of [/No folder/, /The notes file is empty/, /No reply yet/, /Nothing sent for review/]) assert.match(b, want);
-  assert.match(panel(html, 'c')[2], /Not a git folder, or git did not answer in time[^]*No notes file/);
-  assert.match(panel(html, 'd')[2], /Not read for this record/, 'a record from before look says so');
-  assert.match(panel(html, 'd')[2], /No items in the plan for this role/);
-});
-
-test('I3 worker window: Details stays open across the 5 s redraw, per chat', async () => {
-  const on = {};
-  globalThis.document = { addEventListener: (t, f) => { (on[t] ??= []).push(f); } };
-  try {
-    const v = await import('../apps/web/src/sprint-view.mjs?i3look');
-    const f = { hidden: true }, li = { dataset: { key: 'a' }, querySelector: () => f }, attrs = {};
-    const b = { closest: (q) => (q === '[data-sv-lookbtn]' ? b : q === 'li[data-key]' ? li : null), setAttribute: (k, x) => { attrs[k] = x; } };
-    const press = () => on.click.forEach((h) => h({ target: b }));
-    const draw = () => v.statusHtml(s([w('a', { look: { git: null, notes: null, reply: null } }), w('z', { look: { git: null, notes: null, reply: null } })]), esc);
-    press();
-    assert.deepEqual([f.hidden, attrs['aria-expanded']], [false, true]);
-    assert.equal(panel(draw(), 'a')[1], undefined, 'the redraw keeps it open');
-    assert.equal(panel(draw(), 'z')[1], ' hidden', 'another chat stays shut');
-    assert.match(draw(), /<li data-key="a">[^]*?data-sv-lookbtn aria-expanded="true"/);
-    press();
-    assert.deepEqual([f.hidden, panel(draw(), 'a')[1]], [true, ' hidden'], 'pressed again: shut, and the redraw keeps it shut');
-  } finally { delete globalThis.document; }
+// Details under each chat row (next/sprint-page.tsx ChatRow): the rows lookFacts gives and its own items. Drawn, opened and
+// kept open across the 5 s re-read, with its notes and last reply, at 390 px with no sideways scroll: next-live's Sprint page Details test.
+test('I3 worker window: Details under each row shows the look, items and review', () => {
+  const sha = 'b'.repeat(40), items = [{ id: 'B4', text: 'B4: build it', role: 'a', ticked: false, review: { state: 'fix', fixes: 1 } }, { id: 'B5', text: 'B5: <next>', role: 'a', ticked: false }, { id: 'D1', text: 'D1', role: 'b', ticked: false }];
+  const a = w('a', { profile: 'p1', mode: 'auto', waiting: true, ready: { item: 'B4', commit: sha }, verdict: { result: 'fix', note: 'add a test' },
+    look: { git: { branch: 'sprint/s/a', head: sha, changed: { count: 22, files: Array.from({ length: 20 }, (_, i) => `f${i}<`) } }, notes: { file: 'notes/a.md', tail: ['- Doing: <B4>'] }, reply: 'Pushed <b>.' } });
+  const got = look(a);
+  assert.equal(got.Role, 'a · profile p1 · mode auto');
+  assert.equal(got.Branch, 'sprint/s/a · bbbbbbbb');
+  assert.match(got.Changed, /^22 not committed: f0<, [^]*f19<, …$/);
+  assert.equal(got.Review, 'Ready: B4 at bbbbbbbb · fix: add a test');
+  assert.match(got.Question, /waiting for you/);
+  assert.deepEqual(lookItems(a, s([a], items)), [['B4', 'B4: build it', 'Fix asked · 1 fix'], ['B5', 'B5: <next>', 'Open']], 'only its own role\'s items');
+  const b = look(w('b', { folder: null, look: { git: null, notes: { file: 'notes/b.md', tail: [] }, reply: null } }));
+  assert.deepEqual([b.Branch, b.Review], ['No folder', 'Nothing sent for review']);
+  assert.equal(look(w('c', { look: { git: null, notes: null, reply: null } })).Branch, 'Not a git folder, or git did not answer in time');
+  assert.equal(look(w('d', {})).Branch, 'Not read for this record', 'a record from before look says so');
 });
 
 test('I3 worker window: Details shows tokens used and the context of its limit, or says they are not reported yet; the row reads the same context', () => {
-  const html = statusHtml(s([w('a', { spent: { inputTokens: 12000, outputTokens: 3400, cachedTokens: 0, costUsd: 0 }, context: { used: 50000, size: 200000 }, look: { git: null, notes: null, reply: null } }),
-    w('b', { spent: null, context: null, look: { git: null, notes: null, reply: null } })]), esc);
-  assert.match(panel(html, 'a')[2], /<dt>Tokens used<\/dt><dd>12K in · 3\.4K out · 0 cached<\/dd>/);
-  assert.match(panel(html, 'a')[2], /<dt>Context<\/dt><dd>50K of 200K tokens · 25%<\/dd>/);
-  assert.match(html, /<li data-key="a">[^]*?<span class="muted">m · context 25% · 12K in/, 'the row: its context as a share, from the same reading');
-  assert.match(panel(html, 'b')[2], /<dt>Tokens used<\/dt><dd>Nothing reported yet<\/dd>[^]*<dt>Context<\/dt><dd>Nothing reported yet<\/dd>/);
-  assert.doesNotMatch(html, /<li data-key="b">[^]*?<span class="muted">m · context/, 'no context reported: none on the row');
-});
-
-// The page's own stylesheet in a real browser, with Details open: the item names get their room beside the state pill, and a
-// long last reply with no spaces wraps inside its box instead of scrolling sideways.
-const shown = async (t, html, width = 740) => {
-  const css = fs.readFileSync(new URL('../apps/web/src/styles/projects.css', import.meta.url), 'utf8');
-  const browser = await chromium.launch(); t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
-  await page.setContent(`<style>${css}</style><div class="ppage" style="width:${width}px">${html}</div>`);
-  await page.evaluate(() => document.querySelectorAll('[data-sv-look]').forEach((x) => { x.hidden = false; }));
-  return page;
-};
-const browserTest = { timeout: 60000, skip: process.platform === 'win32' && 'Windows CI has no Playwright Chromium' };
-
-test('I3 worker window: in the browser an item name is not cut to one character beside its pill', browserTest, async (t) => {
-  const items = [{ id: 'B1', text: 'B1: draw the beds page', role: 'a', ticked: false }, { id: 'B2', text: 'B2: test the beds page', role: 'a', ticked: false, review: { state: 'ready' } }];
-  const page = await shown(t, statusHtml(s([w('a', { look: { git: null, notes: null, reply: null } })], items), esc));
-  const got = await page.evaluate(() => [...document.querySelectorAll('[data-sv-litem]')].map((li) => {
-    const n = li.querySelector('.sv-text'), g = li.querySelector('.tag');
-    return { name: n.getBoundingClientRect().width, full: n.scrollWidth, pill: g.getBoundingClientRect().width, row: li.getBoundingClientRect().width };
-  }));
-  assert.equal(got.length, 2);
-  for (const x of got) {
-    assert.ok(x.name >= x.full && x.name > 100, `the whole name shows: ${x.name} px for ${x.full} px of text`);
-    assert.ok(x.pill < x.row / 4, `the pill is as wide as its text, not the row: ${x.pill} px of ${x.row} px`);
-  }
-  // The plan list (box, name, pills) keeps its grid, so its columns line up across rows as before.
-  const plan = await page.evaluate(() => [...document.querySelectorAll('li[data-sv-item]')].map((li) => { const c = getComputedStyle(li); return [c.display, c.gridTemplateColumns.split(' ').length]; }));
-  assert.ok(plan.length >= 2, 'the plan list is drawn');
-  for (const x of plan) assert.deepEqual(x, ['grid', 4]);
-});
-
-// O274 (#559 review): in a narrow worker window a long item name wraps onto more lines instead of ending in an ellipsis.
-test('I3 worker window: in the browser a long item name wraps in a narrow window, not cut with an ellipsis', browserTest, async (t) => {
-  const text = 'B1: draw the beds page with every bed, its plants, the watering days and the harvest notes for the season';
-  const page = await shown(t, statusHtml(s([w('a', { look: { git: null, notes: null, reply: null } })], [{ id: 'B1', text, role: 'a', ticked: false }]), esc), 320);
-  const r = await page.evaluate(() => { const n = document.querySelector('[data-sv-litem] .sv-text'); return { text: n.textContent, full: n.scrollWidth, box: n.clientWidth, tall: n.clientHeight, line: parseFloat(getComputedStyle(n).lineHeight) || 16 }; });
-  assert.equal(r.text, text);
-  assert.ok(r.full <= r.box, `the whole name shows: ${r.box} px for ${r.full} px of text`);
-  assert.ok(r.tall > r.line * 1.5, `it wraps onto more lines: ${r.tall} px tall`);
-});
-
-test('I3 worker window: in the browser a last reply with no spaces wraps, with no sideways scroll', browserTest, async (t) => {
-  const page = await shown(t, statusHtml(s([w('a', { look: { git: null, notes: null, reply: 'token:' + 'dca80f66'.repeat(60) } })]), esc));
-  const r = await page.evaluate(() => { const x = document.querySelector('[data-sv-reply]'); return { scroll: x.scrollWidth, box: x.clientWidth, wide: x.getBoundingClientRect().width, tall: x.clientHeight }; });
-  assert.ok(r.wide <= 740, `the box stays inside the page, not pushed out by the line: ${r.wide} px`);
-  assert.ok(r.scroll <= r.box, `no sideways scroll: ${r.scroll} px in ${r.box} px`);
-  assert.ok(r.tall > 40, `it wraps onto more lines: ${r.tall} px tall`);
+  const a = w('a', { spent: { inputTokens: 12000, outputTokens: 3400, cachedTokens: 0, costUsd: 0 }, context: { used: 50000, size: 200000 }, look: { git: null, notes: null, reply: null } });
+  assert.deepEqual([look(a)['Tokens used'], look(a).Context], ['12K in · 3.4K out · 0 cached', '50K of 200K tokens · 25%']);
+  assert.equal(ctxPct(a.context), 25, 'the row: its context as a share, from the same reading');
+  const b = w('b', { spent: null, context: null, look: { git: null, notes: null, reply: null } });
+  assert.deepEqual([look(b)['Tokens used'], look(b).Context, ctxPct(b.context)], ['Nothing reported yet', 'Nothing reported yet', null], 'no context reported: none on the row');
 });

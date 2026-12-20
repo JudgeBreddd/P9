@@ -15,7 +15,7 @@ import { copy } from "../helpers.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
 import { Pick } from "./settings"
 import { SprintControls, type Sprint } from "./sprint-setup"
-import { ACTS, CHANGE, CLOSE_ASK, CLOSE_TITLE, NO_EDITOR, NO_MOVE, STOPPED, actPress, applySaid, byPhase, cleanText, closeSaid, closedLine, copyAsk, ctxPct, facts, itemTag, lookFacts, lookItems, notesOf, phaseText, repickLists, repickPress, stands, tally, texted, unnamedText, usedText } from "../sprint-view-rules.mjs"
+import { ACTS, CHANGE, CLOSE_ASK, CLOSE_TITLE, NO_EDITOR, NO_MOVE, STOPPED, actPress, applySaid, byPhase, cleanText, closeSaid, closedLine, copyAsk, ctxPct, facts, itemTag, lookFacts, lookItems, notesOf, phaseText, repickLists, repickPress, stands, tally, texted, unnamedText, usedText, workLine } from "../sprint-view-rules.mjs"
 import { Ring } from "./workers"
 
 type Answer = { status?: number; body?: any }
@@ -81,7 +81,7 @@ function ChatRow({ w, s, end, doneWord, onOpenChat }: { w: any; s: any; end: boo
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm text-foreground">{w.key ?? w.title ?? ""}</span>
             <span className="truncate text-xs text-muted-foreground">{[[w.model, w.effort].filter(Boolean).join(" · "), pct !== null && `context ${pct}%`, w.spent && usedText(w.spent, w.budget)].filter(Boolean).join(" · ")}</span>
-            <span className="truncate text-xs">{w.task?.item ?? (q?.total ? (q.next ? "Next: " + q.next : q.next === null ? "All its items passed review" : "No item taken yet") : "No items in the plan for this role")}</span>
+            <span className="truncate text-xs">{workLine(w)}</span>
           </span>
           {pill(word)}
         </Button>
