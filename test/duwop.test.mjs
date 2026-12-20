@@ -18,6 +18,6 @@ test('gate:4 refuses a one-byte change to a pinned DUWOP file', { timeout: 90000
     await writeFile(file, bytes);
     const result = spawnSync(process.execPath, ['scripts/gate.mjs', '--phase4'], { cwd: copy, encoding: 'utf8', timeout: 80000 });
     assert.notEqual(result.status, 0, 'the actual Phase 4 gate must refuse a modified vendor file');
-    assert.match(result.stdout + result.stderr, /duwop-pin-mismatch: src\/lib\/duwop.css/);
+    assert.match(result.stdout + result.stderr, /duwop-pin-mismatch: apps\/web\/src\/lib\/duwop\.css/);
   } finally { await rm(copy, { recursive: true, force: true }); }
 });

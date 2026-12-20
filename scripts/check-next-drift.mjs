@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { pinnedFiles } from './check-component-pins.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // In Vite's resolve order, so an extensionless import reads the file the build loads.
@@ -193,7 +194,7 @@ export async function checkNextDrift(directory = root) {
   const src = path.resolve(directory, 'apps/web/src');
   const uiDir = path.join(src, 'components/ui') + path.sep;
   let pinned = new Set();
-  try { pinned = new Set(JSON.parse(await readFile(path.join(directory, 'solid-glass-source.json'), 'utf8')).files.map((f) => path.resolve(directory, f.path))); }
+  try { pinned = new Set((await pinnedFiles(directory)).map((f) => path.resolve(directory, f.path))); }
   catch (err) { if (err.code !== 'ENOENT') throw err; }
   const findings = [], seen = new Set();
   const page = path.join(src, 'pages/next.astro');
@@ -206,7 +207,7 @@ export async function checkNextDrift(directory = root) {
     const rel = path.relative(directory, file);
     if (!SCANNED.includes(path.extname(file))) continue;
     const ui = file.startsWith(uiDir);
-    if (ui && !pinned.has(file)) findings.push({ file: rel, line: 1, rule: 'unpinned-ui', snippet: 'a components/ui file /next loads must be listed in solid-glass-source.json' });
+    if (ui && !pinned.has(file)) findings.push({ file: rel, line: 1, rule: 'unpinned-ui', snippet: 'a components/ui file /next loads must be listed in duwop-source.json' });
     const { findings: found, imports } = scan(file, await readFile(file, 'utf8'));
     // A components/ui file draws its own controls; what it loads is still /next's.
     if (!ui) for (const f of found) findings.push({ file: rel, ...f });

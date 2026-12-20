@@ -2,7 +2,7 @@
 
 Maps every visual element of the v4 Chat design (`docs/redesign-v4/01-chat-focus.png`, `DESIGN-SPEC.md`), owner Round 2–4 adjustments, and every Chat Focus feature in `apps/web/src/pages/index.astro`, `apps/web/src/shell.html`, and `apps/web/src/chat-view.mjs` to its library part.
 
-All UI controls live in `apps/web/src/components/ui/` and are pinned by sha256 in `solid-glass-source.json`. No raw `<button>`, `<dialog>`, `<input>`, `<select>`, `<textarea>`, or hand-rolled menu/popover/tooltip appears in `apps/web/src/next/` or `apps/web/src/pages/next.astro`.
+All UI controls live in `apps/web/src/components/ui/` and are installed from DUWOP (`@duwop/<name>`) and pinned by sha256 in `duwop-source.json`. No raw `<button>`, `<dialog>`, `<input>`, `<select>`, `<textarea>`, or hand-rolled menu/popover/tooltip appears in `apps/web/src/next/` or `apps/web/src/pages/next.astro`.
 
 ## Drift check exceptions
 

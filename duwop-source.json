@@ -11,52 +11,59 @@
       "registry": "theme",
       "source": "_engine/registry/theme/duwop.css",
       "target": "src/lib/duwop.css",
-      "sha256": "033123e0db3bd0a74c94782f198db25087055194190ba495f1124aa89fe10a45"
+      "sha256": "aea5bc3f246f2f9db5dd98287b20fdd876f20ee61cc67d1459a3cd8fe8a199c5",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "theme",
       "source": "_engine/registry/theme/theme.ts",
       "target": "src/lib/theme.ts",
-      "sha256": "32d986f5f5e553d6cd5c619a1bfbf71e9db3e039d065dd78118cd1d69c402e82"
+      "sha256": "7b7dae3c67a3123ad6346458a2635e14cee75aeb110f1d8e8c8f149cdbf233c7",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "command-center",
       "source": "_engine/registry/command-center/command-center.css",
       "target": "src/lib/command-center.css",
-      "sha256": "c74161eb9e3176906a25ae94e4bde0135ce4bffe8e5c083c715c70160970ab56",
-      "customizations": "Comments only: personal names replaced (Builder, the Windows desktop), 2026-10-19."
+      "sha256": "4b40fb2f5c42ae80dec8adfd566f395af27e302df6b7c6693a66a92b99cb18e6",
+      "customizations": "Comments only: personal names replaced (Builder, the Windows desktop), 2026-10-19. No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "command-center",
       "source": "_engine/registry/command-center/command-center.ts",
       "target": "src/lib/command-center.ts",
-      "sha256": "7c31a2f2d4aee325fb7dffc0757738a62374085418ad031111ff289cdb262aef"
+      "sha256": "dc4bed9fe4b0af6ad439bd4e234cb7eb1d58d0d6d61bb567370fe99fc384f27b",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "boot",
       "source": "_engine/registry/boot/duwop-boot.js",
       "target": "public/duwop-boot.js",
-      "sha256": "4ebce3b8fa4c5d559cbd7fb614e547c456b91ebda1ed4985f6ea1207d388cf6d"
+      "sha256": "9fbf200ecfee8a6024655632b816db1b10d8060e4e1e97926a90cd692144f961",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "boot-astro",
       "source": "_engine/registry/boot/DuwopBoot.astro",
       "target": "src/components/DuwopBoot.astro",
-      "sha256": "8bb207f4378f69411ccfd18c939afed83e113aa90a54b5f96e0dd447b7b88617"
+      "sha256": "ebd0225f7adb03135f14674abaa5311eac0a5e06ef90870de24d457766c4c5f3",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "gods",
       "source": "_engine/registry/gods/gods.ts",
       "target": "src/lib/gods.ts",
       "commit": "7bc53c2e10ba10be29f70a3bf1458d47e252ae9e",
-      "sha256": "5ef22365de85128a6953c66e0f022e515ef93763ad9decc0d1dadb82d2f49327"
+      "sha256": "4390e8354a5339fabdf4d5bad269fb1a9a67611150ea11ff1ca0fde5ef2e5227",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "gods",
       "source": "_engine/registry/gods/gods.css",
       "target": "src/lib/gods.css",
       "commit": "7bc53c2e10ba10be29f70a3bf1458d47e252ae9e",
-      "sha256": "9089ecccd28ab4c32e1a382b5f446c9abaf0d4f2d4304176b4d6d8d04c785985"
+      "sha256": "897339ea5113c32efe35455576ea143c122865e1130925f60c176c1f710c3132",
+      "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
       "registry": "aphrodite",
@@ -71,6 +78,318 @@
       "target": "src/lib/aphrodite.css",
       "commit": "227bf73acaa38f25753e71d9ca0df91924b7da5c",
       "sha256": "faf53b2e0e714cd2f4c4d2a034b6900c3aadc7bde7f701f1e592b5fd344ec5d7"
+    },
+    {
+      "repository": "deeplethe/solid-glass",
+      "commit": "6e8903e494a15491ceda38fafea5056c95a74d44",
+      "source": "deeplethe/solid-glass/solid-glass",
+      "target": "src/solid-glass.css",
+      "sha256": "c3c9e4e739f2b3f991d2412c07970f53df4a54f9d416ec3e8e1c0d5261e84bc3"
+    },
+    {
+      "repository": "deeplethe/solid-glass",
+      "commit": "6e8903e494a15491ceda38fafea5056c95a74d44",
+      "source": "deeplethe/solid-glass/agent-workspace",
+      "target": "src/components/agent-workspace.tsx",
+      "sha256": "bc376ab6ca91dbb9aa15f00272848aad9713af60b2b753fbb58bc185158549e6"
+    },
+    {
+      "registry": "ask-card",
+      "source": "_engine/registry/ui/ask-card.tsx",
+      "target": "src/components/ui/ask-card.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "3ab165cfa2c8b8b695658a031d97a5bb58dc100e5518ae8a4896d1f9f386ec7f",
+      "origin": "deeplethe/solid-glass/ask-card"
+    },
+    {
+      "registry": "composer",
+      "source": "_engine/registry/ui/composer.tsx",
+      "target": "src/components/ui/composer.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "cbbfba49e1b5ab625bfe24bdfb061d4e466250b47e3b3481f503c9223531656e",
+      "origin": "p9/composed/composer"
+    },
+    {
+      "registry": "context-ring",
+      "source": "_engine/registry/ui/context-ring.tsx",
+      "target": "src/components/ui/context-ring.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "f6c7441e7a9147f4c52af502c35a15ad7712034ce46fd37c721be92846b62304",
+      "origin": "deeplethe/solid-glass/context-ring"
+    },
+    {
+      "registry": "diff-view",
+      "source": "_engine/registry/ui/diff-view.tsx",
+      "target": "src/components/ui/diff-view.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "6aea4f63e44311cc5ee92dc4cc5bd257a17c25d8613ef3703f99c4fc92223dce",
+      "origin": "deeplethe/solid-glass/diff-view"
+    },
+    {
+      "registry": "panel",
+      "source": "_engine/registry/ui/panel.tsx",
+      "target": "src/components/ui/panel.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "af8e720b49589abf0720486c3d92f9291633bbb6ab3512f3c38ae6454e152f01",
+      "origin": "deeplethe/solid-glass/panel"
+    },
+    {
+      "registry": "status-glyph",
+      "source": "_engine/registry/ui/status-glyph.tsx",
+      "target": "src/components/ui/status-glyph.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "248c3de628f366138aaba13641238fba16f3ff2b175cf41bce8ada394f9eefea",
+      "origin": "deeplethe/solid-glass/status-glyph"
+    },
+    {
+      "registry": "tag",
+      "source": "_engine/registry/ui/tag.tsx",
+      "target": "src/components/ui/tag.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "2f1b734d1ec6524cd7f395e941cd3229c208aebcae238cab4bd15b6fe78c8938",
+      "origin": "deeplethe/solid-glass/tag"
+    },
+    {
+      "registry": "toast",
+      "source": "_engine/registry/ui/toast.tsx",
+      "target": "src/components/ui/toast.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "48f75bb1f26572b028eb6b500dc5303662e1781d046c54cd2ba34a898c148965",
+      "origin": "deeplethe/solid-glass/toast"
+    },
+    {
+      "registry": "tool-steps",
+      "source": "_engine/registry/ui/tool-steps.tsx",
+      "target": "src/components/ui/tool-steps.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "de9263ad58a9646f625d5c5e3ccec9eb0891e00f300e81999eab6d72ac0c94aa",
+      "origin": "deeplethe/solid-glass/tool-steps"
+    },
+    {
+      "registry": "turn-status",
+      "source": "_engine/registry/ui/turn-status.tsx",
+      "target": "src/components/ui/turn-status.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "c04bfe27e83c34c73308e2c7543c349fff8c934674903c0a6f9988ba8759a36c",
+      "origin": "deeplethe/solid-glass/turn-status"
+    },
+    {
+      "registry": "button",
+      "source": "_engine/registry/ui/button.tsx",
+      "target": "src/components/ui/button.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "afe7896bee8d59f237ace8bc5734244ded64cd2bf3ea41cc6e949b450deb64e7",
+      "origin": "shadcn/base-nova/button"
+    },
+    {
+      "registry": "dropdown-menu",
+      "source": "_engine/registry/ui/dropdown-menu.tsx",
+      "target": "src/components/ui/dropdown-menu.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "969c10b4f395103ea3ebe0f93f9b5e95975d1bf8af01f152870463afa54192cd",
+      "origin": "shadcn/base-nova/dropdown-menu"
+    },
+    {
+      "registry": "input",
+      "source": "_engine/registry/ui/input.tsx",
+      "target": "src/components/ui/input.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "65848da76834211a6c0c24c226b9444421f42e8c96c8cada642137ebcdbc16c9",
+      "origin": "shadcn/base-nova/input"
+    },
+    {
+      "registry": "kbd",
+      "source": "_engine/registry/ui/kbd.tsx",
+      "target": "src/components/ui/kbd.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "1e477363fca474e23b9a1f0e5d2920cd7319e076eaa5156ba29ea4722b96bba5",
+      "origin": "shadcn/base-nova/kbd"
+    },
+    {
+      "registry": "popover",
+      "source": "_engine/registry/ui/popover.tsx",
+      "target": "src/components/ui/popover.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "5e1dddd627a256162a47b382dd027d190b41cc6ad33a3367519f9a27a79ff1d2",
+      "origin": "shadcn/base-nova/popover"
+    },
+    {
+      "registry": "resizable",
+      "source": "_engine/registry/ui/resizable.tsx",
+      "target": "src/components/ui/resizable.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "ec46212856397326c7358c1728fd9baab86fde69972f43ba4c2ba873a4267065",
+      "origin": "shadcn/base-nova/resizable"
+    },
+    {
+      "registry": "focus-switcher",
+      "source": "_engine/registry/ui/focus-switcher.tsx",
+      "target": "src/components/ui/focus-switcher.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "5d7d32d948058a5e5990ec0d679f43389bce0d47b4233425c96f066b32cc3150",
+      "origin": "p9/composed/focus-switcher"
+    },
+    {
+      "registry": "goal-bar",
+      "source": "_engine/registry/ui/goal-bar.tsx",
+      "target": "src/components/ui/goal-bar.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "d7ba5841355b1fe68a0261bc8101646c819f4a694acf41c3d34d153ea706f2e3",
+      "origin": "p9/composed/goal-bar"
+    },
+    {
+      "registry": "macro-card",
+      "source": "_engine/registry/ui/macro-card.tsx",
+      "target": "src/components/ui/macro-card.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "1217a457717694aece996130671f8fc2e9fcc0deefd867d191d10a6086e3ff4b",
+      "origin": "p9/composed/macro-card"
+    },
+    {
+      "registry": "server-picker",
+      "source": "_engine/registry/ui/server-picker.tsx",
+      "target": "src/components/ui/server-picker.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "4bf0c0dd960fd9f26175ee2061db33bd995377ac6ca486c2399905938f82d0bd",
+      "origin": "p9/composed/server-picker"
+    },
+    {
+      "registry": "sidebar-nav",
+      "source": "_engine/registry/ui/sidebar-nav.tsx",
+      "target": "src/components/ui/sidebar-nav.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "4f1c549bb64fe8c058ca89c0751cd77b30ce6444b2d5cb891b716c08e4a3dd0d",
+      "origin": "p9/composed/sidebar-nav"
+    },
+    {
+      "registry": "usage-pace",
+      "source": "_engine/registry/ui/usage-pace.tsx",
+      "target": "src/components/ui/usage-pace.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "a2c851752268605b4c69030b10fda74f9b884ed6d883471c9fac8e58c523c84a",
+      "origin": "p9/composed/usage-pace"
+    },
+    {
+      "registry": "use-now",
+      "source": "_engine/registry/ui/use-now.ts",
+      "target": "src/components/ui/use-now.ts",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "d38ba27bc4692f9b95f110b212fed78403c695228b958600c8aaded628076101",
+      "origin": "p9/composed/use-now"
+    },
+    {
+      "registry": "collapsible",
+      "source": "_engine/registry/ui/collapsible.tsx",
+      "target": "src/components/ui/collapsible.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "3de60b605e64c835588cecc189fbcf907eb602b0158f970d614b067e868b491e",
+      "origin": "shadcn/base-nova/collapsible"
+    },
+    {
+      "registry": "command",
+      "source": "_engine/registry/ui/command.tsx",
+      "target": "src/components/ui/command.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "4e7529e8df0e629e7732479e34c18bc6927d5cf939ee8f4fc439374b2a66bb65",
+      "origin": "shadcn/base-nova/command"
+    },
+    {
+      "registry": "dialog",
+      "source": "_engine/registry/ui/dialog.tsx",
+      "target": "src/components/ui/dialog.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "59a0b2370cced9036c0902a81c9f10d9949f30977fdc6de47f5f62402723925b",
+      "origin": "shadcn/base-nova/dialog"
+    },
+    {
+      "registry": "input-group",
+      "source": "_engine/registry/ui/input-group.tsx",
+      "target": "src/components/ui/input-group.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "7aa6f4acf51f3c47b64f9515b69fff47286512d28efcebcfe4b1f0bc2a4d4dc2",
+      "origin": "shadcn/base-nova/input-group"
+    },
+    {
+      "registry": "textarea",
+      "source": "_engine/registry/ui/textarea.tsx",
+      "target": "src/components/ui/textarea.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "fa0ce5e86f2d8315e120edcddf036f9c7d1c764fb3252576e42450786932c662",
+      "origin": "shadcn/base-nova/textarea"
+    },
+    {
+      "registry": "toggle",
+      "source": "_engine/registry/ui/toggle.tsx",
+      "target": "src/components/ui/toggle.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "1833a5c0c3ae6e14c0bb2e6fa0035cf4be4948b1fae9e71af7d9299241ece23b",
+      "origin": "shadcn/base-nova/toggle"
+    },
+    {
+      "registry": "toggle-group",
+      "source": "_engine/registry/ui/toggle-group.tsx",
+      "target": "src/components/ui/toggle-group.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "3f5c3103a68b14a8539121315db585970e8471fd214a5fe5c3c720cbd9fa7f80",
+      "origin": "shadcn/base-nova/toggle-group"
+    },
+    {
+      "registry": "tooltip",
+      "source": "_engine/registry/ui/tooltip.tsx",
+      "target": "src/components/ui/tooltip.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "148a49f38381d6ff9d844478d950e5fb68f37a27aa7e9c2606d5077b4b3e959e",
+      "origin": "shadcn/base-nova/tooltip"
+    },
+    {
+      "registry": "model-menu",
+      "source": "_engine/registry/ui/model-menu.tsx",
+      "target": "src/components/ui/model-menu.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "8058199415caf28182f7a557b14df3da660dd8899140337786a6f2d58750f98e",
+      "origin": "p9/composed/model-menu"
+    },
+    {
+      "registry": "project-switcher",
+      "source": "_engine/registry/ui/project-switcher.tsx",
+      "target": "src/components/ui/project-switcher.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "3f4ff849fd99849babb50979245cbac9232bf0542fc9cb6d40148000259dedb3",
+      "origin": "p9/composed/project-switcher"
+    },
+    {
+      "registry": "workspace-panel",
+      "source": "_engine/registry/ui/workspace-panel.tsx",
+      "target": "src/components/ui/workspace-panel.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "be498ac653c05b90b66c03f355bca9532ab3de214b304295b9bf46119ed7d804",
+      "origin": "p9/composed/workspace-panel"
+    },
+    {
+      "registry": "context-menu",
+      "source": "_engine/registry/ui/context-menu.tsx",
+      "target": "src/components/ui/context-menu.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "35c912c08605d270fb6526ada43d54dfdfe09567be8fa4e96c26a6fb23079774",
+      "origin": "shadcn/base-nova/context-menu"
+    },
+    {
+      "registry": "checkbox",
+      "source": "_engine/registry/ui/checkbox.tsx",
+      "target": "src/components/ui/checkbox.tsx",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "bfd70fef13904c2c390a7e5527365beaa825a3e1df2ab261eceee1c84a0585fd",
+      "origin": "shadcn/base-nova/checkbox"
+    },
+    {
+      "registry": "typeset",
+      "source": "registry.json#typeset",
+      "target": "src/styles/typeset.css",
+      "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
+      "sha256": "749cbb00c3c4b578491381f497afb60805f4514a8e3921d701b7bf04264a1e17",
+      "customizations": "Written to its own file (shadcn would append the rules to next.css) so it can be pinned; rules verbatim."
     }
-  ]
+  ],
+  "note": "Every pinned vendor file in P9, one list. Entries without their own repository/commit come from JudgeBreddd/DUWOP at the top-level commit, or the entry's commit. `origin` is where a component first came from before it moved into DUWOP. Checked by scripts/check-component-pins.mjs (and gate.mjs duwopPins); target is relative to apps/web.",
+  "shadcnStyle": "base-nova"
 }

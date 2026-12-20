@@ -51,3 +51,14 @@
 /apps/web/src/components/ui/workspace-panel.tsx text eol=lf
 /apps/web/src/components/ui/context-menu.tsx text eol=lf
 /apps/web/src/components/ui/checkbox.tsx text eol=lf
+/apps/web/src/lib/duwop.css text eol=lf
+/apps/web/src/lib/theme.ts text eol=lf
+/apps/web/src/lib/command-center.css text eol=lf
+/apps/web/src/lib/command-center.ts text eol=lf
+/apps/web/public/duwop-boot.js text eol=lf
+/apps/web/src/components/DuwopBoot.astro text eol=lf
+/apps/web/src/lib/gods.ts text eol=lf
+/apps/web/src/lib/gods.css text eol=lf
+/apps/web/src/lib/aphrodite.ts text eol=lf
+/apps/web/src/lib/aphrodite.css text eol=lf
+/apps/web/src/styles/typeset.css text eol=lf
