@@ -171,7 +171,7 @@ test('checklists: a _private checklist is read-only while File protection is on'
     await writeFile(path.join(workspace, SETTINGS.space), JSON.stringify({ sections: [{ title: 'Wiki', buttons: SPACE.sections[0].buttons, checklists: [
       { id: 'priv', title: 'Private', path: '_' + 'private/runs', file: '_decision.md', review: ['merge'], apply: 'audit-apply' },
       { id: 'open', title: 'Open', path: 'open/todo.md', marks: { x: 'Done', ' ': 'Not done' } },
-      { id: 'privTodo', title: 'Private to-do', path: '_' + 'private/todo/todo.md', marks: { x: 'Done', ' ': 'Not done' } }] }] }));
+      { id: 'priv-todo', title: 'Private to-do', path: '_' + 'private/todo/todo.md', marks: { x: 'Done', ' ': 'Not done' } }] }] }));
     await writeFile(path.join(workspace, '_' + 'private/runs/a/_decision.md'), 'review: pending\n');
     await writeFile(path.join(workspace, 'open/todo.md'), '- [ ] one\n');
     await writeFile(path.join(workspace, '_' + 'private/todo/todo.md'), '- [ ] two\n');
@@ -181,7 +181,7 @@ test('checklists: a _private checklist is read-only while File protection is on'
   const priv = await get(instance, 'priv'), open = await get(instance, 'open');
   assert.deepEqual([priv.status, priv.body.files.map((file) => [file.name, file.readOnly])], [200, [['a', true]]]);
   assert.deepEqual(open.body.files.map((file) => file.readOnly), [undefined]);
-  const privTodo = await get(instance, 'privTodo'), icon = () => '';
+  const privTodo = await get(instance, 'priv-todo'), icon = () => '';
   assert.deepEqual(privTodo.body.files.map((file) => file.readOnly), [true]);
   const html = todoHtml(privTodo.body, (text) => text, icon);
   assert.ok(html.includes('Read-only: File protection is on.') && (html.match(/<button/g) ?? []).length > 0

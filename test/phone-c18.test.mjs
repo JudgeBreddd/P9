@@ -61,6 +61,21 @@ test('c18 row 64: an installed (packaged) server has no Rebuild + reload: the ro
   console.log('PASS c18 row 64: packaged server: GET available false, POST 403');
 });
 
+
+// c18 part 2 (threat model row 66): the phone changes what the desktop's Settings changes, through the
+// desktop's own routes, behind its session, CSRF and op ID. settings.json is in the test home (main.mjs's default place).
+const SETTINGS = { primary: 'AGENTS.md', registry: 'registry.json', waiting: 'needs-you' };
+const settingsFile = (paths) => path.join(paths.directory, '.config', 'p9', 'settings.json');
+const withSettings = async (paths) => {
+  await mkdir(path.dirname(settingsFile(paths)), { recursive: true });
+  await writeFile(path.join(paths.workspace, 'AGENTS.md'), '# work\n'); await writeFile(path.join(paths.workspace, 'registry.json'), '{"scripts":[],"apps":[],"pages":[]}');
+  await mkdir(path.join(paths.workspace, 'needs-you'));
+  await writeFile(settingsFile(paths), JSON.stringify(SETTINGS));
+  return {};
+};
+const onDisk = async (server) => JSON.parse(await readFile(settingsFile(server), 'utf8'));
+const op = () => ({ 'x-p9-op': randomUUID() });
+
 test('c18 row 66: the phone turns the agent lock and File protection on and off and saves settings.json; refused without a session or CSRF, or with a bad body', { skip: process.platform === 'win32', timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup: withSettings });
   const { session } = await phoneNext(t, server);
