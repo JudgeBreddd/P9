@@ -14,6 +14,7 @@ import * as mcp from '../apps/server/mcp.mjs';
 import * as limits from '../apps/server/limits.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
 import { WIDGETS, SETTINGS, SECTION, RECORD, PAGE, CARD, describeMission } from '../apps/server/mission-fields.mjs';
+import { parseSpace } from '../apps/server/mission.mjs';
 import { startUsageHistory } from '../apps/server/usage-history.mjs';
 import { root } from './helpers.mjs';
 
@@ -63,8 +64,21 @@ test('CAT-2 widgets: the space check and describe_mission read one widget list, 
   assert.deepEqual(WIDGETS, protocol.WIDGETS.map((w) => w.id), 'the space check takes exactly those ids');
   const told = JSON.stringify(describeMission());
   for (const w of protocol.WIDGETS) assert.ok(told.includes(JSON.stringify(w.id)), `describe_mission names ${w.id}`);
-  assert.deepEqual(protocol.WIDGETS.filter((w) => w.tile).map((w) => w.id), ['idea', 'sprint', 'edit'], 'the three built-in tiles');
   console.log('PASS CAT-2 widgets: one list, and describe_mission names all ' + protocol.WIDGETS.length);
+});
+
+// The Mission UI's tiles and log views went with it: the guide offers none, and a file that still names them draws,
+// each name listed as unknown (validate_space shows it) instead of the section being dropped.
+test('the Mission UI\'s tiles and log views: not offered, and an old space file naming them still draws', () => {
+  const told = JSON.stringify(describeMission());
+  for (const gone of ['idea', 'sprint', 'edit']) assert.ok(!WIDGETS.includes(gone) && !told.includes(JSON.stringify(gone)), `describe_mission offers no ${gone} tile`);
+  assert.ok(!('logs' in SECTION) && !/log view/i.test(told), 'nor log views');
+  const old = parseSpace(JSON.stringify({ sections: [
+    { id: 'ideas', title: 'Ideas', widget: 'idea' }, { id: 'ops', title: 'Ops', widget: 'usage', widgets: ['sprint', 'waiting', 'edit'], logs: [{ id: 'l', title: 'L', path: 'a.log' }] }] }));
+  assert.deepEqual(old.sections.map((s) => [s.id, s.widget ?? null, s.widgets ?? null]), [['ideas', null, null], ['ops', 'usage', ['waiting']]], 'both sections draw');
+  assert.deepEqual(old.invalid.map((e) => [e.index, e.reason]), [[0, 'unknown-field'], [1, 'unknown-field'], [1, 'unknown-field'], [1, 'unknown-field']], JSON.stringify(old.invalid));
+  assert.match(old.invalid.map((e) => e.detail).join('\n'), /idea[\s\S]*sprint[\s\S]*edit[\s\S]*logs/);
+  console.log('PASS retired tiles and log views: not offered; an old file draws, ' + old.invalid.length + ' names listed as unknown');
 });
 
 test('CAT-2 tools: every tool describe_mission names is a real MCP tool', () => {

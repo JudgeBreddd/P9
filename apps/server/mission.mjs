@@ -10,7 +10,7 @@ import { realpath, readdir as fsReaddir, readFile as fsReadFile, writeFile as fs
 import { readFile, listDirectory, guardedSave, createFile, createDirectory, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
 const SPACE = { space: true }; // P11: Mission's reads of the folders a space names see _private (packages/files spaceLocked)
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
-import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataShape, RECORD, PAGE, SECTION, LOG, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, portableName } from './mission-fields.mjs';
+import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataShape, RECORD, PAGE, SECTION, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, portableName } from './mission-fields.mjs';
 
 const windows = process.platform === 'win32';
 
@@ -107,10 +107,29 @@ export function oneLineChange(before, after, kind) {
   return Boolean(kind === 'mark' && m && n && m[1] === n[1] && m[3] === n[3] && m[4] === n[4]);
 }
 
-// The free-form space (settings.space, one JSON file): sections, each with optional text, buttons, log views (kept in the
-// file; no page shows them now) and notes.
+// The free-form space (settings.space, one JSON file): sections, each with optional text, buttons and notes.
 // A button is a registry script record and runs the same way, by ID;
 // notes names a folder from settings.notes_roots by its key, never by path.
+
+// The Mission UI's own tiles (idea, sprint, edit) went with it: a section naming one still draws without it, the name listed
+// as unknown like an old field (validate_space shows it, the page does not).
+const RETIRED = new Set(['idea', 'sprint', 'edit']);
+function retire(section, index, invalid) {
+  if (!section || typeof section !== 'object' || Array.isArray(section)) return section;
+  const named = [section.widget, ...(Array.isArray(section.widgets) ? section.widgets : [])].filter((name) => RETIRED.has(name));
+  for (const name of named) invalid.push({ kind: 'space', index, reason: 'unknown-field', detail: 'P9 has no built-in ' + name + ' tile now; this section draws without it.' });
+  if (!named.length) return section;
+  const { widget, widgets, ...rest } = section;
+  return { ...rest, ...(widget !== undefined && !RETIRED.has(widget) ? { widget } : {}),
+    ...(widgets !== undefined ? { widgets: Array.isArray(widgets) ? widgets.filter((name) => !RETIRED.has(name)) : widgets } : {}) };
+}
+
+// An MCP write to a section drops a retired tile from it first, so a section an agent built with one still takes a rename
+// or a patch, and the file loses the name. A write naming one is still refused (the SECTION check runs after).
+export function dropRetired(section) {
+  if (RETIRED.has(section.widget)) delete section.widget;
+  if (Array.isArray(section.widgets)) { section.widgets = section.widgets.filter((name) => !RETIRED.has(name)); if (!section.widgets.length) delete section.widgets; }
+}
 
 // Strict (M1): an unknown field is listed by name (kept, so an older or newer file still draws), and a section repeating an
 // earlier one's id is dropped; titles may repeat (W-C), the id is the key. A section with no id gets one from its title here,
@@ -126,10 +145,11 @@ export function parseSpace(text) {
     if (detail) result.invalid.push({ kind: 'space', reason: 'malformed-board', detail }); else result.board = space.board;
   }
   const ids = new Set();
-  withIds(space.sections).forEach((section, index) => {
+  withIds(space.sections).forEach((was, index) => {
+    const section = retire(was, index, result.invalid);
     const wrong = problem(section, SECTION);
     if (wrong) return result.invalid.push({ kind: 'space', index, reason: 'malformed-section', detail: wrong });
-    const title = section.title.trim(), buttons = [], logs = [], folders = [];
+    const title = section.title.trim(), buttons = [], folders = [];
     if (ids.has(section.id)) return result.invalid.push({ kind: 'space', index, reason: 'duplicate-section',
       detail: 'Another section already has the id ' + section.id + '; ids must be unique (titles may repeat). This one is not shown.' });
     ids.add(section.id);
@@ -137,9 +157,6 @@ export function parseSpace(text) {
     (section.buttons ?? []).forEach((record, button) => { const detail = recordProblem(record, 'scripts');
       for (const extra of unknownFields(record, RECORD, 'a button')) result.invalid.push({ kind: 'space', index, button, reason: 'unknown-field', detail: extra });
       if (detail) result.invalid.push({ kind: 'space', index, button, reason: 'malformed-record', detail }); else buttons.push({ ...record, section: section.id }); });
-    (section.logs ?? []).forEach((record, log) => { const detail = problem(record, LOG);
-      for (const extra of unknownFields(record, LOG, 'a log view')) result.invalid.push({ kind: 'space', index, log, reason: 'unknown-field', detail: extra });
-      if (detail) result.invalid.push({ kind: 'space', index, log, reason: 'malformed-record', detail }); else logs.push({ ...record }); });
     // Data tiles and links (M3): a bad one is dropped and named, the rest of the section stays.
     const items = { data: [], cards: [], links: [] };
     for (const [key, fields, what] of [['data', DATA, 'a data tile'], ['cards', CARD, 'a card'], ['links', WEBLINK, 'a link']]) {
@@ -157,7 +174,7 @@ export function parseSpace(text) {
       for (const extra of unknownFields(record, CHECKLIST, 'a checklist')) result.invalid.push({ kind: 'space', index, checklists: checklist, reason: 'unknown-field', detail: extra });
       const detail = problem(record, CHECKLIST) ?? (record.file || /\.md$/i.test(record.path ?? '') ? undefined : 'path must be a .md file, or file must name the .md file in each subfolder');
       if (detail) result.invalid.push({ kind: 'space', index, checklists: checklist, reason: 'malformed-record', detail }); else checklists.push({ ...record }); });
-    result.sections.push({ ...extras(section, SECTION), id: section.id, title, text: section.text ?? '', buttons, logs, folders, refs: section.refs ?? [], ...(checklists.length ? { checklists } : {}), ...(section.widget ? { widget: section.widget } : {}), ...(section.place ? { place: section.place } : {}), ...(section.span ? { span: section.span } : {}), ...(section.refresh ? { refresh: section.refresh } : {}), ...(section.quick_note ? { quick_note: { ...section.quick_note } } : {}), ...(section.icon ? { icon: section.icon } : {}), ...(section.picture ? { picture: section.picture } : {}), ...(items.data.length ? { data: items.data } : {}), ...(items.cards.length ? { cards: items.cards } : {}), ...(items.links.length ? { links: items.links } : {}), ...(section.notes ? { notes: section.notes } : {}),
+    result.sections.push({ ...extras(section, SECTION), id: section.id, title, text: section.text ?? '', buttons, folders, refs: section.refs ?? [], ...(checklists.length ? { checklists } : {}), ...(section.widget ? { widget: section.widget } : {}), ...(section.place ? { place: section.place } : {}), ...(section.span ? { span: section.span } : {}), ...(section.refresh ? { refresh: section.refresh } : {}), ...(section.quick_note ? { quick_note: { ...section.quick_note } } : {}), ...(section.icon ? { icon: section.icon } : {}), ...(section.picture ? { picture: section.picture } : {}), ...(items.data.length ? { data: items.data } : {}), ...(items.cards.length ? { cards: items.cards } : {}), ...(items.links.length ? { links: items.links } : {}), ...(section.notes ? { notes: section.notes } : {}),
       ...(section.order ? { order: section.order } : {}), ...(section.widgets?.length ? { widgets: section.widgets } : {}) });
   });
   return result;
@@ -213,11 +230,11 @@ export async function draftNames(drafts) {
 export function combine(reg, space) {
   const invalid = [...reg.invalid, ...space.invalid];
   const scripts = unique([...reg.scripts, ...space.sections.flatMap((section) => section.buttons)], 'scripts', invalid);
-  const logs = new Set(unique(space.sections.flatMap((section) => [...section.logs, ...(section.data ?? []), ...(section.cards ?? [])]), 'space', invalid));
+  const tiles = new Set(unique(space.sections.flatMap((section) => [...(section.data ?? []), ...(section.cards ?? [])]), 'space', invalid));
   const folders = new Set(unique(space.sections.flatMap((section) => [...section.folders, ...(section.checklists ?? [])]), 'space', invalid));
-  const sections = space.sections.map((section) => ({ ...section, logs: section.logs.filter((log) => logs.has(log)), folders: section.folders.filter((folder) => folders.has(folder)),
+  const sections = space.sections.map((section) => ({ ...section, folders: section.folders.filter((folder) => folders.has(folder)),
     ...(section.checklists ? { checklists: section.checklists.filter((item) => folders.has(item)) } : {}),
-    ...(section.data ? { data: section.data.filter((tile) => logs.has(tile)) } : {}), ...(section.cards ? { cards: section.cards.filter((card) => logs.has(card)) } : {}) }));
+    ...(section.data ? { data: section.data.filter((tile) => tiles.has(tile)) } : {}), ...(section.cards ? { cards: section.cards.filter((card) => tiles.has(card)) } : {}) }));
   return { ...reg, scripts, invalid, space: sections, board: space.board ?? null };
 }
 
@@ -345,7 +362,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const at = settings; // #667 r1: the space read and the name sent with it come from one settings, even if the picker switches mid-read
     const regFile = await settingFile('registry', (file) => readFile(workspace, file), { content: '{}', hash: 'none' });
     let spaceText = null, spaceHash = 'none';
-    // The space picker's scratch space (settings.space_name) is shown instead of the main one; the main file is not read then.
+    // The scratch space settings.space_name names is shown instead of the main one; the main file is not read then.
     const file = spaceFile(at, drafts);
     if (file || at.space_name) {
       try { ({ content: spaceText, hash: spaceHash } = await readFile(...spaceAt(workspace, file))); }
@@ -415,10 +432,10 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     return { waiting: settings.waiting, icmFiles: Boolean(settings.registry || settings.waiting), scripts: reg.scripts.filter((script) => !applies.has(script.id)).map((script) => ({ ...strip(script), ...(onCards.has(script.id) ? { hidden: true } : {}), ...(Object.hasOwn(lasts, script.id) ? { last: lasts[script.id] } : {}) })), apps: reg.apps.map(appOf), pages: reg.pages.map(strip), invalid: reg.invalid.filter((entry) => entry.reason !== 'unknown-field'), // shown and kept: only validate names them
      
       // Every field the parser kept goes to the page as it is (W-F), except a section's buttons (scripts above) and what P9 alone reads: a
-      // log's path, a folder's path and filters, a data tile's or card's script and file. Known fields are written last, so an extra cannot replace one.
-      space: reg.space.map(({ buttons, id, title, text, logs, notes, icon, picture, folders, refs, data, cards, links, checklists, widget, place, quick_note, order, widgets, ...rest }) => ({ ...rest, id, title, text,
+      // folder's path and filters, a data tile's or card's script and file. Known fields are written last, so an extra cannot replace one.
+      space: reg.space.map(({ buttons, id, title, text, notes, icon, picture, folders, refs, data, cards, links, checklists, widget, place, quick_note, order, widgets, ...rest }) => ({ ...rest, id, title, text,
         ...(widget ? { widget } : {}), ...(place ? { place } : {}), ...(quick_note ? { quick_note } : {}), ...(icon ? { icon } : {}), ...(picture ? { picture } : {}), ...(order ? { order } : {}), ...(widgets ? { widgets } : {}),
-        logs: logs.map((item) => ({ ...extras(item, LOG), id: item.id, title: item.title })), folders: folders.map((item) => ({ ...extras(item, FOLDER), id: item.id, title: item.title, ...(item.root ? { root: item.root } : {}), ...(item.archive ? { archive: item.archive } : {}) })), refs: refs.map((id) => reference(reg, id)), ...(notes ? { notes } : {}),
+        folders: folders.map((item) => ({ ...extras(item, FOLDER), id: item.id, title: item.title, ...(item.root ? { root: item.root } : {}), ...(item.archive ? { archive: item.archive } : {}) })), refs: refs.map((id) => reference(reg, id)), ...(notes ? { notes } : {}),
         ...(data ? { data: data.map((item) => ({ ...extras(item, DATA), id: item.id, title: item.title, ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(cards ? { cards: cards.map((item) => ({ ...extras(item, CARD), id: item.id, title: item.title, v: cardV.get(item.id), ...(item.buttons ? { buttons: item.buttons } : {}), ...(item.frame !== undefined ? { frame: item.frame } : {}) })) } : {}),
         ...(links ? { links } : {}), ...(checklists ? { checklists: checklists.map((item) => ({ ...extras(item, CHECKLIST), id: item.id, title: item.title })) } : {}) })),

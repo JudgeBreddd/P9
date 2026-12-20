@@ -407,7 +407,7 @@ test('M1 describe_mission: a tools-only client gets the schema, an example of ev
   const { isError, ...told } = await tool('describe_mission');
   assert.equal(isError, false);
   assert.ok(told.schema.properties.sections.items.properties.buttons);
-  assert.deepEqual(told.items.map((entry) => entry.item), ['buttons', 'logs', 'notes', 'folders', 'refs', 'data', 'cards', 'checklists', 'links']);
+  assert.deepEqual(told.items.map((entry) => entry.item), ['buttons', 'notes', 'folders', 'refs', 'data', 'cards', 'checklists', 'links']);
   for (const entry of told.items) assert.ok(entry.example[entry.item] !== undefined && entry.about, entry.item + ' has an example');
   assert.ok(told.templates.some((template) => template.name === 'blank'));
   // Every example is a section the parser keeps whole.
@@ -509,28 +509,28 @@ test('W-F and shape fields: unknown keys survive a read and MCP writes; order, w
   const space = JSON.parse(await file(instance, SETTINGS.space));
   space.sections.push({ id: 'rev', title: 'Reviews', mood: 'calm', order: ['cards', 'folders', 'nope'], widgets: ['notifications'],
     folders: [{ id: 'plans', title: 'Plans', path: 'p1', tint: 'blue' }], checklists: [{ id: 'audit', title: 'Audit', path: 'p1/plan.md', tint: 'red' }],
-    logs: [{ id: 'run', title: 'Run', path: 'p1/run.log', tint: 'green' }], data: [{ id: 'inbox', title: 'Reviews', script: 'mark', frame: false, tint: 'grey' }] },
+    data: [{ id: 'inbox', title: 'Reviews', script: 'mark', frame: false, tint: 'grey' }] },
   { id: 'bad', title: 'Bad', widgets: ['nope'] }, { id: 'bad2', title: 'Bad two', order: 'cards' }, { id: 'bad3', title: 'Bad three', data: [{ id: 'd', title: 'D', script: 'mark', frame: 'no' }] });
   await writeFile(path.join(instance.workspace, SETTINGS.space), JSON.stringify(space, null, 2) + '\n');
 
   const checked = await tool('validate_space');
   const unknown = checked.invalid.filter((entry) => entry.reason === 'unknown-field').map((entry) => entry.detail);
-  for (const what of ['mood is not a field of a section', 'tint is not a field of a folder list', 'tint is not a field of a checklist', 'tint is not a field of a log view', 'tint is not a field of a data tile'])
+  for (const what of ['mood is not a field of a section', 'tint is not a field of a folder list', 'tint is not a field of a checklist', 'tint is not a field of a data tile'])
     assert.ok(unknown.some((detail) => detail.startsWith(what)), what + ' | ' + unknown.join(' | '));
   const bad = checked.invalid.filter((entry) => entry.reason !== 'unknown-field').map((entry) => entry.index + ' ' + entry.reason + ' ' + entry.detail.split(':')[0]);
   assert.deepEqual(bad, ['2 malformed-section widgets', '3 malformed-section order', '4 malformed-record frame']);
 
   const mission = (await call(instance, '/mission')).body, rev = mission.space.find((section) => section.title === 'Reviews');
-  assert.deepEqual([rev.mood, rev.order, rev.widgets, rev.folders, rev.checklists, rev.logs, rev.data],
+  assert.deepEqual([rev.mood, rev.order, rev.widgets, rev.folders, rev.checklists, rev.data],
     ['calm', ['cards', 'folders', 'nope'], ['notifications'], [{ tint: 'blue', id: 'plans', title: 'Plans' }], [{ tint: 'red', id: 'audit', title: 'Audit' }],
-      [{ tint: 'green', id: 'run', title: 'Run' }], [{ tint: 'grey', id: 'inbox', title: 'Reviews', frame: false }]]);
+      [{ tint: 'grey', id: 'inbox', title: 'Reviews', frame: false }]]);
   assert.equal(mission.space.find((section) => section.title === 'Ops').frame, undefined);
 
   // The tools: an update elsewhere keeps every extra key; order and widgets set and come off; a bad value is refused.
   assert.equal((await tool('update_section', { title: 'Reviews', order: ['checklists', 'folders'], widgets: ['waiting', 'notifications'] })).isError, false);
   let saved = JSON.parse(await file(instance, SETTINGS.space)).sections.find((section) => section.id === 'rev');
-  assert.deepEqual([saved.mood, saved.folders[0].tint, saved.checklists[0].tint, saved.logs[0].tint, saved.data[0].tint, saved.order, saved.widgets],
-    ['calm', 'blue', 'red', 'green', 'grey', ['checklists', 'folders'], ['waiting', 'notifications']]);
+  assert.deepEqual([saved.mood, saved.folders[0].tint, saved.checklists[0].tint, saved.data[0].tint, saved.order, saved.widgets],
+    ['calm', 'blue', 'red', 'grey', ['checklists', 'folders'], ['waiting', 'notifications']]);
   assert.equal((await tool('update_section', { title: 'Reviews', widgets: ['nope'] })).error, 'invalid-record');
   assert.equal((await tool('update_section', { title: 'Reviews', order: 'cards' })).error, 'request-refused');
   assert.equal((await tool('update_section', { title: 'Reviews', order: [], widgets: [] })).isError, false);
@@ -611,11 +611,11 @@ test('W-E patch and move: any section field (unknown kept and named), items whol
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.equal((await tool('patch_section', { section: 'Ops', set: { text: 'x' } })).error, 'agent-lock-on');
   await call(instance, '/agent-lock', 'POST', { on: false });
-  const patched = await tool('patch_section', { section: 'Ops', set: { text: 'Ops text', quick_note: { root: 'vault', path: 'inbox' }, order: ['buttons', 'text'], widgets: ['notifications', 'sprint'],
+  const patched = await tool('patch_section', { section: 'Ops', set: { text: 'Ops text', quick_note: { root: 'vault', path: 'inbox' }, order: ['buttons', 'text'], widgets: ['notifications', 'waiting'],
     data: [{ id: 'tile', title: 'Tile', script: 'mark', frame: false }], mood: 'calm' } });
   assert.deepEqual([patched.isError, patched.action, patched.unknown.map((entry) => entry.detail.split(' ')[0])], [false, 'patched', ['mood']]);
   let [ops] = await sections();
-  assert.deepEqual([ops.text, ops.quick_note, ops.order, ops.widgets, ops.data, ops.mood, ops.buttons.length], ['Ops text', { root: 'vault', path: 'inbox' }, ['buttons', 'text'], ['notifications', 'sprint'],
+  assert.deepEqual([ops.text, ops.quick_note, ops.order, ops.widgets, ops.data, ops.mood, ops.buttons.length], ['Ops text', { root: 'vault', path: 'inbox' }, ['buttons', 'text'], ['notifications', 'waiting'],
     [{ id: 'tile', title: 'Tile', script: 'mark', frame: false }], 'calm', 1]);
   assert.equal((await tool('patch_section', { section: 'ops', set: { mood: null, quick_note: null, id: 'ops-main' } })).isError, false);
   [ops] = await sections();
@@ -665,6 +665,25 @@ test('W-E patch and move: any section field (unknown kept and named), items whol
 // and allow_folder act without asking (a prompt would hang the call); the other checks stay. Off, they ask as before.
 // #661: the Bento board lives in the space file, so it follows the space. The desktop saves the user's own board (File
 // protection keeps it in the browser), place_tile moves one tile under the agent's rules, and a bad board is named, never drawn.
+test('a section an agent built with the old Mission UI\'s tiles: a rename or patch takes and drops them; naming one is refused', { timeout: 60000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const space = JSON.parse(await file(instance, SETTINGS.space));
+  space.sections.push({ id: 'ideas', title: 'Ideas', widget: 'idea' }, { id: 'run', title: 'Run', widgets: ['sprint', 'waiting', 'edit'] }, { id: 'old', title: 'Old', widgets: ['sprint'] });
+  await writeFile(path.join(instance.workspace, SETTINGS.space), JSON.stringify(space, null, 2) + '\n');
+  const saved = async (id) => JSON.parse(await file(instance, SETTINGS.space)).sections.find((section) => section.id === id);
+  assert.equal((await tool('update_section', { title: 'Ideas', new_title: 'Inbox' })).isError, false);
+  assert.deepEqual(await saved('ideas'), { id: 'ideas', title: 'Inbox' });
+  assert.equal((await tool('patch_section', { section: 'run', set: { text: 'Runs' } })).isError, false);
+  assert.deepEqual(await saved('run'), { id: 'run', title: 'Run', widgets: ['waiting'], text: 'Runs' });
+  assert.equal((await tool('patch_section', { section: 'old', set: { text: 'x' } })).isError, false);
+  assert.deepEqual(await saved('old'), { id: 'old', title: 'Old', text: 'x' });
+  assert.equal((await tool('update_section', { title: 'Inbox', widget: 'idea' })).error, 'invalid-record');
+  assert.equal((await tool('patch_section', { section: 'run', set: { widgets: ['sprint'] } })).error, 'invalid-record');
+  assert.deepEqual(await saved('run'), { id: 'run', title: 'Run', widgets: ['waiting'], text: 'Runs' }, 'a refused write saves nothing');
+});
+
 test('#661 Bento board: kept in the space; the desktop saves it, place_tile places one tile, a bad one is named', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
   const { tool } = await agent(t, instance);
@@ -1001,23 +1020,13 @@ test('U3: in Unrestricted mode run_script, answer_needs_you and allow_folder act
   console.log('PASS U3: off, home refused and run_script asked; on, run_script, answer_needs_you and allow_folder(home) acted unasked, a stale hash and state still refused');
 });
 
-// Wave 3 (MCP side): #11 log views (heading, from, lines), W-G columns and span, a Fields save racing another edit merged when the
+// Wave 3 (MCP side): W-G columns and span, a Fields save racing another edit merged when the
 // fields it sets did not change (base), the desktop form for buttons (registry and space), #5 preview_card, and every new field documented.
-test('Wave 3: log heading/from/lines, col6 and span, base merges a racing save, preview_card', { timeout: 60000 }, async (t) => {
+test('Wave 3: col6 and span, base merges a racing save, preview_card', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
   const { tool, client } = await agent(t, instance);
   await call(instance, '/file-protection', 'POST', { on: false });
   const sections = async () => JSON.parse(await file(instance, SETTINGS.space)).sections;
-  // #11: a log view's heading, from and lines are checked as they are written.
-  await writeFile(path.join(instance.workspace, 'hub/status.md'), '# Status\nintro\n## Now\none\ntwo\nthree\n### Detail\nfour\n## Later\nfive\n' + Array.from({ length: 300 }, (_, i) => 'line ' + i).join('\n'));
-  const logs = [{ id: 'now', title: 'Now', path: 'hub/status.md', heading: 'Now', from: 'start', lines: 3 }, { id: 'tail', title: 'Tail', path: 'hub/status.md', lines: 2 },
-    { id: 'whole', title: 'Whole', path: 'hub/status.md' }, { id: 'none', title: 'None', path: 'hub/status.md', heading: 'Missing' }];
-  const set = await tool('patch_section', { section: 'Ops', set: { logs } });
-  assert.equal(set.isError, false, JSON.stringify(set));
-  for (const [bad, field] of [[{ lines: 0 }, 'lines'], [{ lines: 2001 }, 'lines'], [{ from: 'middle' }, 'from'], [{ heading: 'a\nb' }, 'heading']]) {
-    const refused = await tool('patch_section', { section: 'Ops', set: { logs: [{ ...logs[0], ...bad }] } });
-    assert.match(refused.detail ?? '', new RegExp('^' + field + ':'), JSON.stringify(refused));
-  }
   // W-G: up to six columns, and span 1 to 6.
   assert.equal((await tool('patch_section', { section: 'Ops', set: { place: 'col6', span: 2 } })).isError, false);
   assert.match((await tool('patch_section', { section: 'Ops', set: { span: 7 } })).detail, /^span:/);
@@ -1063,11 +1072,10 @@ test('Wave 3: log heading/from/lines, col6 and span, base merges a racing save, 
   const described = await tool('describe_mission');
   const props = described.schema.properties.sections.items.properties;
   assert.ok(props.span.description && /col6/.test(props.place.description));
-  assert.deepEqual(['heading', 'from', 'lines'].map((key) => Boolean(props.logs.items.properties[key]?.description)), [true, true, true]);
   assert.match(described.about, /preview_card/);
   const tools = (await client.listTools()).tools;
   assert.ok(tools.find((entry) => entry.name === 'patch_section').inputSchema.properties.base && tools.find((entry) => entry.name === 'preview_card'));
-  console.log('PASS wave 3 MCP: 4 log views kept, 4 refused; col6/span 2 kept, span 7 and col7 refused; '
+  console.log('PASS wave 3 MCP: col6/span 2 kept, span 7 and col7 refused; '
     + 'base merged 2 racing saves, refused a clash naming icon; preview_card document exact, script not run');
 });
 

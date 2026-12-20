@@ -33,7 +33,7 @@ export function signInUrl(agent, text) {
   try { const url = new URL(text); return Object.hasOwn(SIGN_IN_ORIGINS, agent) && SIGN_IN_ORIGINS[agent].includes(url.origin) ? url.href : null; } catch { return null; }
 }
 // A space section's parts (mission-fields.mjs SECTION.order), in the order the desktop draws them when the section names none.
-export const PARTS = Object.freeze(['text', 'quick_note', 'notes', 'folders', 'refs', 'logs', 'buttons', 'data', 'cards', 'links', 'checklists', 'widgets']);
+export const PARTS = Object.freeze(['text', 'quick_note', 'notes', 'folders', 'refs', 'buttons', 'data', 'cards', 'links', 'checklists', 'widgets']);
 // The most events one history read returns (events with only and tail): the daemon refuses more, the desktop's bridge
 // too, and every screen loads a chat and each Show earlier page in reads of this size.
 export const TAIL_MAX = 200;
@@ -51,11 +51,10 @@ export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error',
 export const raises = (type, data) => type === 'error' ? data?.ends === true : type === 'ask' ? data?.state === 'open' : RAISE.includes(type);
 export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived askable pinned repo folder ask tasks'.split(' '));
 // CAT-2: Mission's built-in widgets, the one list the space check (mission-fields.mjs), both pages and the shipped guide read.
-// tile: one of P9's own top-row tiles (W-D), not a panel; label: its name on the page and in the guide.
+// label: its name on the page and in the guide.
 export const WIDGETS = Object.freeze([
   { id: 'waiting', label: 'Waiting on you' }, { id: 'usage', label: 'Usage' }, { id: 'apps', label: 'Apps and pages' },
   { id: 'notifications', label: 'Notifications' }, { id: 'primary', label: 'Main project' },
-  { id: 'idea', tile: true, label: '+ New idea' }, { id: 'sprint', tile: true, label: 'Sprint status' }, { id: 'edit', tile: true, label: 'Edit names and icons' },
 ].map((w) => Object.freeze(w)));
 // CAT-2: the pace mark (A3), for the Usage page (helpers.mjs), the plan_usage tool (limits.mjs) and the history table's CHECK
 // (usage-history.mjs). A plan window that is used evenly reaches 100% exactly when it resets, so "how far through the window
