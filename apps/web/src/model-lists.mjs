@@ -1,13 +1,14 @@
 // The agents' model and picker lists (the daemon's, from GET /chat's lists), shared by the old screen (controller.mjs) and
 // /next; each page has its own copy. listsAt: when the kept list was reported; only a newer report replaces it (takeLists,
 // newLists), so replaying an old chat never puts an old list back. listState: 'loading' | 'ok' | 'failed' | 'kept'. listDef:
-// what a new session of that agent starts on, { model, pickers: { id: value } }.
-export const lastModels = {}, lastPickers = {}, listsAt = {}, listState = {}, listDef = {};
+// what a new session of that agent starts on, { model, pickers: { id: value } }. listMark: what a new chat starts on, the same
+// shape: the Settings New chats default while the agent offers it, else listDef (the daemon's chat.mjs markOf).
+export const lastModels = {}, lastPickers = {}, listsAt = {}, listState = {}, listDef = {}, listMark = {};
 // A list read, for the agents named (GET /agents can add one later): true while one is still loading, so the caller asks again.
 export function takeLists(lists, agents) {
   let loading = false;
   for (const a of agents) { const l = lists?.[a]; if (!l) continue;
-    listState[a] = l.state; loading ||= l.state === 'loading'; if (l.def) listDef[a] = l.def;
+    listState[a] = l.state; loading ||= l.state === 'loading'; if (l.def) listDef[a] = l.def; if (l.mark) listMark[a] = l.mark;
     if (Array.isArray(l.model?.options) && l.at >= (listsAt[a] || 0)) { lastModels[a] = l.model; lastPickers[a] = Array.isArray(l.pickers) ? l.pickers : []; listsAt[a] = l.at; } }
   return loading;
 }

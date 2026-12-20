@@ -14,7 +14,7 @@ const PROFILE_AGENT = 'claude';
 import { ownPrompts } from './prompt-recall.mjs';
 import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
-import { lastModels, lastPickers, listState, listsAt, listDef, takeLists, newLists, pickerKind } from '../model-lists.mjs';
+import { lastModels, lastPickers, listState, listsAt, listDef, listMark, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 
 // Names until GET /agents answers; loadAgents adds every catalog agent's short name.
 const NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -479,9 +479,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick, planP, plan, modeNow } = s ? live(s) : {};
     const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), val = p => pick[p.id] ?? (s.pickers ? p.current : '');
     // "(Default)" marks what a new chat starts on (the old screen's isDefault): the saved New chats default while the agent
-    // still offers it, else the agent's own start value. Not on a profile chat, nor on a row the agent already calls default.
-    const startOn = (g, p) => { const mine = p ? pickerKind(p) === 'effort' && starts?.[g]?.effort : starts?.[g]?.model;
-      return mine && (p ? p.options : lastModels[g]?.options)?.some(o => o.value === mine) ? mine : p ? listDef[g]?.pickers?.[p.id] : listDef[g]?.model; };
+    // still offers it, else the agent's own start value. A save in this window's Settings (starts) counts at once; else the
+    // daemon's list says it (listMark), which a phone, with no New chats page, has only from there. Once this window has
+    // Settings' answer, a cleared default is the agent's own value, not the list's older mark.
+    // Not on a profile chat, nor on a row the agent already calls default.
+    const startOn = (g, p) => { const mine = p ? pickerKind(p) === 'effort' && starts?.[g]?.effort : starts?.[g]?.model, m = starts ? listDef[g] : listMark[g] ?? listDef[g];
+      return mine && (p ? p.options : lastModels[g]?.options)?.some(o => o.value === mine) ? mine : p ? m?.pickers?.[p.id] : m?.model; };
     const dflt = (g, p, o) => !s?.profile && !String(g).startsWith('profile:') && !/default/i.test(o.name) && o.value === startOn(g, p) ? o.name + ' (Default)' : o.name;
     const name = s?.profile?.name || agentList?.find(x => x.id === a)?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;

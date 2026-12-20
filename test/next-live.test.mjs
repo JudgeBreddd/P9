@@ -12,7 +12,7 @@ import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
-import { lastModels, lastPickers, listsAt, listState, listDef } from '../apps/web/src/model-lists.mjs';
+import { lastModels, lastPickers, listsAt, listState, listDef, listMark } from '../apps/web/src/model-lists.mjs';
 import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
@@ -4683,6 +4683,19 @@ test('live store: the model and effort menus mark the start default', async (t) 
   win.dispatchEvent(new CustomEvent('p9-new-chat-defaults', { detail: { claude: { effort: 'high', model: 'deep' } } }));
   const n = await until(store, s => s.models[0].name === 'Deep (Default)');
   assert.deepEqual([n.models.map(m => m.name), n.modelMenu.efforts.map(e => e.label)], [['Deep (Default)', 'Quick', 'Auto (default)'], ['Low', 'High (Default)', 'Gone']], 'Settings\' save is shown at once');
+});
+
+// A phone cannot read the New chats defaults (phone-chat.mjs refuses newChatDefaults with no set): its marks come from
+// the daemon's lists (mark, chat.mjs markOf), which carry the saved default.
+test('live store: with no New chats defaults to read, the menus mark what the daemon\'s lists say a new chat starts on', async (t) => {
+  const o = (...v) => v.map(x => ({ value: x, name: x[0].toUpperCase() + x.slice(1) }));
+  const lists = () => ({ claude: { state: 'ok', at: 1001, def: { model: 'quick', pickers: { effort: 'high' } }, mark: { model: 'deep', pickers: { effort: 'low' } },
+    model: { current: 'deep', options: o('deep', 'quick') }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: 'high', options: o('low', 'high') }] } });
+  const b = bridge({ lists, act: a => a === 'newChatDefaults' ? { status: 400, body: { error: 'refused' } } : null });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); for (const k of [lastModels, lastPickers, listsAt, listState, listDef, listMark]) delete k.claude; });
+  const s = await until(store, s => s.modelMenu.efforts.some(e => e.label.includes('(Default)')));
+  assert.deepEqual([s.models.map(m => m.name), s.modelMenu.efforts.map(e => e.label)], [['Deep (Default)', 'Quick'], ['Low (Default)', 'High']], 'the saved defaults, not the agent\'s own');
 });
 
 // The model menu reads the live lists (model-lists.mjs, shared with the old screen): the chat's agent's models and effort,
