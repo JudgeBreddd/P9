@@ -3,27 +3,13 @@
 // block on a narrow screen. The page runs on the built /next with the window's bridge answering as the daemon does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
+import { openDist } from './next-live-shared.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const distDir = path.join(root, 'apps/web/dist');
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const Q1 = 'aaaaaaaa-0000-4000-8000-000000000001', Q2 = 'aaaaaaaa-0000-4000-8000-000000000002', Q3 = 'aaaaaaaa-0000-4000-8000-000000000003', Q4 = 'aaaaaaaa-0000-4000-8000-000000000004';
 
 test('/next Asks: the block under its message, Asks N and the chat badge, an answer sent and shrunk, live from the push, and a narrow screen', { timeout: 90000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
 
@@ -160,14 +146,7 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
 // The Workspace card's Asks switch: on, Asks (0) with none open; off, gone at 0 and back while one waits, until answered
 // or withdrawn. Asks and Scheduled are in the card's checklist.
 test('/next card: Asks on shows Asks (0); switched off it shows only while an Ask waits', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const shot = async name => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };

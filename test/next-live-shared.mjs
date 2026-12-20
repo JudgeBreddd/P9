@@ -92,6 +92,18 @@ export const opened = async (b, id = A) => { const store = createLiveStore(creat
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const distDir = path.join(root, 'apps/web/dist');
 export const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+// A static server for apps/web/dist and a browser, both closed when the test ends.
+export async function openDist(t) {
+  const server = http.createServer(async (req, res) => {
+    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  return { server, browser };
+}
 export const swapBridge = ({ list, history = [], deleted = () => ({ status: 200, body: {} }), profiles = [], also = [], codexAlso = [] }) => {
   // The page's model lists keep only the newest report per agent (model-lists.mjs), so extra codex models report later.
   const lists = () => ({ codex: { state: 'ok', at: codexAlso.length ? 9.9e12 : 9.6e12, model: { current: 'm', options: [{ value: 'm', name: 'M' }, ...codexAlso] }, pickers: [] },

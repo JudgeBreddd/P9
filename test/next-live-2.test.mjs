@@ -7,7 +7,6 @@ import http from 'node:http';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard, changeName } from '../apps/web/src/next/live-card.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
@@ -16,7 +15,7 @@ import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mj
 import { TAIL_MAX, canonKey } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, MIME, N0, N1, T0, bridge, chunk, distDir, ev, mine, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 
 test('live store: during an agent change the old chat stays open and the new one stays out of the list until the box has moved', async (t) => {
   const E = 'chat-s6';
@@ -301,14 +300,7 @@ test('every Mission action /next and its Bento board ask the bridge for is one t
 });
 
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   // The bridge in the page: the same answers, the long-poll never answering.
@@ -695,14 +687,7 @@ test('quote context: the sentence around a pick, the nearest match, and the line
 // block with Copy, a link that opens through main with its host shown, and raw HTML as text. A pick across the bold word
 // reads as drawn ("Here is bold text."), not as the separate pieces the page holds.
 test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes the words as they read', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const reply = 'Here is **bold** text.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1\n```\n\nSee [the docs](https://example.com/docs) <img src=x onerror="window.__pwned=1">\n\n```py\n' + Array.from({ length: 30 }, (_, i) => `n${i} = ${i}`).join('\n') + '\n```';
@@ -831,14 +816,7 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
 });
 
 test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -1006,14 +984,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
 });
 
 test('/next live: Hide steps hides the tool calls and is kept; the newest artifact opens once at turn end, not over an open one, and its view steps between versions; a worker\'s approval shows under its title', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const W = '44444444-4444-4444-8444-444444444444';
@@ -1190,14 +1161,7 @@ test('/next Changes: a name under a Windows folder drops the folder; a Linux bac
 });
 
 test('/next live: Open plan on a plan approval and Open beside the plan bar show the plan as Markdown, a finished entry struck', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const HISTORY = [ev(1, A, 'user', { text: 'Plan the fix' }),
@@ -1239,14 +1203,7 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
 });
 
 test('/next live: a chat starts with no sample chips; an artifact opens in its frame from its chip or its row, which add no chip', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>x</p>\n```\n' }, messageId: 'm3' });
@@ -1406,14 +1363,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
 });
 
 test('/next live: a sent picture opens full size, and Esc, a click on it or a click beside it closes it', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -1449,14 +1399,7 @@ test('/next live: a sent picture opens full size, and Esc, a click on it or a cl
 });
 
 test('/next live: a sent picture far above the view is read only when scrolled near it', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -1486,14 +1429,7 @@ test('/next live: a sent picture far above the view is read only when scrolled n
 });
 
 test('/next live: a picture opens centred on desktop and phone; arrows and swipes step through the chat\'s pictures, and a pinched one pans instead', { timeout: 90000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   // A wide picture, a tall one, and a wide one in a later message: pictures far bigger than the screen.
   const WIDE = 'iVBORw0KGgoAAAANSUhEUgAABkAAAAPoAQMAAAC8taDAAAAAA1BMVEUAAACnej3aAAAA2UlEQVR42u3BMQEAAADCoPVP7W8GoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDcRVQABr+DkXQAAAABJRU5ErkJggg==';
   const TALL = 'iVBORw0KGgoAAAANSUhEUgAAA4QAAAV4AQMAAADCAIEgAAAAA1BMVEUAAACnej3aAAAAsklEQVR42u3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg1wBvjgABVQIx+QAAAABJRU5ErkJggg==';
@@ -1602,14 +1538,7 @@ test('/next live: a picture opens centred on desktop and phone; arrows and swipe
 
 // The chat row's ⋯ menu: each item asks the daemon's route the old screen asks, applies the answer, and says a refusal.
 test('/next live: the agent\'s /command list above the box filters, fills in on Tab, Enter or a click, and a filled command sends alone', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const D = '44444444-4444-4444-8444-444444444444';
@@ -1662,14 +1591,7 @@ test('/next live: the agent\'s /command list above the box filters, fills in on 
 });
 
 test('/next live: the clock beside the paperclip schedules the box\'s text with the old card\'s checks and calls, and lists, pauses and removes the chat\'s schedules', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const AG = '55555555-5555-4555-8555-555555555555', MINE = '66666666-6666-4666-8666-666666666666', soon = new Date(Date.now() + 7200000).toISOString();
@@ -1767,14 +1689,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
 });
 
 test('/next live: the Schedule a prompt dialog fits the window with a long prompt in its list, the title wrapped, nothing cut off on the right', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const soon = new Date(Date.now() + 7200000).toISOString(), LONG = 'Check-the-deploy-log-on-every-server-and-say-which-one-is-behind-'.repeat(4) + 'then stop';
   const SCHEDS = [{ id: '55555555-5555-4555-8555-555555555555', text: LONG, by: 'agent', paused: false, chat: A, nextRun: soon, everyMinutes: 60, last: soon + ' ' + LONG }];
   for (const [width, height] of [[1440, 900], [390, 844]]) {
@@ -1808,14 +1723,7 @@ test('/next live: the Schedule a prompt dialog fits the window with a long promp
 });
 
 test('/next live: the chat row menu pins, renames, moves with Undo, archives with Undo, opens to questions and deletes after its confirm', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   await page.addInitScript(({ AGENTS, LIST, HISTORY }) => {
@@ -2408,14 +2316,7 @@ test('New chat beside an agent change: its row shows while the change is out, an
 });
 
 test('/next live: comments on an artifact: picked text, several comments, sent as one message to its chat; kept on reopen, cleared by Cancel or another artifact', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact Demo page\n<p>the big title</p>\n```\n\n```html artifact Other\n<p>y</p>\n```\n' }, messageId: 'm3' });
@@ -2497,14 +2398,7 @@ test('/next live: comments on an artifact: picked text, several comments, sent a
 });
 
 test('/next saved drafts: Ctrl+S saves the box aside, the menu takes one back or deletes it, on the old screen\'s list', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -2586,14 +2480,7 @@ test('/next saved drafts: Ctrl+S saves the box aside, the menu takes one back or
 // Continue on phone: the old screen's dialog (phone-link.mjs) from the chat's title row: the QR and the link on the daemon's
 // remote address, or how to turn remote logins on when it has none.
 test('/next Continue on phone: the QR and link for this chat, or how to turn remote logins on', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Done.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
@@ -2663,14 +2550,7 @@ test('/next Continue on phone in the desktop app shows the daemon\'s remote addr
 });
 
 test('/next status bar: chats live, the running count, the daemon or remote line in the old words, and Disconnect', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const errors = [];
   const open = async (status) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -2736,14 +2616,7 @@ test('/next status bar: chats live, the running count, the daemon or remote line
 // A chat whose turn ended with background work still going runs: Stop all shows in its header and the status line counts
 // it, for Claude and Codex alike; a chat with nothing left running is not counted.
 test('/next desktop: a chat idle after its turn with a background task counts as running and offers Stop session in its side bar menu, Claude and Codex, as does a lead chat whose worker runs; a refused stop of a chat not open says so in the bell; no Stop all in the header', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const D = '44444444-4444-4444-8444-444444444444', E = '55555555-5555-4555-8555-555555555555', F = '66666666-6666-4666-8666-666666666666', G = '77777777-7777-4777-8777-777777777777';
   const list = [{ ...LIST[0], tasks: 1 }, LIST[1],
     { id: D, provider: 'codex', title: 'Codex watcher', folder: '/w', project: 'p1', created: T0, used: T0 + 7000, state: 'idle', tasks: 1 },
@@ -2802,14 +2675,7 @@ test('/next desktop: a chat idle after its turn with a background task counts as
 // Remote mode on /next: the old screen's connecting layer and asks, drawn from the status bar's getStatus poll. Each
 // password goes to main once and its field is empty when its window opens again; the chunk loads only in remote mode.
 test('/next remote connect: the connecting layer, the ssh and admin password windows, the window after connecting and the Keep note', { timeout: 90000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const errors = [];
   const open = async (status, down = false) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -3010,14 +2876,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
 // move events drawn as the chat falling into the black hole, "Open it on <host>?" and "Finish the move?" after a reload.
 // The chunk loads only on first use.
 test('/next send to remote: the button, the files ask, the move drawn with Cancel, Open it on the remote, refusals with Open Settings at a limit\'s Send files box, and Finish the move', { timeout: 90000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const errors = [];
   const D = '44444444-4444-4444-8444-444444444444';
   const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
@@ -3302,14 +3161,7 @@ test('live store: the branch PR is read with the status and again when asked, Vi
 // button), a refused commit says why under the row and reopens with what was typed, Push asks first and sends the
 // confirmation, Pull from the menu; each answer's words are git-state.mjs's.
 test('/next: the git row commits, pushes after its confirmation and pulls, and says each answer', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -3403,14 +3255,7 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
 // An idle chat whose PR checks are running: the 30 s re-read of the PR changes nothing on screen while GitHub answers
 // the same thing. The row stays, the cards under it do not move, and the thread is not touched and keeps its place.
 test('/next: an idle chat stays still while its running PR checks are read again', { timeout: 90000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const LONG = [{ ...LIST[0], used: T0 + 200000 }];
   const LONG_HISTORY = Array.from({ length: 30 }, (_, i) => [ev(3 * i + 1, A, 'user', { text: 'Question ' + i }),
     ev(3 * i + 2, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Answer ${i}: ` + 'some words to read '.repeat(30) }, messageId: 'm' + i }),
@@ -3474,14 +3319,7 @@ test('/next: an idle chat stays still while its running PR checks are read again
 // asks first and sends the confirmation, View PR opens the link GitHub gave again, Open PR's dialog starts from the
 // commit and refuses no title; the sidebar row carries #N.
 test('/next: the PR row readies, fixes into the box, merges after its ask, views and opens a PR', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -3596,14 +3434,7 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
 // never one typed while it wrote), the button is off while the message has text, no ticked file says so and sends
 // nothing, a refusal says the old toast's words in the dialog, and the PR's title and body fill only if untouched.
 test('/next: Write it drafts the commit message and the PR text, and never replaces what was typed', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -3735,14 +3566,7 @@ test('live store: the macro form saves, edits and deletes in the open chat\'s pr
 });
 
 test('/next: the macro form adds, refuses a taken key, edits, and deletes after its ask, sending the fields typed', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -3842,14 +3666,7 @@ test('/next: the macro form adds, refuses a taken key, edits, and deletes after 
 });
 
 test('/next: a project with no macros adds its first from the card, and a chat outside a project has no New', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -3897,14 +3714,7 @@ test('/next: a project with no macros adds its first from the card, and a chat o
 });
 
 test('/next: a 100001-character paste shows too long and Save stays off; a row\'s Output shows a finished run\'s output and opens a running one\'s terminal', { timeout: 90000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const shot = async (name, el = page) => { const png = await el.screenshot({ animations: 'disabled' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
@@ -3987,14 +3797,7 @@ test('/next: a 100001-character paste shows too long and Save stays off; a row\'
 });
 
 test('/next: a macro with inputs asks for them before it runs; Cancel runs nothing, Run sends them in order', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -4043,14 +3846,7 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
 // on the open chat as a key run; the goal line shows the saved text, Enter saves, a refused save says why and keeps the
 // text, Escape puts the saved text back.
 test('/next: a macro\'s key runs it on the open chat; the goal line saves on Enter, says a refused save, Escape puts it back', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -4170,14 +3966,7 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
 // /next's agent goal line (the old screen's data-goal, server setGoal): not met yet with the agent's checks and its last
 // check, Set again and Clear while active; another state shows instead, without Set again; a refused press says why.
 test('/next: the agent\'s goal shows its checks and last check, Set again and Clear go to the agent, and a refusal is said', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const goals = { [LIST[0].id]: { objective: 'ship the goal line', status: 'active', iterations: 2, lastReason: 'one test still fails' }, [LIST[1].id]: { objective: 'tidy up', status: 'paused' } };
@@ -4221,14 +4010,7 @@ test('/next: the agent\'s goal shows its checks and last check, Set again and Cl
 // /next's chats list, as the old panel's rows: an unread or failed mark, Stop on a row whose turn runs, more than three
 // workers folded under a Show N workers row, project jumps in Ctrl K and the top bar's who-is-working line.
 test('/next: rows show unread and failed marks and a Stop, big worker families fold, Ctrl K jumps to projects, the top bar says who works', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const W = [1, 2, 3, 4, 5].map(n => `7777777${n}-7777-4777-8777-777777777777`);
@@ -4315,14 +4097,7 @@ test('/next: rows show unread and failed marks and a Stop, big worker families f
 // view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
 // view aside while a dialog is open, says the old refusal words, and ends the view when closed.
 test('/next: the Preview panel places the desktop view over its area, hides it under a dialog or a toast that slides in, says why it was refused, ends it on close', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -4402,14 +4177,7 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
 
 // A reply long enough to scroll the thread.
 test('/next: Dev Focus lays the editor view over its area, steps aside under a dialog, stills it under a menu, goes files-only beside the chat, docks a terminal', { timeout: 90000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -4704,14 +4472,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
 });
 
 test('/next: Dev closes and opens the chats sidebar (button and Ctrl B), drags the editor/chat divider, keeps both over a reload', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -4801,14 +4562,7 @@ test('/next: Dev closes and opens the chats sidebar (button and Ctrl B), drags t
 });
 
 test('/next: Dev\'s docked terminal grows from its grip, stops at 120 px and at 70% of the window, and steps 24 px by key', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -4859,14 +4613,7 @@ test('/next: Dev\'s docked terminal grows from its grip, stops at 120 px and at 
 });
 
 test('/next: Chat closes its chats sidebar too (button, Ctrl B from the message box), one state with Dev, kept over a reload', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -4937,14 +4684,7 @@ test('/next: Chat closes its chats sidebar too (button, Ctrl B from the message 
 });
 
 test('/next: the chats are one list, pinned first, then the newest message; a turn starting or ending moves nothing', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const P = '44444444-4444-4444-8444-444444444444', X = '55555555-5555-4555-8555-555555555555', Y = '66666666-6666-4666-8666-666666666666';
@@ -4992,14 +4732,7 @@ test('/next: the chats are one list, pinned first, then the newest message; a tu
 });
 
 test('/next: the projects menu shows all 12 projects in a tall window and scrolls only once it would pass the bottom of a short one', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const projects = Array.from({ length: 12 }, (_, i) => ({ id: 'p' + (i + 1), name: 'Project ' + (i + 1), folder: '/w' + i }));
@@ -5072,14 +4805,7 @@ test('live store: a turn that ends off screen leaves its unseen mark until the c
 });
 
 test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Center, a notice waits there until dismissed, a row opens its chat', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const D = '44444444-4444-4444-8444-444444444444', errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -5140,14 +4866,7 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
 });
 
 test('/next: P9\'s own events are notices kept in the bell: a chat it stopped for idle time or memory, near its memory limit, restarting, not answering and back up', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   // The live poll as the daemon answers it: its boot on every reply; window.push(events, extra) adds one reply's fields
@@ -5212,14 +4931,7 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
 });
 
 test('/next: P9\'s health readings are notices said once each way: total memory at the cap, P9 answering slowly, and back to normal; a back notice the window never heard go wrong says nothing; P9\'s own failures too', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   // The live poll as the daemon answers it: window.health rides on every reply, as the daemon's does; window.poll() answers once more.
@@ -5295,14 +5007,7 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
 });
 
 test('/next: a notice opens its one-notice window from its toast or its row in the center; Back and Dismiss return to the center', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -5358,14 +5063,7 @@ test('/next: a notice opens its one-notice window from its toast or its row in t
 });
 
 test('/next: a press on the toast stack does not close an open dialog', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -5409,14 +5107,7 @@ test('/next: a press on the toast stack does not close an open dialog', { timeou
 });
 
 test('/next: a toast raised before Settings opened is on top of it, and a plain click on its Open opens its notice', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -5466,14 +5157,7 @@ test('/next: a toast raised before Settings opened is on top of it, and a plain 
 });
 
 test('/next: Ctrl+K opens the command list: its commands with their keys, then the open chats; typing narrows it, Enter runs the row', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -5548,14 +5232,7 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
 });
 
 test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and the Maintenance fixes; Stop all sessions opens Settings at Sessions, whose Stop all asks once, stops every session and keeps Persistent', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -5653,14 +5330,7 @@ test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and th
 });
 
 test('/next: the Git rows in Ctrl+K: only the ones the branch allows; a row opens the side cards and runs as the Git card\'s menu does', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   // 1280: the side cards start closed, so a row has to open them.
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -5717,14 +5387,7 @@ test('/next: the Git rows in Ctrl+K: only the ones the branch allows; a row open
 });
 
 test('/next: the waiting folder in the bell: new items need you, old ones wait, the review window saves and skips', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(({ LIST, HISTORY }) => {
@@ -5814,14 +5477,7 @@ test('/next: the waiting folder in the bell: new items need you, old ones wait, 
 // A DUWOP theme from Settings → General → Theme repaints /next in its colours, stays after a reload, and its colours go to the
 // Dev Focus editor (window.p9.look); P9 puts P9's own back. A saved theme P9 does not offer loads as P9.
 test('/next: Settings → General → Theme repaints the page in a DUWOP theme\'s colours, keeps it after a reload, sends the colours to the editor; P9 goes back', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript((LIST) => {
@@ -5877,14 +5533,7 @@ test('/next: Settings → General → Theme repaints the page in a DUWOP theme\'
 });
 
 test('/next: the Settings window has the old six pages (Bento for Mission), General\'s rows and each focus mode\'s switch; each saves through the bridge, and Your name reaches the waiting item', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript((LIST) => {
@@ -6043,14 +5692,7 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
 });
 
 test('/next: pets are off by default; Settings → General → Pets turns them on in Claude and Codex chats and off again', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const chunks = []; page.on('request', r => { if (r.url().endsWith('.js')) chunks.push(r.url()); });
@@ -6150,14 +5792,7 @@ test('/next: pets are off by default; Settings → General → Pets turns them o
 });
 
 test('/next: Settings → General has the Maintenance group: Updates and Nightly through the updater, the fixes with the old toasts', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   // updater: this window's updater is on; source: a source checkout (Rebuild shows).
   const open = async ({ updater, source }) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -6242,14 +5877,7 @@ test('/next: Settings → General has the Maintenance group: Updates and Nightly
 });
 
 test('/next: Settings → General has the Security settings: the lock and File protection through the daemon, Unrestricted mode as one change', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -6323,14 +5951,7 @@ test('/next: Settings → General has the Security settings: the lock and File p
 });
 
 test('/next: Settings → Git sets who writes a commit message and how, through the daemon', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -6416,14 +6037,7 @@ test('/next: Settings → Git sets who writes a commit message and how, through 
 
 // The old screen's Remote group (settings-view.mjs serverRow, openOnRow) on /next's Remote Connect page.
 test('/next: Settings → Remote Connect lists the remotes with Connect, Remove, the keep pick and Offer a P9 key again; Add remote, Open P9 on and Use this computer', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const errors = [];
   // host: the remote this window works on (null: this computer), as main's p9:server answers with no args.
   const open = async host => {
@@ -6525,14 +6139,7 @@ test('/next: Settings → Remote Connect lists the remotes with Connect, Remove,
 // The Workspace card's machine line: this computer by its hostname (main's p9:server self), a remote by its host, each by
 // the name chosen in Settings → Remote Connect; a click opens the old screen's server menu (controller.mjs renderServerMenu).
 test('/next: the Workspace card names the machine from its hostname, a name set in Remote Connect shows after a reload, and the line opens the server menu, solid and inside the card', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const errors = [];
   // host: the remote this window works on (null: this computer). The names live in localStorage, as main keeps them over a reload.
   const open = async (host, context) => {
@@ -6637,14 +6244,7 @@ test('/next: the Workspace card names the machine from its hostname, a name set 
 });
 
 test('/next: Settings → Remote Connect lists the phones asking and signed in, with Approve, Refuse and Remove, a phone that asks while open, and Try again when the list fails', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const errors = [];
   // host: the remote this window works on (null: this computer). window.devStatus: what the daemon's /devices answers.
   const open = async (host, status) => {
@@ -6744,14 +6344,7 @@ test('/next: Settings → Remote Connect lists the phones asking and signed in, 
 });
 
 test('/next: Anymouse in the top bar sends an idea, a bug or a gripe, counts to 50,000, offers GitHub in the browser when the token is refused, and keeps or clears the note as the old screen does', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const errors = [];
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on('pageerror', e => errors.push(e.message));
@@ -6842,14 +6435,7 @@ test('/next: Anymouse in the top bar sends an idea, a bug or a gripe, counts to 
 });
 
 test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop idle chats through the daemon', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -6915,14 +6501,7 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats and Stop
 });
 
 test('/next: an agent name, mode or id with markup in it shows as text in the chat pane and in Settings, and an id outside a-z 0-9 - is not taken', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -6974,14 +6553,7 @@ test('/next: an agent name, mode or id with markup in it shows as text in the ch
 });
 
 test('/next: Settings → Chat Focus sets each agent\'s New chats start in mode, model and effort, a loosened mode asking first', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -7065,14 +6637,7 @@ test('/next: Settings → Chat Focus sets each agent\'s New chats start in mode,
 });
 
 test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove, the key or a key command, the not-encrypted warning', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -7168,14 +6733,7 @@ test('/next: Settings → Chat Focus has Provider profiles: add, edit and remove
 });
 
 test('/next: Settings → General has Delegation and Sprints: each worker\'s provider, model and effort through the daemon', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -7276,14 +6834,7 @@ test('live store: the cards an agent pinned, a card replaced by its id, taken do
 });
 
 test('/next: the cards an agent pinned show above the composer, with their id and kind, Markdown drawn and HTML as text', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const history = [...HISTORY,
@@ -7353,14 +6904,7 @@ test('live store: the newest worker report shows above the composer, its line le
 });
 
 test('/next: the worker report shows folded to its title above the composer, slides up and down, and its x closes it for good', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const history = [...HISTORY, ev(9, A, 'card', { id: 'ready-' + B, kind: 'report', text: 'Shipped **4b33af2a**.\n- tests green' })];
@@ -7408,14 +6952,7 @@ test('/next: the worker report shows folded to its title above the composer, sli
 });
 
 test('/next: on a phone, a chat another chat started sits right under it, and a family with a running chat keeps its place', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   // Each child is newer than its parent, so by age alone it would be listed above it.
@@ -7458,14 +6995,7 @@ test('/next: on a phone, a chat another chat started sits right under it, and a 
 });
 
 test('/next: a worker chat has Notes, its notes file read again each time it opens, with the old words for no file and a failed read', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const history = [ev(1, A, 'user', { text: 'Build it' }), chunk(2, A, 'Done.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
@@ -7516,14 +7046,7 @@ test('/next: a worker chat has Notes, its notes file read again each time it ope
 // Workspace scope kept, and a file in the modal editor: save, the changed-on-disk choices, a refused save's words, Discard,
 // an image and a project's own file read-only. The page reads only through window.p9.mission.
 test('/next: the live Files panel browses the project, opens a file in the editor, saves, handles a disk change, shows an image and a read-only project file', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const P3 = '44444444-4444-4444-8444-444444444444';
@@ -7733,14 +7256,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
 // ask, one request per click, delete asked first and sent with the hash of the bytes read just then, a draft moved with its
 // file's new name, and none of it on a project's own files.
 test('/next Files panel: New file, New folder, rename and delete go through the guarded routes, ask first and show refusals', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const P3 = '44444444-4444-4444-8444-444444444444', PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -7873,14 +7389,7 @@ test('/next Files panel: New file, New folder, rename and delete go through the 
 // move.tsx's files ask (with the Syncthing warning), the send's bar, and Sent / Nothing to send / a refusal's words. Only on
 // the desktop's local window, never for a project's own files; the move chunk loads on the first press.
 test('/next Files panel: Send files asks, sends with its bar, says what was sent, and is shown only for a local desktop folder', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const errors = [];
   const P3 = '44444444-4444-4444-8444-444444444444';
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
@@ -8020,14 +7529,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
 // the Files editor: a workspace file by its path, a file outside the workspace by its real path, a project's own file
 // read-only by its project. A path the daemon no longer finds says so and stops being a link; one it never found stays text.
 test('/next: a path in a reply opens in the Files editor, at its line; one gone since the reply says so and stops being a link', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const P3 = '44444444-4444-4444-8444-444444444444';
@@ -8115,14 +7617,7 @@ test('/next: a path in a reply opens in the Files editor, at its line; one gone 
 // A long line in a file opened from a chat wraps, as on the old screen: no sideways scroll, and the gutter keeps one number per
 // line, on the first row of each wrapped line, on the desktop and at a phone's width.
 test('/next: a file opened from a chat wraps its long lines, with each line number on its first row, at 1440 and 390 wide and for a reopened draft', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const history = [ev(1, A, 'user', { text: 'Where is it?' }), chunk(2, A, 'See `docs/wide.txt`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
@@ -8180,14 +7675,7 @@ test('/next: a file opened from a chat wraps its long lines, with each line numb
 // main (window.p9.openFound), as on the old screen, with main's refusal as a toast. Without openFound (the phone, a
 // browser) a pdf or another kind comes over in pieces and is shared, opened or downloaded there.
 test('/next: a folder in a reply opens Files at it; a pdf or another kind goes to main, and opens on the phone without main', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const history = [ev(1, A, 'user', { text: 'Where?' }), chunk(2, A, 'See the folder `docs/deep/sub`, `doc.pdf`, `pack.zip`, `far.zip`, `big.pdf` and `slow.pdf`.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
   const open = async (main, host = 'far-host') => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -8347,14 +7835,7 @@ test('/next in the desktop app says what is new after an update, once', { timeou
 });
 
 test('/next: the setup wizard opens itself on the first start, picks and signs in an agent, says each failure and its fix, Skip leaves the Set up row in the bell', { timeout: 120000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -8521,14 +8002,7 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
 });
 
 test('/next: the setup wizard\'s terminal screen installs tmux with the admin password here, and on a remote asks there', { timeout: 120000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -8620,14 +8094,7 @@ test('/next: the setup wizard\'s terminal screen installs tmux with the admin pa
 // The setup wizard's welcome screen offers a remote, as the old screen does: Connect to a remote shows the same rows as
 // Settings > Remote Connect (the ssh config's hosts, Add remote, Connect), and Hide puts them away.
 test('/next: the setup wizard\'s welcome screen connects to a remote over ssh with the Remote Connect rows', { timeout: 120000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -8713,14 +8180,7 @@ test('/next: the setup wizard\'s welcome screen connects to a remote over ssh wi
 });
 
 test('/next: the Usage page shows each plan\'s windows with their pace, the totals, Tokens with a range, and says so when a read fails', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -8867,14 +8327,7 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
 });
 
 test('/next: the Usage page shows every agent\'s sign-in in one group below the limits, totals and tabs, and Sign in starts the agent\'s own sign-in', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
@@ -9049,14 +8502,7 @@ test('live store: a search pick pages back to its message; opening another chat 
 // The old screen's chat marks (chat-view.mjs event()): a message sent again after a restart, a failed command's exit tag,
 // and Sign in on a not-signed-in error, which opens the setup wizard.
 test('/next: a repeat after a restart, a command\'s exit and Sign in on a not-signed-in error are drawn', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const history = [ev(1, A, 'user', { text: 'Run the build', repeat: true }),
@@ -9090,14 +8536,7 @@ test('/next: a repeat after a restart, a command\'s exit and Sign in on a not-si
 });
 
 test('/next sidebar: right-click opens a row\'s menu, a project archives from its page with Undo and comes back from Archived projects, the bots strip shows the chats going with the sidebar shut', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const D = '55555555-5555-4555-8555-555555555555', W = '66666666-6666-4666-8666-666666666666';
@@ -9178,14 +8617,7 @@ test('/next sidebar: right-click opens a row\'s menu, a project archives from it
 });
 
 test('/next: the macro card says why command macros cannot run and a damaged macros file, lists the chat\'s Scheduled prompts with Edit, opens Sprint view and Sprint Setup, and clears stopped workers', { timeout: 90000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const W = [1, 2, 3].map(n => `7777777${n}-7777-4777-8777-777777777777`), MINE = '66666666-6666-4666-8666-666666666666';
   const SCHEDS = [{ id: MINE, text: 'Summarise the day', by: 'you', paused: false, chat: A, nextRun: new Date(Date.now() + 7200000).toISOString() }];
   const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [], hidden = [] } = {}) => {
@@ -9362,14 +8794,7 @@ test('live store: a streamed piece keeps every unchanged message the same object
 // streaming guarantees, ported for the flip).
 // One chat streaming tool calls under a reader who is busy in it.
 async function streamingKeeps(t, phone) {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const live = LIST.map(c => (c.id === A ? { ...c, state: 'running' } : c));
@@ -9473,14 +8898,7 @@ test('/next live: while tool calls stream in, a scrolled-up chat holds still, th
 test('/next live on a phone: while tool calls stream in, a scrolled-up chat holds still, a touch selection keeps its Comment, and the box keeps its node, text and focus', { timeout: 60000 }, (t) => streamingKeeps(t, true));
 
 test('/next live: a chat hidden behind a footer page or Dev gets steps and text meanwhile, and comes back at the reader\'s place', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   // One chat long enough to read from the middle.
@@ -9549,14 +8967,7 @@ test('/next live: a chat hidden behind a footer page or Dev gets steps and text 
 });
 
 test('/next: a window opens in Chat, and with Chat Focus off opens on the first focus still on', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const open = async (focus) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -9584,14 +8995,7 @@ test('/next: a window opens in Chat, and with Chat Focus off opens on the first 
 });
 
 test('/next: Settings New chats saves go one at a time, a thrown save does not hold the next, an older answer is not shown, and reopening reads what another window saved', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   // The stub keeps the daemon's rule: each save merges its field and counts up rev.
@@ -9673,14 +9077,7 @@ test('/next: Settings New chats saves go one at a time, a thrown save does not h
 });
 
 test('/next live: a resumed chat\'s own model, effort and mode show on its pills after the window reloads', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   // The daemon's half (the session put back on them) is chat.test 'resume: a chat keeps its
