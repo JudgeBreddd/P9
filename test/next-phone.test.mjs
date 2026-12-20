@@ -2366,6 +2366,9 @@ test('a phone\'s /next picks the agent\'s speed for the next send, starts an opt
   const colour = form.getByRole('group', { name: 'colour' });
   assert.deepEqual(await colour.getByRole('button').allTextContents(), ['No answer', 'red', 'blue']);
   assert.equal(await colour.getByRole('button', { name: 'No answer' }).getAttribute('aria-pressed'), 'true', 'an optional choice starts at No answer');
+  await colour.getByRole('button', { name: 'red' }).click();
+  await colour.getByRole('button', { name: 'No answer' }).click();
+  assert.equal(await colour.getByRole('button', { name: 'No answer' }).getAttribute('aria-pressed'), 'true', 'and goes back to it');
   await shot(page, 'phone-next-optional-choice');
   await form.getByRole('button', { name: 'Submit answer' }).click();
   const said = page.getByText(/^ask:\{"action":"accept"/);
@@ -2379,7 +2382,8 @@ test('a phone\'s /next picks the agent\'s speed for the next send, starts an opt
   const warn = page.locator('[data-slot="mode-ask"]');
   await warn.waitFor();
   const red = await warn.locator('h2').evaluate(h => getComputedStyle(h).color);
-  assert.deepEqual(await warn.evaluate(d => [getComputedStyle(d).borderTopColor, getComputedStyle(d).borderTopWidth]), [red, '2px'], 'a red edge');
+  const edge = await warn.evaluate(d => [getComputedStyle(d).borderTopColor, getComputedStyle(d).borderTopWidth, getComputedStyle(d).borderTopStyle]);
+  assert.deepEqual(edge.slice(0, 2), [red, '2px'], 'a red edge: ' + JSON.stringify(edge));
   assert.equal(await warn.getByRole('button', { name: 'Turn on', exact: true }).evaluate(b => getComputedStyle(b).backgroundColor), red, 'Turn on is solid red');
   await shot(page, 'phone-next-mode-warning');
   await warn.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -2390,23 +2394,27 @@ test('a phone\'s /next picks the agent\'s speed for the next send, starts an opt
 // screen and another tap closes it.
 test('a phone\'s /next shows a tool\'s picture once while its steps stay folded, and opens and closes a picture full screen with a tap', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-parity-pictures', { hasTouch: true });
-  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), send = page.locator('[data-slot="chat-dock"] button[aria-label="Send"]');
   await box.fill('images in steps');
-  await box.press('Enter');
+  await send.tap(); // a touch screen's Enter is a new line
   const tool = page.locator('img[alt="Picture from a tool"]'); // inside its full-size button, so no img role of its own
-  await tool.waitFor({ timeout: 30000 });
+  await tool.waitFor({ timeout: 30000 }).catch(async (e) => {
+    const seen = await page.evaluate(() => ({ imgs: [...document.querySelectorAll('img')].map(i => [i.alt, i.src.slice(0, 40)]), text: document.querySelector('main')?.innerText.slice(-600) }));
+    throw new Error(e.message.split('\n')[0] + ' | ' + JSON.stringify(seen) + ' | ' + JSON.stringify(errors));
+  });
   assert.equal(await tool.count(), 1, 'the picture shows once');
   assert.ok(await tool.isVisible(), 'in view');
   assert.equal(await page.locator('[data-slot="step-group"] [aria-expanded="true"]').count(), 0, 'the steps stay folded');
   await shot(page, 'phone-next-tool-picture');
   await box.fill('images');
-  await box.press('Enter');
+  await send.tap();
   const thumbs = page.getByRole('button', { name: 'Show the picture full size' });
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="Show the picture full size"]').length >= 3, null, { timeout: 30000 });
   const view = page.locator('[data-slot="picture-view"]');
   await thumbs.last().tap();
   const big = view.locator('img').first();
   await big.waitFor();
+  await view.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))); // it zooms in as it opens
   const vp = page.viewportSize(), b = await view.boundingBox();
   assert.ok(b.width >= vp.width - 2 && b.height >= vp.height - 2, `full screen: ${JSON.stringify(b)} in ${JSON.stringify(vp)}`);
   await shot(page, 'phone-next-picture-full');
