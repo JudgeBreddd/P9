@@ -28,6 +28,8 @@ import hole from '../black-hole.html?raw';
       import { createElement } from 'react';
       import { createRoot } from 'react-dom/client';
       import NextApp from '../next/NextApp';
+      import { applyTheme, savedTheme } from '../next/look';
+      applyTheme(savedTheme(), false);
       const remote = !!document.querySelector('meta[name="p9-remote"]');
       createRoot(document.getElementById('next-root')!).render(createElement(NextApp));
       // A phone's /next keeps the build's hashed files offline through the phone's service worker (public/sw.js), named by

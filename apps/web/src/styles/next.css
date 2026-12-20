@@ -3,6 +3,7 @@
 @import "shadcn/tailwind.css";
 @import "../solid-glass.css";
 @import "./typeset.css";
+@import "./next-themes.css";
 
 /* Override Solid Glass's Geist font tokens with P9's installed Inter and JetBrains Mono packages. */
 @theme inline {
@@ -99,6 +100,32 @@
   --sidebar-accent-foreground: var(--ink-1);
   --sidebar-border: var(--line-subtle);
   --sidebar-ring: var(--accent-starlight);
+}
+
+/* A DUWOP theme (next-themes.css, data-theme on <html>) sets the shadcn colour tokens; P9's own tokens follow them. */
+.dark[data-theme] {
+  --panel: color-mix(in oklch, var(--background) 50%, var(--card));
+  --glass-rim: var(--border);
+  --glass-inner: color-mix(in oklch, var(--primary) 5%, transparent);
+  --glass-edge: var(--border);
+  --popover-edge: var(--border);
+  --glass-control: var(--secondary);
+  --glass-control-rim: var(--input);
+  --glass-state: var(--accent);
+  --glass-state-rim: var(--border);
+  --glass-state-edge: var(--input);
+  --glass-state-armed: var(--ring);
+  --hover: var(--accent);
+  --hover-faint: color-mix(in oklch, var(--accent) 55%, transparent);
+  --field: var(--card);
+  --field-rim: var(--input);
+  --field-edge: var(--border);
+  --focus-line: var(--ring);
+  --brand: var(--primary);
+  --brand-foreground: var(--primary-foreground);
+  --brand-muted: var(--accent);
+  --link: var(--primary);
+  --status-done: var(--primary);
 }
 
 html,
@@ -247,7 +274,7 @@ body {
    keeps its one-line height and the bottom keeps the default padding: the idle box stays close to its old height. */
 .next-composer-tall [data-slot="composer"] {
   padding-top: 0.75rem;
-  border-color: var(--accent-starlight);
+  border-color: var(--ring);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
 }
 

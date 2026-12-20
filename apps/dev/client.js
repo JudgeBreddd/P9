@@ -368,6 +368,7 @@ document.querySelector('#workbench').inert = false;
 // Event Horizon Azure has a full editor theme of its own, so it is used as it is, with no colours laid over it, except
 // with AMOLED on: then its surfaces go black like the shell's, as in every other look, and its syntax colours stay.
 const AZURE = 'p9-event-horizon-azure';
+const THEMED = 'p9-dev-theme-colours';
 const themeService = await getService(IThemeService);
 // setColorTheme looks a name up as the theme's internal id, which a contributed theme's label or settings name is not, so
 // every theme is passed as the theme itself, found by its settings name. Light Modern's is "Light Modern" (theme-defaults 33.0.9).
@@ -388,7 +389,13 @@ const followLook = async look => {
     return;
   }
   await themeService.setColorTheme(await named(look?.dark === false ? 'Light Modern' : 'P9 Prime'), 2);
-  if (!look) return;
+  // No look, or /next's own colours (no theme id): P9 Prime as it ships, without the colours a theme put over it. Only a theme's
+  // own are cleared (THEMED marks them): the user's own colorCustomizations stay.
+  if (!look?.theme) {
+    if (localStorage.getItem(THEMED)) await v.workspace.getConfiguration().update('workbench.colorCustomizations', undefined, v.ConfigurationTarget.Global);
+    return localStorage.removeItem(THEMED);
+  }
+  localStorage.setItem(THEMED, '1');
   const c = look.colors, bg = c.background, card = c.card, fg = c.foreground, dim = c['muted-foreground'], accent = c.primary;
   await v.workspace.getConfiguration().update('workbench.colorCustomizations', { ...surfaces(bg, card),
     'editor.foreground': fg, foreground: fg, descriptionForeground: dim,
