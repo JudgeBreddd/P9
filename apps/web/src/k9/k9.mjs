@@ -736,7 +736,7 @@ export async function mountK9(outer, opts = {}) {
       ? '<p>Hidden widgets:</p>' + hidden.map((k) => `<button type="button" class="k9-action" data-k9="show" data-i="${insts.indexOf(byKey.get(k))}">${icon('show')}${esc(titleOf(k))}</button>`).join('')
       : '<p>Drag a tile to move it, pull an edge or corner to resize it. The eye button hides a widget; it waits here to come back.'
         + (secsNow().length ? ' Drag a tile onto another section to move it there.' : ' Add section splits the board into named groups.') + '</p>';
-    const mine = insts.filter((i) => i.hand);
+    const mine = insts.filter((i) => i.hand && !i.copy); // a copy is not a widget to delete: Hide takes it off
     tray.innerHTML += `<label class="k9-agent" title="The agent Omakase asks to build a widget">Omakase agent <select class="k9-input" data-k9="agent">${AGENTS.map((a) => `<option value="${esc(a.id)}"${a.id === agent ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
     tray.innerHTML += (mine.length ? '<p>Made by hand:</p>' + mine.map((i) => `<button type="button" class="k9-action" data-k9="wdel" data-key="${esc(i.key)}">${icon('trash')}Delete ${esc(i.title)}</button>`).join('') : '')
       + refusedHtml(folders.refused);
@@ -834,13 +834,20 @@ export async function mountK9(outer, opts = {}) {
     // The redraw replaced the focused button (the catalog arriving, a row gone): focus stays in the panel, on Close.
     if (had && !addEl.contains(document.activeElement)) addEl.querySelector('[data-k9="add"]')?.focus();
   };
+  // A deleted widget: it and its copies leave every layout, with their views and Minimal widths.
+  const dropWidget = (key) => {
+    st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; for (const k of Object.keys(items)) if (k === key || copyBase(k) === key) delete items[k]; return { ...l, items, hidden: l.hidden.filter((k) => k !== key) }; }) };
+    setViews(dropTile(views, key)); // saves the board (or the browser's views) with it
+    if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked */ } }
+  };
   // Keys with a spot in the layout that are not on the board: hidden, or their widget is gone.
   const unseen = (cur) => [...cur.hidden, ...Object.keys(cur.items).filter((k) => !byKey.has(k))];
   // Puts a widget on the board: a hidden one back where it was, a community one at the bottom of its section.
   const putOn = (inst) => {
     const cur = current(st);
     cur.hidden = cur.hidden.filter((k) => k !== inst.key);
-    const sid = secOf(cur, inst.key), band = bands.find((x) => x.id === sid);
+    // A copy with no spot yet goes in the section of the widget it copies.
+    const sid = secOf(cur, !cur.items[inst.key] && inst.copy ? inst.copy : inst.key), band = bands.find((x) => x.id === sid);
     // A community widget has no spot yet: its own size (12-column units, 64px rows) on this board, not the packer's
     // (a lone tile would widen to fill the row).
     const own = () => { const z = inst.size ?? sizeFor(inst.shape); return { w: clamp(z.w * 2, 1, COLUMNS), h: toSquares(z.h, sq()) }; };
@@ -983,7 +990,8 @@ export async function mountK9(outer, opts = {}) {
     if (colsNow() === 1) placeAll(); // the phone column is P9's order, not the user's: no hole is kept
     persist(); marks(); drawBar();
     const edit = bar.querySelector('[data-k9="edit"]'), roomy = !!edit?.offsetParent; // Edit layout is not offered on a phone
-    if (editing) tray.querySelector(`[data-k9="show"][data-i="${insts.indexOf(byKey.get(key))}"]`)?.focus();
+    if (editing && !copy) tray.querySelector(`[data-k9="show"][data-i="${insts.indexOf(byKey.get(key))}"]`)?.focus(); // a copy never goes to Hidden widgets
+    else if (editing) (adding ? addEl.querySelector('[data-k9="add"]') : bar.querySelector('[data-k9="done"]'))?.focus(); // no Edit button while editing
     else (roomy ? edit : bar.querySelector('[data-k9="omakase"]'))?.focus();
     if (copy) return say(`${titleOf(key)} is off the board.`);
     say(`${titleOf(key)} hidden. ${editing ? 'Show it again from Hidden widgets.' : `Bring it back in Edit layout${roomy ? '' : ' on a wider screen'}, from Hidden widgets or Add widget.`}`);
@@ -1181,7 +1189,7 @@ export async function mountK9(outer, opts = {}) {
         mode = 'wset'; modeSec = key; drawBar();
         return bar.querySelector('#k9-set-0')?.focus();
       case 'delete':
-        if (!inst.hand) return;
+        if (!inst.hand || inst.copy) return;
         mode = 'wdel'; modeSec = key; drawBar();
         return bar.querySelector('[data-k9="cancel"]')?.focus();
       default:
@@ -1421,11 +1429,8 @@ export async function mountK9(outer, opts = {}) {
           if (fileBoard) persist();
           return remount(`${gone?.title ?? name} uses the copy that comes with P9 again.`);
         }
-        if (gone) {
-          st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; for (const k of Object.keys(items)) if (k === gone.key || copyBase(k) === gone.key) delete items[k]; return { ...l, items, hidden: l.hidden.filter((k) => k !== gone.key) }; }) };
-          setViews(dropTile(views, gone.key)); // saves the board (or the browser's views) with it
-          if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked */ } }
-        } else if (fileBoard) persist();
+        if (gone) dropWidget(gone.key);
+        else if (fileBoard) persist();
         return remount(`Removed the ${gone?.title ?? name} widget.`);
       }
       case 'share': {
@@ -1480,7 +1485,7 @@ export async function mountK9(outer, opts = {}) {
         return Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(omk?.prompt ?? '')).then(() => say('Prompt copied. Paste it into a new P9 chat.'), pick);
       }
       case 'wdel':
-        if (!byKey.get(b.dataset.key)?.hand) return;
+        if (!byKey.get(b.dataset.key)?.hand || byKey.get(b.dataset.key).copy) return;
         mode = 'wdel'; modeSec = b.dataset.key; drawBar();
         return bar.querySelector('[data-k9="cancel"]')?.focus();
       case 'wdel-yes': {
@@ -1488,7 +1493,7 @@ export async function mountK9(outer, opts = {}) {
         mode = null; modeSec = null;
         if (!gone) { drawBar(); return; }
         handDelete(storage, space, gone.key);
-        setViews(dropTile(views, gone.key));
+        dropWidget(gone.key);
         return remount(`Deleted the ${gone.title} widget.`);
       }
       case 'run-close': {
@@ -1526,9 +1531,10 @@ export async function mountK9(outer, opts = {}) {
         if (omk?.step !== 'wait') return void (how === 'sent' && say(`Sent to ${agentName(who)} in a new P9 chat.`));
         omakase({ step: how, prompt, ask, chat, title, agent: who });
         say(how === 'sent' ? `Sent to ${agentName(who)} in a new P9 chat.` : 'P9 could not send it. Copy the prompt into a P9 chat.');
-        // An agent that did not start answers with an error, not a widget: the panel says so in place of "is making it".
-        if (how === 'sent') firstAnswer(bridge, chat).then((error) => {
-          if (!error || omk?.step !== 'sent' || omk.chat !== chat) return;
+        // An agent that did not start answers with an error, not a widget: the panel says so in place of "is making it", or
+        // of the copy step when the daemon refused the prompt (a start that fails inside it, as a missing agent does, is a 502).
+        if (chat) firstAnswer(bridge, chat).then((error) => {
+          if (!error || omk?.step !== how || omk.chat !== chat) return;
           omakase({ ...omk, step: 'failed', error });
           say(omkEl.querySelector('.k9-omk-text')?.textContent ?? '');
         });

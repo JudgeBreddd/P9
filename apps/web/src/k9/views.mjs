@@ -12,6 +12,7 @@
 // takes those in. DUWOP's bento reads only x, y, w, h, s per tile, and K9 runs that code unchanged, so the views are read
 // and added beside it. The saved layout always holds the Normal size, so a tile comes back to its own size after Minimal or Expanded.
 import { spaceKey, cleanName } from './layout.mjs';
+import { copyBase } from './ekiben.mjs';
 export const VIEWS = ['min', 'norm', 'exp'];
 export const VIEW_NAMES = { min: 'Minimal', norm: 'Normal', exp: 'Expanded' };
 export const MIN_W = 8, EXP_W = 12; // in 24-column units
@@ -85,11 +86,10 @@ export function setSectionView(vs, name, sec, v) {
 // Following the layouts: New layout copies the current one, Rename moves it, Delete and Reset drop it.
 export const copyViews = (vs, from, to) => (own(vs, from) ? put(vs, to, structuredClone(vs[from])) : vs);
 export const renameViews = (vs, from, to) => { const out = copyViews(vs, from, to); if (from !== to) delete out[from]; return out; };
-// A deleted widget: its own view and Minimal width go from every layout.
+// A deleted widget: its own view and Minimal width, and its copies', go from every layout.
 export const dropTile = (vs, key) => Object.fromEntries(Object.entries(vs).map(([name, l]) => {
-  const tiles = { ...l.tiles }, mins = { ...l.mins };
-  delete tiles[key]; delete mins[key];
-  return [name, { ...l, tiles, mins }];
+  const gone = ([k]) => k !== key && copyBase(k) !== key;
+  return [name, { ...l, tiles: Object.fromEntries(Object.entries(l.tiles ?? {}).filter(gone)), mins: Object.fromEntries(Object.entries(l.mins ?? {}).filter(gone)) }];
 }));
 export const dropViews = (vs, name) => { const out = { ...vs }; delete out[name]; return out; };
 export function dropSection(vs, name, sec) {
