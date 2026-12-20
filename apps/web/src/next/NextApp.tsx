@@ -3880,7 +3880,8 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
         {(() => { const ask = (snap as { modeAsk?: { title: string; text: string } | null }).modeAsk, answer = (a: string) => (store as { answerMode?: (a: string) => void }).answerMode?.(a)
           return (
             <Dialog open={!!ask} onOpenChange={(open) => { if (!open) answer("no") }}>
-              <DialogContent data-slot="mode-ask" showCloseButton={false} className="border-2 border-destructive shadow-[0_0_24px_color-mix(in_oklch,var(--destructive)_35%,transparent)] sm:max-w-md">
+              {/* "!": the glass look takes every popover's border and shadow, unlayered; this warning keeps its red edge and glow. */}
+              <DialogContent data-slot="mode-ask" showCloseButton={false} className="border-2! border-destructive shadow-[0_0_24px_color-mix(in_oklch,var(--destructive)_35%,transparent)]! sm:max-w-md">
                 <DialogTitle className="text-destructive">{ask?.title}</DialogTitle>
                 <DialogDescription>{ask?.text}</DialogDescription>
                 <p className="text-[12px] text-muted-foreground">The agent lock in Settings still overrides it. Mode changes back at any time.</p>

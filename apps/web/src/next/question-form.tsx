@@ -26,6 +26,8 @@ export type QuestionField = {
   min?: number
   max?: number
 }
+// Base UI's Toggle takes an empty value as none, so "No answer" ('') is held in the group as this instead.
+const NO_ANSWER = "\u0000"
 const opt = (o: [string, string] | string) => (Array.isArray(o) ? o : [o, o])
 const drafts = new Map<string, { vals: Record<string, string>; touched: Set<string> }>()
 
@@ -148,21 +150,21 @@ function QuestionForm({
               value={
                 f.kind === "multi"
                   ? (f.options ?? []).map(opt).filter((_, j) => `f${i}~${j}` in vals).map(([v]) => v)
-                  : "f" + i in vals ? [vals["f" + i]] : []
+                  : "f" + i in vals ? [vals["f" + i] || NO_ANSWER] : []
               }
               onValueChange={(picked: string[]) =>
                 set(
                   "f" + i,
                   f.kind === "multi"
                     ? Object.fromEntries((f.options ?? []).map(opt).map(([v], j) => [`f${i}~${j}`, picked.includes(v) ? v : undefined]))
-                    : { ["f" + i]: picked[0] }
+                    : { ["f" + i]: picked[0] === NO_ANSWER ? "" : picked[0] }
                 )
               }
             >
               {(f.options ?? []).map(opt).map(([v, l]) => (
                 <ToggleGroupItem
                   key={v}
-                  value={v}
+                  value={v || NO_ANSWER}
                   className="text-[12.5px] text-muted-foreground data-[pressed]:border-primary/70 data-[pressed]:bg-accent data-[pressed]:text-foreground"
                 >
                   {l}
