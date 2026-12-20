@@ -55,7 +55,13 @@ async function open(t, turns = [], before) {
   const send = async (text) => {
     if (await view.count()) { await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); }
     await box.fill(text.startsWith(F) ? 'Here:\n' + text : text); await box.press('Enter'); // the echo's fence starts a line
-    await view.waitFor({ timeout: 20000 });
+    // A miss says what the daemon did with the send: the chat's events after the last reply (user, held, steer-lost, ...).
+    await view.waitFor({ timeout: 20000 }).catch(async (e) => {
+      const all = [];
+      for (let after = 0, pg; (pg = await call(instance, `/chat/events?after=${after}&only=${id}`)).events.length; after = pg.cursor) all.push(...pg.events);
+      const tail = all.slice(-12).map((x) => x.type + ' ' + JSON.stringify(x.data).slice(0, 160));
+      throw new Error('send ' + JSON.stringify(text.slice(0, 40)) + ': box ' + JSON.stringify(await box.inputValue()) + ', events ' + JSON.stringify(tail) + ': ' + e.message);
+    });
     return page.frameLocator('[data-slot="artifact-view"] iframe');
   };
   const list = async () => { // the button opens and closes the panel

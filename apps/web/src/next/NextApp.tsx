@@ -113,7 +113,7 @@ import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, mdReply, copyCode, c
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
-import { artSig, changeDiff } from "./live-card.mjs"
+import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts, draftsMenu } from "../drafts.mjs"
@@ -1952,21 +1952,26 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
   // count as seen, but those of a turn still going (running or waiting on an answer). An open artifact view is left as it
   // is (its comments not sent yet stay); the new one waits as a chip. A new version of the open one (a checklist re-sent each
   // turn) takes its place in the same mode, the user's Pin kept, unless comments wait to be sent.
-  const turnSeen = React.useRef<{ id?: string; going?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
+  // A turn ended on screen: seen going and now not, or a new message of the user's with the chat not going (a quick turn whose
+  // start and end came in one update). A reply drawn after its turn's end still opens: open waits until something opened
+  // or the next message of the user's. Earlier messages put in front (Show earlier) only count as seen.
+  const turnSeen = React.useRef<{ id?: string; going?: boolean; users?: number; first?: string; open?: boolean }>({}), artSeen = React.useRef(new Map<string, Set<string>>())
   React.useEffect(() => {
     const c = activeChat, was = turnSeen.current, going = !!c && !["idle", "stopped"].includes(c.state)
-    turnSeen.current = { id: c?.id, going }
+    const msgs = c?.messages ?? [], users = c && !c.loading ? msgs.filter((m) => m.role === "user").length : undefined, first = msgs[0]?.id
+    const now = { id: c?.id, going, users, first }, ended = turnEnded(was, now, chatShown)
+    turnSeen.current = { ...now, open: ended }
     if (!isLive || !c || c.loading) return // seen is filled from the chat's history once it is read
-    const msgs = c.messages ?? [], from = msgs.findLastIndex((m) => m.role === "user") + 1
+    const from = msgs.findLastIndex((m) => m.role === "user") + 1
     const arts = (list: typeof msgs) => list.flatMap((m) => (m.role === "assistant" && m.parts ? m.parts.flatMap((p) => ("artifact" in p ? [p.artifact] : [])) : []))
     const seen = artSeen.current.get(c.id) ?? new Set<string>()
     artSeen.current.set(c.id, seen)
-    if (!chatShown || was.id !== c.id || !was.going || going) return void arts(going ? msgs.slice(0, from) : msgs).forEach((a) => seen.add(artSig(a)))
+    if (!ended) return void arts(going ? msgs.slice(0, from) : msgs).forEach((a) => seen.add(artSig(a)))
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
     const last = found.at(-1), mine = artifact?.open && artifact.chat === c.id
-    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) openArtifact(last)
-  }, [activeChat?.id, activeChat?.state, activeChat?.loading]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) { openArtifact(last); turnSeen.current.open = false }
+  }, [activeChat?.id, activeChat?.state, activeChat?.loading, activeChat?.messages?.[0], activeChat?.messages?.at(-1)]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {
     if (!artifact || !notes?.comments.length) return
