@@ -72,7 +72,6 @@ import {
 } from "@/components/ui/resizable"
 import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { UsagePage } from "./usage-page"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
@@ -168,6 +167,7 @@ const DeskBento = lazy(() => import("./phone-board").then((m) => ({ default: m.D
 const ReplyFile = lazy(() => import("./files").then((m) => ({ default: m.ReplyFile })))
 const Anymouse = lazy(() => import("./anymouse"))
 const CommandListDialog = lazy(() => import("./command-list"))
+const UsagePage = lazy(() => import("./usage-page").then((m) => ({ default: m.UsagePage })))
 // Send to remote (move.tsx) loads on first use: a press, a move event, or a reload that left a move. Main's move events
 // wait here until it has loaded; heard is once a window, as the bridge's listener cannot be removed.
 const moveBus: MoveBus = { q: [], take: null }
@@ -3135,7 +3135,7 @@ export default function NextApp({ pane }: { pane?: { store: Store; clear: boolea
                 }}
               />
             ) : page === "usage" ? (
-              <UsagePage names={usageNames} onClose={() => setPage(null)} />
+              <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} /></React.Suspense>
             ) : page === "terminal" && isPhone ? (
