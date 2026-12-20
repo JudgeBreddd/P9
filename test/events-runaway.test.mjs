@@ -10,6 +10,9 @@ import { authenticated, daemon, http, ledgerPath, root, userBus } from './helper
 import { atCap, memoryDelegated, sweepJobFiles } from '../apps/server/process-tree.mjs';
 
 const CAP = 192 << 20;
+// Where the chat is slowed, the cap pressure and capped are read against: a Linux chat scope's MemoryHigh (3/4 of its
+// MemoryMax, process-tree.mjs), a Windows job's limit.
+const NEAR = process.platform === 'win32' ? CAP : Math.floor(CAP * 0.75);
 const blackBox = (instance) => path.join(path.dirname(ledgerPath(instance)), 'p9-events.jsonl');
 const read = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
 const until = async (check, ms) => { const end = Date.now() + ms; while (!(await check())) { if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 250)); } return true; };
@@ -46,9 +49,9 @@ test('runaway: an agent near its memory cap writes pressure, and its end at the 
     assert.equal(event.tool, 'execute', JSON.stringify(event));
     assert.equal(typeof event.turn, 'string', JSON.stringify(event));
   }
-  assert.ok(near.mem >= CAP * 0.9 && near.mem <= CAP * 1.05, JSON.stringify(near));
+  assert.ok(near.mem >= NEAR * 0.9 && near.mem <= CAP * 1.05, JSON.stringify(near));
   assert.ok(['oom-kill', 'at-cap'].includes(end.reason), JSON.stringify(end));
-  assert.ok(end.mem >= CAP * 0.95, JSON.stringify(end));
+  assert.ok(end.mem >= NEAR * 0.95, JSON.stringify(end));
   console.log(`PASS runaway: pressure at ${near.mem} bytes, capped (${end.reason}) at ${end.mem} of ${CAP}`);
 });
 

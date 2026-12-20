@@ -132,18 +132,19 @@ export function launchTree(argv, cwd, { instance = 'run', prefix = 'p9-chat', sc
 }
 
 // How a watched scope is ending, read before it is stopped: a failed scope keeps Result and MemoryPeak until reset-failed.
-// now: the live cgroup's working set (workingSet), null once the cgroup is gone.
+// now: the live cgroup's working set (workingSet), null once the cgroup is gone. max: the lower of MemoryHigh and
+// MemoryMax, as the heartbeat reads it: a chat held at its MemoryHigh (with swap) and stopped there ended at its cap.
 async function scopeCap(unit) {
   try {
-    const { stdout } = await run('systemctl', ['--user', 'show', '-p', 'Result,MemoryPeak,MemoryMax,ControlGroup', unit + '.scope'], { env: childEnv(), timeout: 1000 });
+    const { stdout } = await run('systemctl', ['--user', 'show', '-p', 'Result,MemoryPeak,MemoryMax,MemoryHigh,ControlGroup', unit + '.scope'], { env: childEnv(), timeout: 1000 });
     const field = Object.fromEntries(stdout.split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1).trim()]));
     let now = null;
     try {
       const dir = path.join('/sys/fs/cgroup', field.ControlGroup);
       now = workingSet(readFileSync(path.join(dir, 'memory.current'), 'utf8'), readFileSync(path.join(dir, 'memory.stat'), 'utf8'));
     } catch {}
-    const [peak, max] = [Number(field.MemoryPeak), Number(field.MemoryMax)];
-    return { oom: field.Result === 'oom-kill', hit: false, now, max: Number.isFinite(max) ? max : null, peak: Number.isFinite(peak) ? peak : null };
+    const peak = Number(field.MemoryPeak), caps = [field.MemoryMax, field.MemoryHigh].map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    return { oom: field.Result === 'oom-kill', hit: false, now, max: caps.length ? Math.min(...caps) : null, peak: Number.isFinite(peak) ? peak : null };
   } catch { return null; }
 }
 

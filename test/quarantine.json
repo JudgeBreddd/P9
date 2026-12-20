@@ -1,11 +1,5 @@
 [
   {
-    "file": "test/events-runaway.test.mjs",
-    "name": "runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool",
-    "row": "O423",
-    "since": "2026-12-12"
-  },
-  {
     "file": "test/next-artifacts-desktop.test.mjs",
     "name": "/next desktop: the six artifact types render in the sandboxed frame",
     "row": "O457",

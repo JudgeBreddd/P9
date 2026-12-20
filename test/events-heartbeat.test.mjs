@@ -46,11 +46,14 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   await writeFile(path.join(scope, 'memory.current'), '1114112\n');
   await writeFile(path.join(scope, 'memory.stat'), 'anon 1000000\nactive_file 4096\ninactive_file 65536\n');
   await writeFile(path.join(scope, 'memory.max'), '4194304\n');
+  // A chat's MemoryHigh, below its MemoryMax, is its cap: the kernel slows it there, and with swap it never gets past.
+  await writeFile(path.join(scope, 'memory.high'), '3145728\n');
   await writeFile(path.join(scope, 'cpu.stat'), 'usage_usec 1000\nuser_usec 800\n');
   const uncapped = path.join(slice, 'p9-chat-b.scope');
   await mkdir(uncapped);
   await writeFile(path.join(uncapped, 'memory.current'), '2048\n');
   await writeFile(path.join(uncapped, 'memory.max'), 'max\n');
+  await writeFile(path.join(uncapped, 'memory.high'), 'max\n');
   await writeFile(path.join(uncapped, 'cpu.stat'), 'usage_usec 1\n');
   // A Windows job's status file (windows-host.ps1 WriteStatus): memory now and at its peak, cap, CPU in 100 ns units.
   // The heartbeat reports now: a peak from an earlier turn would read as pressure on every later one.
@@ -63,7 +66,7 @@ test('heartbeat: serviceSample reads a chat\'s scope memory and its CPU since th
   const first = await sample();
   assert.equal(first.lines[0].proc, 'daemon');
   assert.ok(first.lines[0].mem > 0 && Number.isFinite(first.lines[0].cpu));
-  assert.deepEqual(first.lines[1], { proc: 'agent', chat: 'c1', turn: 't1', tool: 'read', mem: 1048576, cap: 4194304, tree: 'p9-chat-a', cpu: null });
+  assert.deepEqual(first.lines[1], { proc: 'agent', chat: 'c1', turn: 't1', tool: 'read', mem: 1048576, cap: 3145728, tree: 'p9-chat-a', cpu: null });
   assert.deepEqual(first.lines[2], { proc: 'agent', chat: 'c2', turn: 't2', tool: null, mem: null, cpu: null, reason: 'no-scope' });
   assert.deepEqual(first.lines[3], { proc: 'agent', chat: 'c3', turn: 't3', tool: null, mem: 2048, cap: null, tree: 'p9-chat-b', cpu: null });
   assert.deepEqual(first.lines[4], { proc: 'agent', chat: 'c4', turn: 't4', tool: 'execute', mem: 2097152, cap: 4194304, tree: status, cpu: null });
