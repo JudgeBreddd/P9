@@ -18,7 +18,7 @@
       "registry": "theme",
       "source": "_engine/registry/theme/theme.ts",
       "target": "src/lib/theme.ts",
-      "sha256": "7b7dae3c67a3123ad6346458a2635e14cee75aeb110f1d8e8c8f149cdbf233c7",
+      "sha256": "052ceace115b3461d272bd7f5a34a7d332fd730c7316491060b85867e55ab8a4",
       "customizations": "No longer matches source at commit: P9 edits since then (O119 theme and effect trim, comment passes); re-pinned 2026-12-20 when the component pins moved into this file."
     },
     {
