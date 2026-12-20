@@ -52,6 +52,7 @@
     "cmdk": "^1.1.1",
     "electron-updater": "6.8.11",
     "hono": "4.13.23",
+    "shiki": "4.6.1",
     "ws": "8.23.1"
   },
   "devDependencies": {
