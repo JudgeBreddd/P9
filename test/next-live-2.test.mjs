@@ -1628,6 +1628,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 9 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      if (action === 'schedules' && window.schedFail) return { status: 503, body: { error: 'daemon-unavailable' } };
       if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
       if (action === 'saveSchedule' || action === 'removeSchedule') return { status: 200, body: {} };
       return new Promise(() => {});
@@ -1696,7 +1697,19 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
   await dlg.locator('[data-slot="schedule-row"]').nth(1).waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT schedule-phone ' + (await page.screenshot()).toString('base64'));
-  assert.deepEqual(errors, []);
+  // A read that fails keeps the last list and says it may be out of date; a first read that fails says so instead of looking empty.
+  const stale = dlg.getByText("Couldn't read the scheduled prompts; the list may be out of date.");
+  assert.equal(await stale.count(), 0);
+  await page.evaluate(() => { window.schedFail = true; });
+  await dlg.locator('[data-slot="schedule-row"]').nth(0).getByRole('button', { name: 'Pause' }).click();
+  await stale.waitFor();
+  assert.equal(await dlg.locator('[data-slot="schedule-row"]').count(), 2, 'the last list stays');
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).click();
+  await stale.waitFor();
+  assert.equal(await dlg.locator('[data-slot="schedule-row"]').count(), 0);
+  assert.deepEqual(errors.filter(e => !/503/.test(e)), []);
 });
 
 test('/next live: the Schedule a prompt dialog fits the window with a long prompt in its list, the title wrapped, nothing cut off on the right', { timeout: 60000 }, async (t) => {

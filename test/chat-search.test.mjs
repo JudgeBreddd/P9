@@ -183,25 +183,7 @@ test('O200 FIX1 search: replies of separate turns with no prompt between are not
   assert.equal(Object.keys(found(await chat.search('apple, later'))).length, ends.length, 'the reply after the boundary is still searched');
 });
 
-test('O200 FIX1 panel search: only the newest answer is used (same words after new activity, Q then R then Q, a cleared box)', async () => {
-  const { searcher } = await import('../apps/web/src/panel.mjs');
-  const pending = [], applied = [];
-  const ask = searcher(() => new Promise((resolve) => pending.push(resolve)), (q, m) => applied.push(q + ':' + m.map((x) => x.chat).join()));
-  const answer = (i, chats) => pending[i]({ status: 200, body: { matches: chats.map((chat) => ({ chat, snippet: '' })) } });
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
-  // The search typed first is slow and finds nothing; a message arrives, the same words are searched again and found.
-  let a = ask('pine'), b = ask('pine'); await flush();
-  answer(1, ['x']); await b; answer(0, []); await a;
-  assert.deepEqual(applied, ['pine:x'], 'the late answer of the first search does not replace the newer one');
-  applied.length = 0; pending.length = 0;
-  a = ask('q1'); b = ask('r1'); const c = ask('q1'); await flush();
-  answer(2, ['new']); await c; answer(1, ['r']); await b; answer(0, ['old']); await a;
-  assert.deepEqual(applied, ['q1:new'], 'Q, R, Q: only the last Q counts');
-  applied.length = 0; pending.length = 0;
-  a = ask('q2'); await flush(); void ask(''); answer(0, ['y']); await a;
-  assert.deepEqual(applied, [], 'an answer arriving after the box is cleared is dropped');
-});
-
+// O200 FIX1 (only the newest answer is shown: Q, R, Q and a cleared box): next-live's top search test.
 test('#1250 item 6: search reads through the index: a reply still open, events written behind its back, a deleted chat leaves no trigrams', async (t) => {
   const { db, chat, chatOf, user, say, add } = await setup(t, 'ledger.db');
   chatOf(1); chatOf(2);
