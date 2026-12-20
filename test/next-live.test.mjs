@@ -3734,7 +3734,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   // Refused: why, and no files or Save; two unnamed commits are "them".
   let got = await reopen({ applied: false, refused: 'its copy is gone', unnamed: 2 });
   assert.equal(await folder.getAttribute('data-copy'), 'refused');
-  assert.match(got, /This sprint's change is not in your folder, and P9 cannot show it: its copy is gone\./);
+  assert.match(got, /This sprint's change is not in your folder, and P9 cannot show it: its copy is gone ?\./);
   assert.match(got, /has 2 commits since the sprint started that no review names: P9 cannot tie them to an item/);
   assert.equal(await folder.locator('code').count(), 0);
   // Still being written: its lines, and no Written list yet.

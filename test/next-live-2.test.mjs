@@ -272,7 +272,11 @@ test('every desktop call a /next page makes reaches a handler that checks it com
     const at = ch ? main.indexOf(`ipcMain.handle('${ch}'`) : -1;
     if (at < 0) return false;
     checked += 1;
-    const next = main.indexOf('ipcMain.handle(', at + 10), body = main.slice(at, next < 0 ? undefined : next);
+    const next = main.indexOf('ipcMain.handle(', at + 10);
+    let body = main.slice(at, next < 0 ? undefined : next);
+    // A handler made by a shared factory (ipcMain.handle('p9:x', service(false))) is checked in that factory's body.
+    const made = new RegExp(`ipcMain\\.handle\\('${ch}', (\\w+)\\(`).exec(body)?.[1], def = made ? main.indexOf(`const ${made} = `) : -1;
+    if (def >= 0) body = main.slice(def, main.indexOf('ipcMain.handle(', def));
     return !/fromPage\(event\)|senderFrame\.url !== PAGE_URL/.test(body);
   });
   assert.ok(checked >= 5, 'the handlers were found: ' + checked);
@@ -5784,7 +5788,6 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
       telemetryTab: async show => { window.calls.push(['tab', show]); await new Promise(r => { window.release = r; }); return { status: 200, body: { show } }; },
       openLink: async url => { window.calls.push(['link', url]); return { opened: true }; },
       openDocs: async (...a) => { window.calls.push(['docs', ...a]); return { opened: true }; },
-      nextChat: async on => { window.calls.push(['nextChat', on]); },
       mission: async action => action === 'overview' ? { status: 200, body: { waiting: '/w/_inbox', queue: waits } } : new Promise(() => {}),
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -5861,11 +5864,10 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   await page.waitForFunction(() => { const b = document.querySelector('[role="checkbox"][aria-label="Show Tokens and Cost in Usage"]');
     return b && !b.hasAttribute('data-disabled') && b.getAttribute('aria-checked') === 'false'; });
   await win.getByRole('button', { name: 'P9 docs on GitHub' }).click();
-  await win.getByRole('button', { name: 'Back to the old screen' }).click();
-  await page.waitForFunction(() => window.calls.some(c => c[0] === 'nextChat'));
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'docs'));
   const all = await calls();
   assert.deepEqual(all.find(c => c[0] === 'docs'), ['docs'], 'the desktop picks the docs address');
-  assert.deepEqual(all.find(c => c[0] === 'nextChat'), ['nextChat', false]);
+  assert.equal(await win.getByRole('button', { name: 'Back to the old screen' }).count(), 0, '/next is the only screen');
   // Each focus mode's switch is on its page; one switched off leaves the top bar. Bento stands for Mission: an older
   // file with Mission on and no Bento shows it on, and its switch sets both.
   const nav = win.getByRole('navigation', { name: 'Settings pages' }), bar = page.locator('[data-slot="focus-switcher"]');
