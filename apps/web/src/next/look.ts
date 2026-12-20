@@ -2,16 +2,11 @@
 // tokens only (data-theme on <html>); the font, effects and layout stay P9's. /next is dark only, so a light-only theme is
 // not offered and a light-and-dark one shows its dark colours. Kept per device (localStorage). The Dev Focus editor gets
 // the colours too (desktop only: window.p9.look).
-import { allowedThemes } from "@/lib/theme"
+// The list of themes is in theme-choices.ts, loaded by Settings only: it is not in the JS /next parses at start.
 
 const KEY = "p9-next-theme"
-export const themeChoices: [string, string][] = [["", "P9"], ...allowedThemes().filter((t) => t.dark !== false).map((t) => [t.id, t.name] as [string, string])]
-
 export function savedTheme(): string {
-  try {
-    const id = localStorage.getItem(KEY) ?? ""
-    return themeChoices.some(([v]) => v === id) ? id : ""
-  } catch { return "" }
+  try { return localStorage.getItem(KEY) ?? "" } catch { return "" }
 }
 
 // The editor cannot read oklch tokens: each one is painted on a 1x1 canvas and read back as #rrggbbaa.
@@ -26,9 +21,10 @@ function editorLook() {
 }
 
 export function applyTheme(id: string, save = true) {
-  const html = document.documentElement
-  if (id) html.dataset.theme = id
-  else delete html.dataset.theme
+  const html = document.documentElement, css = () => { const c = getComputedStyle(html); return EDITOR_TOKENS.map((t) => c.getPropertyValue("--" + t)).join() }
+  delete html.dataset.theme
+  // An id /next does not offer (no theme by that name, or one with no dark colours in next-themes.css) leaves P9's colours: it is dropped.
+  if (id) { const p9 = css(); html.dataset.theme = id; if (css() === p9) { delete html.dataset.theme; id = "" } }
   if (save) try { localStorage.setItem(KEY, id) } catch { /* a private window: this visit only */ }
   ;(window as any).p9?.look?.(editorLook()).catch(() => {})
 }
