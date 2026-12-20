@@ -791,7 +791,9 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.deepEqual(await page.evaluate(() => window.__opened), ['https://example.com/docs', 'https://example.com/docs']);
   // A pick from "Here" to "text." spans three text nodes; the chip and the sent quote read it as one sentence.
   await page.evaluate(() => {
+    // Picked words are in sight (the page drops a pick scrolled out of the thread); Show more above can scroll it away.
     const el = document.querySelector('[data-reply]'), w = document.createTreeWalker(el.querySelector('p'), NodeFilter.SHOW_TEXT), nodes = [];
+    el.querySelector('p').scrollIntoView({ block: 'center' });
     for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n);
     const r = document.createRange(); r.setStart(nodes[0], 0); r.setEnd(nodes.at(-1), nodes.at(-1).data.length);
     getSelection().removeAllRanges(); getSelection().addRange(r);
@@ -808,6 +810,7 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   // A pick across two lines of a Code Block quotes them as two lines.
   await page.evaluate(() => {
     const el = document.querySelector('[data-reply]'), lines = el.querySelectorAll('[data-slot="code-block"]')[1].querySelectorAll('[data-slot="code-block-line-content"]');
+    lines[0].scrollIntoView({ block: 'center' });
     const r = document.createRange(); r.setStart(lines[0], 0); r.setEnd(lines[1], lines[1].childNodes.length);
     getSelection().removeAllRanges(); getSelection().addRange(r);
     el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
