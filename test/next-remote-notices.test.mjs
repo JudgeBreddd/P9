@@ -3,11 +3,7 @@
 // setup item is told once per command and stays dismissed across a reload. The unused-chats check's line is here too.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
-import path from 'node:path';
-import { chromium } from '@playwright/test';
-import { LIST, MIME, distDir } from './next-live-shared.mjs';
+import { LIST, openDist } from './next-live-shared.mjs';
 import { serverUpdateNotice } from '../apps/web/src/helpers.mjs';
 
 // A remote that did not start on the new version: went back, or could not, with both journal commands (the same hint
@@ -19,14 +15,7 @@ test('the bell\'s words for a remote that did not start on its new version: went
 });
 
 test('/next: remote update steps, a dropped connection and a missing setup item reach the bell; a dismissed setup item stays dismissed', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   await page.addInitScript((LIST) => {
@@ -102,14 +91,7 @@ test('/next: remote update steps, a dropped connection and a missing setup item 
 // toast, from the daemon's read on load and from live 'archived' events; each chat counted once, a closed line stays
 // closed while its check's events come in, and a reload says no check again.
 test('/next: the unused-chats check is one quiet line per check in the bell, closed stays closed, and a reload says it once', { timeout: 60000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   await page.addInitScript((LIST) => {

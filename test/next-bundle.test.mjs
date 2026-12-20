@@ -3,12 +3,9 @@
 // the warm median ms from navigation start to that mark. Logs "P9_NEXT_STARTUP <json>" and "P9_NEXT_AT <json>".
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
-import { MIME, distDir } from './next-live-shared.mjs';
+import { distDir, openDist } from './next-live-shared.mjs';
 
 // ponytail: one fixed budget, raw bytes parsed before the mark. It only goes down; a raise only during the /next build,
 // never to pass CI. Set to the first measured value with no margin (dev space and CI measure the same bytes).
@@ -20,14 +17,7 @@ const USABLE_BUDGET = 220;
 const USABLE = 'p9-next-usable';
 
 test('/next bundle: the JS /next parses before it is usable stays under its budget', { timeout: 120000 }, async (t) => {
-  const server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {

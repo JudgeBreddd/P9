@@ -7,6 +7,7 @@ import path from 'node:path';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
+import { sticksOut } from './next-live-shared.mjs';
 import { beforeLogin, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { csrfToken } from '../apps/web/src/csrf.mjs';
 import { fileImageError } from '../apps/web/src/helpers.mjs';
@@ -49,12 +50,7 @@ test('a phone\'s /next starts without asking the daemon anything it refuses a ph
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-start-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { device, session } = await signedIn(t, server, 'next-start');
   const { page } = device;
   const errors = [], refused = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -189,12 +185,7 @@ test('the old phone addresses open /next: a bare /, /phone/ (where the installed
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-switch-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { device, session } = await signedIn(t, server, 'next-switch');
   const { page } = device;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(server.origin + '/next/');
@@ -220,12 +211,7 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-hide-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { device, session } = await signedIn(t, server, 'next-hide');
   const { page } = device;
   const asked = [];
   page.on('request', (r) => asked.push(new URL(r.url()).pathname));
@@ -268,12 +254,7 @@ test('a phone\'s Settings shows only General, with what a phone can use (Delegat
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-set-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { device, session } = await signedIn(t, server, 'next-set');
   const { page } = device;
   const errors = [];
   let watch = false; const refused = [];
@@ -392,12 +373,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   } });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-files-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { browser, device, session } = await signedIn(t, server, 'next-files');
   const { page } = device;
   const errors = [], refused = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -602,12 +578,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
 // checked vendor page as a link and the one-time code; every sign-in sits in one group below the limits, totals and tabs.
 test('a phone\'s /next Usage page shows each agent\'s sign-in and starts Codex\'s through the phone routes', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-sign-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { device, session } = await signedIn(t, server, 'next-sign');
   const { page } = device;
   const errors = [], posts = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -699,12 +670,7 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
     await mkdir(outside, { recursive: true });
     return setup(paths);
   } });
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-files-edit-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { device, session } = await signedIn(t, server, 'next-files-edit');
   const { page } = device;
   const errors = [], refused = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -833,12 +799,7 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   const away = path.join(outside, 'away.txt');
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt`, `notes/sub`, `notes/doc.pdf` and `' + away + '`' })).status, 202);
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-paths-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { browser, device, session } = await signedIn(t, server, 'next-paths');
   const { page } = device;
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -904,12 +865,7 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
   await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
   t.after(() => client.close());
   await client.callTool({ name: 'pin_card', arguments: { id: 'todo', kind: 'checklist', text: '- [ ] pack the boxes' } });
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const device = await passkeyDevice(browser, server, 'next-sheets-' + Math.random().toString(36).slice(2, 7));
-  const session = await enrollDevice(server, device);
-  await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { device, session } = await signedIn(t, server, 'next-sheets');
   const { page } = device;
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -977,13 +933,19 @@ test('a phone\'s /next folds the pinned cards, asks for a sprint from the projec
 
 // A signed-in phone's /next on the daemon at 390 px, and what sticks out of a dialog sideways (past the window, a sideways
 // scroll, or any part of it past the dialog's edges).
-async function phonePage(t, server, name, contextOptions) {
+// A phone browser signed in as an enrolled device (its passkey, the session cookie), told it is online: the dev space
+// has no network, so Chromium reports navigator.onLine false.
+async function signedIn(t, server, name, contextOptions) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const device = await passkeyDevice(browser, server, name + '-' + Math.random().toString(36).slice(2, 7), contextOptions);
   const session = await enrollDevice(server, device);
   await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  return { browser, device, session };
+}
+async function phonePage(t, server, name, contextOptions) {
+  const { session, device } = await signedIn(t, server, name, contextOptions);
   const { page } = device, errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 390, height: 844 });
@@ -992,16 +954,6 @@ async function phonePage(t, server, name, contextOptions) {
   await page.reload();
   return { page, errors, session };
 }
-const sticksOut = (page, sel) => page.locator(sel).evaluate((d) => {
-  const r = d.getBoundingClientRect(), out = [];
-  if (r.left < 0 || r.right > innerWidth + 1) out.push(`dialog ${Math.round(r.left)}..${Math.round(r.right)} of ${innerWidth}`);
-  if (d.scrollWidth > d.clientWidth + 1) out.push(`scrolls sideways ${d.scrollWidth} > ${d.clientWidth}`);
-  for (const e of d.querySelectorAll('*')) {
-    const b = e.getBoundingClientRect();
-    if (b.width && (b.left < r.left - 1 || b.right > r.right + 1)) out.push(`${e.tagName.toLowerCase()}${e.dataset.slot ? '[' + e.dataset.slot + ']' : ''} ${Math.round(b.left)}..${Math.round(b.right)}`);
-  }
-  return out.slice(0, 6);
-});
 
 test('a phone lands on /next: a bare / opens it, it installs as the app, and a Continue-on-phone link opens its chat, even one the first list lacks', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });

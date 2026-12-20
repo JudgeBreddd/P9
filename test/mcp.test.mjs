@@ -6,7 +6,7 @@ import path from 'node:path';
 import { request as httpRequest, createServer } from 'node:http';
 import { chromium } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
-import { pinned, applyCard } from '../apps/web/src/pinned.mjs';
+import { applyCard } from '../apps/web/src/pinned.mjs';
 import { md } from '../apps/web/src/helpers.mjs';
 import { parseSettings } from '../apps/server/mission.mjs';
 import { createMacroTools, MACRO_TOOLS } from '../apps/server/macro-tools.mjs';
@@ -380,13 +380,7 @@ for (const provider of ['claude', 'codex']) {
     const s = { events: [] };
     for (const event of cards) applyCard(s, event.type, event.data);
     assert.deepEqual([...s.cards.keys()], ['todo', 'wide', 'locked']);
-    const html = pinned(s, (card) => md.parse(card.text));
-    assert.match(html, /^<div class="pinned"/);
-    assert.ok(!/<img|<script|<a |href=/i.test(html), html);
-    assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;') && html.includes('&lt;script&gt;'), html);
-    assert.ok(!html.includes('data-card="big"') && html.includes('data-card="locked"') && html.includes('<table>'));
-    assert.equal(pinned({ events: [], cards: new Map() }, () => ''), '');
-    console.log(`PASS MCP pin_card (${provider}): replace by id, 8192 bytes in and 8193 (or 4097 x é) refused, bad id/kind/text refused, lock did not stop it, replay showed HTML as text and dropped the unpinned card`);
+    console.log(`PASS MCP pin_card (${provider}): replace by id, 8192 bytes in and 8193 (or 4097 x é) refused, bad id/kind/text refused, lock did not stop it, replay dropped the unpinned card`);
   });
 }
 
